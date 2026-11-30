@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   Bug,
   CheckCircle2,
   Clock,
@@ -16,6 +18,7 @@ import {
   RefreshCw,
   Search,
   User,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -59,6 +62,12 @@ const TIPO_INFO: Record<
     icon: HelpCircle,
     cor: "text-slate-600",
     badgeCor: "bg-slate-100 text-slate-700 border border-slate-200",
+  },
+  alerta_limite_marcacao: {
+    label: "Alerta de teto — Marcação Direta",
+    icon: Wallet,
+    cor: "text-amber-700",
+    badgeCor: "bg-amber-50 text-amber-800 border border-amber-300",
   },
 };
 
@@ -329,6 +338,7 @@ export default function GestaoTickets() {
             { id: "info_incorreta", label: "Informação incorreta" },
             { id: "nova_funcionalidade", label: "Nova funcionalidade" },
             { id: "duvida", label: "Dúvida / Outro" },
+            { id: "alerta_limite_marcacao", label: "Alerta de teto (Marcação Direta)" },
           ].map((tp) => (
             <button
               key={tp.id}
@@ -424,12 +434,20 @@ export default function GestaoTickets() {
                 <div className="mt-3.5 space-y-3">
                   {/* Página capturada */}
                   {ticket.pagina_url && (
-                    <div className="flex items-center gap-2 text-xs text-sus-900/70">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-sus-900/70">
                       <Compass className="h-3.5 w-3.5 shrink-0 text-sus-900/40" />
                       <span className="font-semibold text-sus-900/80">Tela capturada:</span>
                       <code className="rounded bg-sand px-2 py-0.5 font-mono text-[11px] text-sus-900 border border-sus-900/10">
                         {ticket.pagina_url}
                       </code>
+                      {ticket.pagina_url.startsWith("/") && (
+                        <Link
+                          to={ticket.pagina_url}
+                          className="inline-flex items-center gap-1 rounded-lg border border-teal/30 bg-teal/5 px-2.5 py-1 text-[11px] font-bold text-teal hover:bg-teal/10"
+                        >
+                          Abrir controle de verba <ArrowRight className="h-3 w-3" />
+                        </Link>
+                      )}
                     </div>
                   )}
 

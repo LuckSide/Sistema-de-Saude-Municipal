@@ -1,6 +1,7 @@
 from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import Column, Date, DateTime, LargeBinary, UniqueConstraint
+from sqlalchemy import Column, Date, DateTime, LargeBinary, Numeric, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 STATUS_FILA = ("na_fila", "agendado", "cancelado")
@@ -112,6 +113,11 @@ class SolicitacaoMestre(SQLModel, table=True):
     justificativa: str = Field(default="", max_length=500)
     instrucoes_transporte: str = Field(default="", max_length=500)
     hora_agendada: str = Field(default="07:00", max_length=10)
+    # Tipo configurável de marcação direta (CAPS, Secretaria, Pré-natal...).
+    # Fica nulo em agendamentos originados da fila/lote (sem verba direta).
+    tipo_marcacao_direta_id: int | None = Field(
+        default=None, foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
     coletado_em: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=False))
     )
@@ -178,6 +184,125 @@ class LabOrcamentoMensal(SQLModel, table=True):
         default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
     )
     updated_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class LabTipoMarcacaoDireta(SQLModel, table=True):
+    """Tipo configurável de marcação direta com verba mensal própria.
+
+    O limite padrão é aplicado automaticamente em todos os meses; ajustes
+    pontuais por competência ficam em ``LabTipoMarcacaoLimite``.
+    """
+
+    __tablename__ = "lab_tipos_marcacao_direta"
+
+    id: int | None = Field(default=None, primary_key=True)
+    nome: str = Field(max_length=120, index=True)
+    codigo: str = Field(max_length=40, unique=True, index=True)
+    # Sem FK física: mantém o módulo laboratorial independente de cadastros.
+    unidade_saude_id: int | None = Field(default=None, index=True)
+    limite_padrao_mensal: Decimal | None = Field(
+        default=None, sa_column=Column(Numeric(12, 2), nullable=True)
+    )
+    observacoes: str = Field(default="", max_length=500)
+    ativo: bool = Field(default=True, index=True)
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class LabTipoMarcacaoLaboratorio(SQLModel, table=True):
+    """Matriz de restrição/preço-teto entre tipo de marcação e laboratório.
+
+    Se existir ao menos uma linha com ``permitido=True`` para o tipo, apenas
+    esses laboratórios podem atender a marcação. Sem linhas, mantém-se o
+    comportamento legado (todos os laboratórios ativos permitidos).
+    """
+
+    __tablename__ = "lab_tipos_marcacao_laboratorios"
+    __table_args__ = (
+        UniqueConstraint(
+            "tipo_marcacao_id", "laboratorio_id", name="uq_lab_tipo_marcacao_laboratorio"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    tipo_marcacao_id: int = Field(
+        foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
+    laboratorio_id: int = Field(foreign_key="lab_laboratorios.id", index=True)
+    permitido: bool = Field(default=True, index=True)
+    limite_mensal_padrao: Decimal | None = Field(
+        default=None, sa_column=Column(Numeric(12, 2), nullable=True)
+    )
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class LabTipoMarcacaoLimite(SQLModel, table=True):
+    """Ajuste de teto por competência (AAAA-MM).
+
+    ``laboratorio_id`` nulo = teto do tipo; preenchido = teto específico
+    daquele prestador/laboratório para o tipo.
+    """
+
+    __tablename__ = "lab_tipos_marcacao_limites"
+    __table_args__ = (
+        UniqueConstraint(
+            "tipo_marcacao_id",
+            "laboratorio_id",
+            "competencia",
+            name="uq_lab_tipo_marcacao_limite_competencia",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    tipo_marcacao_id: int = Field(
+        foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
+    laboratorio_id: int | None = Field(
+        default=None, foreign_key="lab_laboratorios.id", index=True
+    )
+    competencia: str = Field(max_length=7, index=True)
+    limite_mensal: Decimal = Field(
+        default=Decimal("0.00"), sa_column=Column(Numeric(12, 2), nullable=False)
+    )
+    atualizado_por: str = Field(default="", max_length=120)
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class LabAlertaLimite(SQLModel, table=True):
+    """Registro idempotente do alerta de teto atingido, vinculado ao ticket."""
+
+    __tablename__ = "lab_alertas_limite"
+    __table_args__ = (UniqueConstraint("chave", name="uq_lab_alerta_limite_chave"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    chave: str = Field(max_length=160, index=True)
+    tipo_marcacao_id: int = Field(
+        foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
+    laboratorio_id: int | None = Field(
+        default=None, foreign_key="lab_laboratorios.id", index=True
+    )
+    competencia: str = Field(max_length=7, index=True)
+    escopo: str = Field(default="tipo", max_length=20)  # tipo | laboratorio
+    valor_limite: Decimal = Field(
+        default=Decimal("0.00"), sa_column=Column(Numeric(12, 2), nullable=False)
+    )
+    valor_consumido: Decimal = Field(
+        default=Decimal("0.00"), sa_column=Column(Numeric(12, 2), nullable=False)
+    )
+    # Sem FK física para o módulo de suporte (evita dependência circular).
+    ticket_id: int | None = Field(default=None, index=True)
+    created_at: datetime = Field(
         default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
     )
 

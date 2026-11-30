@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -425,6 +426,15 @@ export default function LabOrcamentoLotes() {
             <Wallet className="h-4 w-4 text-teal" />
             {orcamento ? "Ajustar Teto Mensal" : "Definir Teto Mensal"}
           </Button>
+
+          <Link
+            to={`/lab/tipos-marcacao?competencia=${competencia}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-sm font-semibold text-teal transition hover:bg-teal/10"
+            title="Configurar verbas mensais por tipo de marcação direta"
+          >
+            <Wallet className="h-4 w-4" />
+            Tipos de Marcação Direta
+          </Link>
 
           <Button
             onClick={handleAbrirWizard}

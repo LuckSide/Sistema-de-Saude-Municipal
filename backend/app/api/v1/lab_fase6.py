@@ -11,12 +11,16 @@ from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     FilaPsf,
     ItemSolic,
+    LabAlertaLimite,
     LabConferenciaAutomatica,
     LabFeriadoBloqueio,
     LabInconsistenciaJustificativa,
     Laboratorio,
     LabPedidoAjuste,
     LabResultadoArquivo,
+    LabTipoMarcacaoDireta,
+    LabTipoMarcacaoLaboratorio,
+    LabTipoMarcacaoLimite,
     SolicitacaoMestre,
     VagaLab,
 )
@@ -47,6 +51,14 @@ from app.schemas.lab_fase6 import (
     LabJustificativaIn,
     LaboratorioIn,
     LaboratorioOut,
+    LabTipoMarcacaoContextoOut,
+    LabTipoMarcacaoDiretaIn,
+    LabTipoMarcacaoDiretaOut,
+    LabTipoMarcacaoLaboratorioIn,
+    LabTipoMarcacaoLaboratorioOut,
+    LabTipoMarcacaoLimiteIn,
+    LabTipoMarcacaoLimiteOut,
+    LabTipoMarcacaoPainelOut,
     PedidoAjusteIn,
     PedidoAjusteOut,
     PedidoDuplicadoLabOut,
@@ -381,6 +393,10 @@ def remover_lab(
 
     db.exec(delete(LabFeriadoBloqueio).where(LabFeriadoBloqueio.laboratorio_id == lid))
     db.exec(delete(VagaLab).where(VagaLab.laboratorio_id == lid))
+    # Configurações de marcação direta vinculadas ao prestador.
+    db.exec(delete(LabAlertaLimite).where(LabAlertaLimite.laboratorio_id == lid))
+    db.exec(delete(LabTipoMarcacaoLimite).where(LabTipoMarcacaoLimite.laboratorio_id == lid))
+    db.exec(delete(LabTipoMarcacaoLaboratorio).where(LabTipoMarcacaoLaboratorio.laboratorio_id == lid))
 
     # Desvincula usuários associados
     users = db.exec(select(User).where(User.laboratorio_id == lid)).all()
@@ -391,6 +407,201 @@ def remover_lab(
     # Remove o laboratório fisicamente
     db.delete(lab)
     db.commit()
+    return None
+
+
+# ---------- Tipos de marcação direta / verbas mensais ----------
+def _competencia_padrao(competencia: str | None) -> str:
+    if competencia:
+        return competencia
+    return date.today().strftime("%Y-%m")
+
+
+def _tipo_out(db: Session, tipo: LabTipoMarcacaoDireta, competencia: str) -> LabTipoMarcacaoDiretaOut:
+    from app.services.marcacao_direta_service import _serializar_tipo
+
+    return LabTipoMarcacaoDiretaOut(**_serializar_tipo(db, tipo, competencia))
+
+
+@router.get(
+    "/exames/tipos-marcacao-direta/contexto",
+    response_model=LabTipoMarcacaoContextoOut,
+)
+def contexto_tipos_marcacao_direta(
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm("lab_marcacao", "lab_agenda", "lab_fila", "lab_vagas", "lab_orcamento")
+    ),
+):
+    """Tipos permitidos para o usuário, com teto/consumo da competência."""
+    from app.services.marcacao_direta_service import contexto_usuario
+
+    comp = _competencia_padrao(competencia)
+    return LabTipoMarcacaoContextoOut(**contexto_usuario(db, user, comp))
+
+
+@router.get(
+    "/exames/tipos-marcacao-direta/painel",
+    response_model=LabTipoMarcacaoPainelOut,
+)
+def painel_tipos_marcacao_direta(
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+):
+    from app.services.marcacao_direta_service import listar_tipos_painel
+
+    return LabTipoMarcacaoPainelOut(
+        **listar_tipos_painel(db, _competencia_padrao(competencia))
+    )
+
+
+@router.post(
+    "/exames/tipos-marcacao-direta",
+    response_model=LabTipoMarcacaoDiretaOut,
+    status_code=201,
+)
+def criar_tipo_marcacao_direta(
+    data: LabTipoMarcacaoDiretaIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("criar",))),
+):
+    from app.services.marcacao_direta_service import criar_tipo
+
+    tipo = criar_tipo(db, data)
+    return _tipo_out(db, tipo, date.today().strftime("%Y-%m"))
+
+
+@router.put(
+    "/exames/tipos-marcacao-direta/{tipo_id}",
+    response_model=LabTipoMarcacaoDiretaOut,
+)
+def atualizar_tipo_marcacao_direta(
+    tipo_id: int,
+    data: LabTipoMarcacaoDiretaIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("editar",))),
+):
+    from app.services.marcacao_direta_service import atualizar_tipo
+
+    tipo = atualizar_tipo(db, tipo_id, data)
+    return _tipo_out(db, tipo, date.today().strftime("%Y-%m"))
+
+
+@router.delete("/exames/tipos-marcacao-direta/{tipo_id}", status_code=204)
+def desativar_tipo_marcacao_direta(
+    tipo_id: int,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("excluir",))),
+):
+    """Desativação lógica: preserva histórico de lançamentos e alertas."""
+    from app.services.marcacao_direta_service import obter_tipo
+
+    tipo = obter_tipo(db, tipo_id, para_atualizar=True)
+    tipo.ativo = False
+    db.add(tipo)
+    db.commit()
+    return None
+
+
+@router.put(
+    "/exames/tipos-marcacao-direta/{tipo_id}/laboratorios",
+    response_model=list[LabTipoMarcacaoLaboratorioOut],
+)
+def definir_laboratorios_tipo_marcacao(
+    tipo_id: int,
+    itens: list[LabTipoMarcacaoLaboratorioIn],
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("editar",))
+    ),
+):
+    """Substitui a matriz de laboratórios permitidos e tetos padrão por prestador."""
+    from app.services.marcacao_direta_service import atualizar_matriz_laboratorios
+
+    usuario_nome = getattr(user, "nome", "") or getattr(user, "username", "") or ""
+    configs = atualizar_matriz_laboratorios(
+        db,
+        tipo_id,
+        [item.model_dump() for item in itens],
+        usuario_nome=usuario_nome,
+    )
+    nomes = {
+        int(l.id): l.nome
+        for l in db.exec(select(Laboratorio)).all()
+    }
+    return [
+        LabTipoMarcacaoLaboratorioOut(
+            id=int(c.id),
+            laboratorio_id=int(c.laboratorio_id),
+            laboratorio_nome=nomes.get(int(c.laboratorio_id), ""),
+            permitido=bool(c.permitido),
+            limite_mensal_padrao=c.limite_mensal_padrao,
+        )
+        for c in configs
+    ]
+
+
+@router.put(
+    "/exames/tipos-marcacao-direta/{tipo_id}/limites",
+    response_model=LabTipoMarcacaoLimiteOut,
+)
+def definir_limite_tipo_marcacao(
+    tipo_id: int,
+    data: LabTipoMarcacaoLimiteIn,
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("editar",))
+    ),
+):
+    """Define o teto específico da competência (tipo ou tipo+prestador)."""
+    from app.services.marcacao_direta_service import definir_limite_competencia
+
+    ajuste = definir_limite_competencia(
+        db,
+        tipo_id,
+        data.competencia,
+        data.limite_mensal,
+        laboratorio_id=data.laboratorio_id,
+        usuario_nome=getattr(user, "nome", "") or getattr(user, "username", "") or "",
+    )
+    if ajuste is None:
+        raise HTTPException(400, "Não foi possível gravar o ajuste de limite.")
+    return LabTipoMarcacaoLimiteOut(
+        id=int(ajuste.id),
+        competencia=ajuste.competencia,
+        laboratorio_id=ajuste.laboratorio_id,
+        limite_mensal=ajuste.limite_mensal,
+        atualizado_por=ajuste.atualizado_por,
+        updated_at=ajuste.updated_at,
+    )
+
+
+@router.delete(
+    "/exames/tipos-marcacao-direta/{tipo_id}/limites",
+    status_code=204,
+)
+def remover_limite_tipo_marcacao(
+    tipo_id: int,
+    competencia: str = Query(pattern=r"^\d{4}-\d{2}$"),
+    laboratorio_id: int | None = None,
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("editar",))
+    ),
+):
+    """Remove o ajuste do mês e volta a aplicar o limite padrão recorrente."""
+    from app.services.marcacao_direta_service import definir_limite_competencia
+
+    definir_limite_competencia(
+        db,
+        tipo_id,
+        competencia,
+        None,
+        laboratorio_id=laboratorio_id,
+        usuario_nome=getattr(user, "nome", "") or getattr(user, "username", "") or "",
+    )
     return None
 
 
@@ -1964,6 +2175,25 @@ def criar_mestre(
         data.medico_id,
         data.medico_solicitante,
     )
+    if not data.origem_fila_id:
+        from app.services.marcacao_direta_service import validar_acesso_tipo_usuario
+
+        if data.tipo_marcacao_direta_id:
+            validar_acesso_tipo_usuario(db, user, data.tipo_marcacao_direta_id)
+        else:
+            # Se a Secretaria já configurou verbas, todo lançamento direto precisa
+            # estar vinculado a um tipo para que o teto seja controlado.
+            tem_tipos_ativos = db.exec(
+                select(LabTipoMarcacaoDireta.id).where(
+                    LabTipoMarcacaoDireta.ativo == True  # noqa: E712
+                )
+            ).first()
+            if tem_tipos_ativos and not getattr(user, "is_superuser", False):
+                raise HTTPException(
+                    400,
+                    "Selecione o tipo de marcação direta/verba mensal para concluir o lançamento. "
+                    "A Secretaria de Saúde configurou verbas por tipo.",
+                )
     unidade_psf_mestre = data.unidade_psf
     if uid_mestre_eff and getattr(user, "restringir_psf_unidade_medico", False):
         from app.models.cadastros_saude import UnidadeSaude
@@ -1985,6 +2215,9 @@ def criar_mestre(
         unidade_saude_id=uid_mestre_eff,
         unidade_psf=unidade_psf_mestre,
         justificativa=data.justificativa,
+        tipo_marcacao_direta_id=(
+            data.tipo_marcacao_direta_id if not data.origem_fila_id else None
+        ),
     )
     return enriquecer_mestre(db, m)
 
@@ -2122,6 +2355,26 @@ def transferir_agendamento(
     if feriado:
         raise HTTPException(400, f"A data {data.nova_data.strftime('%d/%m/%Y')} está bloqueada na agenda: {feriado.descricao}")
 
+    competencia_transferencia = ""
+    if mestre.tipo_marcacao_direta_id and not mestre.origem_fila_id:
+        from app.services.marcacao_direta_service import (
+            alertar_se_limite_atingido,
+            competencia_de,
+            validar_lancamento_direto,
+            valor_total_solicitacao,
+        )
+
+        validar_lancamento_direto(
+            db,
+            tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+            laboratorio_id=novo_lab_id,
+            data_agendada=data.nova_data,
+            valor_novo=valor_total_solicitacao(db, mid),
+            usuario_nome=getattr(ator, "nome", "") or getattr(ator, "username", "") or "",
+            excluir_solicitacao_id=mid,
+        )
+        competencia_transferencia = competencia_de(data.nova_data)
+
     # Libera vaga antiga
     from sqlalchemy import text
     bucket_antigo = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
@@ -2164,6 +2417,16 @@ def transferir_agendamento(
     db.add(mestre)
     db.commit()
     db.refresh(mestre)
+    if mestre.tipo_marcacao_direta_id and competencia_transferencia:
+        try:
+            alertar_se_limite_atingido(
+                db,
+                tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+                laboratorio_id=mestre.laboratorio_id,
+                competencia=competencia_transferencia,
+            )
+        except Exception:
+            db.rollback()
     return enriquecer_mestre(db, mestre)
 
 
@@ -2186,6 +2449,28 @@ def alterar_status_agendamento(
     status_antigo = mestre.status
     if status_antigo == data.status:
         return enriquecer_mestre(db, mestre)
+
+    # Reativação também consome verba direta: confere o teto da competência.
+    if (
+        data.status == "agendado"
+        and status_antigo in ("cancelado", "desativado")
+        and mestre.tipo_marcacao_direta_id
+        and not mestre.origem_fila_id
+    ):
+        from app.services.marcacao_direta_service import (
+            validar_lancamento_direto,
+            valor_total_solicitacao,
+        )
+
+        validar_lancamento_direto(
+            db,
+            tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+            laboratorio_id=mestre.laboratorio_id,
+            data_agendada=mestre.data_agendada,
+            valor_novo=valor_total_solicitacao(db, mestre.id),
+            usuario_nome=getattr(ator, "nome", "") or getattr(ator, "username", "") or "",
+            excluir_solicitacao_id=mestre.id,
+        )
 
     from sqlalchemy import text
     bucket_status = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
@@ -2226,6 +2511,25 @@ def alterar_status_agendamento(
     db.add(mestre)
     db.commit()
     db.refresh(mestre)
+    if (
+        data.status == "agendado"
+        and mestre.tipo_marcacao_direta_id
+        and not mestre.origem_fila_id
+    ):
+        try:
+            from app.services.marcacao_direta_service import (
+                alertar_se_limite_atingido,
+                competencia_de,
+            )
+
+            alertar_se_limite_atingido(
+                db,
+                tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+                laboratorio_id=mestre.laboratorio_id,
+                competencia=competencia_de(mestre.data_agendada),
+            )
+        except Exception:
+            db.rollback()
     return enriquecer_mestre(db, mestre)
 
 

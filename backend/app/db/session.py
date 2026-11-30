@@ -135,6 +135,7 @@ def _init_db_impl() -> None:
         LabContrato,
         LabContratoPrecoCustomizado,
         LabFechamentoFaturamento,
+        LabAlertaLimite,
         LabFeriadoBloqueio,
         LabFPOCompetencia,
         LabFPOItem,
@@ -146,6 +147,9 @@ def _init_db_impl() -> None:
         Laboratorio,
         LabPedidoAjuste,
         LabResultadoArquivo,
+        LabTipoMarcacaoDireta,
+        LabTipoMarcacaoLaboratorio,
+        LabTipoMarcacaoLimite,
         SolicitacaoMestre,
         VagaLab,
     )

@@ -209,7 +209,14 @@ function qrUrl(link: string): string {
 }
 
 export default function FilaExames() {
-  const { user, isMedico, podeAlterarPrioridade, retroativoBloqueado, isLancamentoRestrito } = useAuth();
+  const {
+    user,
+    isMedico,
+    podeAlterarPrioridade,
+    retroativoBloqueado,
+    isLancamentoRestrito,
+    isBloqueadoPsfUnidadeMedico,
+  } = useAuth();
   const { notificarUndo } = useUndo();
   const RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com datas retroativas.";
   const hojeISO = () => new Date().toISOString().slice(0, 10);
@@ -377,14 +384,21 @@ export default function FilaExames() {
 
   const medicosFiltrados = useMemo(() => {
     const ativos = medicos.filter((m) => m.ativo);
+    const apenasUnidade = Boolean(isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id);
     if (!form.unidade_saude_id) {
-      return { daUnidade: ativos, outros: [], temFiltro: false };
+      return { daUnidade: ativos, outros: [], temFiltro: false, apenasUnidade };
     }
     const uid = Number(form.unidade_saude_id);
-    const daUnidade = ativos.filter((m) => m.unidades_ids && m.unidades_ids.includes(uid));
-    const outros = ativos.filter((m) => !m.unidades_ids || !m.unidades_ids.includes(uid));
-    return { daUnidade, outros, temFiltro: true };
-  }, [medicos, form.unidade_saude_id]);
+    const unidade = unidades.find((u) => u.id === uid);
+    const idsNn = new Set<number>(unidade?.medicos_ids ?? []);
+    const vincularPorUnidade =
+      idsNn.size > 0
+        ? (m: Medico) => idsNn.has(m.id)
+        : (m: Medico) => Boolean(m.unidades_ids && m.unidades_ids.includes(uid));
+    const daUnidade = ativos.filter(vincularPorUnidade);
+    const outros = ativos.filter((m) => !vincularPorUnidade(m));
+    return { daUnidade, outros, temFiltro: true, apenasUnidade };
+  }, [medicos, form.unidade_saude_id, unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
     return unidades.filter((u) => u.ativo).map((u) => ({
@@ -411,7 +425,9 @@ export default function FilaExames() {
         keywords: keywordsMedico(m),
       });
     };
-    if (medicosFiltrados.temFiltro && medicosFiltrados.daUnidade.length > 0) {
+    if (medicosFiltrados.apenasUnidade) {
+      medicosFiltrados.daUnidade.forEach((m) => pushMed(m, "Vinculado à unidade"));
+    } else if (medicosFiltrados.temFiltro && medicosFiltrados.daUnidade.length > 0) {
       medicosFiltrados.daUnidade.forEach((m) => pushMed(m, "Vinculado à unidade"));
       medicosFiltrados.outros.forEach((m) => pushMed(m));
     } else {

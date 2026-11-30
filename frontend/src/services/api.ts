@@ -143,8 +143,11 @@ export type Medico = {
   usuario_criado?: string | null;
   senha_temporaria?: string | null;
 };
-export const fetchMedicos = (params?: { q?: string; somente_ativos?: boolean }) =>
-  api.get<Medico[]>("/api/medicos", { params }).then((r) => r.data);
+export const fetchMedicos = (params?: {
+  q?: string;
+  somente_ativos?: boolean;
+  unidade_saude_id?: number;
+}) => api.get<Medico[]>("/api/medicos", { params }).then((r) => r.data);
 export const createMedico = (payload: Record<string, unknown>) => api.post<Medico>("/api/medicos", payload).then((r) => r.data);
 export const updateMedico = (id: number, payload: Record<string, unknown>) => api.put<Medico>(`/api/medicos/${id}`, payload).then((r) => r.data);
 export const deleteMedico = (id: number) => api.delete(`/api/medicos/${id}`).then((r) => r.data);
@@ -2634,6 +2637,9 @@ export type SolicMestre = {
   unidade_saude_id?: number | null;
   unidade_psf?: string;
   justificativa?: string;
+  tipo_marcacao_direta_id?: number | null;
+  tipo_marcacao_nome?: string;
+  valor_total?: number;
   status: string;
   status_auditoria: string;
   observacao_laboratorio: string;
@@ -2765,6 +2771,9 @@ export function mapMestre(o: any): SolicMestre {
     unidade_saude_id: o.unidade_saude_id ?? null,
     unidade_psf: o.unidade_psf ?? "",
     justificativa: o.justificativa ?? "",
+    tipo_marcacao_direta_id: o.tipo_marcacao_direta_id ?? null,
+    tipo_marcacao_nome: o.tipo_marcacao_nome ?? "",
+    valor_total: Number(o.valor_total ?? 0),
     status: o.status ?? "",
     status_auditoria: o.status_auditoria ?? "",
     observacao_laboratorio: o.observacao_laboratorio ?? "",
@@ -2809,6 +2818,7 @@ export const examesSolicitar = (p: {
   unidade_saude_id?: number | null;
   unidade_psf?: string;
   justificativa?: string;
+  tipo_marcacao_direta_id?: number | null;
 }) => api.post("/api/exames/solicitacoes", p).then((r) => mapMestre(r.data));
 
 export type ExameLoteItem = { sigtap_id: number; quantidade?: number };
@@ -2821,6 +2831,122 @@ export function expandirSigtapIds(itens: ExameLoteItem[]): number[] {
   }
   return out;
 }
+
+// ---------- Tipos de Marcação Direta / verbas mensais ----------
+export type LabTipoMarcacaoLaboratorio = {
+  id: number;
+  laboratorio_id: number;
+  laboratorio_nome: string;
+  permitido: boolean;
+  limite_mensal_padrao: number | string | null;
+};
+
+export type LabTipoMarcacaoLimite = {
+  id: number;
+  competencia: string;
+  laboratorio_id: number | null;
+  limite_mensal: number | string;
+  atualizado_por?: string;
+  updated_at?: string | null;
+};
+
+export type LabTipoMarcacaoDireta = {
+  id: number;
+  nome: string;
+  codigo: string;
+  unidade_saude_id: number | null;
+  unidade_saude_nome: string;
+  limite_padrao_mensal: number | string | null;
+  observacoes: string;
+  ativo: boolean;
+  competencia: string;
+  limite_efetivo: number | string | null;
+  valor_consumido: number | string;
+  saldo_disponivel: number | string | null;
+  laboratorios_permitidos_ids: number[];
+  laboratorios: LabTipoMarcacaoLaboratorio[];
+  limites: LabTipoMarcacaoLimite[];
+  bloqueado: boolean;
+};
+
+export type LabTipoMarcacaoContexto = {
+  competencia: string;
+  tipos: LabTipoMarcacaoDireta[];
+  unidade_saude_id: number | null;
+  restrito_unidade: boolean;
+  laboratorios_permitidos_ids: number[];
+};
+
+export type LabTipoMarcacaoPainel = {
+  competencia: string;
+  tipos: LabTipoMarcacaoDireta[];
+  total_limite: number | string;
+  total_consumido: number | string;
+  total_saldo: number | string;
+  alertas_abertos: number;
+};
+
+export type LabTipoMarcacaoPayload = {
+  nome: string;
+  codigo: string;
+  unidade_saude_id?: number | null;
+  limite_padrao_mensal?: number | null;
+  observacoes?: string;
+  ativo?: boolean;
+};
+
+export const labTiposMarcacaoContexto = (params?: { competencia?: string }) =>
+  api
+    .get<LabTipoMarcacaoContexto>("/api/exames/tipos-marcacao-direta/contexto", { params })
+    .then((r) => r.data);
+
+export const labTiposMarcacaoPainel = (params?: { competencia?: string }) =>
+  api
+    .get<LabTipoMarcacaoPainel>("/api/exames/tipos-marcacao-direta/painel", { params })
+    .then((r) => r.data);
+
+export const labTipoMarcacaoCriar = (payload: LabTipoMarcacaoPayload) =>
+  api
+    .post<LabTipoMarcacaoDireta>("/api/exames/tipos-marcacao-direta", payload)
+    .then((r) => r.data);
+
+export const labTipoMarcacaoAtualizar = (id: number, payload: LabTipoMarcacaoPayload) =>
+  api
+    .put<LabTipoMarcacaoDireta>(`/api/exames/tipos-marcacao-direta/${id}`, payload)
+    .then((r) => r.data);
+
+export const labTipoMarcacaoDesativar = (id: number) =>
+  api.delete(`/api/exames/tipos-marcacao-direta/${id}`).then((r) => r.data);
+
+export const labTipoMarcacaoDefinirLaboratorios = (
+  id: number,
+  itens: { laboratorio_id: number; permitido: boolean; limite_mensal_padrao?: number | null }[],
+) =>
+  api
+    .put<LabTipoMarcacaoLaboratorio[]>(
+      `/api/exames/tipos-marcacao-direta/${id}/laboratorios`,
+      itens,
+    )
+    .then((r) => r.data);
+
+export const labTipoMarcacaoDefinirLimite = (
+  id: number,
+  payload: { competencia: string; laboratorio_id?: number | null; limite_mensal: number },
+) =>
+  api
+    .put<LabTipoMarcacaoLimite>(
+      `/api/exames/tipos-marcacao-direta/${id}/limites`,
+      payload,
+    )
+    .then((r) => r.data);
+
+export const labTipoMarcacaoRemoverLimite = (
+  id: number,
+  params: { competencia: string; laboratorio_id?: number | null },
+) =>
+  api
+    .delete(`/api/exames/tipos-marcacao-direta/${id}/limites`, { params })
+    .then((r) => r.data);
 
 // ---------- Orçamento & Lotes de Liberação de Exames ----------
 export type LabOrcamento = {
@@ -2998,6 +3124,7 @@ export const examesSolicitarLote = (p: {
   unidade_saude_id?: number | null;
   unidade_psf?: string;
   justificativa?: string;
+  tipo_marcacao_direta_id?: number | null;
 }) => {
   const itens = p.itens ? normalizarItens(p.itens) : undefined;
   return examesSolicitar({
@@ -3012,6 +3139,7 @@ export const examesSolicitarLote = (p: {
     unidade_saude_id: p.unidade_saude_id,
     unidade_psf: p.unidade_psf,
     justificativa: p.justificativa,
+    tipo_marcacao_direta_id: p.tipo_marcacao_direta_id,
   });
 };
 export const solicitarListar = (filtros?: {

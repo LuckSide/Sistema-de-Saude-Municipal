@@ -90,6 +90,7 @@ const VagasAgenda = lazyWithRetry(() => import("./pages/lab/VagasAgenda"));
 const AuditLab = lazyWithRetry(() => import("./pages/lab/AuditLab"));
 const LabFaturamento = lazyWithRetry(() => import("./pages/lab/LabFaturamento"));
 const LabOrcamentoLotes = lazyWithRetry(() => import("./pages/lab/LabOrcamentoLotes"));
+const TiposMarcacaoDireta = lazyWithRetry(() => import("./pages/lab/TiposMarcacaoDireta"));
 const PortalLaboratorio = lazyWithRetry(() => import("./pages/lab/PortalLaboratorio"));
 const Prestadores = lazyWithRetry(() => import("./pages/Prestadores"));
 const AcompanharExame = lazyWithRetry(() => import("./pages/AcompanharExame"));
@@ -270,6 +271,7 @@ export default function App() {
                     <Route path="auditoria-laudos" element={<Navigate to="/lab/auditoria?aba=laudos" replace />} />
                     <Route path="orcamento" element={<LabGuard tela="lab_orcamento"><LabOrcamentoLotes /></LabGuard>} />
                     <Route path="lotes" element={<LabGuard tela="lab_orcamento"><LabOrcamentoLotes /></LabGuard>} />
+                    <Route path="tipos-marcacao" element={<LabGuard tela="lab_orcamento"><TiposMarcacaoDireta /></LabGuard>} />
                     <Route path="faturamento" element={<LabGuard tela="lab_faturamento"><LabFaturamento /></LabGuard>} />
                     <Route path="portal-producao" element={<LabGuard tela="lab_portal"><PortalLaboratorio /></LabGuard>} />
                     <Route path="sigtap" element={<Navigate to="/tfd/catalogo?aba=sigtap" replace />} />

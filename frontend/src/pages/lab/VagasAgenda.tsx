@@ -25,6 +25,7 @@ import {
   labSolicitacaoAlterarStatus,
   labSolicitacaoTransferir,
   labsListar,
+  labTiposMarcacaoContexto,
   mapVaga,
   pagData,
   solicitarListar,
@@ -37,6 +38,7 @@ import {
   vagasLoteMes,
   type FilaPsfItem,
   type LabFeriado,
+  type LabTipoMarcacaoDireta,
   type Laboratorio,
   type Paciente,
   type SigtapProc,
@@ -72,6 +74,8 @@ export default function VagasAgenda() {
   const [vagaDiretas, setVagaDiretas] = useState("0");
   const [vagaFila, setVagaFila] = useState("20");
   const [vagaTipoServico, setVagaTipoServico] = useState("rotina");
+  const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
+  const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -151,6 +155,37 @@ export default function VagasAgenda() {
     carregar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, labId]);
+
+  useEffect(() => {
+    labTiposMarcacaoContexto({ competencia: month })
+      .then((ctx) => setTiposMarcacao(ctx.tipos))
+      .catch(() => setTiposMarcacao([]));
+  }, [month]);
+
+  const tipoSelecionado = useMemo(
+    () => tiposMarcacao.find((t) => String(t.id) === tipoMarcacaoId) || null,
+    [tiposMarcacao, tipoMarcacaoId],
+  );
+
+  const labsFiltrados = useMemo(() => {
+    if (!tipoSelecionado) return labs;
+    if (!tipoSelecionado.laboratorios || tipoSelecionado.laboratorios.length === 0) return labs;
+    const ids = new Set(tipoSelecionado.laboratorios_permitidos_ids ?? []);
+    return labs.filter((l) => ids.has(l.id));
+  }, [labs, tipoSelecionado]);
+
+  useEffect(() => {
+    if (!tipoSelecionado) return;
+    const ids = tipoSelecionado.laboratorios_permitidos_ids ?? [];
+    if (
+      tipoSelecionado.laboratorios &&
+      tipoSelecionado.laboratorios.length > 0 &&
+      ids.length > 0 &&
+      !ids.map(String).includes(labId)
+    ) {
+      setLabId(String(ids[0]));
+    }
+  }, [tipoSelecionado, labId]);
 
   useEffect(() => {
     if (!diaSel) return;
@@ -327,6 +362,27 @@ export default function VagasAgenda() {
       setErro("Adicione ao menos um exame SIGTAP.");
       return;
     }
+    if (!origemFilaId && tiposMarcacao.length > 0 && !tipoMarcacaoId) {
+      setErro("Selecione o tipo de marcação direta/verba mensal para concluir o lançamento.");
+      return;
+    }
+    if (!origemFilaId && tipoSelecionado?.bloqueado) {
+      setErro(
+        `O teto mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
+          "O lançamento está bloqueado — entre em contato com a Secretaria de Saúde.",
+      );
+      return;
+    }
+    if (
+      !origemFilaId &&
+      tipoSelecionado &&
+      tipoSelecionado.laboratorios &&
+      tipoSelecionado.laboratorios.length > 0 &&
+      !tipoSelecionado.laboratorios_permitidos_ids.map(String).includes(labId)
+    ) {
+      setErro("O laboratório selecionado não está autorizado para este tipo de marcação direta.");
+      return;
+    }
     if (sel && sel.total > 0 && sel.livres <= 0) {
       setErro("Dia sem vaga livre. Escolha outro dia ou amplie as vagas na aba Vagas.");
       return;
@@ -338,6 +394,8 @@ export default function VagasAgenda() {
         laboratorio_id: Number(labId),
         itens: itens.map((i) => ({ sigtap_id: i.sigtap.id, quantidade: i.quantidade })),
         origem_fila_id: origemFilaId ? Number(origemFilaId) : null,
+        tipo_marcacao_direta_id:
+          !origemFilaId && tipoMarcacaoId ? Number(tipoMarcacaoId) : undefined,
       });
       fecharModal();
       setOk(`Exames agendados (${totalItens} item(ns)), vaga abatida.`);
@@ -635,7 +693,7 @@ export default function VagasAgenda() {
             <Label>Laboratório</Label>
             <Select value={labId} onChange={(e) => setLabId(e.target.value)}>
               <option value="">Selecionar…</option>
-              {labs
+              {labsFiltrados
                 .filter((l) => l.ativo)
                 .map((l) => (
                   <option key={l.id} value={l.id}>
@@ -809,6 +867,52 @@ export default function VagasAgenda() {
                     ))}
                   </Select>
                 </div>
+                {!origemFilaId && tiposMarcacao.length > 0 && (
+                  <div className="rounded-xl border border-teal/25 bg-teal/[0.04] p-3 space-y-2">
+                    <Label className="!mb-0">Tipo de Marcação Direta / Verba *</Label>
+                    <Select value={tipoMarcacaoId} onChange={(e) => setTipoMarcacaoId(e.target.value)}>
+                      <option value="">Selecione o tipo de verba…</option>
+                      {tiposMarcacao.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nome} ({t.codigo})
+                        </option>
+                      ))}
+                    </Select>
+                    {tipoSelecionado && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink/65">
+                        <span>
+                          Teto:{" "}
+                          <b className="font-mono text-sus-950">
+                            {tipoSelecionado.limite_efetivo != null
+                              ? Number(tipoSelecionado.limite_efetivo).toLocaleString("pt-BR", {
+                                  style: "currency",
+                                  currency: "BRL",
+                                })
+                              : "sem teto"}
+                          </b>
+                        </span>
+                        <span
+                          className={`font-mono font-bold ${
+                            tipoSelecionado.bloqueado ? "text-rose-700" : "text-emerald-700"
+                          }`}
+                        >
+                          Saldo:{" "}
+                          {tipoSelecionado.saldo_disponivel != null
+                            ? Number(tipoSelecionado.saldo_disponivel).toLocaleString("pt-BR", {
+                                style: "currency",
+                                currency: "BRL",
+                              })
+                            : "livre"}
+                        </span>
+                      </div>
+                    )}
+                    {tipoSelecionado?.bloqueado && (
+                      <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
+                        Teto atingido: lançamento bloqueado. Contate a Secretaria de Saúde.
+                      </p>
+                    )}
+                  </div>
+                )}
                 <div>
                   <Label>Paciente *</Label>
                   <Input placeholder="Buscar paciente…" value={buscaPac} onChange={(e) => setBuscaPac(e.target.value)} />

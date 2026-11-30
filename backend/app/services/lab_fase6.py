@@ -141,11 +141,15 @@ def criar_solicitacao_mestre(
     unidade_psf: str = "",
     justificativa: str = "",
     hora_agendada: str = "07:00",
+    tipo_marcacao_direta_id: int | None = None,
 ) -> SolicitacaoMestre:
     """Cria mestre + itens com quantidade em transação única.
 
     Política linhas repetidas: mesmo sigtap soma quantidades em linha
     única (ex. [{id:5,qtd:1},{id:5,qtd:2}] vira 1 linha qtd 3, máx 99).
+
+    Para marcação direta com tipo configurado, valida o teto mensal e a
+    matriz de laboratórios antes de gravar, usando lock pessimista no tipo.
     """
     if not db.get(Paciente, paciente_id):
         raise HTTPException(404, "Paciente não encontrado")
@@ -184,6 +188,31 @@ def criar_solicitacao_mestre(
     origem_vaga = "fila" if origem_fila_id else "direta"
     vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
 
+    # Verba de marcação direta: bloqueia antes de criar qualquer registro.
+    # Fila/lote não consome verba direta e mantém o comportamento legado.
+    tipo_marcacao_id = None if origem_fila_id else tipo_marcacao_direta_id
+    if tipo_marcacao_id:
+        from app.services.marcacao_direta_service import (
+            obter_tipo,
+            valor_estimado_itens,
+            validar_lancamento_direto,
+        )
+
+        tipo_marcacao = obter_tipo(db, tipo_marcacao_id)
+        if not tipo_marcacao.ativo:
+            raise HTTPException(400, "Tipo de marcação direta inativo.")
+        valor_estimado = valor_estimado_itens(
+            db, laboratorio_id, data_agendada, totais
+        )
+        validar_lancamento_direto(
+            db,
+            tipo_marcacao_id=tipo_marcacao_id,
+            laboratorio_id=laboratorio_id,
+            data_agendada=data_agendada,
+            valor_novo=valor_estimado,
+            usuario_nome=agendado_por,
+        )
+
     # Transação única
     try:
         import secrets as _secrets
@@ -218,11 +247,27 @@ def criar_solicitacao_mestre(
             unidade_saude_id=unidade_saude_id,
             unidade_psf=unidade_psf,
             justificativa=justificativa,
+            tipo_marcacao_direta_id=tipo_marcacao_id,
         )
         db.add(mestre)
         db.flush()
+        from app.services.lab_contratos_service import resolver_preco_procedimento
+
         for sid, qtd in sorted(totais.items()):
-            db.add(ItemSolic(solicitacao_id=mestre.id, sigtap_id=sid, quantidade=qtd))
+            proc = db.get(SigtapProcedimento, sid)
+            v_un, origem_preco, contrato_id = resolver_preco_procedimento(
+                db, laboratorio_id, sid, data_agendada, proc_padrao=proc
+            )
+            db.add(
+                ItemSolic(
+                    solicitacao_id=mestre.id,
+                    sigtap_id=sid,
+                    quantidade=qtd,
+                    valor_unitario_aplicado=v_un,
+                    origem_preco=origem_preco,
+                    contrato_id=contrato_id,
+                )
+            )
         db.flush()
         ocupar_vaga(db, vaga.id, origem=origem_vaga)
         if fila:
@@ -236,6 +281,22 @@ def criar_solicitacao_mestre(
         db.rollback()
         raise HTTPException(400, "Falha interna ao agendar. Verifique os dados fornecidos e tente novamente.")
     db.refresh(mestre)
+    if tipo_marcacao_id:
+        # Ticket idempotente quando o consumo alcança o teto do mês.
+        try:
+            from app.services.marcacao_direta_service import (
+                alertar_se_limite_atingido,
+                competencia_de,
+            )
+
+            alertar_se_limite_atingido(
+                db,
+                tipo_marcacao_id=tipo_marcacao_id,
+                laboratorio_id=laboratorio_id,
+                competencia=competencia_de(data_agendada),
+            )
+        except Exception:
+            db.rollback()
     return mestre
 
 
@@ -267,6 +328,19 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         )
     nomes_procs = [it["procedimento_descricao"] for it in itens_out]
     jejum, prep, _ = determinar_preparo(nomes_procs)
+    tipo_marcacao_nome = ""
+    if getattr(m, "tipo_marcacao_direta_id", None):
+        from app.models.lab_fase6 import LabTipoMarcacaoDireta
+
+        tp = db.get(LabTipoMarcacaoDireta, m.tipo_marcacao_direta_id)
+        tipo_marcacao_nome = tp.nome if tp else ""
+    valor_total = round(
+        sum(
+            float((it.valor_unitario_aplicado or 0.0)) * int(it.quantidade or 1)
+            for it in itens
+        ),
+        2,
+    )
     return {
         "id": m.id,
         "paciente_id": m.paciente_id,
@@ -294,6 +368,9 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "unidade_saude_id": getattr(m, "unidade_saude_id", None),
         "unidade_psf": getattr(m, "unidade_psf", ""),
         "justificativa": getattr(m, "justificativa", ""),
+        "tipo_marcacao_direta_id": getattr(m, "tipo_marcacao_direta_id", None),
+        "tipo_marcacao_nome": tipo_marcacao_nome,
+        "valor_total": valor_total,
         "coletado_em": getattr(m, "coletado_em", None),
         "coletado_por": getattr(m, "coletado_por", "") or "",
         "laudo_arquivo_id": getattr(m, "laudo_arquivo_id", None),
@@ -324,6 +401,22 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             proc_ids.add(it.sigtap_id)
 
     procs = {pr.id: pr for pr in db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(proc_ids))).all()} if proc_ids else {}
+
+    from app.models.lab_fase6 import LabTipoMarcacaoDireta
+
+    tipo_ids = {m.tipo_marcacao_direta_id for m in mestres if getattr(m, "tipo_marcacao_direta_id", None)}
+    tipos_map = (
+        {
+            int(t.id): t.nome
+            for t in db.exec(
+                select(LabTipoMarcacaoDireta).where(
+                    LabTipoMarcacaoDireta.id.in_(tipo_ids)
+                )
+            ).all()
+        }
+        if tipo_ids
+        else {}
+    )
 
     out = []
     for m in mestres:
@@ -371,6 +464,15 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "unidade_saude_id": getattr(m, "unidade_saude_id", None),
             "unidade_psf": getattr(m, "unidade_psf", ""),
             "justificativa": getattr(m, "justificativa", ""),
+            "tipo_marcacao_direta_id": getattr(m, "tipo_marcacao_direta_id", None),
+            "tipo_marcacao_nome": tipos_map.get(int(m.tipo_marcacao_direta_id or 0), ""),
+            "valor_total": round(
+                sum(
+                    float(it.valor_unitario_aplicado or 0.0) * int(it.quantidade or 1)
+                    for it in itens_m
+                ),
+                2,
+            ),
             "coletado_em": getattr(m, "coletado_em", None),
             "coletado_por": getattr(m, "coletado_por", "") or "",
             "laudo_arquivo_id": getattr(m, "laudo_arquivo_id", None),
@@ -1051,6 +1153,50 @@ def editar_pedido_exames(
         if not db.get(SigtapProcedimento, sid):
             raise HTTPException(404, f"Procedimento SIGTAP #{sid} não encontrado.")
 
+    # Itens existentes na base (leitura antes de qualquer mutação).
+    itens_atuais = db.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == solicitacao_id)
+    ).all()
+    mapa_atuais = {it.sigtap_id: it for it in itens_atuais}
+
+    from app.services.lab_contratos_service import resolver_preco_procedimento
+
+    # Revalida a verba direta considerando o novo conteúdo do pedido.
+    # Precisa ocorrer antes de mutar o mestre: em caso de bloqueio o serviço
+    # persiste o ticket e comita somente o alerta (sem alterações parciais).
+    alertar_se_limite_atingido = None
+    competencia_edicao = ""
+    if getattr(mestre, "tipo_marcacao_direta_id", None) and not mestre.origem_fila_id:
+        from app.services.marcacao_direta_service import (
+            alertar_se_limite_atingido as _alertar_se_limite_atingido,
+            competencia_de,
+            dec,
+            validar_lancamento_direto,
+        )
+
+        alertar_se_limite_atingido = _alertar_se_limite_atingido
+        valor_novo_pedido = dec(0)
+        for sid, qtd in itens_novos.items():
+            item_existente = mapa_atuais.get(sid)
+            if item_existente is not None:
+                valor_novo_pedido += dec(item_existente.valor_unitario_aplicado) * int(qtd)
+            else:
+                proc_novo = db.get(SigtapProcedimento, sid)
+                v_un_novo, _, _ = resolver_preco_procedimento(
+                    db, mestre.laboratorio_id, sid, mestre.data_agendada, proc_padrao=proc_novo
+                )
+                valor_novo_pedido += dec(v_un_novo) * int(qtd)
+        validar_lancamento_direto(
+            db,
+            tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+            laboratorio_id=mestre.laboratorio_id,
+            data_agendada=mestre.data_agendada,
+            valor_novo=valor_novo_pedido,
+            usuario_nome=usuario_nome,
+            excluir_solicitacao_id=mestre.id,
+        )
+        competencia_edicao = competencia_de(mestre.data_agendada)
+
     # Atualiza dados cadastrais se informados
     if medico_id is not None:
         mestre.medico_id = medico_id
@@ -1064,14 +1210,6 @@ def editar_pedido_exames(
         mestre.justificativa = justificativa
     if hora_agendada:
         mestre.hora_agendada = hora_agendada
-
-    # Itens existentes na base
-    itens_atuais = db.exec(
-        select(ItemSolic).where(ItemSolic.solicitacao_id == solicitacao_id)
-    ).all()
-    mapa_atuais = {it.sigtap_id: it for it in itens_atuais}
-
-    from app.services.lab_contratos_service import resolver_preco_procedimento
 
     # Remove itens que saíram
     for sid, it in mapa_atuais.items():
@@ -1109,4 +1247,14 @@ def editar_pedido_exames(
     db.add(mestre)
     db.commit()
     db.refresh(mestre)
+    if alertar_se_limite_atingido is not None and mestre.tipo_marcacao_direta_id:
+        try:
+            alertar_se_limite_atingido(
+                db,
+                tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+                laboratorio_id=mestre.laboratorio_id,
+                competencia=competencia_edicao,
+            )
+        except Exception:
+            db.rollback()
     return enriquecer_mestre(db, mestre)

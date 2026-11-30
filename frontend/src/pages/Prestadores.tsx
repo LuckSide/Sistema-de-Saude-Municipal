@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Building2,
+  Coins,
   Pencil,
   Plus,
   Search,
@@ -516,15 +517,24 @@ export default function Prestadores() {
               </Button>
             </>
           ) : (
-            <Button
-              onClick={() => {
-                const el = document.getElementById("novo-lab-form");
-                el?.scrollIntoView({ behavior: "smooth" });
-              }}
-              className="bg-teal text-white hover:bg-teal/90 gap-1.5 shadow-sm"
-            >
-              <Plus className="h-4 w-4" /> Cadastrar Laboratório
-            </Button>
+            <>
+              <Link
+                to="/lab/tipos-marcacao"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-sm font-semibold text-teal transition hover:bg-teal/10"
+                title="Configurar tipos de marcação direta, verbas mensais e laboratórios autorizados"
+              >
+                <Coins className="h-4 w-4" /> Tipos de Marcação Direta
+              </Link>
+              <Button
+                onClick={() => {
+                  const el = document.getElementById("novo-lab-form");
+                  el?.scrollIntoView({ behavior: "smooth" });
+                }}
+                className="bg-teal text-white hover:bg-teal/90 gap-1.5 shadow-sm"
+              >
+                <Plus className="h-4 w-4" /> Cadastrar Laboratório
+              </Button>
+            </>
           )}
         </div>
       </div>

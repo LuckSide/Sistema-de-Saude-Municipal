@@ -1,0 +1,914 @@
+"""Regras de negócio dos tipos de marcação direta e seus tetos mensais.
+
+Este módulo concentra:
+- resolução do limite efetivo (padrão recorrente x ajuste da competência);
+- consumo mensal por tipo e por tipo+prestador;
+- bloqueio atômico antes de concluir um lançamento direto;
+- alerta idempotente aos administradores quando o teto é atingido;
+- matriz de laboratórios permitidos por tipo de marcação.
+
+Todos os valores monetários são tratados com ``Decimal``/NUMERIC. As travas
+usam ``SELECT ... FOR UPDATE`` no tipo de marcação, serializando lançamentos
+concorrentes do mesmo tipo sem tocar em tabelas legadas.
+"""
+
+from __future__ import annotations
+
+from calendar import monthrange
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any, Iterable
+
+from fastapi import HTTPException
+from sqlmodel import Session, func, select
+
+from app.models.lab_exames import SigtapProcedimento
+from app.models.lab_fase6 import (
+    ItemSolic,
+    LabAlertaLimite,
+    Laboratorio,
+    LabTipoMarcacaoDireta,
+    LabTipoMarcacaoLaboratorio,
+    LabTipoMarcacaoLimite,
+    SolicitacaoMestre,
+)
+from app.models.suporte import TicketSuporte
+from app.models.tfd import Paciente
+from app.models.user import User
+
+
+ZERO = Decimal("0.00")
+CENT = Decimal("0.01")
+
+
+def dec(valor: Any) -> Decimal:
+    """Converte valores do banco (float/str/None) para Decimal com 2 casas."""
+    if valor is None or valor == "":
+        return ZERO
+    if isinstance(valor, Decimal):
+        return valor.quantize(CENT)
+    try:
+        return Decimal(str(valor)).quantize(CENT)
+    except (InvalidOperation, ValueError, TypeError):
+        return ZERO
+
+
+def competencia_de(data_ref: date) -> str:
+    return f"{data_ref.year:04d}-{data_ref.month:02d}"
+
+
+def intervalo_competencia(competencia: str) -> tuple[date, date]:
+    try:
+        ano_s, mes_s = competencia.split("-")
+        ano, mes = int(ano_s), int(mes_s)
+        if not (2000 <= ano <= 2100 and 1 <= mes <= 12):
+            raise ValueError
+    except Exception:
+        raise HTTPException(400, "Competência inválida. Use o formato AAAA-MM.")
+    ultimo = monthrange(ano, mes)[1]
+    return date(ano, mes, 1), date(ano, mes, ultimo)
+
+
+# ---------------------------------------------------------------------------
+# Configuração e limites
+# ---------------------------------------------------------------------------
+def obter_laboratorio(db: Session, laboratorio_id: int) -> Laboratorio:
+    lab = db.get(Laboratorio, laboratorio_id)
+    if not lab:
+        raise HTTPException(404, "Laboratório não encontrado.")
+    return lab
+
+
+def obter_tipo(db: Session, tipo_id: int, *, para_atualizar: bool = False) -> LabTipoMarcacaoDireta:
+    stmt = select(LabTipoMarcacaoDireta).where(LabTipoMarcacaoDireta.id == tipo_id)
+    if para_atualizar:
+        stmt = stmt.with_for_update()
+    tipo = db.exec(stmt).first()
+    if not tipo:
+        raise HTTPException(404, "Tipo de marcação direta não encontrado.")
+    return tipo
+
+
+def limites_competencia(
+    db: Session, tipo_id: int, competencia: str
+) -> list[LabTipoMarcacaoLimite]:
+    return list(
+        db.exec(
+            select(LabTipoMarcacaoLimite).where(
+                LabTipoMarcacaoLimite.tipo_marcacao_id == tipo_id,
+                LabTipoMarcacaoLimite.competencia == competencia,
+            )
+        ).all()
+    )
+
+
+def limite_tipo_efetivo(
+    db: Session, tipo: LabTipoMarcacaoDireta, competencia: str
+) -> Decimal | None:
+    """Teto do tipo: ajuste do mês ou limite padrão recorrente."""
+    ajuste = db.exec(
+        select(LabTipoMarcacaoLimite).where(
+            LabTipoMarcacaoLimite.tipo_marcacao_id == tipo.id,
+            LabTipoMarcacaoLimite.competencia == competencia,
+            LabTipoMarcacaoLimite.laboratorio_id == None,  # noqa: E711
+        )
+    ).first()
+    if ajuste is not None:
+        return dec(ajuste.limite_mensal)
+    if tipo.limite_padrao_mensal is None:
+        return None
+    return dec(tipo.limite_padrao_mensal)
+
+
+def limite_laboratorio_efetivo(
+    db: Session, tipo: LabTipoMarcacaoDireta, laboratorio_id: int, competencia: str
+) -> Decimal | None:
+    """Teto do prestador dentro do tipo: ajuste do mês ou padrão da matriz."""
+    ajuste = db.exec(
+        select(LabTipoMarcacaoLimite).where(
+            LabTipoMarcacaoLimite.tipo_marcacao_id == tipo.id,
+            LabTipoMarcacaoLimite.competencia == competencia,
+            LabTipoMarcacaoLimite.laboratorio_id == laboratorio_id,
+        )
+    ).first()
+    if ajuste is not None:
+        return dec(ajuste.limite_mensal)
+
+    cfg = db.exec(
+        select(LabTipoMarcacaoLaboratorio).where(
+            LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo.id,
+            LabTipoMarcacaoLaboratorio.laboratorio_id == laboratorio_id,
+        )
+    ).first()
+    if cfg is not None and cfg.limite_mensal_padrao is not None:
+        return dec(cfg.limite_mensal_padrao)
+    return None
+
+
+def laboratorios_permitidos_ids(db: Session, tipo_id: int) -> list[int]:
+    """Lista de laboratórios liberados para o tipo.
+
+    Sem qualquer linha de restrição, mantém o comportamento legado de liberar
+    todos os laboratórios ativos. Com linhas, apenas ``permitido=True``.
+    """
+    configs = list(
+        db.exec(
+            select(LabTipoMarcacaoLaboratorio).where(
+                LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo_id
+            )
+        ).all()
+    )
+    if not configs:
+        return [
+            int(r)
+            for r in db.exec(
+                select(Laboratorio.id).where(Laboratorio.ativo == True)  # noqa: E712
+            ).all()
+            if r is not None
+        ]
+    permitidos = [int(c.laboratorio_id) for c in configs if c.permitido]
+    return sorted(set(permitidos))
+
+
+def validar_laboratorio_permitido(db: Session, tipo_id: int, laboratorio_id: int) -> None:
+    configs = list(
+        db.exec(
+            select(LabTipoMarcacaoLaboratorio).where(
+                LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo_id
+            )
+        ).all()
+    )
+    if not configs:
+        return
+    permitidos = {int(c.laboratorio_id) for c in configs if c.permitido}
+    if laboratorio_id not in permitidos:
+        tipo = db.get(LabTipoMarcacaoDireta, tipo_id)
+        nome = tipo.nome if tipo else f"#{tipo_id}"
+        lab = db.get(Laboratorio, laboratorio_id)
+        lab_nome = lab.nome if lab else f"#{laboratorio_id}"
+        raise HTTPException(
+            400,
+            f"O laboratório '{lab_nome}' não está autorizado para a marcação direta '{nome}'. "
+            "Selecione um laboratório permitido ou ajuste a matriz em Orçamento > Tipos de Marcação Direta.",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Consumo
+# ---------------------------------------------------------------------------
+def consumo_tipo(
+    db: Session,
+    tipo_id: int,
+    competencia: str,
+    *,
+    laboratorio_id: int | None = None,
+    excluir_solicitacao_id: int | None = None,
+) -> Decimal:
+    de, ate = intervalo_competencia(competencia)
+    stmt = (
+        select(
+            func.coalesce(func.sum(ItemSolic.quantidade * ItemSolic.valor_unitario_aplicado), 0.0)
+        )
+        .join(SolicitacaoMestre, SolicitacaoMestre.id == ItemSolic.solicitacao_id)
+        .join(Paciente, Paciente.id == SolicitacaoMestre.paciente_id)
+        .where(
+            SolicitacaoMestre.tipo_marcacao_direta_id == tipo_id,
+            SolicitacaoMestre.origem_fila_id == None,  # noqa: E711
+            SolicitacaoMestre.status != "cancelado",
+            SolicitacaoMestre.data_agendada >= de,
+            SolicitacaoMestre.data_agendada <= ate,
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),  # noqa: E712
+        )
+    )
+    if laboratorio_id is not None:
+        stmt = stmt.where(SolicitacaoMestre.laboratorio_id == laboratorio_id)
+    if excluir_solicitacao_id is not None:
+        stmt = stmt.where(SolicitacaoMestre.id != excluir_solicitacao_id)
+    total = db.exec(stmt).one()
+    return dec(total)
+
+
+def valor_estimado_itens(
+    db: Session, laboratorio_id: int, data_agendada: date, itens: dict[int, int]
+) -> Decimal:
+    from app.services.lab_contratos_service import resolver_preco_procedimento
+
+    total = ZERO
+    for sid, qtd in itens.items():
+        proc = db.get(SigtapProcedimento, sid)
+        valor, _, _ = resolver_preco_procedimento(
+            db, laboratorio_id, sid, data_agendada, proc_padrao=proc
+        )
+        total += dec(valor) * int(qtd)
+    return dec(total)
+
+
+def valor_total_solicitacao(db: Session, solicitacao_id: int) -> Decimal:
+    total = db.exec(
+        select(func.coalesce(func.sum(ItemSolic.quantidade * ItemSolic.valor_unitario_aplicado), 0.0))
+        .where(ItemSolic.solicitacao_id == solicitacao_id)
+    ).one()
+    return dec(total)
+
+
+# ---------------------------------------------------------------------------
+# Alertas e tickets idempotentes
+# ---------------------------------------------------------------------------
+def _chave_alerta(tipo_id: int, laboratorio_id: int | None, competencia: str, escopo: str) -> str:
+    if escopo == "laboratorio" and laboratorio_id is not None:
+        return f"tipo:{tipo_id}:lab:{laboratorio_id}:comp:{competencia}"
+    return f"tipo:{tipo_id}:comp:{competencia}"
+
+
+def _descricao_ticket(
+    tipo: LabTipoMarcacaoDireta,
+    laboratorio: Laboratorio | None,
+    competencia: str,
+    escopo: str,
+    limite: Decimal,
+    consumido: Decimal,
+    *,
+    excedente: Decimal = ZERO,
+    tentativa_bloqueada: bool = False,
+) -> str:
+    alvo = (
+        f"no prestador/laboratório {laboratorio.nome}"
+        if escopo == "laboratorio" and laboratorio
+        else "no total do tipo de marcação"
+    )
+    linhas = [
+        "ALERTA AUTOMÁTICO DE TETO ORÇAMENTÁRIO — MARCAÇÃO DIRETA",
+        "",
+        f"Tipo de marcação: {tipo.nome} ({tipo.codigo})",
+    ]
+    if laboratorio:
+        linhas.append(f"Prestador/Laboratório: {laboratorio.nome}")
+    linhas += [
+        f"Competência: {competencia}",
+        f"Escopo do limite atingido: {alvo}",
+        f"Teto mensal: R$ {limite:.2f}",
+        f"Valor consumido: R$ {consumido:.2f}",
+        f"Saldo disponível: R$ {max(ZERO, limite - consumido):.2f}",
+    ]
+    if excedente > 0:
+        linhas.append(f"Valor excedente da tentativa: R$ {excedente:.2f}")
+    if tentativa_bloqueada:
+        linhas.append(
+            "Um lançamento foi BLOQUEADO por ultrapassar o teto. "
+            "Oriente o lançador a entrar em contato com a Secretaria de Saúde."
+        )
+    else:
+        linhas.append(
+            "O teto foi atingido. Novos lançamentos diretos deste tipo/prestador "
+            "serão bloqueados até a revisão da Secretaria de Saúde."
+        )
+    linhas += [
+        "",
+        "Acesse o controle orçamentário pelo botão abaixo para revisar o teto,",
+        "o consumo ou a matriz de laboratórios permitidos.",
+    ]
+    return "\n".join(linhas)
+
+
+def registrar_alerta_limite(
+    db: Session,
+    *,
+    tipo: LabTipoMarcacaoDireta,
+    laboratorio_id: int | None,
+    competencia: str,
+    escopo: str,
+    limite: Decimal,
+    consumido: Decimal,
+    excedente: Decimal = ZERO,
+    tentativa_bloqueada: bool = False,
+) -> LabAlertaLimite | None:
+    """Cria alerta + ticket uma única vez por tipo/escopo/competência."""
+    chave = _chave_alerta(int(tipo.id), laboratorio_id, competencia, escopo)
+    existente = db.exec(
+        select(LabAlertaLimite).where(LabAlertaLimite.chave == chave)
+    ).first()
+    if existente:
+        return existente
+
+    laboratorio = db.get(Laboratorio, laboratorio_id) if laboratorio_id else None
+    try:
+        with db.begin_nested():
+            alerta = LabAlertaLimite(
+                chave=chave,
+                tipo_marcacao_id=int(tipo.id),
+                laboratorio_id=laboratorio_id,
+                competencia=competencia,
+                escopo=escopo,
+                valor_limite=dec(limite),
+                valor_consumido=dec(consumido),
+            )
+            db.add(alerta)
+            db.flush()
+            ticket = TicketSuporte(
+                usuario_id=None,
+                usuario_nome="Administradores — Limite de Marcação Direta",
+                tipo="alerta_limite_marcacao",
+                descricao=_descricao_ticket(
+                    tipo,
+                    laboratorio,
+                    competencia,
+                    escopo,
+                    dec(limite),
+                    dec(consumido),
+                    excedente=dec(excedente),
+                    tentativa_bloqueada=tentativa_bloqueada,
+                ),
+                pagina_url=(
+                    f"/lab/tipos-marcacao?competencia={competencia}&tipo={tipo.id}"
+                ),
+                status="aberto",
+            )
+            db.add(ticket)
+            db.flush()
+            alerta.ticket_id = ticket.id
+            db.add(alerta)
+        return alerta
+    except Exception:
+        # Corrida com outro worker: o índice único garante um único ticket.
+        return db.exec(
+            select(LabAlertaLimite).where(LabAlertaLimite.chave == chave)
+        ).first()
+
+
+def _mensagem_bloqueio(
+    tipo: LabTipoMarcacaoDireta,
+    competencia: str,
+    escopo: str,
+    limite: Decimal,
+    consumido: Decimal,
+    valor_novo: Decimal,
+) -> str:
+    alvo = "deste tipo de marcação" if escopo == "tipo" else "deste prestador/laboratório"
+    return (
+        f"Teto mensal de {tipo.nome} {alvo} atingido na competência {competencia}. "
+        f"Limite: R$ {limite:.2f} | Consumido: R$ {consumido:.2f} | "
+        f"Lançamento solicitado: R$ {valor_novo:.2f}. "
+        "O lançamento foi bloqueado. Entre em contato com a Secretaria de Saúde "
+        "para revisar o teto orçamentário ou liberar verba adicional."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Validação atômica (chamada antes de criar/editar a solicitação)
+# ---------------------------------------------------------------------------
+def validar_acesso_tipo_usuario(
+    db: Session, user: User | None, tipo_id: int
+) -> None:
+    """Aplica o vínculo unidade -> tipo para usuários restritos.
+
+    Usuário restrito à própria unidade só pode lançar nos tipos vinculados a
+    ela. Se a unidade ainda não tiver tipo configurado, mantém compatibilidade
+    com o fluxo legado (não bloqueia).
+    """
+    if user is None:
+        return
+    if getattr(user, "is_superuser", False):
+        return
+    unidade_id = getattr(user, "unidade_saude_id", None)
+    restrito = bool(getattr(user, "restringir_psf_unidade_medico", False))
+    if not restrito or not unidade_id:
+        return
+    vinculados = [
+        int(r)
+        for r in db.exec(
+            select(LabTipoMarcacaoDireta.id).where(
+                LabTipoMarcacaoDireta.unidade_saude_id == unidade_id,
+                LabTipoMarcacaoDireta.ativo == True,  # noqa: E712
+            )
+        ).all()
+        if r is not None
+    ]
+    if not vinculados:
+        # A unidade ainda não foi configurada: se já existem tipos ativos,
+        # bloqueia até a Secretaria vincular a verba correta à unidade.
+        existe_tipo = db.exec(
+            select(LabTipoMarcacaoDireta.id)
+            .where(LabTipoMarcacaoDireta.ativo == True)  # noqa: E712
+            .limit(1)
+        ).first()
+        if existe_tipo:
+            raise HTTPException(
+                403,
+                "Sua unidade de saúde ainda não possui tipo de marcação direta vinculado. "
+                "Entre em contato com a Secretaria de Saúde para configurar a verba.",
+            )
+        return
+    if tipo_id not in vinculados:
+        raise HTTPException(
+            403,
+            "Sua conta está restrita a uma unidade de saúde. "
+            "O tipo de marcação direta selecionado não pertence a essa unidade.",
+        )
+
+
+def validar_lancamento_direto(
+    db: Session,
+    *,
+    tipo_marcacao_id: int,
+    laboratorio_id: int,
+    data_agendada: date,
+    valor_novo: Decimal | float | str,
+    usuario_nome: str = "",
+    excluir_solicitacao_id: int | None = None,
+) -> dict[str, Any]:
+    """Trava o tipo, valida restrição/laboratório e confere os dois tetos.
+
+    Levanta ``HTTPException`` 409 com orientação à Secretaria quando o teto
+    seria ultrapassado. O alerta é persistido e comitado antes da exceção para
+    que o administrador receba o ticket mesmo com o lançamento bloqueado.
+    """
+    tipo = obter_tipo(db, tipo_marcacao_id, para_atualizar=True)
+    obter_laboratorio(db, laboratorio_id)
+    validar_laboratorio_permitido(db, tipo_marcacao_id, laboratorio_id)
+
+    competencia = competencia_de(data_agendada)
+    valor = dec(valor_novo)
+    consumido_tipo = consumo_tipo(
+        db,
+        tipo_marcacao_id,
+        competencia,
+        excluir_solicitacao_id=excluir_solicitacao_id,
+    )
+    consumido_lab = consumo_tipo(
+        db,
+        tipo_marcacao_id,
+        competencia,
+        laboratorio_id=laboratorio_id,
+        excluir_solicitacao_id=excluir_solicitacao_id,
+    )
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
+    limite_lab = limite_laboratorio_efetivo(db, tipo, laboratorio_id, competencia)
+
+    if limite_tipo is not None and consumido_tipo + valor > limite_tipo:
+        registrar_alerta_limite(
+            db,
+            tipo=tipo,
+            laboratorio_id=None,
+            competencia=competencia,
+            escopo="tipo",
+            limite=limite_tipo,
+            consumido=consumido_tipo,
+            excedente=(consumido_tipo + valor - limite_tipo),
+            tentativa_bloqueada=True,
+        )
+        db.commit()
+        raise HTTPException(
+            409,
+            _mensagem_bloqueio(
+                tipo, competencia, "tipo", limite_tipo, consumido_tipo, valor
+            ),
+        )
+
+    if limite_lab is not None and consumido_lab + valor > limite_lab:
+        registrar_alerta_limite(
+            db,
+            tipo=tipo,
+            laboratorio_id=laboratorio_id,
+            competencia=competencia,
+            escopo="laboratorio",
+            limite=limite_lab,
+            consumido=consumido_lab,
+            excedente=(consumido_lab + valor - limite_lab),
+            tentativa_bloqueada=True,
+        )
+        db.commit()
+        raise HTTPException(
+            409,
+            _mensagem_bloqueio(
+                tipo,
+                competencia,
+                "laboratorio",
+                limite_lab,
+                consumido_lab,
+                valor,
+            ),
+        )
+
+    return {
+        "tipo": tipo,
+        "competencia": competencia,
+        "limite_tipo": limite_tipo,
+        "limite_laboratorio": limite_lab,
+        "consumido_tipo": consumido_tipo,
+        "consumido_laboratorio": consumido_lab,
+        "valor_novo": valor,
+        "saldo_tipo": (limite_tipo - consumido_tipo) if limite_tipo is not None else None,
+        "saldo_laboratorio": (
+            limite_lab - consumido_lab if limite_lab is not None else None
+        ),
+    }
+
+
+def alertar_se_limite_atingido(
+    db: Session,
+    *,
+    tipo_marcacao_id: int,
+    laboratorio_id: int,
+    competencia: str,
+) -> None:
+    """Após o commit do lançamento, cria o ticket se o teto foi alcançado."""
+    tipo = db.get(LabTipoMarcacaoDireta, tipo_marcacao_id)
+    if not tipo:
+        return
+    consumido_tipo = consumo_tipo(db, tipo_marcacao_id, competencia)
+    consumido_lab = consumo_tipo(
+        db, tipo_marcacao_id, competencia, laboratorio_id=laboratorio_id
+    )
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
+    limite_lab = limite_laboratorio_efetivo(db, tipo, laboratorio_id, competencia)
+    criou = False
+    if limite_tipo is not None and limite_tipo > ZERO and consumido_tipo >= limite_tipo:
+        if registrar_alerta_limite(
+            db,
+            tipo=tipo,
+            laboratorio_id=None,
+            competencia=competencia,
+            escopo="tipo",
+            limite=limite_tipo,
+            consumido=consumido_tipo,
+        ):
+            criou = True
+    if limite_lab is not None and limite_lab > ZERO and consumido_lab >= limite_lab:
+        if registrar_alerta_limite(
+            db,
+            tipo=tipo,
+            laboratorio_id=laboratorio_id,
+            competencia=competencia,
+            escopo="laboratorio",
+            limite=limite_lab,
+            consumido=consumido_lab,
+        ):
+            criou = True
+    if criou:
+        db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Painel/contexto para telas
+# ---------------------------------------------------------------------------
+def _serializar_tipo(
+    db: Session,
+    tipo: LabTipoMarcacaoDireta,
+    competencia: str,
+    *,
+    incluir_detalhes: bool = True,
+) -> dict[str, Any]:
+    from app.models.cadastros_saude import UnidadeSaude
+
+    unidade = db.get(UnidadeSaude, tipo.unidade_saude_id) if tipo.unidade_saude_id else None
+    labs = list(
+        db.exec(
+            select(LabTipoMarcacaoLaboratorio)
+            .where(LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo.id)
+            .order_by(LabTipoMarcacaoLaboratorio.laboratorio_id)
+        ).all()
+    )
+    lab_ids = [int(c.laboratorio_id) for c in labs]
+    labs_nomes: dict[int, str] = {}
+    if lab_ids:
+        for lab in db.exec(select(Laboratorio).where(Laboratorio.id.in_(lab_ids))).all():
+            labs_nomes[int(lab.id)] = lab.nome
+
+    limites = limites_competencia(db, int(tipo.id), competencia)
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
+    consumido = consumo_tipo(db, int(tipo.id), competencia)
+    saldo = (limite_tipo - consumido) if limite_tipo is not None else None
+
+    return {
+        "id": tipo.id,
+        "nome": tipo.nome,
+        "codigo": tipo.codigo,
+        "unidade_saude_id": tipo.unidade_saude_id,
+        "unidade_saude_nome": unidade.nome if unidade else "",
+        "limite_padrao_mensal": tipo.limite_padrao_mensal,
+        "observacoes": tipo.observacoes,
+        "ativo": tipo.ativo,
+        "competencia": competencia,
+        "limite_efetivo": limite_tipo,
+        "valor_consumido": consumido,
+        "saldo_disponivel": saldo,
+        "bloqueado": bool(limite_tipo is not None and consumido >= limite_tipo),
+        "laboratorios_permitidos_ids": laboratorios_permitidos_ids(db, int(tipo.id)),
+        "laboratorios": [
+            {
+                "id": int(c.id),
+                "laboratorio_id": int(c.laboratorio_id),
+                "laboratorio_nome": labs_nomes.get(int(c.laboratorio_id), ""),
+                "permitido": bool(c.permitido),
+                "limite_mensal_padrao": c.limite_mensal_padrao,
+            }
+            for c in labs
+        ],
+        "limites": [
+            {
+                "id": int(l.id),
+                "competencia": l.competencia,
+                "laboratorio_id": l.laboratorio_id,
+                "limite_mensal": l.limite_mensal,
+                "atualizado_por": l.atualizado_por,
+                "updated_at": l.updated_at,
+            }
+            for l in limites
+        ]
+        if incluir_detalhes
+        else [],
+    }
+
+
+def listar_tipos_painel(
+    db: Session, competencia: str, *, somente_ativos: bool = False
+) -> dict[str, Any]:
+    intervalo_competencia(competencia)
+    stmt = select(LabTipoMarcacaoDireta).order_by(
+        LabTipoMarcacaoDireta.nome, LabTipoMarcacaoDireta.id
+    )
+    if somente_ativos:
+        stmt = stmt.where(LabTipoMarcacaoDireta.ativo == True)  # noqa: E712
+    tipos = list(db.exec(stmt).all())
+    itens = [_serializar_tipo(db, t, competencia) for t in tipos]
+    total_limite = sum(
+        (dec(i["limite_efetivo"]) for i in itens if i["limite_efetivo"] is not None),
+        ZERO,
+    )
+    total_consumido = sum((dec(i["valor_consumido"]) for i in itens), ZERO)
+    alertas = db.exec(
+        select(func.count(LabAlertaLimite.id)).where(
+            LabAlertaLimite.competencia == competencia
+        )
+    ).one() or 0
+    return {
+        "competencia": competencia,
+        "tipos": itens,
+        "total_limite": total_limite,
+        "total_consumido": total_consumido,
+        "total_saldo": max(ZERO, total_limite - total_consumido),
+        "alertas_abertos": int(alertas),
+    }
+
+
+def contexto_usuario(db: Session, user: User | None, competencia: str) -> dict[str, Any]:
+    intervalo_competencia(competencia)
+    tipos = list(
+        db.exec(
+            select(LabTipoMarcacaoDireta)
+            .where(LabTipoMarcacaoDireta.ativo == True)  # noqa: E712
+            .order_by(LabTipoMarcacaoDireta.nome)
+        ).all()
+    )
+    unidade_id = getattr(user, "unidade_saude_id", None) if user else None
+    restrito = bool(
+        user
+        and not getattr(user, "is_superuser", False)
+        and getattr(user, "restringir_psf_unidade_medico", False)
+        and unidade_id
+    )
+    if restrito:
+        vinculados = [t for t in tipos if t.unidade_saude_id == unidade_id]
+        # Com verbas configuradas, a unidade só enxerga as suas; se nenhuma
+        # estiver vinculada, a tela orienta a Secretaria em vez de liberar tudo.
+        tipos = vinculados
+    itens = [_serializar_tipo(db, t, competencia) for t in tipos]
+    permitidos: set[int] = set()
+    for item in itens:
+        permitidos.update(int(x) for x in item["laboratorios_permitidos_ids"])
+    return {
+        "competencia": competencia,
+        "tipos": itens,
+        "unidade_saude_id": unidade_id,
+        "restrito_unidade": restrito,
+        "laboratorios_permitidos_ids": sorted(permitidos),
+    }
+
+
+def atualizar_matriz_laboratorios(
+    db: Session,
+    tipo_id: int,
+    itens: Iterable[dict[str, Any]],
+    usuario_nome: str = "",
+) -> list[LabTipoMarcacaoLaboratorio]:
+    tipo = obter_tipo(db, tipo_id, para_atualizar=True)
+    existentes = {
+        int(c.laboratorio_id): c
+        for c in db.exec(
+            select(LabTipoMarcacaoLaboratorio).where(
+                LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo_id
+            )
+        ).all()
+    }
+    vistos: set[int] = set()
+    for item in itens:
+        lab_id = int(item["laboratorio_id"])
+        if not db.get(Laboratorio, lab_id):
+            raise HTTPException(404, f"Laboratório #{lab_id} não encontrado.")
+        vistos.add(lab_id)
+        cfg = existentes.get(lab_id)
+        if cfg is None:
+            cfg = LabTipoMarcacaoLaboratorio(
+                tipo_marcacao_id=tipo_id,
+                laboratorio_id=lab_id,
+                permitido=bool(item.get("permitido", True)),
+                limite_mensal_padrao=(
+                    dec(item["limite_mensal_padrao"])
+                    if item.get("limite_mensal_padrao") is not None
+                    else None
+                ),
+            )
+        else:
+            cfg.permitido = bool(item.get("permitido", True))
+            cfg.limite_mensal_padrao = (
+                dec(item["limite_mensal_padrao"])
+                if item.get("limite_mensal_padrao") is not None
+                else None
+            )
+        db.add(cfg)
+    for lab_id, cfg in existentes.items():
+        if lab_id not in vistos:
+            db.delete(cfg)
+    db.add(tipo)
+    db.commit()
+    return list(
+        db.exec(
+            select(LabTipoMarcacaoLaboratorio).where(
+                LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo_id
+            )
+        ).all()
+    )
+
+
+def definir_limite_competencia(
+    db: Session,
+    tipo_id: int,
+    competencia: str,
+    limite: Decimal | float | str | None,
+    *,
+    laboratorio_id: int | None = None,
+    usuario_nome: str = "",
+) -> LabTipoMarcacaoLimite | None:
+    """Define/remove o ajuste do mês. ``limite=None`` volta ao padrão."""
+    intervalo_competencia(competencia)
+    obter_tipo(db, tipo_id, para_atualizar=True)
+    if laboratorio_id is not None:
+        obter_laboratorio(db, laboratorio_id)
+    ajuste = db.exec(
+        select(LabTipoMarcacaoLimite).where(
+            LabTipoMarcacaoLimite.tipo_marcacao_id == tipo_id,
+            LabTipoMarcacaoLimite.competencia == competencia,
+            LabTipoMarcacaoLimite.laboratorio_id == laboratorio_id,
+        )
+    ).first()
+    if limite is None:
+        if ajuste:
+            db.delete(ajuste)
+            db.commit()
+        return None
+    valor = dec(limite)
+    if valor < ZERO:
+        raise HTTPException(400, "O limite mensal não pode ser negativo.")
+    if ajuste is None:
+        ajuste = LabTipoMarcacaoLimite(
+            tipo_marcacao_id=tipo_id,
+            laboratorio_id=laboratorio_id,
+            competencia=competencia,
+            limite_mensal=valor,
+            atualizado_por=usuario_nome,
+        )
+    else:
+        ajuste.limite_mensal = valor
+        ajuste.atualizado_por = usuario_nome
+    db.add(ajuste)
+    db.commit()
+    db.refresh(ajuste)
+
+    # Ao reduzir o teto abaixo do já consumido, avisa os administradores.
+    tipo = db.get(LabTipoMarcacaoDireta, tipo_id)
+    if tipo is not None and valor > ZERO:
+        consumido = consumo_tipo(
+            db, tipo_id, competencia, laboratorio_id=laboratorio_id
+        )
+        if consumido >= valor:
+            escopo = "laboratorio" if laboratorio_id is not None else "tipo"
+            if registrar_alerta_limite(
+                db,
+                tipo=tipo,
+                laboratorio_id=laboratorio_id,
+                competencia=competencia,
+                escopo=escopo,
+                limite=valor,
+                consumido=consumido,
+            ):
+                db.commit()
+    return ajuste
+
+
+def criar_tipo(db: Session, dados: Any) -> LabTipoMarcacaoDireta:
+    codigo = (dados.codigo or "").strip().upper().replace(" ", "_")
+    if not codigo:
+        raise HTTPException(400, "Informe o código do tipo de marcação direta.")
+    duplicado = db.exec(
+        select(LabTipoMarcacaoDireta).where(
+            func.upper(LabTipoMarcacaoDireta.codigo) == codigo
+        )
+    ).first()
+    if duplicado:
+        raise HTTPException(409, f"Já existe um tipo de marcação com o código '{codigo}'.")
+    if dados.unidade_saude_id is not None:
+        from app.models.cadastros_saude import UnidadeSaude
+
+        if not db.get(UnidadeSaude, dados.unidade_saude_id):
+            raise HTTPException(404, "Unidade de saúde não encontrada.")
+    tipo = LabTipoMarcacaoDireta(
+        nome=dados.nome.strip(),
+        codigo=codigo,
+        unidade_saude_id=dados.unidade_saude_id,
+        limite_padrao_mensal=(
+            dec(dados.limite_padrao_mensal)
+            if dados.limite_padrao_mensal is not None
+            else None
+        ),
+        observacoes=(dados.observacoes or "").strip(),
+        ativo=bool(dados.ativo),
+    )
+    db.add(tipo)
+    db.commit()
+    db.refresh(tipo)
+    return tipo
+
+
+def atualizar_tipo(db: Session, tipo_id: int, dados: Any) -> LabTipoMarcacaoDireta:
+    tipo = obter_tipo(db, tipo_id, para_atualizar=True)
+    codigo = (dados.codigo or "").strip().upper().replace(" ", "_")
+    duplicado = db.exec(
+        select(LabTipoMarcacaoDireta).where(
+            func.upper(LabTipoMarcacaoDireta.codigo) == codigo,
+            LabTipoMarcacaoDireta.id != tipo_id,
+        )
+    ).first()
+    if duplicado:
+        raise HTTPException(409, f"Já existe um tipo de marcação com o código '{codigo}'.")
+    if dados.unidade_saude_id is not None:
+        from app.models.cadastros_saude import UnidadeSaude
+
+        if not db.get(UnidadeSaude, dados.unidade_saude_id):
+            raise HTTPException(404, "Unidade de saúde não encontrada.")
+    tipo.nome = dados.nome.strip()
+    tipo.codigo = codigo
+    tipo.unidade_saude_id = dados.unidade_saude_id
+    tipo.limite_padrao_mensal = (
+        dec(dados.limite_padrao_mensal)
+        if dados.limite_padrao_mensal is not None
+        else None
+    )
+    tipo.observacoes = (dados.observacoes or "").strip()
+    tipo.ativo = bool(dados.ativo)
+    from datetime import datetime
+
+    tipo.updated_at = datetime.utcnow()
+    db.add(tipo)
+    db.commit()
+    db.refresh(tipo)
+    return tipo

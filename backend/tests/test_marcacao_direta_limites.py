@@ -1,0 +1,389 @@
+"""Testes dos tipos de marcação direta, tetos mensais, tickets e RBAC."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi import HTTPException
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.api.v1 import cadastros_saude, lab_fase6
+from app.models.cadastros_saude import Medico, UnidadeSaude
+from app.models.lab_exames import SigtapProcedimento
+from app.models.lab_fase6 import (
+    ItemSolic,
+    Laboratorio,
+    LabTipoMarcacaoDireta,
+    LabTipoMarcacaoLaboratorio,
+    SolicitacaoMestre,
+    VagaLab,
+)
+from app.models.suporte import TicketSuporte
+from app.models.tfd import Paciente
+from app.models.user import User
+from app.schemas.cadastros_saude import UnidadeIn
+from app.services.lab_fase6 import criar_solicitacao_mestre, editar_pedido_exames
+from app.services.marcacao_direta_service import (
+    competencia_de,
+    criar_tipo,
+    definir_limite_competencia,
+    laboratorios_permitidos_ids,
+    limite_tipo_efetivo,
+    validar_acesso_tipo_usuario,
+)
+from app.schemas.lab_fase6 import LabTipoMarcacaoDiretaIn
+from app.services.users import validar_trava_psf_usuario
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite:///:memory:")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as session:
+        yield session
+
+
+def _cenario(db: Session, *, valor: float = 100.0):
+    lab = Laboratorio(nome="Lab Verba", ativo=True)
+    lab2 = Laboratorio(nome="Lab Bloqueado", ativo=True)
+    db.add_all([lab, lab2])
+    proc = SigtapProcedimento(
+        codigo="0301010072",
+        descricao="CONSULTA TESTE VERBA",
+        instrumento="BPA-C",
+        valor_sa=valor,
+        exige_cbo=False,
+    )
+    db.add(proc)
+    pac = Paciente(nome="Paciente Verba", cpf="", cns="")
+    db.add(pac)
+    db.commit()
+    for obj in (lab, lab2, proc, pac):
+        db.refresh(obj)
+    return lab, lab2, proc, pac
+
+
+def _vaga(db: Session, lab_id: int, dia: date, total: int = 10):
+    vaga = VagaLab(
+        laboratorio_id=lab_id,
+        data=dia,
+        vagas_totais=total,
+        vagas_ocupadas=0,
+        vagas_diretas_totais=total,
+        vagas_fila_totais=0,
+    )
+    db.add(vaga)
+    db.commit()
+    db.refresh(vaga)
+    return vaga
+
+
+def _tipo(db: Session, *, limite: str | None = "150.00", codigo: str = "SECRETARIA"):
+    return criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome=f"Tipo {codigo}",
+            codigo=codigo,
+            limite_padrao_mensal=Decimal(limite) if limite is not None else None,
+        ),
+    )
+
+
+def test_limite_padrao_recorrente_bloqueia_e_gera_um_unico_ticket(db: Session):
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite="150.00")
+    dia = date.today() + timedelta(days=12)
+    _vaga(db, lab.id, dia)
+
+    # 1º lançamento: R$ 100 dentro do teto padrão recorrente.
+    m1 = criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+    )
+    assert m1.tipo_marcacao_direta_id == tipo.id
+    assert db.exec(select(TicketSuporte)).all() == []
+
+    # 2º lançamento: ultrapassa R$ 150 -> bloqueio + ticket.
+    with pytest.raises(HTTPException) as exc:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert exc.value.status_code == 409
+    assert "Secretaria de Saúde" in exc.value.detail
+    assert "atingido" in exc.value.detail
+
+    tickets = db.exec(select(TicketSuporte)).all()
+    assert len(tickets) == 1
+    assert tickets[0].tipo == "alerta_limite_marcacao"
+    assert f"tipo={tipo.id}" in tickets[0].pagina_url
+    assert "150.00" in tickets[0].descricao
+
+    # Nova tentativa bloqueada não duplica o ticket (idempotência por competência).
+    with pytest.raises(HTTPException):
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert len(db.exec(select(TicketSuporte)).all()) == 1
+    # Somente o pedido válido foi persistido.
+    assert len(db.exec(select(SolicitacaoMestre)).all()) == 1
+
+
+def test_lancamento_que_esgota_o_teto_gera_ticket_na_hora(db: Session):
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite="100.00")
+    dia = date.today() + timedelta(days=13)
+    _vaga(db, lab.id, dia)
+
+    criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+    )
+
+    tickets = db.exec(select(TicketSuporte)).all()
+    assert len(tickets) == 1
+    assert tickets[0].tipo == "alerta_limite_marcacao"
+    assert "Valor consumido: R$ 100.00" in tickets[0].descricao
+
+
+def test_edicao_que_estoura_o_teto_nao_altera_o_pedido(db: Session):
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite="150.00")
+    dia = date.today() + timedelta(days=14)
+    _vaga(db, lab.id, dia)
+    m = criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+        justificativa="Investigação inicial",
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        editar_pedido_exames(
+            db,
+            solicitacao_id=m.id,
+            itens_novos={proc.id: 2},
+            medico_id=None,
+            unidade_id=None,
+            justificativa="Aumento de dose",
+            usuario_nome="Teste",
+        )
+    assert exc.value.status_code == 409
+
+    db.expire_all()
+    atual = db.get(SolicitacaoMestre, m.id)
+    assert atual is not None
+    assert atual.justificativa == "Investigação inicial"
+    itens = db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == m.id)).all()
+    assert [(i.sigtap_id, i.quantidade) for i in itens] == [(proc.id, 1)]
+
+
+def test_limite_padrao_vale_para_todos_os_meses_e_ajuste_e_pontual(db: Session):
+    tipo = _tipo(db, limite="500.00")
+    comp_atual = date.today().strftime("%Y-%m")
+    proximo = (date.today().replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
+
+    # Sem registro mensal: o padrão recorrente é aplicado em qualquer competência.
+    assert limite_tipo_efetivo(db, tipo, comp_atual) == Decimal("500.00")
+    assert limite_tipo_efetivo(db, tipo, proximo) == Decimal("500.00")
+
+    # Ajuste pontual em um mês não altera o padrão do mês seguinte.
+    definir_limite_competencia(db, tipo.id, comp_atual, Decimal("120.00"))
+    assert limite_tipo_efetivo(db, tipo, comp_atual) == Decimal("120.00")
+    assert limite_tipo_efetivo(db, tipo, proximo) == Decimal("500.00")
+
+    # Remover o ajuste volta ao padrão.
+    definir_limite_competencia(db, tipo.id, comp_atual, None)
+    assert limite_tipo_efetivo(db, tipo, comp_atual) == Decimal("500.00")
+
+
+def test_restricao_de_laboratorio_por_tipo_marcacao(db: Session):
+    lab, lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite="5000.00")
+    db.add(
+        LabTipoMarcacaoLaboratorio(
+            tipo_marcacao_id=tipo.id,
+            laboratorio_id=lab.id,
+            permitido=True,
+        )
+    )
+    db.commit()
+
+    assert laboratorios_permitidos_ids(db, tipo.id) == [lab.id]
+
+    dia = date.today() + timedelta(days=15)
+    _vaga(db, lab.id, dia)
+    _vaga(db, lab2.id, dia)
+
+    with pytest.raises(HTTPException) as exc:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab2.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert exc.value.status_code == 400
+    assert "não está autorizado" in exc.value.detail
+
+    # Laboratório permitido prossegue normalmente.
+    m = criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+    )
+    assert m.status == "agendado"
+
+
+def test_usuario_restrito_so_lanca_tipo_da_sua_unidade(db: Session):
+    unidade = UnidadeSaude(nome="CAPS Municipal", ativo=True)
+    outra = UnidadeSaude(nome="Secretaria", ativo=True)
+    db.add_all([unidade, outra])
+    db.commit()
+    db.refresh(unidade)
+    db.refresh(outra)
+
+    tipo_unidade = criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome="CAPS", codigo="CAPS", unidade_saude_id=unidade.id
+        ),
+    )
+    tipo_outro = criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome="Secretaria", codigo="SEC", unidade_saude_id=outra.id
+        ),
+    )
+    ator = User(
+        username="caps",
+        password_hash="x",
+        unidade_saude_id=unidade.id,
+        restringir_psf_unidade_medico=True,
+    )
+
+    validar_acesso_tipo_usuario(db, ator, tipo_unidade.id)
+    with pytest.raises(HTTPException) as exc:
+        validar_acesso_tipo_usuario(db, ator, tipo_outro.id)
+    assert exc.value.status_code == 403
+
+    # Superusuário não é restringido pelo vínculo de unidade.
+    admin = User(username="admin", password_hash="x", is_superuser=True)
+    validar_acesso_tipo_usuario(db, admin, tipo_outro.id)
+
+    # Unidade sem tipo vinculado e com verbas configuradas: bloqueia até ajuste.
+    sem_vinculo = UnidadeSaude(nome="UBS Sem Verba", ativo=True)
+    db.add(sem_vinculo)
+    db.commit()
+    db.refresh(sem_vinculo)
+    ator_sem = User(
+        username="sem",
+        password_hash="x",
+        unidade_saude_id=sem_vinculo.id,
+        restringir_psf_unidade_medico=True,
+    )
+    with pytest.raises(HTTPException) as exc:
+        validar_acesso_tipo_usuario(db, ator_sem, tipo_unidade.id)
+    assert exc.value.status_code == 403
+    assert "configurar a verba" in exc.value.detail
+
+
+def test_unidade_com_multiplos_medicos_e_trava_psf(db: Session):
+    m1 = Medico(nome="Dra. Um", ativo=True)
+    m2 = Medico(nome="Dr. Dois", ativo=True)
+    m3 = Medico(nome="Dr. Fora", ativo=True)
+    db.add_all([m1, m2, m3])
+    db.commit()
+    for m in (m1, m2, m3):
+        db.refresh(m)
+
+    unidade = cadastros_saude.criar_unidade(
+        UnidadeIn(
+            nome="UBS Multiprofissional",
+            medico_id=m1.id,
+            medicos_ids=[m1.id, m2.id],
+        ),
+        db=db,
+        _ator=None,
+    )
+    assert set(unidade.medicos_ids) == {m1.id, m2.id}
+
+    lista = cadastros_saude.listar_unidades(
+        q="", somente_ativas=True, db=db, _ator=None
+    )
+    alvo = next(u for u in lista if u.id == unidade.id)
+    assert set(alvo.medicos_ids) == {m1.id, m2.id}
+
+    filtrados = cadastros_saude.listar_medicos(
+        q="",
+        somente_ativos=True,
+        unidade_saude_id=unidade.id,
+        request=None,
+        db=db,
+        _ator=None,
+    )
+    assert {m.id for m in filtrados} == {m1.id, m2.id}
+    assert m3.id not in {m.id for m in filtrados}
+
+    ator = User(
+        username="psf",
+        password_hash="x",
+        unidade_saude_id=unidade.id,
+        restringir_psf_unidade_medico=True,
+    )
+    # Qualquer médico vinculado N:N é aceito.
+    for medico in (m1, m2):
+        uid, mid, _ = validar_trava_psf_usuario(db, ator, unidade.id, medico.id, "")
+        assert uid == unidade.id
+        assert mid == medico.id
+
+    # Médico fora da unidade continua bloqueado.
+    with pytest.raises(HTTPException) as exc:
+        validar_trava_psf_usuario(db, ator, unidade.id, m3.id, "")
+    assert exc.value.status_code == 403
+
+    # Unidade diferente da do usuário também é bloqueada.
+    with pytest.raises(HTTPException):
+        validar_trava_psf_usuario(db, ator, unidade.id + 999, m1.id, "")
+
+
+def test_painel_de_tipos_serializa_valores_decimais(db: Session):
+    tipo = _tipo(db, limite="250.00")
+    comp = date.today().strftime("%Y-%m")
+    painel = lab_fase6.painel_tipos_marcacao_direta(
+        competencia=comp, db=db, _=None
+    )
+    assert painel.competencia == comp
+    assert len(painel.tipos) == 1
+    item = painel.tipos[0]
+    assert item.id == tipo.id
+    assert Decimal(str(item.limite_efetivo)) == Decimal("250.00")
+    assert Decimal(str(painel.total_limite)) == Decimal("250.00")
+
+
+def test_competencia_de_data():
+    assert competencia_de(date(2026, 3, 15)) == "2026-03"

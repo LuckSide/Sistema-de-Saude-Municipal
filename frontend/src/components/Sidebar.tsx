@@ -46,6 +46,7 @@ import {
   UserCheck,
   UserCog,
   Users,
+  Wallet,
   Wind,
   type LucideIcon,
 } from "lucide-react";
@@ -136,6 +137,7 @@ const MODULOS_NAV: ModuloNav[] = [
       { to: "/apac/faturamento", label: "Faturamento APAC-Mag", icon: ReceiptText, tela: "apac_faturamento" },
       { to: "/lab/faturamento", label: "Faturamento de Prestadores", icon: ReceiptText, tela: "lab_faturamento" },
       { to: "/lab/orcamento", label: "Orçamento e Lotes de Exames", icon: Coins, tela: "lab_orcamento" },
+      { to: "/lab/tipos-marcacao", label: "Tipos de Marcação Direta", icon: Wallet, tela: "lab_orcamento" },
       { to: "/tfd/faturamento", label: "Faturamento e Custos TFD", icon: Landmark, tela: "tfd_faturamento" },
       { to: "/apac/solicitacoes", label: "Laudos e Solicitações APAC", icon: FileCheck, tela: "apac_solicitacao" },
       { to: "/apac/regulacao", label: "Regulação e Autorização APAC", icon: Stethoscope, tela: "apac_regulacao" },

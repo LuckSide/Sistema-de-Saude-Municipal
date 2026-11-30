@@ -56,6 +56,10 @@ from app.models.lab_exames import (
     SigtapVersao,
 )
 from app.models.lab_fase6 import (
+    LabAlertaLimite,
+    LabTipoMarcacaoDireta,
+    LabTipoMarcacaoLaboratorio,
+    LabTipoMarcacaoLimite,
     FilaPsf,
     ItemSolic,
     LabConferenciaAutomatica,
@@ -212,6 +216,10 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     UnidadeMedico,
     AgendaProfissional,
     AgendamentoProfissional,
+    LabTipoMarcacaoDireta,
+    LabTipoMarcacaoLaboratorio,
+    LabTipoMarcacaoLimite,
+    LabAlertaLimite,
 ]
 
 MODELO_POR_TABELA: dict[str, type[SQLModel]] = {

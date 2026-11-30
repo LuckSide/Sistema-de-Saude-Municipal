@@ -14,6 +14,7 @@ import {
   Stethoscope,
   Trash2,
   User,
+  Wallet,
   X,
   XCircle,
   Edit,
@@ -32,6 +33,8 @@ import {
   labCancelarSolicitacao,
   labVerificarDuplicidade,
   labEditarPedidoExames,
+  labTiposMarcacaoContexto,
+  type LabTipoMarcacaoDireta,
   type Laboratorio,
   type Medico,
   type Paciente,
@@ -41,7 +44,7 @@ import {
   type SolicMestre,
   type PedidoDuplicadoLab,
 } from "../../services/api";
-import { Button, Card, Input, Label } from "../../components/ui/primitives";
+import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import GradeDias from "../../components/GradeDias";
 import MonthPicker from "../../components/MonthPicker";
 import { Combobox, type ComboOption } from "../../components/ui/combobox";
@@ -66,6 +69,10 @@ export default function LabMarcacao() {
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
+  const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
+  const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
+  const [contextoRestrito, setContextoRestrito] = useState(false);
+  const [contextoCompetencia, setContextoCompetencia] = useState("");
   const [modal, setModal] = useState(false);
   const [buscaPac, setBuscaPac] = useState("");
   const [pacientes, setPacientes] = useState<Paciente[]>([]);
@@ -200,6 +207,69 @@ export default function LabMarcacao() {
 
   useEffect(() => {
     if (!modal) return;
+    const comp = (diaSel ? diaSel.slice(0, 7) : month) || new Date().toISOString().slice(0, 7);
+    let cancelado = false;
+    labTiposMarcacaoContexto({ competencia: comp })
+      .then((ctx) => {
+        if (cancelado) return;
+        setTiposMarcacao(ctx.tipos);
+        setContextoRestrito(ctx.restrito_unidade);
+        setContextoCompetencia(ctx.competencia);
+        setTipoMarcacaoId((atual) => {
+          if (atual && ctx.tipos.some((t) => String(t.id) === atual)) return atual;
+          if (ctx.restrito_unidade && ctx.tipos.length === 1) return String(ctx.tipos[0].id);
+          return atual || "";
+        });
+      })
+      .catch(() => {
+        if (!cancelado) {
+          setTiposMarcacao([]);
+          setContextoRestrito(false);
+        }
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [modal, diaSel, month]);
+
+  // Ao trocar a unidade, se houver um único tipo vinculado, sugere-o.
+  useEffect(() => {
+    if (!modal || contextoRestrito || tipoMarcacaoId || !unidadeId) return;
+    const vinculados = tiposMarcacao.filter(
+      (t) => t.unidade_saude_id != null && String(t.unidade_saude_id) === unidadeId,
+    );
+    if (vinculados.length === 1) setTipoMarcacaoId(String(vinculados[0].id));
+  }, [modal, contextoRestrito, tipoMarcacaoId, unidadeId, tiposMarcacao]);
+
+  const tipoSelecionado = useMemo(
+    () => tiposMarcacao.find((t) => String(t.id) === tipoMarcacaoId) || null,
+    [tiposMarcacao, tipoMarcacaoId],
+  );
+
+  const labsPermitidos = useMemo(() => {
+    if (!tipoSelecionado) return labs;
+    // Sem matriz configurada = todos liberados (compatibilidade).
+    if (!tipoSelecionado.laboratorios || tipoSelecionado.laboratorios.length === 0) return labs;
+    const ids = new Set(tipoSelecionado.laboratorios_permitidos_ids ?? []);
+    return labs.filter((l) => ids.has(l.id));
+  }, [labs, tipoSelecionado]);
+
+  // Mantém o laboratório selecionado dentro da matriz do tipo escolhido.
+  useEffect(() => {
+    if (!modal || !tipoSelecionado) return;
+    const ids = tipoSelecionado.laboratorios_permitidos_ids ?? [];
+    if (
+      tipoSelecionado.laboratorios &&
+      tipoSelecionado.laboratorios.length > 0 &&
+      ids.length > 0 &&
+      !ids.map(String).includes(labId)
+    ) {
+      setLabId(String(ids[0]));
+    }
+  }, [modal, tipoSelecionado, labId]);
+
+  useEffect(() => {
+    if (!modal) return;
     const t = setTimeout(() => {
       tfdPacientes(buscaPac.trim() || undefined, 1, 100)
         .then((r) => setPacientes(pagData<Paciente>(r)))
@@ -233,12 +303,19 @@ export default function LabMarcacao() {
 
   const medicosFiltrados = useMemo(() => {
     const ativos = medicos.filter((m) => m.ativo);
-    if (!unidadeId) return { daUnidade: ativos, outros: [], temFiltro: false };
+    const apenasUnidade = Boolean(isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id);
+    if (!unidadeId) return { daUnidade: ativos, outros: [], temFiltro: false, apenasUnidade };
     const uid = Number(unidadeId);
-    const daUnidade = ativos.filter((m) => m.unidades_ids && m.unidades_ids.includes(uid));
-    const outros = ativos.filter((m) => !m.unidades_ids || !m.unidades_ids.includes(uid));
-    return { daUnidade, outros, temFiltro: true };
-  }, [medicos, unidadeId]);
+    const unidade = unidades.find((u) => u.id === uid);
+    const idsNn = new Set<number>(unidade?.medicos_ids ?? []);
+    const vincularPorUnidade =
+      idsNn.size > 0
+        ? (m: Medico) => idsNn.has(m.id)
+        : (m: Medico) => Boolean(m.unidades_ids && m.unidades_ids.includes(uid));
+    const daUnidade = ativos.filter(vincularPorUnidade);
+    const outros = ativos.filter((m) => !vincularPorUnidade(m));
+    return { daUnidade, outros, temFiltro: true, apenasUnidade };
+  }, [medicos, unidadeId, unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
 
   const isOperadorPsf = Boolean(user?.unidade_saude_id && !user?.is_superuser);
 
@@ -267,7 +344,9 @@ export default function LabMarcacao() {
         keywords: keywordsMedico(m),
       });
     };
-    if (medicosFiltrados.temFiltro && medicosFiltrados.daUnidade.length > 0) {
+    if (medicosFiltrados.apenasUnidade) {
+      medicosFiltrados.daUnidade.forEach((m) => pushMed(m, "Vinculado à unidade"));
+    } else if (medicosFiltrados.temFiltro && medicosFiltrados.daUnidade.length > 0) {
       medicosFiltrados.daUnidade.forEach((m) => pushMed(m, "Vinculado à unidade"));
       medicosFiltrados.outros.forEach((m) => pushMed(m));
     } else {
@@ -277,13 +356,13 @@ export default function LabMarcacao() {
   }, [medicos, medicosFiltrados]);
 
   const opcoesLabs = useMemo<ComboOption[]>(() => {
-    return labs
+    return labsPermitidos
       .filter((l) => l.ativo)
       .map((l) => ({
         value: String(l.id),
         label: l.nome,
       }));
-  }, [labs]);
+  }, [labsPermitidos]);
 
   function abrirModalNovo() {
     setPacienteId("");
@@ -293,6 +372,7 @@ export default function LabMarcacao() {
     setBuscaSig("");
     setDiaSel("");
     setErro("");
+    setTipoMarcacaoId("");
     if (isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id) {
       setUnidadeId(String(user.unidade_saude_id));
       const uObj = unidades.find((u) => u.id === user.unidade_saude_id);
@@ -363,6 +443,7 @@ export default function LabMarcacao() {
     setBuscaSig("");
     setDiaSel("");
     setErro("");
+    setTipoMarcacaoId("");
     setDuplicidadeLab(null);
     setIgnorarDuplicidadeLab(false);
   }
@@ -403,6 +484,26 @@ export default function LabMarcacao() {
       setErro("Escolha o laboratório responsável.");
       return;
     }
+    if (tiposMarcacao.length > 0 && !tipoMarcacaoId) {
+      setErro("Selecione o tipo de marcação direta/verba mensal para concluir o lançamento.");
+      return;
+    }
+    if (tipoSelecionado?.bloqueado) {
+      setErro(
+        `O teto mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
+          "O lançamento está bloqueado. Entre em contato com a Secretaria de Saúde para revisar a verba.",
+      );
+      return;
+    }
+    if (
+      tipoSelecionado &&
+      tipoSelecionado.laboratorios &&
+      tipoSelecionado.laboratorios.length > 0 &&
+      !tipoSelecionado.laboratorios_permitidos_ids.map(String).includes(labId)
+    ) {
+      setErro("O laboratório selecionado não está autorizado para este tipo de marcação direta.");
+      return;
+    }
     if (sel && sel.total > 0 && sel.livres <= 0) {
       setErro("Dia sem vaga livre no laboratório. Escolha outro dia no calendário.");
       return;
@@ -431,6 +532,7 @@ export default function LabMarcacao() {
         unidade_saude_id: unidadeId ? Number(unidadeId) : undefined,
         unidade_psf: uni?.nome,
         justificativa: justificativa.trim(),
+        tipo_marcacao_direta_id: tipoMarcacaoId ? Number(tipoMarcacaoId) : undefined,
       });
       fecharModal();
       setOk(`${totalItens} exame(s) agendado(s) com sucesso para o dia ${diaSel.split("-").reverse().join("/")}.`);
@@ -891,6 +993,91 @@ export default function LabMarcacao() {
                     label="Paciente"
                     obrigatorio
                   />
+
+                  {tiposMarcacao.length > 0 ? (
+                    <div className="rounded-xl border border-teal/25 bg-teal/[0.04] p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="!mb-0 flex items-center gap-1.5">
+                          <Wallet className="h-3.5 w-3.5 text-teal" /> Tipo de Marcação Direta / Verba *
+                        </Label>
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-teal/80">
+                          Competência {contextoCompetencia || (diaSel ? diaSel.slice(0, 7) : month)}
+                        </span>
+                      </div>
+                      <Select
+                        value={tipoMarcacaoId}
+                        onChange={(e) => setTipoMarcacaoId(e.target.value)}
+                        disabled={contextoRestrito && tiposMarcacao.length === 1}
+                      >
+                        <option value="">Selecione o tipo de verba…</option>
+                        {tiposMarcacao.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.nome} ({t.codigo})
+                          </option>
+                        ))}
+                      </Select>
+                      {tipoSelecionado ? (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="text-ink/65">
+                              Teto:{" "}
+                              <b className="font-mono text-sus-950">
+                                {tipoSelecionado.limite_efetivo != null
+                                  ? Number(tipoSelecionado.limite_efetivo).toLocaleString("pt-BR", {
+                                      style: "currency",
+                                      currency: "BRL",
+                                    })
+                                  : "sem teto definido"}
+                              </b>
+                            </span>
+                            <span className="text-ink/65">
+                              Consumido:{" "}
+                              <b className="font-mono text-sus-950">
+                                {Number(tipoSelecionado.valor_consumido || 0).toLocaleString("pt-BR", {
+                                  style: "currency",
+                                  currency: "BRL",
+                                })}
+                              </b>
+                            </span>
+                            <span
+                              className={`font-mono font-bold ${
+                                tipoSelecionado.bloqueado ? "text-rose-700" : "text-emerald-700"
+                              }`}
+                            >
+                              Saldo:{" "}
+                              {tipoSelecionado.saldo_disponivel != null
+                                ? Number(tipoSelecionado.saldo_disponivel).toLocaleString("pt-BR", {
+                                    style: "currency",
+                                    currency: "BRL",
+                                  })
+                                : "livre"}
+                            </span>
+                          </div>
+                          {tipoSelecionado.bloqueado ? (
+                            <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
+                              Teto mensal atingido. O lançamento está bloqueado — entre em contato com a
+                              Secretaria de Saúde para revisar a verba.
+                            </p>
+                          ) : (
+                            <p className="text-[10px] text-ink/50">
+                              {contextoRestrito && tiposMarcacao.length === 1
+                                ? "Tipo travado automaticamente pelo vínculo da sua unidade."
+                                : "A verba é debitada ao concluir o lançamento direto."}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-ink/50">
+                          Selecione o tipo para conferir o saldo da verba mensal.
+                        </p>
+                      )}
+                    </div>
+                  ) : contextoRestrito ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                      Sua unidade ainda não possui tipo de marcação direta vinculado. Avise a
+                      Secretaria de Saúde para configurar a verba antes de lançar.
+                    </div>
+                  ) : null}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     <div>

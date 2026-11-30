@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -22,6 +23,80 @@ class LaboratorioOut(LaboratorioIn):
     senha_temporaria: str | None = None
     usuario_acesso: str | None = None
     usuario_ativo: bool = False
+
+
+# ---------- Tipos de Marcação Direta ----------
+class LabTipoMarcacaoLaboratorioIn(BaseModel):
+    laboratorio_id: int
+    permitido: bool = True
+    limite_mensal_padrao: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2
+    )
+
+
+class LabTipoMarcacaoLaboratorioOut(LabTipoMarcacaoLaboratorioIn):
+    id: int
+    laboratorio_nome: str = ""
+
+
+class LabTipoMarcacaoLimiteIn(BaseModel):
+    competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    laboratorio_id: int | None = None
+    limite_mensal: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class LabTipoMarcacaoLimiteOut(LabTipoMarcacaoLimiteIn):
+    id: int
+    atualizado_por: str = ""
+    updated_at: datetime | None = None
+
+
+class LabTipoMarcacaoDiretaIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    codigo: str = Field(min_length=2, max_length=40)
+    unidade_saude_id: int | None = None
+    limite_padrao_mensal: Decimal | None = Field(
+        default=None, ge=0, max_digits=12, decimal_places=2
+    )
+    observacoes: str = Field(default="", max_length=500)
+    ativo: bool = True
+
+    @field_validator("codigo")
+    @classmethod
+    def _codigo_normalizado(cls, v: str) -> str:
+        s = (v or "").strip().upper()
+        return s.replace(" ", "_")
+
+
+class LabTipoMarcacaoDiretaOut(LabTipoMarcacaoDiretaIn):
+    id: int
+    unidade_saude_nome: str = ""
+    laboratorios: list[LabTipoMarcacaoLaboratorioOut] = Field(default_factory=list)
+    limites: list[LabTipoMarcacaoLimiteOut] = Field(default_factory=list)
+    # Calculados para a competência consultada.
+    competencia: str = ""
+    limite_efetivo: Decimal | None = None
+    valor_consumido: Decimal = Decimal("0.00")
+    saldo_disponivel: Decimal | None = None
+    laboratorios_permitidos_ids: list[int] = Field(default_factory=list)
+    bloqueado: bool = False
+
+
+class LabTipoMarcacaoContextoOut(BaseModel):
+    competencia: str
+    tipos: list[LabTipoMarcacaoDiretaOut] = Field(default_factory=list)
+    unidade_saude_id: int | None = None
+    restrito_unidade: bool = False
+    laboratorios_permitidos_ids: list[int] = Field(default_factory=list)
+
+
+class LabTipoMarcacaoPainelOut(BaseModel):
+    competencia: str
+    tipos: list[LabTipoMarcacaoDiretaOut] = Field(default_factory=list)
+    total_limite: Decimal = Decimal("0.00")
+    total_consumido: Decimal = Decimal("0.00")
+    total_saldo: Decimal = Decimal("0.00")
+    alertas_abertos: int = 0
 
 
 # ---------- Vagas ----------
@@ -237,6 +312,7 @@ class SolicMestreIn(BaseModel):
     unidade_saude_id: int | None = None
     unidade_psf: str = Field(default="", max_length=150)
     justificativa: str = Field(default="", max_length=500)
+    tipo_marcacao_direta_id: int | None = None
 
     @field_validator("justificativa")
     @classmethod
@@ -332,6 +408,9 @@ class SolicMestreOut(BaseModel):
     unidade_saude_id: int | None = None
     unidade_psf: str = ""
     justificativa: str = ""
+    tipo_marcacao_direta_id: int | None = None
+    tipo_marcacao_nome: str = ""
+    valor_total: float = 0.0
     coletado_em: datetime | None = None
     coletado_por: str = ""
     laudo_arquivo_id: int | None = None
