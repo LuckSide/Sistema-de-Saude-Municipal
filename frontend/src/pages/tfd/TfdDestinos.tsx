@@ -13,7 +13,16 @@ import { Badge, Button, Card, Input, Label } from "../../components/ui/primitive
 import Paginacao from "../../components/Paginacao";
 import { useConfirm } from "../../components/ConfirmDialog";
 
-const vazio = { nome_destino: "", hospital_referencia: "", procedimento_sigtap: "", codigo_desloc_pac: "", qtd_desloc_pac: "", codigo_desloc_acomp: "", qtd_desloc_acomp: "", ativo: true };
+const vazio = {
+  nome_destino: "",
+  hospital_referencia: "",
+  procedimento_sigtap: "0803010125",
+  codigo_desloc_pac: "0803010125",
+  qtd_desloc_pac: "1",
+  codigo_desloc_acomp: "0803010109",
+  qtd_desloc_acomp: "1",
+  ativo: true,
+};
 
 export default function TfdDestinos() {
   const { confirmar } = useConfirm();
@@ -68,7 +77,14 @@ export default function TfdDestinos() {
       setErro("Nome do destino é obrigatório.");
       return;
     }
-    const payload = { ...form, qtd_desloc_pac: Number(form.qtd_desloc_pac) || 0, qtd_desloc_acomp: Number(form.qtd_desloc_acomp) || 0 };
+    const payload = {
+      ...form,
+      procedimento_sigtap: form.procedimento_sigtap.trim() || "0803010125",
+      codigo_desloc_pac: form.codigo_desloc_pac.trim() || "0803010125",
+      codigo_desloc_acomp: form.codigo_desloc_acomp.trim() || "0803010109",
+      qtd_desloc_pac: Number(form.qtd_desloc_pac) || 1,
+      qtd_desloc_acomp: Number(form.qtd_desloc_acomp) || 1,
+    };
     try {
       if (editId) {
         await tfdAtualizarDestino(editId, payload);
@@ -170,6 +186,11 @@ export default function TfdDestinos() {
               <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3">
+              <p className="rounded-xl border border-teal/25 bg-teal/5 px-3 py-2 text-[11px] text-sus-950">
+                Novos destinos já saem vinculados ao faturamento BPA com os códigos oficiais
+                <b> 0803010125</b> (paciente) e <b>0803010109</b> (acompanhante). A quantidade
+                representa as frações de 50 km do trajeto.
+              </p>
               <div className="grid gap-3 md:grid-cols-4">
                 <div className="md:col-span-2">
                   <Label>Nome do destino *</Label>
@@ -181,23 +202,23 @@ export default function TfdDestinos() {
                 </div>
                 <div>
                   <Label>Procedimento SIGTAP</Label>
-                  <Input value={form.procedimento_sigtap} onChange={(e) => setForm({ ...form, procedimento_sigtap: e.target.value })} placeholder="Código" />
+                  <Input value={form.procedimento_sigtap} onChange={(e) => setForm({ ...form, procedimento_sigtap: e.target.value })} placeholder="0803010125 (Padrão)" />
                 </div>
                 <div>
                   <Label>Cód. desloc. paciente</Label>
-                  <Input value={form.codigo_desloc_pac} onChange={(e) => setForm({ ...form, codigo_desloc_pac: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="9999900108" inputMode="numeric" />
+                  <Input value={form.codigo_desloc_pac} onChange={(e) => setForm({ ...form, codigo_desloc_pac: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="0803010125" inputMode="numeric" />
                 </div>
                 <div>
                   <Label>Qtd. paciente (×50km)</Label>
-                  <Input type="number" min={0} value={form.qtd_desloc_pac} onChange={(e) => setForm({ ...form, qtd_desloc_pac: e.target.value })} />
+                  <Input type="number" min={1} value={form.qtd_desloc_pac} onChange={(e) => setForm({ ...form, qtd_desloc_pac: e.target.value })} />
                 </div>
                 <div>
                   <Label>Cód. desloc. acomp.</Label>
-                  <Input value={form.codigo_desloc_acomp} onChange={(e) => setForm({ ...form, codigo_desloc_acomp: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="9999900109" inputMode="numeric" />
+                  <Input value={form.codigo_desloc_acomp} onChange={(e) => setForm({ ...form, codigo_desloc_acomp: e.target.value.replace(/\D/g, "").slice(0, 10) })} placeholder="0803010109" inputMode="numeric" />
                 </div>
                 <div>
                   <Label>Qtd. acomp. (×50km)</Label>
-                  <Input type="number" min={0} value={form.qtd_desloc_acomp} onChange={(e) => setForm({ ...form, qtd_desloc_acomp: e.target.value })} />
+                  <Input type="number" min={1} value={form.qtd_desloc_acomp} onChange={(e) => setForm({ ...form, qtd_desloc_acomp: e.target.value })} />
                 </div>
                 <div className="flex items-end">
                   <Label className="w-full">Ativo</Label>

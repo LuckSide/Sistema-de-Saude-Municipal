@@ -1,12 +1,19 @@
-"""Seed dos 62 procedimentos de deslocamento SIGTAP (paciente + acompanhante).
+"""Seed/backfill dos procedimentos de deslocamento SIGTAP (paciente + acompanhante).
 
-Cada código = fração de 50 km; a quantidade indica os lançamentos de
-faturamento por viagem para o destino.
+Cada destino possui uma quantidade de frações de 50 km. A partir da correção
+de faturamento BPA, os destinos passam a apontar para os códigos oficiais da
+Tabela Unificada SIGTAP:
+
+- 0803010125 — deslocamento de paciente por transporte terrestre (50 km)
+- 0803010109 — deslocamento de acompanhante por transporte terrestre (50 km)
+
+Os códigos legados ``99999...`` permanecem cadastrados apenas como de-para
+histórico (``codigo_faturamento_sigtap``), nunca como código oficial de BPA.
 """
 
 from sqlmodel import select
 
-# (destino, cod_pac, qtd_pac, cod_acomp, qtd_acomp)
+# (destino, cod_pac_legado, qtd_pac, cod_acomp_legado, qtd_acomp)
 DESLOCAMENTOS = [
     ("ALFENAS", "9999900100", 6, "9999900101", 6),
     ("PASSOS", "9999900102", 6, "9999900103", 6),
@@ -41,25 +48,146 @@ DESLOCAMENTOS = [
     ("BARRETOS", "9999900029", 15, "9999900030", 15),
 ]
 
+COD_PACIENTE_OFICIAL = "0803010125"
+COD_ACOMPANHANTE_OFICIAL = "0803010109"
+VALOR_UNITARIO_OFICIAL = 4.95
+
+PROCEDIMENTOS_OFICIAIS = (
+    (
+        COD_PACIENTE_OFICIAL,
+        "UNIDADE DE REMUNERACAO PARA DESLOCAMENTO DE PACIENTE POR TRANSPORTE TERRESTRE (50 KM)",
+    ),
+    (
+        COD_ACOMPANHANTE_OFICIAL,
+        "UNIDADE DE REMUNERACAO PARA DESLOCAMENTO DE ACOMPANHANTE POR TRANSPORTE TERRESTRE (50 KM)",
+    ),
+)
+
+
+def garantir_procedimentos_oficiais(db) -> int:
+    """Garante os dois códigos oficiais de deslocamento na tabela SIGTAP.
+
+    Idempotente. Retorna quantos registros foram criados (0 se já existiam).
+    """
+    from app.models.lab_exames import SigtapProcedimento
+
+    criados = 0
+    for cod_oficial, desc in PROCEDIMENTOS_OFICIAIS:
+        sp = db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod_oficial)
+        ).first()
+        if sp:
+            # Não sobrescreve descrição oficial importada do DATASUS se já houver;
+            # apenas garante o instrumento BPA-I e o valor unitário mínimo.
+            sp.instrumento = "BPA-I"
+            if not sp.valor_sa:
+                sp.valor_sa = VALOR_UNITARIO_OFICIAL
+            db.add(sp)
+        else:
+            db.add(
+                SigtapProcedimento(
+                    codigo=cod_oficial,
+                    descricao=desc,
+                    complexidade="MC",
+                    instrumento="BPA-I",
+                    valor_sa=VALOR_UNITARIO_OFICIAL,
+                    qtd_maxima=99,
+                )
+            )
+            criados += 1
+    return criados
+
+
+def _precisa_corrigir(codigo: str | None) -> bool:
+    """Código vazio/legado que não pode ir ao BPA."""
+    valor = (codigo or "").strip()
+    return not valor or valor.startswith("99999")
+
+
+def backfill_destinos_bpa(db) -> int:
+    """Atualiza destinos existentes para faturamento BPA, de forma idempotente.
+
+    Regras de segurança:
+    - não apaga nem recria destinos;
+    - não reativa destinos desativados manualmente;
+    - preserva quantidades já configuradas (usa 1 apenas quando ausente/zero);
+    - só substitui códigos vazios ou legados ``99999...`` por códigos oficiais.
+    """
+    from app.models.tfd import Destino
+
+    alterados = 0
+    for destino in db.exec(select(Destino)).all():
+        mudou = False
+
+        if _precisa_corrigir(destino.procedimento_sigtap):
+            destino.procedimento_sigtap = COD_PACIENTE_OFICIAL
+            mudou = True
+        if _precisa_corrigir(destino.codigo_desloc_pac):
+            destino.codigo_desloc_pac = COD_PACIENTE_OFICIAL
+            mudou = True
+        if _precisa_corrigir(destino.codigo_desloc_acomp):
+            destino.codigo_desloc_acomp = COD_ACOMPANHANTE_OFICIAL
+            mudou = True
+
+        if not destino.qtd_desloc_pac or destino.qtd_desloc_pac <= 0:
+            destino.qtd_desloc_pac = 1
+            mudou = True
+        if not destino.qtd_desloc_acomp or destino.qtd_desloc_acomp <= 0:
+            destino.qtd_desloc_acomp = destino.qtd_desloc_pac or 1
+            mudou = True
+
+        if mudou:
+            db.add(destino)
+            alterados += 1
+    return alterados
+
 
 def seed_deslocamento(db) -> dict:
-    """Upsert idempotente: 62 procedimentos + vínculo nos destinos."""
+    """Upsert idempotente executado no boot (sob advisory lock do init_db).
+
+    - Garante os procedimentos oficiais 0803010125/0803010109;
+    - mantém os 62 códigos legados apenas como de-para histórico;
+    - cria/atualiza os 31 destinos conhecidos com os códigos oficiais;
+    - faz backfill dos demais destinos já existentes em produção.
+    """
     from app.models.lab_exames import SigtapProcedimento
     from app.models.tfd import Destino
 
+    criados_oficiais = garantir_procedimentos_oficiais(db)
+
+    # Índice tolerante a caixa/acentos/espaços para reconhecer destinos já
+    # existentes em produção mesmo que tenham sido digitados de outra forma.
+    def _chave_nome(valor: str | None) -> str:
+        import unicodedata
+
+        texto = unicodedata.normalize("NFKD", (valor or "").strip().upper())
+        texto = "".join(c for c in texto if not unicodedata.combining(c))
+        return " ".join(texto.split())
+
+    destinos_por_chave = {
+        _chave_nome(d.nome_destino): d
+        for d in db.exec(select(Destino)).all()
+    }
+
     proc_novos = proc_ok = dest_ok = 0
+    # Códigos legados: permanecem no cadastro para rastreabilidade, mas com
+    # de-para explícito para o código oficial que deve ir ao BPA/SIA.
     for destino, cod_p, qtd_p, cod_a, qtd_a in DESLOCAMENTOS:
-        for cod, papel, qtd in ((cod_p, "PACIENTE", qtd_p), (cod_a, "ACOMPANHANTE", qtd_a)):
+        for cod, papel, qtd, cod_fat_oficial in (
+            (cod_p, "PACIENTE", qtd_p, COD_PACIENTE_OFICIAL),
+            (cod_a, "ACOMPANHANTE", qtd_a, COD_ACOMPANHANTE_OFICIAL),
+        ):
             obj = db.exec(
-                select(SigtapProcedimento).where(
-                    SigtapProcedimento.codigo == cod
-                )
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod)
             ).first()
             dados = {
                 "descricao": f"DESLOCAMENTO {papel} - {destino} ({qtd} X 50KM)",
                 "complexidade": "MC",
-                "instrumento": "BPA-C",
+                "instrumento": "BPA-I",
                 "qtd_maxima": qtd,
+                "valor_sa": VALOR_UNITARIO_OFICIAL,
+                "codigo_faturamento_sigtap": cod_fat_oficial,
+                "sem_codigo_especifico": True,
                 "competencia": "",
             }
             if obj:
@@ -70,19 +198,37 @@ def seed_deslocamento(db) -> dict:
                 db.add(SigtapProcedimento(codigo=cod, **dados))
                 proc_novos += 1
             proc_ok += 1
-        d = db.exec(
-            select(Destino).where(Destino.nome_destino == destino)
-        ).first()
+
+        d = destinos_por_chave.get(_chave_nome(destino))
+        if d is None:
+            d = db.exec(
+                select(Destino).where(Destino.nome_destino == destino)
+            ).first()
         vinc = {
-            "codigo_desloc_pac": cod_p, "qtd_desloc_pac": qtd_p,
-            "codigo_desloc_acomp": cod_a, "qtd_desloc_acomp": qtd_a,
+            "procedimento_sigtap": COD_PACIENTE_OFICIAL,
+            "codigo_desloc_pac": COD_PACIENTE_OFICIAL,
+            "qtd_desloc_pac": qtd_p,
+            "codigo_desloc_acomp": COD_ACOMPANHANTE_OFICIAL,
+            "qtd_desloc_acomp": qtd_a,
         }
         if d:
+            # Não mexemos em d.ativo: desativação manual deve ser respeitada.
             for k, v in vinc.items():
                 setattr(d, k, v)
             db.add(d)
         else:
-            db.add(Destino(nome_destino=destino, ativo=True, **vinc))
+            novo_destino = Destino(nome_destino=destino, ativo=True, **vinc)
+            db.add(novo_destino)
+            destinos_por_chave[_chave_nome(destino)] = novo_destino
         dest_ok += 1
+
+    destinos_backfill = backfill_destinos_bpa(db)
+
     db.commit()
-    return {"procedimentos": proc_ok, "procedimentos_novos": proc_novos, "destinos": dest_ok}
+    return {
+        "procedimentos": proc_ok,
+        "procedimentos_novos": proc_novos,
+        "procedimentos_oficiais_criados": criados_oficiais,
+        "destinos": dest_ok,
+        "destinos_backfill": destinos_backfill,
+    }

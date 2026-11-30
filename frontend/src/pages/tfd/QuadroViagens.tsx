@@ -50,6 +50,7 @@ import {
   tfdSugestao,
   tfdSemana,
   tfdTrocarVeiculoViagem,
+  tfdUnidadesHistoricoViagens,
   tfdOrdemCirculacaoBlob,
   fetchQuadroFiltros,
   saveQuadroFiltros,
@@ -233,6 +234,7 @@ export default function QuadroViagens() {
   const [novoVeiculo, setNovoVeiculo] = useState({ veiculo_id: "", motorista: "", motorista_id: "", hora: "", retorno: "" });
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
   const [novoDestino, setNovoDestino] = useState("");
+  const [historicoUnidades, setHistoricoUnidades] = useState<string[]>([]);
   const [sugestao, setSugestao] = useState<Record<string, string>>({});
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -365,6 +367,7 @@ export default function QuadroViagens() {
     tfdPacientes("").then((r) => setPacientes(pagData<Paciente>(r))).catch(() => {});
     tfdMotoristas({ limit: 200 }).then((r) => setMotoristas(pagData<Motorista>(r))).catch(() => {});
     tfdDestinos(1, 500).then((r) => setDestinos(pagData<Destino>(r))).catch(() => {});
+    tfdUnidadesHistoricoViagens().then(setHistoricoUnidades).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -1013,6 +1016,12 @@ export default function QuadroViagens() {
         observacoes: addPaxForm.observacoes,
       });
       setAddPaxViagem(null);
+      if (addPaxForm.unidade.trim()) {
+        const uPax = addPaxForm.unidade.trim();
+        setHistoricoUnidades((prev) =>
+          prev.some((u) => u.toLowerCase() === uPax.toLowerCase()) ? prev : [uPax, ...prev]
+        );
+      }
       setOk("Passageiro adicionado à viagem com sucesso.");
       await recarregar();
     } catch (e: unknown) {
@@ -1263,6 +1272,12 @@ export default function QuadroViagens() {
     try {
       if (editFila) await tfdAtualizarFilaViagem(editFila, payload);
       else await tfdCriarFilaViagem(payload);
+      if (formFila.unidade.trim()) {
+        const uFila = formFila.unidade.trim();
+        setHistoricoUnidades((prev) =>
+          prev.some((u) => u.toLowerCase() === uFila.toLowerCase()) ? prev : [uFila, ...prev]
+        );
+      }
       setModalFila(false);
       setOk(editFila ? "Registro atualizado." : "Paciente entrou na fila de viagem.");
       await recarregar();
@@ -2470,10 +2485,32 @@ export default function QuadroViagens() {
               <div>
                 <Label>Unidade / hospital</Label>
                 <Input
+                  list="lista-historico-unidades-fila"
                   value={formFila.unidade}
                   onChange={(e) => setFormFila({ ...formFila, unidade: e.target.value })}
                   placeholder="Ex: Hospital das Clínicas"
                 />
+                <datalist id="lista-historico-unidades-fila">
+                  {historicoUnidades.map((h) => (
+                    <option key={h} value={h} />
+                  ))}
+                </datalist>
+                {historicoUnidades.length > 0 && !formFila.unidade && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    <span className="text-[10px] text-ink/50 self-center mr-0.5">Sugeridos:</span>
+                    {historicoUnidades.slice(0, 4).map((h) => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => setFormFila((prev) => ({ ...prev, unidade: h }))}
+                        className="rounded-md bg-sus-900/5 hover:bg-teal/10 hover:text-teal px-1.5 py-0.5 text-[10px] text-ink/70 transition-colors"
+                        title={`Usar ${h}`}
+                      >
+                        + {h}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="md:col-span-2">
@@ -2894,13 +2931,13 @@ export default function QuadroViagens() {
                   </tr>
                   <tr className="border-b border-black">
                     <td className="border-r border-black p-1.5 font-bold bg-gray-50">DESTINO</td>
-                    <td className="border-r border-black p-1.5">{visualizarOrdem.destino || "—"}</td>
+                    <td className="border-r border-black p-1.5 break-words">{visualizarOrdem.destino || "—"}</td>
                     <td className="border-r border-black p-1.5 font-bold bg-gray-50">DEPARTAMENTO</td>
-                    <td className="p-1.5">{visualizarOrdem.unidade || "Saúde"}</td>
+                    <td className="p-1.5 break-words">{visualizarOrdem.unidade || "Saúde"}</td>
                   </tr>
                   <tr className="border-b border-black">
                     <td className="border-r border-black p-1.5 font-bold bg-gray-50">MOTORISTA/FAVORECIDO</td>
-                    <td colSpan={3} className="p-1.5 font-semibold">{visualizarOrdem.motorista || "—"}</td>
+                    <td colSpan={3} className="p-1.5 font-semibold break-words">{visualizarOrdem.motorista || "—"}</td>
                   </tr>
                   <tr className="border-b border-black">
                     <td className="border-r border-black p-1 font-bold bg-gray-50">Data saída:</td>
@@ -3010,19 +3047,36 @@ export default function QuadroViagens() {
 
                     {/* Tabela de Passageiros Centralizada na Página */}
                     <div className="w-full flex justify-center">
+                      <style>{`
+                        @media print {
+                          #ordem-print table {
+                            table-layout: auto !important;
+                            width: 100% !important;
+                          }
+                          #ordem-print td, #ordem-print th {
+                            white-space: normal !important;
+                            word-break: break-word !important;
+                            overflow-wrap: anywhere !important;
+                            vertical-align: top !important;
+                          }
+                          #ordem-print .nowrap-cell {
+                            white-space: nowrap !important;
+                          }
+                        }
+                      `}</style>
                       <table
                         className="w-full border-collapse border border-black text-[10px] md:text-[11px] leading-tight"
-                        style={{ margin: "0 auto" }}
+                        style={{ margin: "0 auto", tableLayout: "auto" }}
                       >
                         <thead>
                           <tr className="border-b border-black bg-gray-100 font-bold text-center">
-                            <th className="border-r border-black p-1 w-8">Nº</th>
-                            <th className="border-r border-black p-1 text-left">Passageiro</th>
-                            <th className="border-r border-black p-1 w-20">Data Nasc.</th>
-                            <th className="border-r border-black p-1 text-left">Tratamento / Observação</th>
-                            <th className="border-r border-black p-1 text-left w-28">Unidade</th>
-                            <th className="border-r border-black p-1 w-16">Horário</th>
-                            <th className="p-1 text-left w-24">Cidade</th>
+                            <th className="border-r border-black p-1 w-8 text-center nowrap-cell">Nº</th>
+                            <th className="border-r border-black p-1 text-left w-[24%]">Passageiro</th>
+                            <th className="border-r border-black p-1 w-20 text-center nowrap-cell">Data Nasc.</th>
+                            <th className="border-r border-black p-1 text-left w-[32%]">Tratamento / Observação</th>
+                            <th className="border-r border-black p-1 text-left w-[18%]">Unidade</th>
+                            <th className="border-r border-black p-1 w-16 text-center nowrap-cell">Horário</th>
+                            <th className="p-1 text-left w-[16%]">Cidade</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -3033,26 +3087,26 @@ export default function QuadroViagens() {
                               ? [linha.tratamento, linha.observacoes ? `Obs.: ${linha.observacoes}` : ""].filter(Boolean).join(" - ")
                               : "";
                             return (
-                              <tr key={idx} className="border-b border-black h-6">
-                                <td className="border-r border-black p-1 text-center font-bold">
+                              <tr key={idx} className="border-b border-black min-h-[24px]">
+                                <td className="border-r border-black p-1 text-center font-bold align-top nowrap-cell">
                                   {String(idx + 1).padStart(2, "0")}
                                 </td>
-                                <td className="border-r border-black px-1.5 py-0.5 truncate max-w-[180px]">
+                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
                                   {linha ? <span className="font-semibold">{linha.nome}</span> : ""}
                                 </td>
-                                <td className="border-r border-black p-1 text-center">
+                                <td className="border-r border-black p-1 text-center align-top whitespace-normal break-words nowrap-cell">
                                   {linha ? fmtNasc(linha.nascimento) : ""}
                                 </td>
-                                <td className="border-r border-black px-1.5 py-0.5 truncate max-w-[160px]">
+                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
                                   {tratObs}
                                 </td>
-                                <td className="border-r border-black px-1.5 py-0.5 truncate max-w-[120px]">
+                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
                                   {linha?.unidade || ""}
                                 </td>
-                                <td className="border-r border-black p-1 text-center font-semibold">
+                                <td className="border-r border-black p-1 text-center font-semibold align-top nowrap-cell">
                                   {linha?.hora_consulta || ""}
                                 </td>
-                                <td className="px-1.5 py-0.5 truncate max-w-[100px]">
+                                <td className="px-1.5 py-1 text-left align-top whitespace-normal break-words">
                                   {linha ? (visualizarOrdem.destino || "") : ""}
                                 </td>
                               </tr>
@@ -3421,10 +3475,32 @@ export default function QuadroViagens() {
                     <div>
                       <Label>Unidade / hospital</Label>
                       <Input
+                        list="lista-historico-unidades-pax"
                         value={addPaxForm.unidade}
                         onChange={(e) => setAddPaxForm({ ...addPaxForm, unidade: e.target.value })}
                         placeholder="Hospital ou clínica"
                       />
+                      <datalist id="lista-historico-unidades-pax">
+                        {historicoUnidades.map((h) => (
+                          <option key={h} value={h} />
+                        ))}
+                      </datalist>
+                      {historicoUnidades.length > 0 && !addPaxForm.unidade && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          <span className="text-[10px] text-ink/50 self-center mr-0.5">Sugeridos:</span>
+                          {historicoUnidades.slice(0, 3).map((h) => (
+                            <button
+                              key={h}
+                              type="button"
+                              onClick={() => setAddPaxForm((prev) => ({ ...prev, unidade: h }))}
+                              className="rounded-md bg-sus-900/5 hover:bg-teal/10 hover:text-teal px-1.5 py-0.5 text-[10px] text-ink/70 transition-colors"
+                              title={`Usar ${h}`}
+                            >
+                              + {h}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <Label>Horário da consulta</Label>

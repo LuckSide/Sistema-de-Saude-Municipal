@@ -1034,6 +1034,34 @@ export const tfdSemana = (inicio: string) =>
   api.get<{ inicio: string; dias: DiaSemana[]; frota: FrotaDia[] }>("/api/tfd/viagens/semana", { params: { inicio } }).then((r) => r.data);
 export const tfdFaturarDeslocamento = (id: number) =>
   api.post<{ criados: number; ignorados: number }>(`/api/tfd/viagens/${id}/faturar-deslocamento`).then((r) => r.data);
+export const tfdUnidadesHistoricoViagens = (destino?: string) =>
+  api.get<string[]>("/api/tfd/viagens/unidades-historico", { params: { destino: destino || undefined } }).then((r) => r.data);
+
+export type ImportarVivverResultado = {
+  sucesso: boolean;
+  simulacao: boolean;
+  substituir_existentes: boolean;
+  total_linhas: number;
+  ativos: number;
+  inativos_ignorados: number;
+  novos: number;
+  existentes: number;
+  protegidos_sigtap: number;
+  inseridos: number;
+  atualizados: number;
+  amostra_novos: { codigo: string; nome: string; tipo_fila?: string; cbo?: string; acao: string }[];
+  amostra_existentes: { codigo: string; nome: string; acao: string }[];
+  mensagem: string;
+};
+
+export const tfdImportarVivverProcedimentos = (file: File, simular: boolean = true, substituirExistentes: boolean = false) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api.post<ImportarVivverResultado>("/api/tfd/procedimentos/importar-vivver", formData, {
+    params: { simular, substituir_existentes: substituirExistentes },
+    headers: { "Content-Type": "multipart/form-data" },
+  }).then((r) => r.data);
+};
 export const tfdSugestao = (data: string, destino: string, viagemId?: number) =>
   api.get<{ veiculo: FrotaDia | null; demanda: number; assentos: number; hora_saida?: string; hora_retorno?: string; motivo: string }>("/api/tfd/viagens/sugestao", { params: { data, destino, viagem_id: viagemId ?? undefined } }).then((r) => r.data);
 export const tfdGerarViagemAutomatica = (p: { data_viagem: string; destino: string; alocar_fila?: boolean }) =>

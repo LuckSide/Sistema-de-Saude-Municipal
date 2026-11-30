@@ -12,6 +12,7 @@ import {
   tfdMotoristas,
   tfdPassageiros,
   tfdRemoverPassageiro,
+  tfdUnidadesHistoricoViagens,
   tfdVeiculos,
   tfdViagens,
   msgErro,
@@ -71,6 +72,7 @@ export default function TfdViagens() {
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
   const [destinos, setDestinos] = useState<Destino[]>([]);
+  const [historicoUnidades, setHistoricoUnidades] = useState<string[]>([]);
   const [pacientesPec, setPacientesPec] = useState<PacientePec[]>([]);
   const [buscaPac, setBuscaPac] = useState("");
   const [buscaDebounce, setBuscaDebounce] = useState("");
@@ -142,6 +144,7 @@ export default function TfdViagens() {
     tfdVeiculos().then((r) => setVeiculos(pagData<Veiculo>(r))).catch(() => {});
     tfdMotoristas({ limit: 200 }).then((r) => setMotoristas(pagData<Motorista>(r))).catch(() => {});
     tfdDestinos().then((r) => setDestinos(pagData<Destino>(r))).catch(() => {});
+    tfdUnidadesHistoricoViagens().then(setHistoricoUnidades).catch(() => {});
   }, [statusFiltro, mesFiltro, anoFiltro]);
 
   useEffect(() => {
@@ -258,6 +261,14 @@ export default function TfdViagens() {
     try {
       if (editId) await tfdAtualizarViagem(editId, payload);
       else await tfdCriarViagem(payload);
+      const unidadeSalva = form.unidade.trim();
+      if (unidadeSalva) {
+        setHistoricoUnidades((prev) =>
+          prev.some((u) => u.toLowerCase() === unidadeSalva.toLowerCase())
+            ? prev
+            : [unidadeSalva, ...prev]
+        );
+      }
       fecharModal();
       setOk(editId ? "Viagem atualizada." : "Viagem criada.");
       await carregar();
@@ -630,11 +641,17 @@ export default function TfdViagens() {
                   <div>
                     <Label className="text-xs font-bold">Unidade / Hospital</Label>
                     <Input
+                      list="historico-unidades-viagem"
                       value={form.unidade}
                       onChange={(e) => setForm({ ...form, unidade: e.target.value })}
                       placeholder="Hospital ou clínica"
                       className="mt-1 text-xs"
                     />
+                    <datalist id="historico-unidades-viagem">
+                      {historicoUnidades.map((u) => (
+                        <option key={u} value={u} />
+                      ))}
+                    </datalist>
                   </div>
                   <div>
                     <Label className="text-xs font-bold">Finalidade</Label>

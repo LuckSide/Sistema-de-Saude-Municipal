@@ -762,7 +762,20 @@ def criar_destino(data: DestinoIn, db: Session = Depends(get_db), _=Depends(need
     nome = data.nome_destino.strip()
     if db.exec(select(Destino).where(Destino.nome_destino == nome)).first():
         raise HTTPException(400, "Destino já cadastrado")
-    obj = Destino(**{**data.model_dump(), "nome_destino": nome})
+    d_dados = data.model_dump()
+    d_dados["nome_destino"] = nome
+    # Padronização SIGTAP oficial para faturamento no BPA
+    if not (d_dados.get("procedimento_sigtap") or "").strip():
+        d_dados["procedimento_sigtap"] = "0803010125"
+    if not (d_dados.get("codigo_desloc_pac") or "").strip():
+        d_dados["codigo_desloc_pac"] = "0803010125"
+    if not (d_dados.get("codigo_desloc_acomp") or "").strip():
+        d_dados["codigo_desloc_acomp"] = "0803010109"
+    if not d_dados.get("qtd_desloc_pac") or d_dados["qtd_desloc_pac"] <= 0:
+        d_dados["qtd_desloc_pac"] = 1
+    if not d_dados.get("qtd_desloc_acomp") or d_dados["qtd_desloc_acomp"] <= 0:
+        d_dados["qtd_desloc_acomp"] = d_dados["qtd_desloc_pac"]
+    obj = Destino(**d_dados)
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -779,8 +792,20 @@ def atualizar_destino(did: int, data: DestinoIn, db: Session = Depends(get_db), 
     dup = db.exec(select(Destino).where(Destino.nome_destino == nome, Destino.id != did)).first()
     if dup:
         raise HTTPException(400, "Destino já cadastrado")
-    for k, v in data.model_dump().items():
-        setattr(obj, k, v.strip() if k == "nome_destino" and isinstance(v, str) else v)
+    d_dados = data.model_dump()
+    d_dados["nome_destino"] = nome
+    if not (d_dados.get("procedimento_sigtap") or "").strip():
+        d_dados["procedimento_sigtap"] = "0803010125"
+    if not (d_dados.get("codigo_desloc_pac") or "").strip():
+        d_dados["codigo_desloc_pac"] = "0803010125"
+    if not (d_dados.get("codigo_desloc_acomp") or "").strip():
+        d_dados["codigo_desloc_acomp"] = "0803010109"
+    if not d_dados.get("qtd_desloc_pac") or d_dados["qtd_desloc_pac"] <= 0:
+        d_dados["qtd_desloc_pac"] = obj.qtd_desloc_pac or 1
+    if not d_dados.get("qtd_desloc_acomp") or d_dados["qtd_desloc_acomp"] <= 0:
+        d_dados["qtd_desloc_acomp"] = obj.qtd_desloc_acomp or d_dados["qtd_desloc_pac"]
+    for k, v in d_dados.items():
+        setattr(obj, k, v.strip() if isinstance(v, str) and k != "procedimento_sigtap" else v)
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -6568,6 +6593,239 @@ def excluir_procedimento(pid: int, db: Session = Depends(get_db), _=Depends(need
     db.commit()
 
 
+@router.post("/procedimentos/importar-vivver")
+async def importar_procedimentos_vivver_csv(
+    file: UploadFile = File(...),
+    simular: bool = Query(default=True),
+    substituir_existentes: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_catalogo", "criar")),
+):
+    """Importa procedimentos do Vivver a partir de arquivo CSV.
+
+    Regras aplicadas:
+    - Mantém a tabela SIGTAP oficial como prioridade máxima: códigos presentes em
+      ``sigtap_procedimentos`` nunca são sobrescritos por dados legados do Vivver.
+    - Ignora procedimentos com status inativo. Se o CSV não tiver coluna de status
+      (caso das exportações oficiais do Vivver), todos os registros são tratados
+      como ativos.
+    - Ignora procedimentos que já existem por padrão, com opção de
+      substituir_existentes=True (exceto os protegidos pelo SIGTAP).
+    - Cadastra os procedimentos com codigo_faturamento_sigtap='' (não liga ao BPA
+      por padrão; o vínculo é uma decisão posterior do operador).
+    - Suporta simulação prévia (simular=True), sem gravar nada.
+    """
+    _ = ator
+    import csv
+    import io
+
+    conteudo_bytes = await file.read()
+    if not conteudo_bytes:
+        raise HTTPException(400, "Arquivo CSV vazio.")
+
+    # Detecção de codificação (UTF-8 com ou sem BOM, ou Latin-1)
+    texto = None
+    for enc in ("utf-8-sig", "utf-8", "latin-1", "cp1252"):
+        try:
+            texto = conteudo_bytes.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if texto is None:
+        raise HTTPException(400, "Não foi possível decodificar o arquivo CSV. Utilize UTF-8.")
+
+    # Detecção de delimitador (, ou ;)
+    primeira_linha = texto.splitlines()[0] if texto.splitlines() else ""
+    delim = ";" if primeira_linha.count(";") > primeira_linha.count(",") else ","
+
+    f_io = io.StringIO(texto)
+    reader = csv.DictReader(f_io, delimiter=delim)
+    if not reader.fieldnames:
+        raise HTTPException(400, "Cabeçalho do CSV inválido ou não encontrado.")
+
+    # Carrega procedimentos existentes no catálogo para busca rápida.
+    # A identidade do procedimento é o código (nunca o nome: dois códigos
+    # distintos podem compartilhar o mesmo nome).
+    procs_existentes = db.exec(select(ProcedimentoCatalogo)).all()
+    mapa_codigo = {
+        p.codigo.strip(): p for p in procs_existentes if p.codigo and p.codigo.strip()
+    }
+
+    # Códigos oficiais já presentes na Tabela Unificada SIGTAP. Eles são a
+    # prioridade absoluta e não podem ser sobrescritos por códigos legados.
+    # Guardamos também a descrição oficial para batizar eventuais novos
+    # registros do catálogo com o texto do SUS, nunca com o texto legado.
+    from app.models.lab_exames import SigtapProcedimento
+
+    sigtap_oficial: dict[str, str] = {}
+    for cod_oficial, desc_oficial in db.exec(
+        select(SigtapProcedimento.codigo, SigtapProcedimento.descricao)
+    ).all():
+        chave = (cod_oficial or "").strip()
+        if chave:
+            sigtap_oficial[chave] = (desc_oficial or "").strip()
+    codigos_sigtap_oficiais = set(sigtap_oficial)
+
+    total_linhas = 0
+    ativos = 0
+    inativos_ignorados = 0
+    novos = 0
+    existentes = 0
+    protegidos_sigtap = 0
+    inseridos = 0
+    atualizados = 0
+
+    amostra_novos = []
+    amostra_existentes = []
+
+    for row in reader:
+        total_linhas += 1
+        cod = (
+            row.get("codigo_procedimento")
+            or row.get("codprocedimento")
+            or row.get("codigo")
+            or ""
+        ).strip()
+        nome = (
+            row.get("nome_procedimento")
+            or row.get("nomprocedimento")
+            or row.get("nome")
+            or row.get("descricao")
+            or ""
+        ).strip().upper()
+
+        if not cod or not nome:
+            continue
+
+        # Exportações oficiais do Vivver não trazem coluna de status. Nesse caso
+        # o registro é ativo por definição; só ignoramos quando o arquivo diz
+        # explicitamente que o procedimento está inativo.
+        st_ativo_raw = None
+        for campo_status in ("status_ativo", "ativo", "status", "situacao"):
+            if row.get(campo_status) is not None:
+                st_ativo_raw = row.get(campo_status)
+                break
+        st_ativo = (st_ativo_raw or "").strip().lower()
+        if st_ativo and st_ativo not in (
+            "sim", "s", "a", "1", "true", "ativo", "active", "habilitado"
+        ):
+            inativos_ignorados += 1
+            continue
+        ativos += 1
+
+        tipo_fila = (
+            row.get("forma_organizacao_descricao")
+            or row.get("subgrupo_descricao")
+            or row.get("categoria")
+            or row.get("servico_tipo_nome")
+            or "GERAL"
+        ).strip().upper()[:80]
+
+        # Extrai CBO sugerido se houver lista de CBOs autorizados
+        cbos_str = row.get("cbos_codigos") or row.get("cbo") or ""
+        cbo_sug = ""
+        if cbos_str:
+            tokens = [
+                _re.sub(r"\D", "", t)
+                for t in _re.split(r"[|,;/ ]+", str(cbos_str))
+                if t.strip()
+            ]
+            med_cbo = next((c for c in tokens if c.startswith("225")), None)
+            cbo_sug = (med_cbo or (tokens[0] if tokens else ""))[:10]
+
+        sem_cod = cod.startswith("99") or not (len(cod) == 10 and cod.isdigit())
+        eh_sigtap_oficial = cod in codigos_sigtap_oficiais
+        # Em código oficial, o nome do catálogo segue a Tabela Unificada.
+        nome_catalogo = (
+            sigtap_oficial[cod].upper()
+            if eh_sigtap_oficial and sigtap_oficial.get(cod)
+            else nome
+        )
+
+        # Verifica se já existe por código (identidade estável do procedimento).
+        obj_existente = mapa_codigo.get(cod)
+
+        if obj_existente:
+            existentes += 1
+            # Prioridade SIGTAP: código oficial nunca é sobrescrito por legado,
+            # mesmo com substituir_existentes=True.
+            if eh_sigtap_oficial:
+                protegidos_sigtap += 1
+                acao = "Protegido (SIGTAP oficial)"
+            else:
+                acao = "Atualizar" if substituir_existentes else "Ignorar (já existe)"
+            if len(amostra_existentes) < 15:
+                amostra_existentes.append({
+                    "codigo": cod,
+                    "nome": nome,
+                    "acao": acao,
+                })
+            if not simular and substituir_existentes and not eh_sigtap_oficial:
+                obj_existente.nome = nome
+                obj_existente.tipo_fila = tipo_fila
+                if cbo_sug and not obj_existente.codigo_especialidade:
+                    obj_existente.codigo_especialidade = cbo_sug
+                obj_existente.sem_codigo_especifico = sem_cod
+                # Nunca vincula automaticamente ao BPA: preserva eventual
+                # de-para já configurado e mantém vazio quando ainda não há.
+                obj_existente.ativo = True
+                db.add(obj_existente)
+                atualizados += 1
+        else:
+            novos += 1
+            if len(amostra_novos) < 15:
+                amostra_novos.append({
+                    "codigo": cod,
+                    "nome": nome_catalogo,
+                    "tipo_fila": tipo_fila,
+                    "cbo": cbo_sug,
+                    "acao": "Cadastrar novo" if not eh_sigtap_oficial else "Cadastrar (SIGTAP oficial)",
+                })
+            if not simular:
+                novo_proc = ProcedimentoCatalogo(
+                    codigo=cod,
+                    nome=nome_catalogo,
+                    tipo_fila=tipo_fila,
+                    codigo_especialidade=cbo_sug,
+                    nome_especialidade="",
+                    codigo_curto=tipo_fila[:10],
+                    sem_codigo_especifico=sem_cod,
+                    codigo_faturamento_sigtap="",  # Não liga ao BPA automaticamente
+                    ativo=True,
+                )
+                db.add(novo_proc)
+                mapa_codigo[cod] = novo_proc
+                inseridos += 1
+
+    if not simular:
+        db.commit()
+
+    return {
+        "sucesso": True,
+        "simulacao": simular,
+        "substituir_existentes": substituir_existentes,
+        "total_linhas": total_linhas,
+        "ativos": ativos,
+        "inativos_ignorados": inativos_ignorados,
+        "novos": novos,
+        "existentes": existentes,
+        "protegidos_sigtap": protegidos_sigtap,
+        "inseridos": inseridos,
+        "atualizados": atualizados,
+        "amostra_novos": amostra_novos,
+        "amostra_existentes": amostra_existentes,
+        "mensagem": (
+            f"Simulação concluída: {novos} novos procedimentos para importar, "
+            f"{existentes} já existentes ({protegidos_sigtap} protegidos pelo SIGTAP) "
+            f"e {inativos_ignorados} inativos ignorados."
+            if simular
+            else f"Importação concluída com sucesso: {inseridos} novos inseridos, "
+            f"{atualizados} atualizados, {protegidos_sigtap} protegidos pelo SIGTAP "
+            f"e {inativos_ignorados} inativos ignorados."
+        ),
+    }
+
+
 # ---------- CRUD Especialidades (CBO) ----------
 @router.get("/cids")
 def buscar_cids_tfd(
@@ -7542,6 +7800,88 @@ def _dia_payload(
     }
 
 
+@router.get("/viagens/unidades-historico", response_model=list[str])
+def listar_historico_unidades(
+    destino: str | None = Query(default=None, max_length=120),
+    db: Session = Depends(get_db),
+    user: User = Depends(need_any_perm("tfd_viagens", "tfd_fila_lancamento", "tfd_frota_gestao", "tfd", "tfd_agenda", "tfd_exames")),
+):
+    """Retorna histórico ordenado de unidades/hospitais digitados na fila, viagens e destinos.
+
+    A agregação é normalizada por caixa e espaços para não devolver a mesma
+    unidade em duplicidade ("Hospital X", "hospital x ", " HOSPITAL  X").
+    """
+    termo_dest = " ".join((destino or "").strip().upper().split())
+
+    # chave normalizada -> {contagem, formas de escrita, combina com o destino?}
+    registros: dict[str, dict] = {}
+
+    def registrar(valor: str | None, peso: int, combina_destino: bool = False) -> None:
+        limpo = " ".join((valor or "").strip().split())
+        if not limpo:
+            return
+        chave = limpo.upper()
+        item = registros.setdefault(
+            chave, {"contagem": 0, "formas": {}, "match": False}
+        )
+        item["contagem"] += peso
+        item["formas"][limpo] = item["formas"].get(limpo, 0) + 1
+        if combina_destino:
+            item["match"] = True
+
+    # 1. Unidades cadastradas na fila de viagens
+    for u, d in db.exec(
+        select(ViagemFila.unidade, ViagemFila.destino).where(ViagemFila.unidade != "")
+    ).all():
+        combina = bool(termo_dest) and " ".join((d or "").strip().upper().split()) == termo_dest
+        registrar(u, 1, combina)
+
+    # 2. Unidades dos passageiros vinculados
+    for (u,) in db.exec(
+        select(ViagemPaciente.unidade).where(ViagemPaciente.unidade != "")
+    ).all():
+        registrar(u, 1)
+
+    # 3. Unidades das viagens
+    for u, d in db.exec(
+        select(Viagem.unidade, Viagem.destino).where(Viagem.unidade != "")
+    ).all():
+        combina = bool(termo_dest) and " ".join((d or "").strip().upper().split()) == termo_dest
+        registrar(u, 1, combina)
+
+    # 4. Hospitais de referência nos Destinos (maior relevância)
+    for h, d in db.exec(
+        select(Destino.hospital_referencia, Destino.nome_destino).where(
+            Destino.hospital_referencia != ""
+        )
+    ).all():
+        combina = bool(termo_dest) and " ".join((d or "").strip().upper().split()) == termo_dest
+        registrar(h, 5, combina)
+
+    # Ordenação: destino selecionado primeiro, depois frequência e alfabeto.
+    # A forma exibida é a grafia mais usada para aquela chave normalizada.
+    def _forma_exibicao(item: dict) -> str:
+        def _score(kv: tuple[str, int]) -> tuple:
+            forma, quantidade = kv
+            letras = [c for c in forma if c.isalpha()]
+            proporcao_maiusculas = (
+                sum(1 for c in letras if c.isupper()) / len(letras) if letras else 0.0
+            )
+            return (quantidade, proporcao_maiusculas, forma)
+
+        return max(item["formas"].items(), key=_score)[0]
+
+    ordenados = sorted(
+        registros.items(),
+        key=lambda kv: (
+            0 if kv[1]["match"] else 1,
+            -kv[1]["contagem"],
+            kv[0],
+        ),
+    )
+    return [_forma_exibicao(item) for _, item in ordenados[:100]]
+
+
 @router.get("/viagens/dia")
 def dia_viagens(
     data: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -8109,31 +8449,47 @@ def faturar_deslocamento(
 ):
     """Lança faturamento SIGTAP de deslocamento (50 km x quantidade do destino).
 
-    Por passageiro: código paciente x qtd; com acompanhante: + código
-    acompanhante x qtd. Idempotente por (viagem, paciente, código).
+    Por passageiro: código paciente (0803010125) x qtd; com acompanhante: + código
+    acompanhante (0803010109) x qtd. Idempotente por (viagem, paciente, código).
     """
     _ = ator
     v = db.get(Viagem, vid)
     if not v:
         raise HTTPException(404, "Viagem não encontrada")
-    dest = db.exec(select(Destino).where(Destino.nome_destino == (v.destino or ""))).first()
-    if not dest or not dest.codigo_desloc_pac:
+    dest_nome = (v.destino or "").strip()
+    dest = db.exec(select(Destino).where(Destino.nome_destino == dest_nome)).first()
+    if not dest:
+        dest = db.exec(select(Destino).where(func.upper(Destino.nome_destino) == dest_nome.upper())).first()
+    if not dest:
         raise HTTPException(400, f"Destino sem deslocamento SIGTAP cadastrado ({v.destino or '—'})")
+
+    # Resolução robusta dos códigos oficiais SIGTAP (0803010125 / 0803010109)
+    cod_pac = dest.codigo_desloc_pac or dest.procedimento_sigtap or "0803010125"
+    if cod_pac.startswith("99999"):
+        cod_pac = "0803010125"
+    qtd_pac = dest.qtd_desloc_pac if (dest.qtd_desloc_pac and dest.qtd_desloc_pac > 0) else 1
+
+    cod_acomp = dest.codigo_desloc_acomp or "0803010109"
+    if cod_acomp.startswith("99999"):
+        cod_acomp = "0803010109"
+    qtd_acomp = dest.qtd_desloc_acomp if (dest.qtd_desloc_acomp and dest.qtd_desloc_acomp > 0) else qtd_pac
+
     try:
         comp = v.data_viagem.strftime("%Y-%m") if v.data_viagem else ""
     except Exception:
         comp = ""
     criados = pula = 0
     passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == vid)).all())
+    from app.models.lab_exames import SigtapProcedimento
     for p in passageiros:
         pac = db.get(Paciente, p.paciente_id)
         if pac and pac.eh_teste:
             pula += 1
             continue
-        itens = [(dest.codigo_desloc_pac, dest.qtd_desloc_pac or 0)]
-        if (p.acompanhante or "").strip() and dest.codigo_desloc_acomp:
-            itens.append((dest.codigo_desloc_acomp, dest.qtd_desloc_acomp or 0))
-        for cod, qtd in itens:
+        itens = [(cod_pac, qtd_pac, "USUÁRIO")]
+        if (p.acompanhante or "").strip() or p.acompanhante_id:
+            itens.append((cod_acomp, qtd_acomp, "ACOMPANHANTE"))
+        for cod, qtd, papel in itens:
             if not cod or not qtd:
                 pula += 1
                 continue
@@ -8147,19 +8503,27 @@ def faturar_deslocamento(
                 continue
             proc = db.exec(select(ProcedimentoCatalogo).where(
                 ProcedimentoCatalogo.codigo == cod)).first()
-            from app.models.lab_exames import SigtapProcedimento
-            val_desloc = 0.0
             sig_p = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod)).first()
+            val_desloc = 0.0
             if sig_p:
-                val_desloc = round(float(sig_p.valor_sa + sig_p.valor_sp + sig_p.valor_sh), 2)
+                val_desloc = round(float((sig_p.valor_sa or 0.0) + (sig_p.valor_sp or 0.0) + (sig_p.valor_sh or 0.0)), 2)
+            if val_desloc <= 0.0:
+                val_desloc = 4.95
+
+            desc_proc = (
+                proc.nome if proc else (
+                    sig_p.descricao if sig_p else f"DESLOCAMENTO {papel} - {v.destino}"
+                )
+            )[:150]
+
             try:
                 with db.begin_nested():
                     db.add(Faturamento(
                         viagem_id=vid, paciente_id=p.paciente_id,
-                        procedimento=(proc.nome if proc else (sig_p.descricao if sig_p else f"DESLOCAMENTO {v.destino}"))[:150],
+                        procedimento=desc_proc,
                         codigo_sigtap=cod, competencia=comp, quantidade=qtd,
                         valor=val_desloc, tipo="BPA", status="pendente",
-                        observacoes=f"Deslocamento {v.destino} ({qtd}x50km)",
+                        observacoes=f"Deslocamento {papel} {v.destino} ({qtd}x50km)",
                     ))
                     db.flush()
                 criados += 1

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Layers, Pencil, Plus, Search, ShieldCheck, ShieldOff, Trash2, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Layers, Pencil, Plus, RefreshCw, Search, ShieldCheck, ShieldOff, Trash2, Upload, X } from "lucide-react";
 import {
   labSigtap,
   msgErro,
@@ -19,6 +19,8 @@ import {
   tfdProcedimentos,
   tfdTipos,
   tfdUnificarEspecialidades,
+  tfdImportarVivverProcedimentos,
+  type ImportarVivverResultado,
   type EspecialidadeCat,
   type ProcedimentoCat,
   type SigtapProc,
@@ -98,6 +100,59 @@ export default function CatalogoExames() {
   const [buscandoSigtapRef, setBuscandoSigtapRef] = useState(false);
   const [procSigtapRefSel, setProcSigtapRefSel] = useState<SigtapProc | null>(null);
   const [salvando, setSalvando] = useState(false);
+
+  // Modal Importação CSV Vivver
+  const [modalImportarVivver, setModalImportarVivver] = useState(false);
+  const [arquivoVivver, setArquivoVivver] = useState<File | null>(null);
+  const [substituirExistentesVivver, setSubstituirExistentesVivver] = useState(false);
+  const [carregandoVivver, setCarregandoVivver] = useState(false);
+  const [salvandoVivver, setSalvandoVivver] = useState(false);
+  const [previewVivver, setPreviewVivver] = useState<ImportarVivverResultado | null>(null);
+  const [erroVivver, setErroVivver] = useState<string | null>(null);
+  const fileInputRefVivver = useRef<HTMLInputElement>(null);
+
+  async function processarArquivoVivver(file: File, substituir = substituirExistentesVivver) {
+    setErroVivver(null);
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+      setErroVivver("Por favor, selecione um arquivo no formato .csv.");
+      return;
+    }
+    setArquivoVivver(file);
+    setCarregandoVivver(true);
+    try {
+      const data = await tfdImportarVivverProcedimentos(file, true, substituir);
+      setPreviewVivver(data);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } }; message?: string })?.response?.data?.detail
+        || (err as { message?: string })?.message
+        || "Falha ao processar arquivo CSV.";
+      setErroVivver(msg);
+      setPreviewVivver(null);
+    } finally {
+      setCarregandoVivver(false);
+    }
+  }
+
+  async function confirmarImportacaoVivver() {
+    if (!arquivoVivver) return;
+    setErroVivver(null);
+    setSalvandoVivver(true);
+    try {
+      const res = await tfdImportarVivverProcedimentos(arquivoVivver, false, substituirExistentesVivver);
+      setOk(res.mensagem || `${res.inseridos} procedimentos importados com sucesso.`);
+      setModalImportarVivver(false);
+      setArquivoVivver(null);
+      setPreviewVivver(null);
+      await carregar();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } }; message?: string })?.response?.data?.detail
+        || (err as { message?: string })?.message
+        || "Erro ao importar procedimentos.";
+      setErroVivver(msg);
+    } finally {
+      setSalvandoVivver(false);
+    }
+  }
 
   useEffect(() => {
     const termo = buscaSigtapRef.trim();
@@ -329,6 +384,20 @@ export default function CatalogoExames() {
         </div>
         {aba !== "sigtap" && (
           <div className="flex items-center gap-2">
+            {aba === "procedimentos" && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setModalImportarVivver(true);
+                  setArquivoVivver(null);
+                  setPreviewVivver(null);
+                  setErroVivver(null);
+                }}
+                className="border-teal/40 text-teal hover:bg-teal/5"
+              >
+                <Upload className="h-4 w-4 mr-1" /> Importar CSV Vivver
+              </Button>
+            )}
             <Button onClick={() => abrirModal()} className="bg-teal text-white hover:bg-teal/90">
               <Plus className="h-4 w-4 mr-1" /> Novo
             </Button>
@@ -687,6 +756,235 @@ export default function CatalogoExames() {
               )}
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
               <Button onClick={salvar} disabled={salvando} className="w-full"><Plus className="h-4 w-4" />{salvando ? "Salvando…" : editId ? "Atualizar" : "Cadastrar"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalImportarVivver && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/60 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!salvandoVivver) {
+              setModalImportarVivver(false);
+              setArquivoVivver(null);
+              setPreviewVivver(null);
+              setErroVivver(null);
+            }
+          }}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-sus-900/10 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-teal/10 p-2 text-teal">
+                  <Upload className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-sus-950">
+                    Importar Catálogo de Procedimentos (CSV Vivver)
+                  </h3>
+                  <p className="text-xs text-ink/60">
+                    Carregue o arquivo CSV de exportação geral do Vivver para pré-visualizar e importar.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={salvandoVivver}
+                onClick={() => {
+                  setModalImportarVivver(false);
+                  setArquivoVivver(null);
+                  setPreviewVivver(null);
+                  setErroVivver(null);
+                }}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Content */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+              {/* Informativo de regras estritas */}
+              <div className="rounded-xl border border-teal/30 bg-teal/5 p-3.5 space-y-1.5 text-sus-950">
+                <p className="font-semibold flex items-center gap-1.5 text-teal">
+                  <ShieldCheck className="h-4 w-4" /> Diretrizes de Importação:
+                </p>
+                <ul className="list-disc pl-5 space-y-1 text-ink/75">
+                  <li><b>Tabela SIGTAP oficial priorizada:</b> códigos oficiais do SUS nunca são sobrescritos por códigos municipais legados, mesmo com a opção de substituir marcada.</li>
+                  <li><b>Filtro de inativos:</b> procedimentos marcados como inativos no Vivver são automaticamente ignorados (arquivos sem coluna de status são tratados como ativos).</li>
+                  <li><b>Faturamento BPA sob demanda:</b> os procedimentos são criados no catálogo sem vinculação automática imediata ao BPA; o vínculo pode ser conferido e feito depois.</li>
+                </ul>
+              </div>
+
+              {/* Upload Dropzone */}
+              <div
+                onClick={() => fileInputRefVivver.current?.click()}
+                className={`flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition cursor-pointer ${
+                  arquivoVivver ? "border-teal bg-teal/5" : "border-sus-900/20 hover:border-teal/60 hover:bg-sand/50"
+                }`}
+              >
+                <input
+                  ref={fileInputRefVivver}
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) processarArquivoVivver(f);
+                  }}
+                />
+                <FileText className={`h-8 w-8 mb-2 ${arquivoVivver ? "text-teal" : "text-ink/40"}`} />
+                {arquivoVivver ? (
+                  <div>
+                    <p className="font-bold text-sus-950 text-sm">{arquivoVivver.name}</p>
+                    <p className="text-[11px] text-ink/60">
+                      {(arquivoVivver.size / 1024).toFixed(1)} KB · Clique para trocar de arquivo
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="font-bold text-sus-950 text-sm">Clique ou arraste o arquivo CSV aqui</p>
+                    <p className="text-[11px] text-ink/60">Formatos aceitos: .csv</p>
+                  </div>
+                )}
+              </div>
+
+              {carregandoVivver && (
+                <div className="flex items-center justify-center gap-2 py-6 text-teal font-semibold">
+                  <RefreshCw className="h-5 w-5 animate-spin" />
+                  <span>Analisando arquivo e simulando importação...</span>
+                </div>
+              )}
+
+              {/* Painel de Pré-visualização */}
+              {previewVivver && !carregandoVivver && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                    <div className="rounded-xl border border-sus-900/10 bg-sand/30 p-3 text-center">
+                      <span className="block text-[10px] uppercase font-bold text-ink/50">Total Lidas</span>
+                      <span className="text-lg font-extrabold text-sus-950">{previewVivver.total_linhas}</span>
+                    </div>
+                    <div className="rounded-xl border border-teal/30 bg-teal/5 p-3 text-center">
+                      <span className="block text-[10px] uppercase font-bold text-teal">Novos no Catálogo</span>
+                      <span className="text-lg font-extrabold text-teal">{previewVivver.novos}</span>
+                    </div>
+                    <div className="rounded-xl border border-amber-300/40 bg-amber-500/5 p-3 text-center">
+                      <span className="block text-[10px] uppercase font-bold text-amber-700">Já Cadastrados</span>
+                      <span className="text-lg font-extrabold text-amber-800">{previewVivver.existentes}</span>
+                      {(previewVivver.protegidos_sigtap || 0) > 0 && (
+                        <span className="block text-[9px] font-semibold text-amber-700">
+                          {previewVivver.protegidos_sigtap} protegido(s) SIGTAP
+                        </span>
+                      )}
+                    </div>
+                    <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-center">
+                      <span className="block text-[10px] uppercase font-bold text-gray-500">Inativos Ignorados</span>
+                      <span className="text-lg font-extrabold text-gray-600">{previewVivver.inativos_ignorados}</span>
+                    </div>
+                  </div>
+
+                  {/* Opção para substituir existentes */}
+                  <div className="rounded-xl border border-sus-900/10 p-3 bg-white flex items-center justify-between">
+                    <div>
+                      <span className="block font-bold text-sus-950 text-xs">Substituir procedimentos que já existem</span>
+                      <span className="block text-[11px] text-ink/60">
+                        {substituirExistentesVivver
+                          ? `Atualizará os dados dos ${previewVivver.existentes} procedimentos já cadastrados, preservando ${previewVivver.protegidos_sigtap || 0} código(s) oficial(is) do SIGTAP.`
+                          : `Ignorará os ${previewVivver.existentes} procedimentos existentes, importando somente os novos.`}
+                      </span>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={substituirExistentesVivver}
+                        onChange={(e) => {
+                          const val = e.target.checked;
+                          setSubstituirExistentesVivver(val);
+                          if (arquivoVivver) processarArquivoVivver(arquivoVivver, val);
+                        }}
+                        className="h-4 w-4 accent-teal"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Amostras */}
+                  {previewVivver.amostra_novos.length > 0 && (
+                    <div className="rounded-xl border border-sus-900/10 overflow-hidden">
+                      <div className="bg-sand/50 px-3 py-1.5 font-bold text-[11px] text-sus-950 border-b border-sus-900/10">
+                        Amostra de Novos Procedimentos a Inserir ({previewVivver.novos})
+                      </div>
+                      <div className="max-h-40 overflow-y-auto divide-y divide-sus-900/5">
+                        {previewVivver.amostra_novos.map((item, idx) => (
+                          <div key={idx} className="px-3 py-1.5 flex items-center justify-between text-[11px]">
+                            <div>
+                              <span className="font-mono font-bold text-teal mr-2">{item.codigo}</span>
+                              <span className="text-sus-950">{item.nome}</span>
+                            </div>
+                            <span className="text-[10px] text-ink/50 bg-sus-900/5 px-2 py-0.5 rounded">
+                              {item.tipo_fila || "GERAL"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {erroVivver && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 flex items-center gap-1.5">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  {erroVivver}
+                </p>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-end gap-2 border-t border-sus-900/10 px-6 py-4 bg-sand/20">
+              <button
+                type="button"
+                disabled={salvandoVivver}
+                onClick={() => {
+                  setModalImportarVivver(false);
+                  setArquivoVivver(null);
+                  setPreviewVivver(null);
+                  setErroVivver(null);
+                }}
+                className="rounded-xl border border-sus-900/15 px-4 py-2 text-xs font-bold text-sus-900 hover:bg-sand"
+              >
+                Cancelar
+              </button>
+              <Button
+                onClick={confirmarImportacaoVivver}
+                disabled={
+                  salvandoVivver ||
+                  !previewVivver ||
+                  (previewVivver.novos === 0 &&
+                    (!substituirExistentesVivver ||
+                      previewVivver.existentes - (previewVivver.protegidos_sigtap || 0) <= 0))
+                }
+                className="bg-teal text-white hover:bg-teal/90"
+              >
+                {salvandoVivver ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-1.5 animate-spin" />
+                    Importando...
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                    Confirmar Importação ({(substituirExistentesVivver
+                      ? (previewVivver?.novos || 0) + (previewVivver?.existentes || 0) - (previewVivver?.protegidos_sigtap || 0)
+                      : previewVivver?.novos || 0)} registros)
+                  </>
+                )}
+              </Button>
             </div>
           </div>
         </div>

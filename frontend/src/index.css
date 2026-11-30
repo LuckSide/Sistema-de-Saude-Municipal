@@ -139,6 +139,7 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     z-index: auto !important;
     background: #fff !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
   /* Comprovante em formato compacto (estilo recibo): largura fixa,
      break-inside avoid impede quebra no meio. */
@@ -192,6 +193,26 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
+  /* Nunca cortar textos longos no papel (nomes de hospital, instruções,
+     destino, acompanhante): quebra automática em vez de truncamento. */
+  body.imprimindo-comprovante #comprovante-print,
+  body.imprimindo-comprovante #comprovante-print p,
+  body.imprimindo-comprovante #comprovante-print span,
+  body.imprimindo-comprovante #comprovante-print div,
+  body.imprimindo-comprovante #comprovante-print td,
+  body.imprimindo-comprovante #comprovante-print th {
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+  }
+  body.imprimindo-comprovante #comprovante-print table {
+    width: 100% !important;
+    table-layout: fixed !important;
+  }
+  body.imprimindo-comprovante #comprovante-print th,
+  body.imprimindo-comprovante #comprovante-print td {
+    white-space: normal !important;
+    vertical-align: top !important;
+  }
 
   /* Impressão da Ordem de Circulação de Veículos: folha limpa, tabela centralizada */
   body.imprimindo-ordem #root {
@@ -204,6 +225,7 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     z-index: auto !important;
     background: #fff !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
   body.imprimindo-ordem #ordem-print {
     position: static !important;
@@ -224,6 +246,20 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
   }
   body.imprimindo-ordem .ordem-acoes {
     display: none !important;
+  }
+  body.imprimindo-ordem #ordem-print table {
+    table-layout: auto !important;
+    width: 100% !important;
+  }
+  body.imprimindo-ordem #ordem-print th,
+  body.imprimindo-ordem #ordem-print td {
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    vertical-align: top !important;
+  }
+  body.imprimindo-ordem #ordem-print .nowrap-cell {
+    white-space: nowrap !important;
   }
   body.imprimindo-ordem .ordem-quebra-pagina {
     page-break-before: always;

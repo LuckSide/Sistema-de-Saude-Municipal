@@ -199,15 +199,44 @@ def eh_paciente_teste(paciente: Paciente | None) -> bool:
     return False
 
 
-def obter_quantidade_deslocamento(destino_nome: str | None) -> int:
-    """Retorna a quantidade de frações de 50km para o destino TFD."""
+def obter_quantidade_deslocamento(destino_nome: str | None, db: Any = None) -> int:
+    """Retorna a quantidade de frações de 50km para o destino TFD (prioriza cadastro do banco Destino)."""
+    q_pac, _ = obter_quantidades_deslocamento_pac_acomp(destino_nome, db=db)
+    return q_pac
+
+
+def obter_quantidades_deslocamento_pac_acomp(destino_nome: str | None, db: Any = None) -> tuple[int, int]:
+    """Retorna (qtd_paciente, qtd_acompanhante) de frações de 50km para o destino TFD."""
     if not destino_nome:
-        return 6
+        return 6, 6
+    if db is not None:
+        try:
+            from sqlalchemy import func
+            from app.models.tfd import Destino
+            nome_limpo = destino_nome.strip().upper()
+            d_db = db.exec(
+                select(Destino).where(func.upper(Destino.nome_destino) == nome_limpo)
+            ).first()
+            if not d_db:
+                dest_norm = remover_acentos(destino_nome)
+                todos = db.exec(select(Destino)).all()
+                for cand in todos:
+                    c_norm = remover_acentos(cand.nome_destino)
+                    if c_norm == dest_norm or c_norm in dest_norm or dest_norm in c_norm:
+                        d_db = cand
+                        break
+            if d_db:
+                q_pac = d_db.qtd_desloc_pac if (d_db.qtd_desloc_pac and d_db.qtd_desloc_pac > 0) else 1
+                q_ac = d_db.qtd_desloc_acomp if (d_db.qtd_desloc_acomp and d_db.qtd_desloc_acomp > 0) else q_pac
+                return q_pac, q_ac
+        except Exception:
+            pass
+
     nome_norm = remover_acentos(destino_nome)
     for d_chave, qtd in DESTINOS_TFD_QTD.items():
         if remover_acentos(d_chave) in nome_norm or nome_norm in remover_acentos(d_chave):
-            return qtd
-    return 6
+            return qtd, qtd
+    return 6, 6
 
 
 def formatar_header_01(
@@ -866,7 +895,7 @@ def gerar_bpa_completo_municipio(
 
         for v in viagens:
             passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == v.id)).all())
-            qtd_destino = obter_quantidade_deslocamento(v.destino)
+            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(v.destino, db=db)
 
             for vp in passageiros:
                 pac = get_paciente(vp.paciente_id)
@@ -880,9 +909,9 @@ def gerar_bpa_completo_municipio(
                         "procedimento": "0803010125",
                         "descricao_procedimento": "DESLOCAMENTO DE USUARIO",
                         "paciente": pac,
-                        "quantidade": qtd_destino,
+                        "quantidade": qtd_pac,
                         "valor_unitario": vl_tfd_user,
-                        "valor_total": round(qtd_destino * vl_tfd_user, 2),
+                        "valor_total": round(qtd_pac * vl_tfd_user, 2),
                         "cid": "",
                         "numero_autorizacao": "",
                         "servico_classificacao": "",
@@ -917,9 +946,9 @@ def gerar_bpa_completo_municipio(
                         "procedimento": "0803010109",
                         "descricao_procedimento": "DESLOCAMENTO DE ACOMPANHANTE",
                         "paciente": pac_acomp,
-                        "quantidade": qtd_destino,
+                        "quantidade": qtd_acomp,
                         "valor_unitario": vl_tfd_acomp,
-                        "valor_total": round(qtd_destino * vl_tfd_acomp, 2),
+                        "valor_total": round(qtd_acomp * vl_tfd_acomp, 2),
                         "cid": "",
                         "numero_autorizacao": "",
                         "servico_classificacao": "",
@@ -1343,7 +1372,7 @@ def obter_demonstrativo_faturamento(
         vl_acomp = float(getattr(proc_tfd_acomp, "vl_sa", 0.0) or getattr(proc_tfd_acomp, "valor_sa", 0.0) or 8.85)
 
         for v in viagens:
-            qtd_destino = obter_quantidade_deslocamento(v.destino)
+            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(v.destino, db=db)
             passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == v.id)).all())
 
             for vp in passageiros:
@@ -1362,7 +1391,7 @@ def obter_demonstrativo_faturamento(
                         "valor_total": 0.0,
                         "origem": "TFD / Transporte",
                     }
-                agregado[chave_user]["quantidade"] += qtd_destino
+                agregado[chave_user]["quantidade"] += qtd_pac
                 agregado[chave_user]["valor_total"] = round(agregado[chave_user]["quantidade"] * vl_user, 2)
 
                 # Acompanhante
@@ -1381,7 +1410,7 @@ def obter_demonstrativo_faturamento(
                             "valor_total": 0.0,
                             "origem": "TFD / Transporte",
                         }
-                    agregado[chave_acomp]["quantidade"] += qtd_destino
+                    agregado[chave_acomp]["quantidade"] += qtd_acomp
                     agregado[chave_acomp]["valor_total"] = round(agregado[chave_acomp]["quantidade"] * vl_acomp, 2)
 
     # 4. Agrupamento por CNES e Consolidação

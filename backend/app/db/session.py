@@ -1042,6 +1042,8 @@ def _init_db_impl() -> None:
         except Exception:
             pass
         try:
+            # Inclui o backfill idempotente dos destinos TFD para os códigos
+            # oficiais de deslocamento (BPA-I) já existentes em produção.
             seed_deslocamento(db)
         except Exception:
             pass
