@@ -72,7 +72,7 @@ export default function VagasAgenda() {
   const [sigtap, setSigtap] = useState<SigtapProc[]>([]);
   const [itens, setItens] = useState<ItemLote[]>([]);
   const [vagaDiretas, setVagaDiretas] = useState("0");
-  const [vagaFila, setVagaFila] = useState("20");
+
   const [vagaTipoServico, setVagaTipoServico] = useState("rotina");
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
@@ -106,7 +106,7 @@ export default function VagasAgenda() {
   const [loteLab, setLoteLab] = useState("");
   const [loteMes, setLoteMes] = useState(() => new Date().toISOString().slice(0, 7));
   const [loteDiretas, setLoteDiretas] = useState("0");
-  const [loteFila, setLoteFila] = useState("20");
+
   const [loteTipoServico, setLoteTipoServico] = useState("rotina");
   const [loteSemFds, setLoteSemFds] = useState(true);
   const [loteBloquearFeriados, setLoteBloquearFeriados] = useState(true);
@@ -299,8 +299,6 @@ export default function VagasAgenda() {
     }
     const v = vagaPorDia.get(d);
     setVagaDiretas(String(v?.vagas_diretas_totais || 0));
-    // Cota legada (sem separação) aparece como fila até o gestor definir as cotas.
-    setVagaFila(String(v?.vagas_fila_totais || v?.vagas_totais || v?.total || 20));
     setVagaTipoServico((v?.tipo_servico as string) || "rotina");
     setErro("");
     setOk("");
@@ -383,8 +381,10 @@ export default function VagasAgenda() {
       setErro("O laboratório selecionado não está autorizado para este tipo de marcação direta.");
       return;
     }
-    if (sel && sel.total > 0 && sel.livres <= 0) {
-      setErro("Dia sem vaga livre. Escolha outro dia ou amplie as vagas na aba Vagas.");
+    // A fila de espera abre a própria vaga automaticamente no backend.
+    // Somente o agendamento direto depende de cota manual já existente.
+    if (!origemFilaId && sel && sel.total > 0 && sel.livres <= 0) {
+      setErro("Dia sem vaga direta livre. Escolha outro dia ou amplie as vagas na aba Vagas.");
       return;
     }
     try {
@@ -412,27 +412,23 @@ export default function VagasAgenda() {
     setErro("");
     setOk("");
     const diretas = Number(vagaDiretas);
-    const fila = Number(vagaFila);
-    const total = diretas + fila;
     if (diaSel && diaSel < hojeISO()) {
       setErro("Dia passado indisponível (sem vagas).");
       return;
     }
-    if (
-      !diaSel || !labId ||
-      !Number.isFinite(diretas) || diretas < 0 ||
-      !Number.isFinite(fila) || fila < 0
-    ) {
-      setErro("Escolha laboratório e informe quantitativos válidos para vagas diretas e de fila.");
+    if (!diaSel || !labId || !Number.isFinite(diretas) || diretas < 0) {
+      setErro("Escolha laboratório e informe um quantitativo válido de vagas diretas.");
       return;
     }
     try {
       const payload = {
         data: diaSel,
         laboratorio_id: Number(labId),
-        vagas_totais: total,
+        // Abertura manual exclusiva de agendamento direto. A fila de espera
+        // abre a própria vaga automaticamente na marcação.
+        vagas_totais: diretas,
         vagas_diretas_totais: diretas,
-        vagas_fila_totais: fila,
+        vagas_fila_totais: 0,
         tipo_servico: vagaTipoServico,
       };
       if (vagaDiaSel) {
@@ -475,13 +471,11 @@ export default function VagasAgenda() {
     setErro("");
     setOk("");
     const diretas = Number(loteDiretas);
-    const fila = Number(loteFila);
     if (
       !loteLab || !/^\d{4}-(0[1-9]|1[0-2])$/.test(loteMes) ||
-      !Number.isFinite(diretas) || diretas < 0 || diretas > 1000 ||
-      !Number.isFinite(fila) || fila < 0 || fila > 1000
+      !Number.isFinite(diretas) || diretas < 0 || diretas > 1000
     ) {
-      setErro("Laboratório, mês/ano e quantitativos de vagas (0..1000) são obrigatórios.");
+      setErro("Laboratório, mês/ano e quantitativo de vagas diretas (0..1000) são obrigatórios.");
       return;
     }
     setLoteBusy(true);
@@ -491,9 +485,11 @@ export default function VagasAgenda() {
         laboratorio_id: Number(loteLab),
         ano,
         mes,
-        vagas_diarias: diretas + fila,
+        // Liberação mensal exclusiva de agendamento direto. A fila abre
+        // automaticamente as vagas no ato da marcação.
+        vagas_diarias: diretas,
         vagas_diretas_diarias: diretas,
-        vagas_fila_diarias: fila,
+        vagas_fila_diarias: 0,
         ignorar_fins_semana: loteSemFds,
         bloquear_feriados: loteBloquearFeriados,
         tipo_servico: loteTipoServico,
@@ -802,24 +798,17 @@ export default function VagasAgenda() {
                       Usadas na marcação direta, sem origem em fila de rotina.
                     </p>
                   </div>
-                  <div>
-                    <Label>Vagas para fila de rotina *</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      placeholder="Ex: 20"
-                      value={vagaFila}
-                      onChange={(e) => setVagaFila(e.target.value)}
-                      disabled={diaSel < hojeISO()}
-                    />
-                    <p className="mt-1 text-[11px] text-ink/55">
-                      Liberadas quando o exame é marcado a partir da fila PSF/rotina.
+                  <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/70">
+                    <b className="text-sus-950">Vagas da fila de espera</b>
+                    <p className="mt-1">
+                      Abertas automaticamente pelo sistema no momento em que o pedido
+                      da fila é marcado, sem necessidade de reservar cota manual.
                     </p>
                   </div>
                 </div>
                 {vagaDiaSel && (
                   <p className="rounded-xl bg-sand/60 px-3 py-2 text-xs text-ink/65">
-                    Atual: {(Number(vagaDiretas) || 0) + (Number(vagaFila) || 0)} total ·{" "}
+                    Atual: {Number(vagaDiretas) || 0} diretas ·{" "}
                     {vagaDiaSel.vagas_diretas_totais ?? 0} diretas ({vagaDiaSel.vagas_diretas_ocupadas ?? 0} ocup.) ·{" "}
                     {vagaDiaSel.vagas_fila_totais ?? vagaDiaSel.vagas_totais ?? vagaDiaSel.total} fila ({vagaDiaSel.vagas_fila_ocupadas ?? vagaDiaSel.vagas_ocupadas ?? vagaDiaSel.ocupadas} ocup.) ·{" "}
                     {vagaDiaSel.vagas_livres} livres.
@@ -1415,16 +1404,12 @@ export default function VagasAgenda() {
                     onChange={(e) => setLoteDiretas(e.target.value)}
                   />
                 </div>
-                <div>
-                  <Label>Vagas de fila por dia *</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    max={1000}
-                    placeholder="Ex: 20"
-                    value={loteFila}
-                    onChange={(e) => setLoteFila(e.target.value)}
-                  />
+                <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/70">
+                  <b className="text-sus-950">Fila de espera</b>
+                  <p className="mt-1">
+                    Sem cota manual. As vagas são abertas e preenchidas
+                    automaticamente na marcação dos pedidos da fila.
+                  </p>
                 </div>
               </div>
               <div>

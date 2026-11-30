@@ -350,6 +350,73 @@ class ViagemStatusConfirmacaoIn(BaseModel):
     observacoes: str = Field(default="", max_length=500)
 
 
+# ---------- Viagens recorrentes (modelos reutilizáveis) ----------
+class ViagemRecorrentePacienteIn(BaseModel):
+    paciente_id: int
+    tratamento: str = Field(default="", max_length=150)
+    unidade: str = Field(default="", max_length=150)
+    hora_consulta: str = Field(default="", max_length=5)
+    observacoes: str = Field(default="", max_length=500)
+    acompanhante: bool = False
+    acompanhante_id: int | None = None
+    acompanhante_nome: str = Field(default="", max_length=150)
+    acompanhante_cpf: str = Field(default="", max_length=14)
+
+
+class ViagemRecorrenteIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    destino: str = Field(min_length=2, max_length=120)
+    unidade: str = Field(default="", max_length=150)
+    hora_saida: str = Field(default="05:00", max_length=5)
+    hora_retorno: str = Field(default="", max_length=5)
+    veiculo_id: int | None = None
+    motorista: str = Field(default="", max_length=120)
+    motorista_id: int | None = None
+    departamento: str = Field(default="", max_length=120)
+    finalidade: str = Field(default="consulta", max_length=30)
+    ponto_saida: str = Field(default="Prefeitura Municipal de Guapé", max_length=150)
+    observacoes: str = Field(default="", max_length=500)
+    ativo: bool = True
+    pacientes: list[ViagemRecorrentePacienteIn] = Field(default_factory=list)
+
+
+class ViagemRecorrentePacienteOut(ViagemRecorrentePacienteIn):
+    id: int
+    paciente_nome: str = ""
+    paciente_cpf: str = ""
+    paciente_cns: str = ""
+    paciente_prontuario: str = ""
+
+
+class ViagemRecorrenteOut(BaseModel):
+    id: int
+    nome: str
+    destino: str
+    unidade: str = ""
+    hora_saida: str = "05:00"
+    hora_retorno: str = ""
+    veiculo_id: int | None = None
+    veiculo_placa: str = ""
+    veiculo_modelo: str = ""
+    motorista: str = ""
+    motorista_id: int | None = None
+    departamento: str = ""
+    finalidade: str = "consulta"
+    ponto_saida: str = ""
+    observacoes: str = ""
+    ativo: bool = True
+    pacientes: list[ViagemRecorrentePacienteOut] = Field(default_factory=list)
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class ViagemRecorrenteGerarIn(BaseModel):
+    data_viagem: date
+    hora_saida: str | None = Field(default=None, max_length=5)
+    hora_retorno: str | None = Field(default=None, max_length=5)
+    observacoes: str = Field(default="", max_length=500)
+
+
 # ---------- Fila de espera para viagem ----------
 class ViagemFilaIn(BaseModel):
     paciente_id: int

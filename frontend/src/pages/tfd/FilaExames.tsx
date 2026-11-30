@@ -42,6 +42,7 @@ import {
   type UnidadeSaude,
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
+import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Timeline from "../../components/Timeline";
@@ -907,6 +908,17 @@ export default function FilaExames() {
   // Filtro local imediato: dropdown responde a cada tecla mesmo antes da API voltar.
   const opcoesFiltradas = useMemo(() => {
     let list = procsDoTipo;
+    if (user?.restringe_ultrassom) {
+      list = list.filter(
+        (c) =>
+          !bloqueadoParaEnfermagem(
+            true,
+            c.exame || c.nome_procedimento,
+            c.codigo_procedimento,
+            c.tipo_fila,
+          ),
+      );
+    }
     const t = buscaExame.trim().toLowerCase();
     if (!t) return list;
     const tSemAcento = removerAcentos(t);
@@ -916,7 +928,7 @@ export default function FilaExames() {
       );
       return haystack.includes(tSemAcento);
     });
-  }, [buscaExame, procsDoTipo]);
+  }, [buscaExame, procsDoTipo, user?.restringe_ultrassom]);
 
   useEffect(() => {
     if (!modal) {

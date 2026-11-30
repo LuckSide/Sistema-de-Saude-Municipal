@@ -805,21 +805,24 @@ def grade_vagas(
 
 
 def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:
-    """Aplica a separação direta x fila preservando o agregado vagas_totais."""
+    """Aplica a abertura manual de vagas, exclusiva para agendamento direto.
+
+    A fila de espera não possui mais cota manual: quando o pedido da fila é
+    marcado, o backend cria/abre automaticamente a vaga na mesma transação.
+    Assim, ``vagas_fila_totais`` é sempre 0 na abertura manual e todo o
+    quantitativo informado é direcionado à cota direta.
+    """
     if data.vagas_diretas_totais is not None or data.vagas_fila_totais is not None:
         dr = data.vagas_diretas_totais or 0
-        fl = data.vagas_fila_totais or 0
+        # Cota de fila é automática; ignora valores manuais legados.
+        fl = 0
         obj.vagas_diretas_totais = dr
         obj.vagas_fila_totais = fl
     else:
-        # Compatibilidade com chamadas antigas: o total informado vira cota
-        # de fila quando ainda não há separação; se já há, preserva as diretas.
+        # Compatibilidade com chamadas antigas: todo o total vira cota direta.
         total = max(0, int(data.vagas_totais or 0))
-        if (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0:
-            obj.vagas_diretas_totais = 0
-            obj.vagas_fila_totais = total
-        else:
-            obj.vagas_fila_totais = max(0, total - (obj.vagas_diretas_totais or 0))
+        obj.vagas_diretas_totais = total
+        obj.vagas_fila_totais = 0
     obj.vagas_totais = (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0)
 
 
@@ -975,6 +978,12 @@ def criar_vaga(
 ):
     if data.data < date.today():
         raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    if (data.vagas_fila_totais or 0) > 0:
+        raise HTTPException(
+            400,
+            "A abertura manual é exclusiva para agendamento direto. As vagas da fila "
+            "de espera são criadas automaticamente quando o pedido é marcado.",
+        )
     lab = db.get(Laboratorio, data.laboratorio_id)
     if not lab:
         raise HTTPException(404, "Laboratório não encontrado")
@@ -1026,6 +1035,12 @@ def liberar_mes(
         raise HTTPException(404, "Laboratório não encontrado")
     if not lab.ativo:
         raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
+    if (data.vagas_fila_diarias or 0) > 0:
+        raise HTTPException(
+            400,
+            "A liberação mensal manual é exclusiva para agendamento direto. As vagas "
+            "da fila de espera são criadas automaticamente na marcação dos pedidos.",
+        )
     _, ndays = monthrange(data.ano, data.mes)
     hoje = date.today()
     criadas = atualizadas = ignoradas = mantidas = ignoradas_passado = ignoradas_feriados = 0
@@ -1053,21 +1068,26 @@ def liberar_mes(
                 ignoradas_feriados += 1
                 continue
         dias_alvo += 1
-        if data.vagas_diretas_diarias is not None or data.vagas_fila_diarias is not None:
-            dr_novo = data.vagas_diretas_diarias or 0
-            fl_novo = data.vagas_fila_diarias or 0
-            total_novo = dr_novo + fl_novo
-        else:
-            dr_novo = 0
-            fl_novo = data.vagas_diarias
-            total_novo = data.vagas_diarias
+        # A cota de fila é automática; a liberação manual abre somente diretas.
+        dr_novo = (
+            data.vagas_diretas_diarias
+            if data.vagas_diretas_diarias is not None
+            else data.vagas_diarias
+        ) or 0
         ex = db.exec(
             select(VagaLab).where(
                 VagaLab.laboratorio_id == data.laboratorio_id, VagaLab.data == d
             )
         ).first()
+        # A cota de fila é automática e é preservada; a liberação manual só
+        # altera a cota direta.
+        fl_novo = (ex.vagas_fila_totais or 0) if ex else 0
+        total_novo = dr_novo + fl_novo
         if ex:
-            if dr_novo < (ex.vagas_diretas_ocupadas or 0) or fl_novo < (ex.vagas_fila_ocupadas or 0) or total_novo < ex.vagas_ocupadas:
+            if (
+                dr_novo < (ex.vagas_diretas_ocupadas or 0)
+                or total_novo < ex.vagas_ocupadas
+            ):
                 mantidas += 1
                 continue
             ex.tipo_servico = data.tipo_servico
@@ -1114,15 +1134,20 @@ def atualizar_vaga(
         raise HTTPException(404, "Vaga não encontrada")
     if data.data < date.today() or obj.data < date.today():
         raise HTTPException(400, "Dia passado indisponível (sem vagas)")
-    if data.vagas_diretas_totais is not None or data.vagas_fila_totais is not None:
+    if (data.vagas_fila_totais or 0) > 0:
+        raise HTTPException(
+            400,
+            "A edição manual é exclusiva para agendamento direto. As vagas da fila "
+            "de espera são automáticas.",
+        )
+    if data.vagas_diretas_totais is not None:
         dr_novo = data.vagas_diretas_totais or 0
-        fl_novo = data.vagas_fila_totais or 0
     elif (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0:
-        dr_novo = 0
-        fl_novo = data.vagas_totais
+        dr_novo = data.vagas_totais or 0
     else:
-        dr_novo = obj.vagas_diretas_totais or 0
-        fl_novo = max(0, data.vagas_totais - dr_novo)
+        dr_novo = max(obj.vagas_diretas_totais or 0, data.vagas_totais or 0)
+    # A cota de fila já aberta automaticamente é preservada; nunca é editada aqui.
+    fl_novo = obj.vagas_fila_totais or 0
     if dr_novo + fl_novo < obj.vagas_ocupadas:
         raise HTTPException(400, "vagas_totais menor que vagas_ocupadas")
     if dr_novo < (obj.vagas_diretas_ocupadas or 0) or fl_novo < (obj.vagas_fila_ocupadas or 0):

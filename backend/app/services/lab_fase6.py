@@ -74,6 +74,86 @@ def vaga_livre(
     return vaga
 
 
+def garantir_vaga_fila(
+    db: Session, laboratorio_id: int, data: date, quantidade: int = 1
+) -> VagaLab:
+    """Abre/amplia automaticamente a cota de fila para a marcação.
+
+    A abertura manual de vagas é exclusiva do agendamento direto. Quando um
+    pedido da fila de espera é marcado (individual ou em lote), esta rotina
+    cria a vaga do dia ou amplia a cota de fila na mesma transação, com lock
+    pessimista, e devolve a vaga para que ``ocupar_vaga`` a preencha.
+    """
+    if data < date.today():
+        raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    quantidade = max(1, int(quantidade or 1))
+    vaga = db.exec(
+        select(VagaLab)
+        .where(
+            VagaLab.laboratorio_id == laboratorio_id,
+            VagaLab.data == data,
+        )
+        .with_for_update()
+    ).first()
+
+    if vaga is None:
+        try:
+            with db.begin_nested():
+                vaga = VagaLab(
+                    laboratorio_id=laboratorio_id,
+                    data=data,
+                    vagas_totais=quantidade,
+                    vagas_ocupadas=0,
+                    vagas_diretas_totais=0,
+                    vagas_fila_totais=quantidade,
+                )
+                db.add(vaga)
+                db.flush()
+            return vaga
+        except Exception:
+            # Corrida com outro lançamento: a unique (laboratório, data) garante
+            # que apenas uma vaga exista; reaproveita a criada pelo concorrente.
+            vaga = db.exec(
+                select(VagaLab)
+                .where(
+                    VagaLab.laboratorio_id == laboratorio_id,
+                    VagaLab.data == data,
+                )
+                .with_for_update()
+            ).first()
+            if vaga is None:
+                raise
+            return vaga
+
+    tem_separacao = (
+        (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0)
+    ) > 0
+    if not tem_separacao:
+        # Vaga legada (cota compartilhada): preserva o comportamento antigo,
+        # ampliando o total apenas se realmente faltar capacidade.
+        livres = max(
+            0, int(vaga.vagas_totais or 0) - int(vaga.vagas_ocupadas or 0)
+        )
+        if livres < quantidade:
+            vaga.vagas_totais = int(vaga.vagas_totais or 0) + (quantidade - livres)
+            db.add(vaga)
+            db.flush()
+        return vaga
+
+    livres_fila = max(
+        0,
+        int(vaga.vagas_fila_totais or 0) - int(vaga.vagas_fila_ocupadas or 0),
+    )
+    if livres_fila < quantidade:
+        vaga.vagas_fila_totais = int(vaga.vagas_fila_ocupadas or 0) + quantidade
+        vaga.vagas_totais = int(vaga.vagas_diretas_totais or 0) + int(
+            vaga.vagas_fila_totais or 0
+        )
+        db.add(vaga)
+        db.flush()
+    return vaga
+
+
 def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
     """Abate 1 vaga com proteção contra concorrência.
 
@@ -186,7 +266,11 @@ def criar_solicitacao_mestre(
             raise HTTPException(400, "Fila já agendada/cancelada")
 
     origem_vaga = "fila" if origem_fila_id else "direta"
-    vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
+    if origem_fila_id:
+        # Fila de espera: abre/amplia automaticamente a cota de fila.
+        vaga = garantir_vaga_fila(db, laboratorio_id, data_agendada, 1)
+    else:
+        vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
 
     # Verba de marcação direta: bloqueia antes de criar qualquer registro.
     # Fila/lote não consome verba direta e mantém o comportamento legado.
@@ -862,6 +946,22 @@ def agendar_lote_fila(
     """Marcação mensal em lote da fila do PSF para laboratórios conveniados."""
     if not sigtap_ids:
         sigtap_ids = list(db.exec(select(SigtapProcedimento.id).limit(2)).all())
+
+    # Reserva, em uma única operação com lock, a cota de fila necessária para
+    # todo o lote. Cada criação abaixo continua atômica e abastece a vaga.
+    validas = [
+        int(f.id)
+        for f in db.exec(
+            select(FilaPsf).where(
+                FilaPsf.id.in_(fila_ids),
+                FilaPsf.status == "na_fila",
+            )
+        ).all()
+        if f.id is not None
+    ]
+    if validas:
+        garantir_vaga_fila(db, laboratorio_id, data_agendada, len(validas))
+
     agendados: list[SolicitacaoMestre] = []
     for fid in fila_ids:
         fila = db.get(FilaPsf, fid)

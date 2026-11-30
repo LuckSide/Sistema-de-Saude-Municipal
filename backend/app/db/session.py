@@ -168,6 +168,8 @@ def _init_db_impl() -> None:
         Viagem,
         ViagemFila,
         ViagemPaciente,
+        ViagemRecorrente,
+        ViagemRecorrentePaciente,
     )
     from app.models.user import User  # noqa: F401
     from app.models.settings import SystemSettings  # noqa: F401

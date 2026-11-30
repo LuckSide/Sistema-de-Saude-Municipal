@@ -26,6 +26,8 @@ from app.models.tfd import (
     Viagem,
     ViagemFila,
     ViagemPaciente,
+    ViagemRecorrente,
+    ViagemRecorrentePaciente,
 )
 from app.models.user import User
 from app.core.pagination import Pagina, paginar
@@ -78,6 +80,10 @@ from app.schemas.tfd import (
     ViagemConfirmacaoPublicaOut,
     ViagemConfirmarIn,
     ViagemStatusConfirmacaoIn,
+    ViagemRecorrenteIn,
+    ViagemRecorrenteOut,
+    ViagemRecorrentePacienteOut,
+    ViagemRecorrenteGerarIn,
     ImportarViagensWordPreviewOut,
     ImportarViagensWordConfirmIn,
     ImportarViagensWordConfirmOut,
@@ -2232,7 +2238,15 @@ def add_passageiro(
 
 @router.delete("/viagens/{vid}/passageiros/{vpid}", status_code=204)
 def remover_passageiro(
-    vid: int, vpid: int, db: Session = Depends(get_db), ator: User = Depends(need_perm("tfd_viagens", "excluir"))
+    vid: int,
+    vpid: int,
+    acao: str = Query(
+        default="voltar_fila",
+        pattern="^(voltar_fila|remover_fila)$",
+        description="voltar_fila devolve o pedido à fila; remover_fila cancela o pedido.",
+    ),
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_viagens", "excluir")),
 ):
     viagem = db.get(Viagem, vid)
     if not viagem:
@@ -2244,10 +2258,332 @@ def remover_passageiro(
     if obj.viagem_fila_id:
         fila = db.get(ViagemFila, obj.viagem_fila_id)
         if fila and fila.status == "alocado":
-            fila.status = "aguardando"
+            if acao == "remover_fila":
+                fila.status = "cancelado"
+                motivo = (
+                    f"[Removido da viagem #{vid} em {date.today().strftime('%d/%m/%Y')} "
+                    f"por {(getattr(ator, 'nome', '') or getattr(ator, 'username', '') or 'operador')}]"
+                )
+                fila.observacoes = (
+                    f"{fila.observacoes} {motivo}".strip()
+                    if fila.observacoes
+                    else motivo
+                )[:500]
+            else:
+                fila.status = "aguardando"
             db.add(fila)
     db.delete(obj)
     db.commit()
+
+
+# ---------- Viagens recorrentes (modelos reutilizáveis) ----------
+def _viagem_recorrente_out(
+    db: Session, obj: ViagemRecorrente
+) -> ViagemRecorrenteOut:
+    pacientes = list(
+        db.exec(
+            select(ViagemRecorrentePaciente)
+            .where(ViagemRecorrentePaciente.recorrente_id == obj.id)
+            .order_by(ViagemRecorrentePaciente.id)
+        ).all()
+    )
+    ids_pac = [p.paciente_id for p in pacientes]
+    cadastros = (
+        {p.id: p for p in db.exec(select(Paciente).where(Paciente.id.in_(ids_pac))).all()}
+        if ids_pac
+        else {}
+    )
+    veiculo = db.get(Veiculo, obj.veiculo_id) if obj.veiculo_id else None
+    return ViagemRecorrenteOut(
+        id=int(obj.id),
+        nome=obj.nome,
+        destino=obj.destino,
+        unidade=obj.unidade or "",
+        hora_saida=obj.hora_saida or "05:00",
+        hora_retorno=obj.hora_retorno or "",
+        veiculo_id=obj.veiculo_id,
+        veiculo_placa=veiculo.placa if veiculo else "",
+        veiculo_modelo=veiculo.modelo if veiculo else "",
+        motorista=obj.motorista or "",
+        motorista_id=obj.motorista_id,
+        departamento=obj.departamento or "",
+        finalidade=obj.finalidade or "consulta",
+        ponto_saida=obj.ponto_saida or "",
+        observacoes=obj.observacoes or "",
+        ativo=bool(obj.ativo),
+        created_at=obj.created_at,
+        updated_at=obj.updated_at,
+        pacientes=[
+            ViagemRecorrentePacienteOut(
+                id=int(p.id),
+                paciente_id=int(p.paciente_id),
+                paciente_nome=(cadastros.get(p.paciente_id).nome if cadastros.get(p.paciente_id) else ""),
+                paciente_cpf=(cadastros.get(p.paciente_id).cpf if cadastros.get(p.paciente_id) else ""),
+                paciente_cns=(cadastros.get(p.paciente_id).cns if cadastros.get(p.paciente_id) else ""),
+                paciente_prontuario=(cadastros.get(p.paciente_id).codigo_prontuario if cadastros.get(p.paciente_id) else ""),
+                tratamento=p.tratamento or "",
+                unidade=p.unidade or "",
+                hora_consulta=p.hora_consulta or "",
+                observacoes=p.observacoes or "",
+                acompanhante=bool(p.acompanhante),
+                acompanhante_id=p.acompanhante_id,
+                acompanhante_nome=p.acompanhante_nome or "",
+                acompanhante_cpf=p.acompanhante_cpf or "",
+            )
+            for p in pacientes
+        ],
+    )
+
+
+def _sincronizar_pacientes_recorrente(
+    db: Session, recorrente_id: int, pacientes: list
+) -> None:
+    existentes = {
+        int(p.paciente_id): p
+        for p in db.exec(
+            select(ViagemRecorrentePaciente).where(
+                ViagemRecorrentePaciente.recorrente_id == recorrente_id
+            )
+        ).all()
+    }
+    vistos: set[int] = set()
+    for item in pacientes:
+        dados = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+        pid = int(dados["paciente_id"])
+        if not db.get(Paciente, pid):
+            raise HTTPException(404, f"Paciente #{pid} não encontrado.")
+        vistos.add(pid)
+        obj = existentes.get(pid)
+        if obj is None:
+            obj = ViagemRecorrentePaciente(recorrente_id=recorrente_id, paciente_id=pid)
+        for campo in (
+            "tratamento",
+            "unidade",
+            "hora_consulta",
+            "observacoes",
+            "acompanhante",
+            "acompanhante_id",
+            "acompanhante_nome",
+            "acompanhante_cpf",
+        ):
+            setattr(obj, campo, dados.get(campo, getattr(obj, campo, None)))
+        if obj.acompanhante_id:
+            acomp = db.get(Paciente, int(obj.acompanhante_id))
+            if acomp is not None:
+                obj.acompanhante = True
+                obj.acompanhante_nome = obj.acompanhante_nome or acomp.nome
+                obj.acompanhante_cpf = obj.acompanhante_cpf or (acomp.cpf or "")
+        db.add(obj)
+    for pid, obj in existentes.items():
+        if pid not in vistos:
+            db.delete(obj)
+
+
+@router.get("/viagens-recorrentes", response_model=list[ViagemRecorrenteOut])
+def listar_viagens_recorrentes(
+    somente_ativas: bool = True,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("tfd_viagens", "tfd", "tfd_frota_gestao")),
+):
+    stmt = select(ViagemRecorrente).order_by(ViagemRecorrente.nome)
+    if somente_ativas:
+        stmt = stmt.where(ViagemRecorrente.ativo == True)  # noqa: E712
+    return [_viagem_recorrente_out(db, obj) for obj in db.exec(stmt).all()]
+
+
+@router.post("/viagens-recorrentes", response_model=ViagemRecorrenteOut, status_code=201)
+def criar_viagem_recorrente(
+    data: ViagemRecorrenteIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_viagens", "criar")),
+):
+    if data.veiculo_id and not db.get(Veiculo, data.veiculo_id):
+        raise HTTPException(404, "Veículo não encontrado.")
+    if data.motorista_id and not db.get(Motorista, data.motorista_id):
+        raise HTTPException(404, "Motorista não encontrado.")
+    obj = ViagemRecorrente(
+        nome=data.nome.strip(),
+        destino=data.destino.strip().upper(),
+        unidade=data.unidade.strip(),
+        hora_saida=data.hora_saida or "05:00",
+        hora_retorno=data.hora_retorno or "",
+        veiculo_id=data.veiculo_id,
+        motorista=data.motorista.strip(),
+        motorista_id=data.motorista_id,
+        departamento=data.departamento.strip(),
+        finalidade=data.finalidade,
+        ponto_saida=data.ponto_saida.strip(),
+        observacoes=data.observacoes.strip(),
+        ativo=bool(data.ativo),
+    )
+    db.add(obj)
+    db.flush()
+    _sincronizar_pacientes_recorrente(db, int(obj.id), data.pacientes)
+    db.commit()
+    db.refresh(obj)
+    return _viagem_recorrente_out(db, obj)
+
+
+@router.put("/viagens-recorrentes/{rid}", response_model=ViagemRecorrenteOut)
+def atualizar_viagem_recorrente(
+    rid: int,
+    data: ViagemRecorrenteIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_perm("tfd_viagens", "editar")),
+):
+    obj = db.exec(
+        select(ViagemRecorrente).where(ViagemRecorrente.id == rid).with_for_update()
+    ).first()
+    if not obj:
+        raise HTTPException(404, "Viagem recorrente não encontrada.")
+    if data.veiculo_id and not db.get(Veiculo, data.veiculo_id):
+        raise HTTPException(404, "Veículo não encontrado.")
+    if data.motorista_id and not db.get(Motorista, data.motorista_id):
+        raise HTTPException(404, "Motorista não encontrado.")
+    obj.nome = data.nome.strip()
+    obj.destino = data.destino.strip().upper()
+    obj.unidade = data.unidade.strip()
+    obj.hora_saida = data.hora_saida or "05:00"
+    obj.hora_retorno = data.hora_retorno or ""
+    obj.veiculo_id = data.veiculo_id
+    obj.motorista = data.motorista.strip()
+    obj.motorista_id = data.motorista_id
+    obj.departamento = data.departamento.strip()
+    obj.finalidade = data.finalidade
+    obj.ponto_saida = data.ponto_saida.strip()
+    obj.observacoes = data.observacoes.strip()
+    obj.ativo = bool(data.ativo)
+    obj.updated_at = datetime.utcnow()
+    db.add(obj)
+    if "pacientes" in getattr(data, "model_fields_set", set()):
+        _sincronizar_pacientes_recorrente(db, rid, data.pacientes)
+    db.commit()
+    db.refresh(obj)
+    return _viagem_recorrente_out(db, obj)
+
+
+@router.delete("/viagens-recorrentes/{rid}", status_code=204)
+def excluir_viagem_recorrente(
+    rid: int,
+    db: Session = Depends(get_db),
+    _=Depends(need_perm("tfd_viagens", "excluir")),
+):
+    obj = db.get(ViagemRecorrente, rid)
+    if not obj:
+        raise HTTPException(404, "Viagem recorrente não encontrada.")
+    obj.ativo = False
+    obj.updated_at = datetime.utcnow()
+    db.add(obj)
+    db.commit()
+
+
+@router.post("/viagens-recorrentes/{rid}/gerar", response_model=dict, status_code=201)
+def gerar_viagem_recorrente(
+    rid: int,
+    data: ViagemRecorrenteGerarIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_viagens", "criar")),
+):
+    """Gera a viagem da semana a partir do modelo, com todos os pacientes."""
+    import secrets
+
+    rec = db.exec(
+        select(ViagemRecorrente)
+        .where(ViagemRecorrente.id == rid)
+        .with_for_update()
+    ).first()
+    if not rec:
+        raise HTTPException(404, "Viagem recorrente não encontrada.")
+    if not rec.ativo:
+        raise HTTPException(400, "Viagem recorrente inativa.")
+    exige_sem_retroativo(ator, data.data_viagem, True)
+    pacientes = list(
+        db.exec(
+            select(ViagemRecorrentePaciente).where(
+                ViagemRecorrentePaciente.recorrente_id == rid
+            )
+        ).all()
+    )
+    if not pacientes:
+        raise HTTPException(400, "O modelo não possui pacientes cadastrados.")
+
+    veiculo = db.get(Veiculo, rec.veiculo_id) if rec.veiculo_id else None
+    assentos = sum(2 if p.acompanhante else 1 for p in pacientes)
+    if veiculo and veiculo.capacidade and assentos > veiculo.capacidade:
+        raise HTTPException(
+            400,
+            f"Capacidade insuficiente: {assentos} assento(s) para {veiculo.capacidade} "
+            f"no veículo {veiculo.placa}.",
+        )
+
+    marcador = f"[Recorrente #{rid}]"
+    ja_existe = db.exec(
+        select(Viagem).where(
+            Viagem.data_viagem == data.data_viagem,
+            Viagem.destino == rec.destino,
+            Viagem.hora_saida == (data.hora_saida or rec.hora_saida or "05:00"),
+            Viagem.observacoes.like(f"{marcador}%"),
+        )
+    ).first()
+    if ja_existe:
+        raise HTTPException(
+            400,
+            "Esta viagem recorrente já foi gerada para a data/horário informados.",
+        )
+
+    obs_base = (data.observacoes or "").strip()
+    viagem = Viagem(
+        destino=rec.destino,
+        unidade=rec.unidade or "",
+        data_viagem=data.data_viagem,
+        hora_saida=data.hora_saida or rec.hora_saida or "05:00",
+        hora_retorno=data.hora_retorno or rec.hora_retorno or "",
+        veiculo_id=rec.veiculo_id,
+        motorista=rec.motorista or "",
+        motorista_id=rec.motorista_id,
+        departamento=rec.departamento or "",
+        data_retorno=data.data_viagem,
+        status="agendada",
+        finalidade=rec.finalidade or "consulta",
+        ponto_saida=rec.ponto_saida or "Prefeitura Municipal de Guapé",
+        observacoes=(
+            f"{marcador} {rec.nome}" + (f" | {obs_base}" if obs_base else "")
+        )[:500],
+        criado_por=(getattr(ator, "nome", "") or getattr(ator, "username", "") or "")[:120],
+    )
+    db.add(viagem)
+    db.flush()
+
+    for p in pacientes:
+        acomp_nome = p.acompanhante_nome or ""
+        acomp_cpf = p.acompanhante_cpf or ""
+        if p.acompanhante_id:
+            acomp = db.get(Paciente, int(p.acompanhante_id))
+            if acomp is not None:
+                acomp_nome = acomp_nome or acomp.nome
+                acomp_cpf = acomp_cpf or (acomp.cpf or "")
+        db.add(
+            ViagemPaciente(
+                viagem_id=int(viagem.id),
+                paciente_id=int(p.paciente_id),
+                acompanhante=acomp_nome or ("Sim" if p.acompanhante else ""),
+                acompanhante_id=p.acompanhante_id,
+                acompanhante_cpf=acomp_cpf,
+                tratamento=p.tratamento or "",
+                unidade=p.unidade or rec.unidade or "",
+                hora_consulta=p.hora_consulta or "",
+                observacoes=p.observacoes or "",
+                token_confirmacao=secrets.token_urlsafe(24),
+            )
+        )
+    db.commit()
+    db.refresh(viagem)
+    return {
+        "ok": True,
+        "viagem_id": viagem.id,
+        "passageiros": len(pacientes),
+        "mensagem": f"Viagem '{rec.nome}' gerada com {len(pacientes)} paciente(s).",
+    }
 
 
 @router.patch("/viagens/{vid}/passageiros/{vpid}/confirmacao", response_model=ViagemPacienteOut)
@@ -3969,6 +4305,19 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         payload["unidade_cep"] = getattr(uni, "cep", "") or ""
     if not payload.get("criado_por"):
         payload["criado_por"] = (ator.nome or ator.username or "")[:120]
+
+    # Trava por categoria profissional: enfermagem não lança ultrassom obstétrico/morfológico.
+    from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo
+
+    validar_lancamento_tfd_por_cbo(
+        db,
+        ator,
+        exame=payload.get("exame"),
+        codigo_procedimento=payload.get("codigo_procedimento"),
+        tipo_fila=payload.get("tipo_fila"),
+        medico_id=payload.get("medico_id"),
+    )
+
     obj = ExameFila(**payload)
     if obj.data_agendada and obj.status in ("aguardando",):
         obj.status = "agendado"
@@ -4147,6 +4496,18 @@ def criar_exames_lote(
         if not payload_obj.get("criado_por"):
             payload_obj["criado_por"] = (ator.nome or ator.username or "")[:120]
 
+        # Trava por categoria profissional no lançamento em lote.
+        from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo
+
+        validar_lancamento_tfd_por_cbo(
+            db,
+            ator,
+            exame=exame_nome,
+            codigo_procedimento=cod_proc,
+            tipo_fila=tipo_fila_item,
+            medico_id=payload_obj.get("medico_id"),
+        )
+
         obj = ExameFila(**payload_obj)
         _garantir_token(obj)
         if not obj.codigo_curto:
@@ -4216,10 +4577,23 @@ def atualizar_exames_lote(
             if fora:
                 raise HTTPException(403, "Somente o médico envolvido pode alterar a prioridade (itens sem vínculo).")
     n = 0
+    from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo
+
     for i in ids:
         obj = objs.get(i)
         if not obj:
             continue
+        # Trava por categoria profissional: ao agendar/trocar médico no lote,
+        # enfermagem não pode conduzir ultrassom obstétrico/morfológico.
+        if agendando or data.medico_id is not None:
+            validar_lancamento_tfd_por_cbo(
+                db,
+                ator,
+                exame=obj.exame,
+                codigo_procedimento=obj.codigo_procedimento,
+                tipo_fila=obj.tipo_fila,
+                medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
+            )
         if data.status:
             obj.status = data.status
         if data.limpar_data_agendada:
@@ -4933,6 +5307,19 @@ def atualizar_exame(
         setattr(obj, k, v)
     if not str(obj.tipo_fila or "").strip():
         obj.tipo_fila = "ELETIVO"
+
+    # Trava por categoria profissional: enfermagem não edita/agenda ultrassom obstétrico/morfológico.
+    from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo
+
+    validar_lancamento_tfd_por_cbo(
+        db,
+        ator,
+        exame=obj.exame,
+        codigo_procedimento=obj.codigo_procedimento,
+        tipo_fila=obj.tipo_fila,
+        medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
+    )
+
     novo_agendamento = data.data_agendada is not None and (
         data_antiga is None or data.data_agendada != data_antiga
     )

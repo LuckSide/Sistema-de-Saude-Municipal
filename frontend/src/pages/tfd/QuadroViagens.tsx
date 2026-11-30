@@ -19,6 +19,8 @@ import {
   Plus,
   Printer,
   ReceiptText,
+  Repeat2,
+  RotateCcw,
   Sparkles,
   Trash2,
   UserPlus,
@@ -73,6 +75,7 @@ import { rotuloPrioridade } from "../../utils/rotulos";
 import { retornoAutomatico, useDisponibilidade } from "../../hooks/useDisponibilidade";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
+import ViagensRecorrentesModal from "../../components/ViagensRecorrentesModal";
 import { copiarTextoClipboard } from "../../utils/clipboard";
 
 function hojeISO(): string {
@@ -205,6 +208,7 @@ export default function QuadroViagens() {
   const [buscaPac, setBuscaPac] = useState("");
   const [modalFila, setModalFila] = useState(false);
   const [modalImportarWord, setModalImportarWord] = useState(false);
+  const [modalRecorrentes, setModalRecorrentes] = useState(false);
   const [editFila, setEditFila] = useState<number | null>(null);
   const [formFila, setFormFila] = useState(vazioFila);
   const [buscaAcomp, setBuscaAcomp] = useState("");
@@ -609,6 +613,31 @@ export default function QuadroViagens() {
       setErro("Falha ao devolver.");
     } finally {
       setArrastando(null);
+    }
+  }
+
+  async function removerDaFila(vid: number, passId: number) {
+    const p = semana
+      .flatMap((d) => d.destinos.flatMap((x) => x.viagens))
+      .find((v) => v.id === vid)
+      ?.passageiros.find((x) => x.id === passId);
+    const okc = await confirmar({
+      titulo: `Remover ${p?.paciente_nome || "paciente"} da viagem e da fila?`,
+      descricao:
+        "O paciente sai da viagem e o pedido é cancelado/removido da fila de viagens. " +
+        "Use esta opção apenas para lançamentos incorretos que não devem voltar a aguardar.",
+      textoConfirmar: "Remover da fila",
+      variante: "danger",
+    });
+    if (!okc) return;
+    setErro("");
+    try {
+      await tfdRemoverPassageiro(vid, passId, "remover_fila");
+      await recarregar();
+      setOk("Paciente removido da viagem e da fila.");
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao remover da fila.";
+      setErro(msg);
     }
   }
 
@@ -1656,8 +1685,16 @@ export default function QuadroViagens() {
           </button>
           <button
             type="button"
-            onClick={() => setModalImportarWord(true)}
+            onClick={() => setModalRecorrentes(true)}
             className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-xs font-bold text-teal hover:bg-teal hover:text-white transition"
+            title="Cadastrar e reutilizar modelos de viagens recorrentes"
+          >
+            <Repeat2 className="h-4 w-4" /> Viagens Recorrentes
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalImportarWord(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-xs font-bold text-teal hover:bg-teal hover:text-white transition"
             title="Importar Ordens de Circulação de Veículos e Viagens a partir de documento Word (.docx)"
           >
             <FileText className="h-4 w-4" /> Importar do Word
@@ -1910,6 +1947,11 @@ export default function QuadroViagens() {
                               if (podeGerirFrota) dragViagem(e, v, data);
                             }}
                             onDragEnd={() => setArrastando(null)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (arrastando) return;
+                              abrirEditarViagem(v);
+                            }}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => {
                               e.preventDefault();
@@ -1960,16 +2002,9 @@ export default function QuadroViagens() {
                               <p className="mt-0.5 truncate text-[11px] font-medium text-ink/60" title={`Placa ${v.veiculo_placa}`}>Placa {v.veiculo_placa}</p>
                             )}
                             {!v.veiculo_id && v.passageiros.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                <p className="w-full truncate text-xs font-bold text-amber-700" title={`${v.passageiros.length} passageiro(s) sem veículo`}>
-                                  Sem veículo · {v.passageiros.length} passageiro(s)
-                                </p>
-                                {podeGerirFrota && (
-                                  <button onClick={() => sugerir(v.data_viagem, v.destino, v.id)} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-200" title={`Sugerir veículo p/ ${v.ocupados} assento(s) ocupado(s)`}>
-                                    <Sparkles className="h-3.5 w-3.5" /> Sugerir veículo
-                                  </button>
-                                )}
-                              </div>
+                              <p className="mt-1.5 w-full truncate text-xs font-bold text-amber-700" title={`${v.passageiros.length} passageiro(s) sem veículo`}>
+                                Sem veículo · {v.passageiros.length} passageiro(s)
+                              </p>
                             )}
                             {sugestao[`viag:${v.id}`] && (
                               <p className="mt-1 rounded-lg bg-teal/10 px-2.5 py-1 text-xs font-semibold text-teal">{sugestao[`viag:${v.id}`]}</p>
@@ -2007,141 +2042,16 @@ export default function QuadroViagens() {
                                 )}
                               </div>
                             )}
-                            {podeVerPacientes ? (
-                            <div className="mt-1.5 space-y-1.5">
-                              {v.passageiros.map((p) => {
-                                const acomp = (p.acompanhante_nome || p.acompanhante || "").trim();
-                                const stConf = p.status_confirmacao || "pendente";
-                                return (
-                                <div
-                                  key={p.id}
-                                  draggable={podeEditar && (data >= hoje || podeEditarPassadas)}
-                                  onDragStart={(e) => {
-                                    if (data < hoje && !podeEditarPassadas) {
-                                      e.preventDefault();
-                                      setErro(PASSADA_MSG);
-                                      return;
-                                    }
-                                    dragPass(e, v.id, p.id);
-                                  }}
-                                  onDragEnd={() => setArrastando(null)}
-                                  className={`flex flex-col gap-1 rounded-lg bg-sand/80 ${escalaGrade.paxPad} transition-colors hover:bg-sand/95 border border-sus-900/5`}
-                                >
-                                  <div className="flex items-center gap-1.5 w-full">
-                                    <span className="min-w-0 flex-1 truncate font-semibold text-sus-950" title={acomp ? `${p.paciente_nome} + ${acomp} (Acompanhante de ${p.paciente_nome})` : p.paciente_nome}>
-                                      <span className="inline-flex items-center gap-1.5 max-w-full">
-                                        <span className={`truncate ${escalaGrade.paxNome}`}>{p.paciente_nome}</span>
-                                        {p.prioridade ? (
-                                          <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${p.prioridade === "urgente" ? "bg-red-100 text-red-700" : "bg-sus-900/10 text-sus-900"}`}>
-                                            {rotuloPrioridade(p.prioridade)}
-                                          </span>
-                                        ) : null}
-                                      </span>
-                                      {acomp && <span className={`block truncate font-normal text-ink/60 ${escalaGrade.paxSub}`}>{acomp} (Acompanhante de {p.paciente_nome})</span>}
-                                    </span>
-                                    {acomp && <span className="shrink-0 rounded-full bg-teal/15 px-1.5 text-[10px] font-bold text-teal" title={acomp}>+1</span>}
-                                    {podeEditar && (data >= hoje || podeEditarPassadas) && (
-                                      <button onClick={() => devolver(v.id, p.id)} className="ml-auto rounded p-1 text-ink/40 hover:bg-red-50 hover:text-red-600 shrink-0" title="Devolver à fila"><X className="h-3.5 w-3.5" /></button>
-                                    )}
-                                  </div>
-
-                                  {/* Barra de Status de Confirmação e Disparo WhatsApp */}
-                                  <div className={`flex items-center justify-between gap-1 border-t border-sus-900/10 pt-1 ${escalaGrade.paxSub}`}>
-                                    <button
-                                      type="button"
-                                      onClick={() => setMenuPassageiro({ vid: v.id, pid: p.id, p })}
-                                      className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-bold transition-all hover:brightness-95 cursor-pointer"
-                                      title={p.confirmado_em ? `Confirmado em ${new Date(p.confirmado_em).toLocaleString("pt-BR")} — clique p/ gerenciar` : "Clique para gerenciar a confirmação de presença"}
-                                    >
-                                      {stConf === "confirmado" ? (
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[9px] font-bold">
-                                          <Check className="h-2.5 w-2.5" /> Confirmado
-                                        </span>
-                                      ) : stConf === "desistiu" ? (
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 px-1.5 py-0.5 text-[9px] font-bold">
-                                          <XCircle className="h-2.5 w-2.5" /> Desistiu
-                                        </span>
-                                      ) : stConf === "nao_compareceu" ? (
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-gray-200 text-gray-700 px-1.5 py-0.5 text-[9px] font-bold">
-                                          <UserX className="h-2.5 w-2.5" /> Faltou
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[9px] font-semibold">
-                                          <Clock className="h-2.5 w-2.5" /> Pendente
-                                        </span>
-                                      )}
-                                    </button>
-
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => enviarWhatsAppPassageiro(v.id, p.id)}
-                                        className="inline-flex items-center gap-1 rounded bg-teal/10 px-1.5 py-0.5 text-[9px] font-bold text-teal hover:bg-teal hover:text-white transition-colors"
-                                        title="Enviar link de confirmação no WhatsApp"
-                                      >
-                                        <MessageCircle className="h-2.5 w-2.5" /> WhatsApp
-                                      </button>
-                                    </div>
-                                  </div>
-                                </div>
-                                );
-                              })}
-                            </div>
-                            ) : (
-                            <p className="mt-1.5 rounded-lg bg-sand/70 px-2 py-1 text-xs text-ink/65">
-                              {v.ocupados} passageiro(s) · detalhe restrito ao TFD
-                            </p>
-                            )}
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sus-900/5 pt-1.5">
-                              {podeEditar && (data >= hoje || podeEditarPassadas) && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const filaSel = selFila ? fila.find((x) => x.id === selFila) : undefined;
-                                    if (filaSel && destinoCompativel(filaSel.destino, v.destino) && (!v.veiculo_id || v.vagas > 0)) {
-                                      alocar(filaSel.id, v.id, v.destino);
-                                    } else {
-                                      abrirModalAddPassageiro(v);
-                                    }
-                                  }}
-                                  className={`inline-flex items-center gap-1 rounded-lg bg-teal text-white hover:brightness-110 font-bold ${escalaGrade.botaoAcao}`}
-                                  title="Adicionar passageiro na viagem"
-                                >
-                                  <UserPlus className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {podeVerPacientes && (
-                                <>
-                                  <button onClick={() => setVisualizarOrdem(v)} className={`inline-flex items-center gap-1 rounded-lg bg-sus-900/10 font-bold text-sus-900 hover:bg-sus-900/15 ${escalaGrade.botaoAcao}`} title="Visualizar / Imprimir Ordem de Viagem">
-                                    <Printer className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button onClick={() => baixarDocx(v)} className={`inline-flex items-center gap-1 rounded-lg bg-sus-900/10 font-bold text-sus-900 hover:bg-sus-900/15 ${escalaGrade.botaoAcao}`} title="Baixar Ordem de Circulação (.docx)">
-                                    <FileDown className="h-3.5 w-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              {podeFaturar && (
-                                <button onClick={() => faturar(v)} className={`inline-flex items-center gap-1 rounded-lg bg-teal/10 font-bold text-teal hover:bg-teal/20 ${escalaGrade.botaoAcao}`} title="Gerar faturamento de deslocamento SIGTAP">
-                                  <ReceiptText className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {podeEditar && (data >= hoje || podeEditarPassadas) && (
-                                <button onClick={() => abrirEditarViagem(v)} className={`inline-flex items-center gap-1 rounded-lg bg-sus-900/10 font-bold text-sus-900 hover:bg-sus-900/15 ${escalaGrade.botaoAcao}`} title="Editar viagem (data, horário, motorista, observações)">
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {podeGerirFrota && (data >= hoje || podeEditarPassadas) && (
-                                <>
-                                  <button onClick={() => abrirTrocaVeiculo(v)} className={`inline-flex items-center gap-1 rounded-lg bg-sus-900/10 font-bold text-sus-900 hover:bg-sus-900/15 ${escalaGrade.botaoAcao}`} title="Trocar veículo/motorista">
-                                    <Bus className="h-3.5 w-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              {podeEditar && (data >= hoje || podeEditarPassadas) && (
-                                  <button onClick={() => setExcluirViagem(v)} className={`inline-flex items-center gap-1 rounded-lg bg-red-50 font-bold text-red-600 hover:bg-red-100 ml-auto ${escalaGrade.botaoAcao}`} title="Excluir viagem (passageiros voltam à fila)">
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                              )}
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-sus-900/5 pt-1.5">
+                              <p className="text-[11px] font-semibold text-ink/60">
+                                Clique para editar/gerenciar
+                              </p>
+                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold text-sus-900">
+                                {v.status}
+                              </span>
+                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold text-sus-900">
+                                {v.confirmados ?? v.passageiros.filter((p) => p.status_confirmacao === "confirmado").length} confirmados
+                              </span>
                             </div>
                           </div>
                         );
@@ -2650,6 +2560,153 @@ export default function QuadroViagens() {
               <div className="md:col-span-2"><Label>Motorista</Label><CampoMotorista motoristas={motoristasLivresEdicao} motoristaId={formViagem.motorista_id} motoristaNome={formViagem.motorista} onMudar={(id, nome) => setFormViagem({ ...formViagem, motorista_id: id, motorista: nome })} /></div>
               <div className="md:col-span-2"><Label>Observações</Label><Input value={formViagem.observacoes} onChange={(e) => setFormViagem({ ...formViagem, observacoes: e.target.value })} placeholder="Observações da viagem" /></div>
             </div>
+
+            {/* Passageiros e demais ações da viagem, concentrados no dialog unificado */}
+            <div className="mt-4 rounded-xl border border-sus-900/10">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/30 px-3 py-2">
+                <p className="text-xs font-bold text-sus-950">
+                  Passageiros ({editViagem.passageiros.length})
+                  <span className="ml-2 font-normal text-ink/55">
+                    {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos
+                  </span>
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const alvo = editViagem;
+                      setEditViagem(null);
+                      abrirModalAddPassageiro(alvo);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-teal px-2 py-1 text-[11px] font-bold text-white hover:brightness-110"
+                    title="Adicionar passageiro"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" /> Adicionar
+                  </button>
+                  {podeVerPacientes && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => { const alvo = editViagem; setEditViagem(null); setVisualizarOrdem(alvo); }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
+                        title="Imprimir ordem de circulação"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Imprimir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { const alvo = editViagem; setEditViagem(null); baixarDocx(alvo); }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
+                        title="Baixar DOCX"
+                      >
+                        <FileDown className="h-3.5 w-3.5" /> DOCX
+                      </button>
+                    </>
+                  )}
+                  {podeGerirFrota && (
+                    <button
+                      type="button"
+                      onClick={() => { const alvo = editViagem; setEditViagem(null); setTrocaVeiculo(alvo); }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
+                      title="Trocar veículo/motorista"
+                    >
+                      <Bus className="h-3.5 w-3.5" /> Veículo
+                    </button>
+                  )}
+                  {!editViagem.veiculo_id && podeGerirFrota && (
+                    <button
+                      type="button"
+                      onClick={() => { const alvo = editViagem; setEditViagem(null); sugerir(alvo.data_viagem, alvo.destino, alvo.id); }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
+                      title="Sugerir veículo"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" /> Sugerir veículo
+                    </button>
+                  )}
+                  {podeFaturar && (
+                    <button
+                      type="button"
+                      onClick={() => { const alvo = editViagem; setEditViagem(null); faturar(alvo); }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-teal/10 px-2 py-1 text-[11px] font-bold text-teal hover:bg-teal/20"
+                      title="Gerar faturamento de deslocamento SIGTAP"
+                    >
+                      <ReceiptText className="h-3.5 w-3.5" /> Faturar
+                    </button>
+                  )}
+                  {podeEditar && (
+                    <button
+                      type="button"
+                      onClick={() => { const alvo = editViagem; setEditViagem(null); setExcluirViagem(alvo); }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100"
+                      title="Excluir viagem"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Excluir
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="max-h-56 space-y-1.5 overflow-y-auto p-2">
+                {editViagem.passageiros.length === 0 && (
+                  <p className="px-2 py-3 text-center text-xs text-ink/50">
+                    Nenhum passageiro nesta viagem.
+                  </p>
+                )}
+                {editViagem.passageiros.map((p) => {
+                  const acomp = (p.acompanhante_nome || p.acompanhante || "").trim();
+                  return (
+                    <div key={p.id} className="rounded-lg border border-sus-900/10 bg-white px-2.5 py-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-sus-950">
+                          {p.paciente_nome}
+                          {acomp ? <span className="font-normal text-ink/60"> + {acomp}</span> : null}
+                        </span>
+                        <select
+                          value={p.status_confirmacao || "pendente"}
+                          onChange={(e) => alterarStatusPresenca(editViagem.id, p.id, e.target.value)}
+                          className="rounded-lg border border-sus-900/15 bg-white px-1.5 py-0.5 text-[10px] font-bold"
+                          title="Status de presença"
+                        >
+                          <option value="pendente">Pendente</option>
+                          <option value="confirmado">Confirmado</option>
+                          <option value="desistiu">Desistiu</option>
+                          <option value="nao_compareceu">Faltou</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => enviarWhatsAppPassageiro(editViagem.id, p.id)}
+                          className="rounded p-1 text-teal hover:bg-teal/10"
+                          title="Enviar confirmação no WhatsApp"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setEditViagem(null); void devolver(editViagem.id, p.id); }}
+                          className="rounded p-1 text-amber-700 hover:bg-amber-50"
+                          title="Excluir da viagem e devolver o pedido à fila"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setEditViagem(null); void removerDaFila(editViagem.id, p.id); }}
+                          className="rounded p-1 text-red-600 hover:bg-red-50"
+                          title="Excluir da viagem e cancelar/remover o pedido da fila"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      {(p.tratamento || p.hora_consulta) && (
+                        <p className="mt-0.5 truncate text-[10px] text-ink/55">
+                          {[p.tratamento, p.hora_consulta].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {erro && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
             <div className="mt-4 flex gap-2">
               <Button onClick={salvarEdicaoViagem} className="flex-1"><Pencil className="h-4 w-4" /> Salvar alterações</Button>
@@ -2998,10 +3055,7 @@ export default function QuadroViagens() {
                 </div>
               </div>
 
-              {/* Quebra de página no documento oficial caso necessário */}
-              <div className="ordem-quebra-pagina my-3 border-t-2 border-dashed border-gray-300 print:border-none"></div>
-
-              {/* Relação de Passageiros — estritamente 1 pessoa por linha; acompanhantes descem para a linha seguinte */}
+              {/* Relação de Passageiros — impressão em página única (sem quebra forçada) */}
               {(() => {
                 type LinhaFicha = {
                   nome: string;
@@ -3028,7 +3082,9 @@ export default function QuadroViagens() {
                       nome: acomp,
                       nascimento: p.acompanhante_nascimento ?? null,
                       tratamento: "Acompanhante",
-                      observacoes: `Acompanhante de ${pacNome}`,
+                      // O texto "Obs.: acompanhante do paciente" foi removido
+                      // do layout oficial; o vínculo já aparece em "Tratamento".
+                      observacoes: "",
                       unidade: p.unidade || "",
                       hora_consulta: p.hora_consulta || "",
                     });
@@ -3083,8 +3139,11 @@ export default function QuadroViagens() {
                           {/* Linhas preenchidas (1 pessoa por linha) + completadas até 15 para impressão equilibrada */}
                           {Array.from({ length: Math.max(15, linhasFicha.length) }).map((_, idx) => {
                             const linha = linhasFicha[idx];
+                            const obsLimpa = (linha?.observacoes || "")
+                              .replace(/obs\s*:?\s*acompanhante do paciente/gi, "")
+                              .trim();
                             const tratObs = linha
-                              ? [linha.tratamento, linha.observacoes ? `Obs.: ${linha.observacoes}` : ""].filter(Boolean).join(" - ")
+                              ? [linha.tratamento, obsLimpa ? `Obs.: ${obsLimpa}` : ""].filter(Boolean).join(" - ")
                               : "";
                             return (
                               <tr key={idx} className="border-b border-black min-h-[24px]">
@@ -3130,6 +3189,15 @@ export default function QuadroViagens() {
         onSucesso={() => {
           recarregar();
           setOk("Viagens e passageiros importados com sucesso a partir do arquivo Word.");
+        }}
+      />
+
+      <ViagensRecorrentesModal
+        aberto={modalRecorrentes}
+        onFechar={() => setModalRecorrentes(false)}
+        onGerou={() => {
+          recarregar();
+          setOk("Viagem gerada a partir de modelo recorrente.");
         }}
       />
 

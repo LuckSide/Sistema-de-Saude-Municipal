@@ -110,6 +110,8 @@ from app.models.tfd import (
     Viagem,
     ViagemFila,
     ViagemPaciente,
+    ViagemRecorrente,
+    ViagemRecorrentePaciente,
 )
 from app.models.user import User
 
@@ -217,6 +219,8 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     UnidadeMedico,
     AgendaProfissional,
     AgendamentoProfissional,
+    ViagemRecorrente,
+    ViagemRecorrentePaciente,
     LabTipoMarcacaoDireta,
     LabTipoMarcacaoLaboratorio,
     LabTipoMarcacaoLimite,

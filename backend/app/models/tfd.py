@@ -221,6 +221,59 @@ class ViagemFila(SQLModel, table=True):
     viagem_fila_id: int | None = Field(default=None, index=True)
 
 
+class ViagemRecorrente(SQLModel, table=True):
+    """Modelo reutilizável de viagem (destino, horários, veículo/motorista e pacientes)."""
+
+    __tablename__ = "tfd_viagens_recorrentes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    nome: str = Field(max_length=120, index=True)
+    destino: str = Field(max_length=120, index=True)
+    unidade: str = Field(default="", max_length=150)
+    hora_saida: str = Field(default="05:00", max_length=5)
+    hora_retorno: str = Field(default="", max_length=5)
+    veiculo_id: int | None = Field(default=None, foreign_key="tfd_veiculos.id", index=True)
+    motorista: str = Field(default="", max_length=120)
+    motorista_id: int | None = Field(default=None, foreign_key="tfd_motoristas.id", index=True)
+    departamento: str = Field(default="", max_length=120)
+    finalidade: str = Field(default="consulta", max_length=30)
+    ponto_saida: str = Field(default="Prefeitura Municipal de Guapé", max_length=150)
+    observacoes: str = Field(default="", max_length=500)
+    ativo: bool = Field(default=True, index=True)
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
+    )
+    updated_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class ViagemRecorrentePaciente(SQLModel, table=True):
+    """Pacientes pré-definidos de um modelo de viagem recorrente."""
+
+    __tablename__ = "tfd_viagem_recorrente_pacientes"
+    __table_args__ = (
+        UniqueConstraint(
+            "recorrente_id", "paciente_id", name="uq_tfd_recorrente_paciente"
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    recorrente_id: int = Field(foreign_key="tfd_viagens_recorrentes.id", index=True)
+    paciente_id: int = Field(foreign_key="tfd_pacientes.id", index=True)
+    tratamento: str = Field(default="", max_length=150)
+    unidade: str = Field(default="", max_length=150)
+    hora_consulta: str = Field(default="", max_length=5)
+    observacoes: str = Field(default="", max_length=500)
+    acompanhante: bool = Field(default=False)
+    acompanhante_id: int | None = Field(
+        default=None, foreign_key="tfd_pacientes.id", index=True
+    )
+    acompanhante_nome: str = Field(default="", max_length=150)
+    acompanhante_cpf: str = Field(default="", max_length=14)
+
+
 class ExameFila(SQLModel, table=True):
     __tablename__ = "tfd_exames_fila"
 

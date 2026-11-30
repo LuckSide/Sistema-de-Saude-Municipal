@@ -188,6 +188,10 @@ def gerar_ordem(
     for i, ps in enumerate(passageiros, start=1):
         trat = (ps.get("tratamento", "") or "—").strip() or "—"
         obs = (ps.get("observacoes", "") or "").strip()
+        # Remove o texto legado "Obs.: acompanhante do paciente" do modelo.
+        import re as _re
+
+        obs = _re.sub(r"(?i)obs\s*:?\s*acompanhante do paciente", "", obs).strip()
         trat_obs = f"{trat}\nObs.: {obs}" if obs else trat
         linhas.append([
             f"{i:02d}",

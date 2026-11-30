@@ -31,6 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
+import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { acoesEfetivas, type Acao } from "../../permissoes";
 import {
   fetchMedicos,
@@ -1029,8 +1030,20 @@ export default function NovaSolicitacao() {
       return nomeA.localeCompare(nomeB);
     });
 
-    return listaFinal.slice(0, 100);
-  }, [buscaProc, procedimentosFiltrados, procedimentosTodos, espFiltroCatalogo, tipoServico, procedimentosDinamicos, termoDinamico, grupoSig, subgrupoSig, cboFiltroSig]);
+    // Enfermagem não seleciona Ultrassom Obstétrico/Morfológico.
+    const permitidos = user?.restringe_ultrassom
+      ? listaFinal.filter(
+          (p) =>
+            !bloqueadoParaEnfermagem(
+              true,
+              p.exame || p.nome_procedimento,
+              p.codigo_procedimento,
+              p.tipo_fila,
+            ),
+        )
+      : listaFinal;
+    return permitidos.slice(0, 100);
+  }, [buscaProc, procedimentosFiltrados, procedimentosTodos, espFiltroCatalogo, tipoServico, procedimentosDinamicos, termoDinamico, grupoSig, subgrupoSig, cboFiltroSig, user?.restringe_ultrassom]);
 
   function aoMudarTipoServico(novo: string) {
     setTipoServico(novo);

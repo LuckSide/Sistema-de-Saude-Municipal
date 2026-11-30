@@ -1,0 +1,214 @@
+"""Restrições de lançamento por categoria profissional (CBO).
+
+Regras de negócio da regulação municipal:
+
+- Médicos (CBO 225xxx) e ginecologistas/obstetras (225250) podem lançar
+  qualquer procedimento na fila do TFD, incluindo Ultrassom Obstétrico e
+  Ultrassom Morfológico.
+- Enfermeiros (CBO 2235xx) podem lançar procedimentos na fila do TFD, mas
+  NÃO podem solicitar Ultrassom Obstétrico nem Ultrassom Morfológico.
+
+A validação é aplicada no backend (fonte da verdade) e replicada no
+frontend via o perfil retornado em ``/api/me``. Nenhuma tabela nova é
+necessária: o CBO vem do cadastro de ``Medico`` vinculado à conta.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from fastapi import HTTPException
+from sqlmodel import Session
+
+from app.models.cadastros_saude import Medico
+from app.models.user import User
+
+# CBOs que identificam enfermagem (família 2235). Inclui o CBO genérico.
+PREFIXOS_CBO_ENFERMEIRO = ("2235",)
+# CBOs médicos (família 225x).
+PREFIXOS_CBO_MEDICO = ("225",)
+
+# Códigos SIGTAP de ultrassonografia obstétrica (inclui Doppler obstétrico).
+CODIGOS_ULTRASSOM_OBSTETRICO = frozenset(
+    {
+        "0205010059",  # ULTRASSONOGRAFIA DOPPLER DE FLUXO OBSTETRICO
+        "0205020143",  # ULTRASSONOGRAFIA OBSTETRICA
+        "0205020151",  # ULTRASSONOGRAFIA OBSTETRICA C/ DOPPLER COLORIDO E PULSADO
+    }
+)
+
+
+def _sem_acentos(texto: str) -> str:
+    import unicodedata
+
+    base = unicodedata.normalize("NFKD", texto or "")
+    return "".join(c for c in base if not unicodedata.combining(c))
+
+
+def _normalizar(texto: str) -> str:
+    return _sem_acentos(texto or "").lower()
+
+
+def normalizar_cbo(cbo: str | None) -> str:
+    return "".join(c for c in (cbo or "") if c.isdigit())
+
+
+def cbo_e_enfermeiro(cbo: str | None) -> bool:
+    limpo = normalizar_cbo(cbo)
+    return bool(limpo) and limpo.startswith(PREFIXOS_CBO_ENFERMEIRO)
+
+
+def cbo_e_medico(cbo: str | None) -> bool:
+    limpo = normalizar_cbo(cbo)
+    return bool(limpo) and limpo.startswith(PREFIXOS_CBO_MEDICO)
+
+
+def procedimento_e_ultrassom_obstetrico_morfologico(
+    exame: str | None,
+    codigo_procedimento: str | None = None,
+    tipo_fila: str | None = None,
+) -> bool:
+    """Detecta Ultrassom Obstétrico / Morfológico por código ou descrição."""
+    cod = "".join(c for c in (codigo_procedimento or "") if c.isdigit())
+    if cod in CODIGOS_ULTRASSOM_OBSTETRICO:
+        return True
+
+    texto = _normalizar(f"{exame or ''} {tipo_fila or ''}")
+    if not texto.strip():
+        return False
+
+    tem_ultrassom = any(
+        termo in texto
+        for termo in (
+            "ultrassom",
+            "ultrassonografia",
+            "ultra-som",
+            "ecografia",
+            "usg",
+            "doppler",
+        )
+    )
+    if not tem_ultrassom:
+        return False
+
+    return any(
+        termo in texto
+        for termo in (
+            "obstetric",
+            "obstetríc",
+            "morfológic",
+            "morfologic",
+            "gestacional",
+            "gestac",
+        )
+    ) and "nao obstetric" not in texto and "não obstétrica" not in texto
+
+
+@dataclass(frozen=True)
+class PerfilProfissional:
+    cbo: str
+    conselho: str
+    nome: str
+    e_enfermeiro: bool
+    e_medico: bool
+    restringe_ultrassom: bool
+
+    def to_dict(self) -> dict:
+        return {
+            "cbo": self.cbo,
+            "conselho": self.conselho,
+            "nome": self.nome,
+            "e_enfermeiro": self.e_enfermeiro,
+            "e_medico": self.e_medico,
+            "restringe_ultrassom": self.restringe_ultrassom,
+        }
+
+
+def _perfil_de_medico(med: Medico) -> PerfilProfissional:
+    cbo = normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    conselho = (getattr(med, "conselho_tipo", "") or "").upper()
+    e_enfermeiro = cbo_e_enfermeiro(cbo) or conselho == "COREN"
+    e_medico = cbo_e_medico(cbo) or conselho in ("CRM", "CRO", "CREFITO", "CRP", "CRESS", "CRN", "CRFa") and not e_enfermeiro
+    return PerfilProfissional(
+        cbo=cbo,
+        conselho=conselho,
+        nome=getattr(med, "nome", "") or "",
+        e_enfermeiro=e_enfermeiro,
+        e_medico=e_medico,
+        restringe_ultrassom=e_enfermeiro,
+    )
+
+
+def perfil_usuario(db: Session, ator: User | None) -> PerfilProfissional | None:
+    """Resolve o perfil profissional a partir do médico vinculado à conta."""
+    if ator is None:
+        return None
+    mid = getattr(ator, "medico_id", None)
+    if not mid:
+        return None
+    try:
+        med = db.get(Medico, int(mid))
+    except Exception:
+        med = None
+    if not med:
+        return None
+    return _perfil_de_medico(med)
+
+
+def resolver_cbo_lancamento(
+    db: Session,
+    ator: User | None,
+    medico_id: int | None = None,
+) -> PerfilProfissional | None:
+    """Escolhe o perfil mais restritivo entre o usuário e o profissional escolhido.
+
+    A trava por enfermagem é aplicada tanto ao operador logado quanto ao
+    médico selecionado no lançamento, evitando burla por troca de médico.
+    """
+    candidatos: list[PerfilProfissional] = []
+    perfil_ator = perfil_usuario(db, ator)
+    if perfil_ator is not None:
+        candidatos.append(perfil_ator)
+    if medico_id:
+        try:
+            med = db.get(Medico, int(medico_id))
+        except Exception:
+            med = None
+        if med is not None:
+            candidatos.append(_perfil_de_medico(med))
+    if not candidatos:
+        return None
+    for perfil in candidatos:
+        if perfil.restringe_ultrassom:
+            return perfil
+    return candidatos[0]
+
+
+def validar_lancamento_tfd_por_cbo(
+    db: Session,
+    ator: User | None,
+    *,
+    exame: str | None = None,
+    codigo_procedimento: str | None = None,
+    tipo_fila: str | None = None,
+    medico_id: int | None = None,
+) -> None:
+    """Bloqueia ultrassom obstétrico/morfológico para enfermagem (HTTP 403).
+
+    Superusuário é isento (papel administrativo). Sem CBO cadastrado, mantém o
+    comportamento legado liberando o lançamento.
+    """
+    if ator is not None and bool(getattr(ator, "is_superuser", False)):
+        return
+    if not procedimento_e_ultrassom_obstetrico_morfologico(
+        exame, codigo_procedimento, tipo_fila
+    ):
+        return
+    perfil = resolver_cbo_lancamento(db, ator, medico_id)
+    if perfil is not None and perfil.restringe_ultrassom:
+        raise HTTPException(
+            403,
+            "Procedimento restrito: Ultrassom Obstétrico e Ultrassom Morfológico "
+            "só podem ser solicitados por médico (incluindo ginecologista/obstetra). "
+            "Enfermagem deve encaminhar o pedido ao profissional médico da unidade.",
+        )

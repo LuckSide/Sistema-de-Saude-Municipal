@@ -106,9 +106,11 @@ def _montar_user_out(
     unidade_medico_nome: str | None = None,
     lab_nome: str | None = None,
     paciente: object | None = None,
+    perfil_profissional: dict | None = None,
 ) -> dict:
     pid = getattr(user, "paciente_id", None)
     p_nasc = getattr(paciente, "nascimento", None) if paciente else None
+    perfil = perfil_profissional or {}
     return {
         "id": user.id,
         "username": user.username,
@@ -117,6 +119,10 @@ def _montar_user_out(
         "telas": telas_to_list(user.telas),
         "acoes": acoes_map(user),
         "medico_id": getattr(user, "medico_id", None),
+        "medico_cbo_codigo": perfil.get("cbo", ""),
+        "medico_conselho": perfil.get("conselho", ""),
+        "perfil_profissional": perfil,
+        "restringe_ultrassom": bool(perfil.get("restringe_ultrassom", False)),
         "unidade_saude_id": getattr(user, "unidade_saude_id", None),
         "unidade_saude_nome": unidade_nome,
         "unidade_saude_medico_id": unidade_medico_id,
@@ -176,6 +182,16 @@ def to_out(user: User, db: Session | None = None) -> dict:
             paciente = db.get(Paciente, pid)
         except Exception:
             pass
+    perfil_profissional = None
+    if db is not None and getattr(user, "medico_id", None):
+        try:
+            from app.services.restricoes_profissionais import perfil_usuario
+
+            perfil_obj = perfil_usuario(db, user)
+            if perfil_obj is not None:
+                perfil_profissional = perfil_obj.to_dict()
+        except Exception:
+            perfil_profissional = None
     return _montar_user_out(
         user,
         unidade_nome=unidade_nome,
@@ -183,6 +199,7 @@ def to_out(user: User, db: Session | None = None) -> dict:
         unidade_medico_nome=unidade_medico_nome,
         lab_nome=lab_nome,
         paciente=paciente,
+        perfil_profissional=perfil_profissional,
     )
 
 

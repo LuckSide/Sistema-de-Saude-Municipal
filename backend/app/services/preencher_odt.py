@@ -223,6 +223,10 @@ def preencher_ordem(dados: dict, passageiros: list[dict]) -> bytes:
                 nasc = f"{nasc[8:10]}/{nasc[5:7]}/{nasc[0:4]}" if len(nasc) == 10 and nasc[4] == "-" else ""
                 trat = (ps.get("tratamento", "") or "").strip()
                 obs = (ps.get("observacoes", "") or "").strip()
+                # Remove o texto legado "Obs.: acompanhante do paciente" do modelo.
+                obs = re.sub(
+                    r"(?i)obs\s*:?\s*acompanhante do paciente", "", obs
+                ).strip()
                 trat_obs = f"{trat}\nObs.: {obs}" if obs else trat
                 for j, v in enumerate(
                     [ps.get("paciente_nome", ""), nasc, trat_obs,

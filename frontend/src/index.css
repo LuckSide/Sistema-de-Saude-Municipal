@@ -120,8 +120,8 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     background: #fff !important;
   }
   @page {
-    size: auto;
-    margin: 15mm;
+    size: A4 portrait;
+    margin: 7mm;
   }
   /* Isolamento seguro para impressão de comprovantes */
   body.imprimindo-comprovante header,
@@ -240,16 +240,33 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     border: none !important;
     margin: 0 auto !important;
     padding: 0 !important;
-    font-size: 11px !important;
+    font-size: 8.5px !important;
+    line-height: 1.15 !important;
     background: #fff !important;
     color: #000 !important;
   }
   body.imprimindo-ordem .ordem-acoes {
     display: none !important;
   }
+  /* O comprovante/ordem deve caber em uma única folha A4. */
+  body.imprimindo-ordem .ordem-quebra-pagina {
+    display: none !important;
+    page-break-before: auto !important;
+    break-before: auto !important;
+  }
   body.imprimindo-ordem #ordem-print table {
     table-layout: auto !important;
     width: 100% !important;
+    margin-bottom: 3px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  body.imprimindo-ordem #ordem-print thead {
+    display: table-header-group !important;
+  }
+  body.imprimindo-ordem #ordem-print tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
   body.imprimindo-ordem #ordem-print th,
   body.imprimindo-ordem #ordem-print td {
@@ -257,13 +274,24 @@ div[class*="fixed"][class*="inset-0"][class*="backdrop-blur"] {
     word-break: break-word !important;
     overflow-wrap: anywhere !important;
     vertical-align: top !important;
+    padding: 1px 2px !important;
+    font-size: 8.5px !important;
+    line-height: 1.15 !important;
   }
   body.imprimindo-ordem #ordem-print .nowrap-cell {
     white-space: nowrap !important;
   }
-  body.imprimindo-ordem .ordem-quebra-pagina {
-    page-break-before: always;
-    break-before: page;
+  body.imprimindo-ordem #ordem-print h2,
+  body.imprimindo-ordem #ordem-print h3 {
+    margin: 2px 0 !important;
+    font-size: 10px !important;
+    line-height: 1.2 !important;
+  }
+  body.imprimindo-ordem #ordem-print p {
+    margin: 1px 0 !important;
+  }
+  body.imprimindo-ordem #ordem-print .ordem-assinaturas {
+    margin-top: 4px !important;
   }
 }
 

@@ -264,6 +264,10 @@ def criar_medico(
             criar_dashboard_padrao_se_ausente(db, novo_user)
         except Exception:
             pass
+        # Re-carrega o objeto após o commit (e possíveis expirações de sessão
+        # causadas por criar_dashboard_padrao_se_ausente) para que o id esteja
+        # disponível na serialização de MedicoOut.
+        db.refresh(obj)
         return _medico_to_out(
             obj,
             usuario_criado=login_usuario,

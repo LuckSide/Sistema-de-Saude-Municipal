@@ -740,6 +740,23 @@ def seed_regras_padrao_tipos_servico(db: Session, sobrescrever: bool = False) ->
     inseridos = 0
     atualizados = 0
 
+    # Garantia aditiva: tipos de Pré-Natal/Gestante sempre autorizam o
+    # ginecologista/obstetra (CBO 225250), sem remover CBOs já configurados.
+    _CBOS_PRE_NATAL_OBRIGATORIOS = ("225250", "223415", "221205")
+
+    def _garantir_cbos_pre_natal(item: TipoFila) -> bool:
+        nome_up = (item.nome or "").strip().upper()
+        if not any(k in nome_up for k in ("PRE-NATAL", "PRÉ-NATAL", "GESTANTE")):
+            return False
+        atuais = parse_cbos_lista(getattr(item, "cbos_permitidos", "") or "")
+        faltando = [c for c in _CBOS_PRE_NATAL_OBRIGATORIOS if c not in atuais]
+        if not faltando:
+            return False
+        item.cbos_permitidos = json.dumps(
+            list(dict.fromkeys([*atuais, *faltando])), ensure_ascii=False
+        )
+        return True
+
     for nome_servico, regras in REGRAS_PADRAO_TIPOS_SERVICO.items():
         nome_up = nome_servico.strip().upper()
         item = existentes.get(nome_up)
@@ -774,6 +791,8 @@ def seed_regras_padrao_tipos_servico(db: Session, sobrescrever: bool = False) ->
                 alterou = True
             if not getattr(item, "tipo_fila", "") and regras.get("tipo_fila"):
                 item.tipo_fila = regras["tipo_fila"]
+                alterou = True
+            if _garantir_cbos_pre_natal(item):
                 alterou = True
             if alterou:
                 db.add(item)

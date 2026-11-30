@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertTriangle, Check, Clock, Copy, FileText, MessageCircle, Pencil, Plus, Search, Sparkles, Trash2, UserPlus, X, XCircle } from "lucide-react";
+import { AlertTriangle, Check, Clock, Copy, FileText, MessageCircle, Pencil, Plus, Repeat2, RotateCcw, Search, Sparkles, Trash2, UserPlus, X, XCircle } from "lucide-react";
 import {
   tfdAddPassageiro,
   tfdAtualizarViagem,
@@ -32,6 +32,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
+import ViagensRecorrentesModal from "../../components/ViagensRecorrentesModal";
 import { copiarTextoClipboard } from "../../utils/clipboard";
 
 const STATUS = ["agendada", "andamento", "concluida", "cancelada"];
@@ -67,6 +68,7 @@ export default function TfdViagens() {
   const [anoFiltro, setAnoFiltro] = useState("");
   const [modal, setModal] = useState(false);
   const [modalImportarWord, setModalImportarWord] = useState(false);
+  const [modalRecorrentes, setModalRecorrentes] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState(vazio);
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
@@ -242,6 +244,38 @@ export default function TfdViagens() {
     setOk("");
   }
 
+  async function removerPassageiroViagem(
+    p: Passageiro,
+    acao: "voltar_fila" | "remover_fila",
+  ) {
+    if (!sel) return;
+    const okc = await confirmar({
+      titulo:
+        acao === "voltar_fila"
+          ? `Devolver ${p.paciente_nome} à fila?`
+          : `Remover ${p.paciente_nome} da fila?`,
+      descricao:
+        acao === "voltar_fila"
+          ? "O paciente sai desta viagem e o pedido volta ao status aguardando na fila de viagens."
+          : "O paciente sai desta viagem e o pedido é cancelado/removido da fila (não volta a aguardar).",
+      textoConfirmar: acao === "voltar_fila" ? "Devolver à fila" : "Remover da fila",
+      variante: acao === "remover_fila" ? "danger" : "primary",
+    });
+    if (!okc) return;
+    try {
+      await tfdRemoverPassageiro(sel.id, p.id, acao);
+      setPass(await tfdPassageiros(sel.id));
+      await carregar();
+      setOk(
+        acao === "voltar_fila"
+          ? "Paciente devolvido à fila de viagens."
+          : "Paciente removido da viagem e da fila.",
+      );
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Falha ao remover passageiro.");
+    }
+  }
+
   async function salvar() {
     setErro("");
     setOk("");
@@ -328,6 +362,14 @@ export default function TfdViagens() {
               ))}
             </Select>
           </div>
+          <Button
+            variant="outline"
+            onClick={() => setModalRecorrentes(true)}
+            className="border-teal/30 bg-teal/5 text-teal hover:bg-teal hover:text-white transition-colors gap-1.5"
+            title="Cadastrar e reutilizar modelos de viagens recorrentes"
+          >
+            <Repeat2 className="h-4 w-4" /> Viagens Recorrentes
+          </Button>
           <Button
             variant="outline"
             onClick={() => setModalImportarWord(true)}
@@ -525,7 +567,20 @@ export default function TfdViagens() {
                     >
                       <MessageCircle className="h-4 w-4" />
                     </button>
-                    <button onClick={async () => { await tfdRemoverPassageiro(sel.id, p.id); setPass(await tfdPassageiros(sel.id)); carregar(); }} className="rounded-lg p-1.5 text-red-600 hover:bg-red-50" title="Remover passageiro"><X className="h-4 w-4" /></button>
+                    <button
+                      onClick={() => removerPassageiroViagem(p, "voltar_fila")}
+                      className="rounded-lg p-1.5 text-amber-700 hover:bg-amber-50"
+                      title="Excluir da viagem e devolver o pedido à fila de viagens"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => removerPassageiroViagem(p, "remover_fila")}
+                      className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
+                      title="Excluir da viagem e cancelar/remover o pedido da fila"
+                    >
+                      <XCircle className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -856,6 +911,15 @@ export default function TfdViagens() {
         onSucesso={() => {
           carregar(1);
           setOk("Viagens e passageiros importados com sucesso a partir do arquivo Word.");
+        }}
+      />
+
+      <ViagensRecorrentesModal
+        aberto={modalRecorrentes}
+        onFechar={() => setModalRecorrentes(false)}
+        onGerou={() => {
+          carregar(1);
+          setOk("Viagem gerada a partir de modelo recorrente.");
         }}
       />
     </div>

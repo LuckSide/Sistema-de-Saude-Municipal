@@ -90,6 +90,17 @@ export type Usuario = {
   telas: string[];
   acoes?: Record<string, string[]>;
   medico_id?: number | null;
+  medico_cbo_codigo?: string;
+  medico_conselho?: string;
+  perfil_profissional?: {
+    cbo: string;
+    conselho: string;
+    nome: string;
+    e_enfermeiro: boolean;
+    e_medico: boolean;
+    restringe_ultrassom: boolean;
+  };
+  restringe_ultrassom?: boolean;
   unidade_saude_id?: number | null;
   unidade_saude_nome?: string | null;
   unidade_saude_medico_id?: number | null;
@@ -1338,8 +1349,85 @@ export const tfdPassageiros = (viagemId: number) =>
   api.get<Passageiro[]>(`/api/tfd/viagens/${viagemId}/passageiros`).then((r) => r.data);
 export const tfdAddPassageiro = (viagemId: number, p: Record<string, unknown>) =>
   api.post<Passageiro>(`/api/tfd/viagens/${viagemId}/passageiros`, p).then((r) => r.data);
-export const tfdRemoverPassageiro = (viagemId: number, pid: number) =>
-  api.delete(`/api/tfd/viagens/${viagemId}/passageiros/${pid}`);
+export const tfdRemoverPassageiro = (
+  viagemId: number,
+  pid: number,
+  acao: "voltar_fila" | "remover_fila" = "voltar_fila",
+) =>
+  api.delete(`/api/tfd/viagens/${viagemId}/passageiros/${pid}`, { params: { acao } });
+
+export type ViagemRecorrentePaciente = {
+  id?: number;
+  paciente_id: number;
+  paciente_nome?: string;
+  paciente_cpf?: string;
+  paciente_cns?: string;
+  paciente_prontuario?: string;
+  tratamento: string;
+  unidade: string;
+  hora_consulta: string;
+  observacoes: string;
+  acompanhante: boolean;
+  acompanhante_id?: number | null;
+  acompanhante_nome?: string;
+  acompanhante_cpf?: string;
+};
+
+export type ViagemRecorrente = {
+  id: number;
+  nome: string;
+  destino: string;
+  unidade: string;
+  hora_saida: string;
+  hora_retorno: string;
+  veiculo_id: number | null;
+  veiculo_placa: string;
+  veiculo_modelo: string;
+  motorista: string;
+  motorista_id: number | null;
+  departamento: string;
+  finalidade: string;
+  ponto_saida: string;
+  observacoes: string;
+  ativo: boolean;
+  pacientes: ViagemRecorrentePaciente[];
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export const tfdViagensRecorrentes = (somenteAtivas = true) =>
+  api
+    .get<ViagemRecorrente[]>("/api/tfd/viagens-recorrentes", {
+      params: { somente_ativas: somenteAtivas },
+    })
+    .then((r) => r.data);
+
+export const tfdCriarViagemRecorrente = (payload: Partial<ViagemRecorrente>) =>
+  api
+    .post<ViagemRecorrente>("/api/tfd/viagens-recorrentes", payload)
+    .then((r) => r.data);
+
+export const tfdAtualizarViagemRecorrente = (
+  id: number,
+  payload: Partial<ViagemRecorrente>,
+) =>
+  api
+    .put<ViagemRecorrente>(`/api/tfd/viagens-recorrentes/${id}`, payload)
+    .then((r) => r.data);
+
+export const tfdExcluirViagemRecorrente = (id: number) =>
+  api.delete(`/api/tfd/viagens-recorrentes/${id}`).then((r) => r.data);
+
+export const tfdGerarViagemRecorrente = (
+  id: number,
+  payload: { data_viagem: string; hora_saida?: string; hora_retorno?: string; observacoes?: string },
+) =>
+  api
+    .post<{ ok: boolean; viagem_id: number; passageiros: number; mensagem: string }>(
+      `/api/tfd/viagens-recorrentes/${id}/gerar`,
+      payload,
+    )
+    .then((r) => r.data);
 export const tfdAtualizarConfirmacaoPassageiro = (viagemId: number, pid: number, status_confirmacao: string, observacoes?: string) =>
   api.patch<Passageiro>(`/api/tfd/viagens/${viagemId}/passageiros/${pid}/confirmacao`, { status_confirmacao, observacoes }).then((r) => r.data);
 export const tfdEnviarWhatsAppConfirmacaoPassageiro = (viagemId: number, pid: number) =>
