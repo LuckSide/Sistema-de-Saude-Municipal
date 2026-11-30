@@ -5320,6 +5320,18 @@ def atualizar_exame(
         medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
     )
 
+    # Travas de unidade/médico do usuário também valem na edição (evita burlar o lançamento).
+    if data.medico_id is not None or (getattr(data, "medico_nome", "") or "").strip() or data.unidade_saude_id is not None:
+        from app.services.users import validar_trava_psf_usuario
+
+        validar_trava_psf_usuario(
+            db,
+            ator,
+            data.unidade_saude_id if data.unidade_saude_id is not None else obj.unidade_saude_id,
+            data.medico_id if data.medico_id is not None else obj.medico_id,
+            getattr(data, "medico_nome", "") or None,
+        )
+
     novo_agendamento = data.data_agendada is not None and (
         data_antiga is None or data.data_agendada != data_antiga
     )

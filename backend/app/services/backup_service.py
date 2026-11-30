@@ -113,7 +113,7 @@ from app.models.tfd import (
     ViagemRecorrente,
     ViagemRecorrentePaciente,
 )
-from app.models.user import User
+from app.models.user import User, UsuarioMedico
 
 logger = logging.getLogger("backup")
 
@@ -168,6 +168,7 @@ TABELAS_LEGADAS: frozenset[str] = frozenset(m.__tablename__ for m in MODELOS_LEG
 # Todos os modelos persistidos do sistema (52 tabelas: núcleo + TFD + SIGTAP + Lab + APAC + Oxigênio + Farmácia + Integrações)
 TODOS_MODELOS: list[type[SQLModel]] = [
     *MODELOS_LEGADOS,
+    UsuarioMedico,
     LabPedidoAjuste,
     FaixaNumeracaoAPAC,
     SolicitacaoAPAC,

@@ -187,6 +187,17 @@ def listar_medicos(
             if med_rt:
                 medicos.insert(0, med_rt)
 
+    # Conta com restrição por médicos específicos enxerga apenas os autorizados.
+    if _ator is not None:
+        try:
+            from app.services.users import medicos_autorizados_usuario
+
+            permitidos = medicos_autorizados_usuario(db, _ator)
+            if permitidos is not None:
+                medicos = [m for m in medicos if int(m.id) in permitidos]
+        except Exception:
+            pass
+
     if termo:
         try:
             from app.core.audit import registrar_log_pesquisa

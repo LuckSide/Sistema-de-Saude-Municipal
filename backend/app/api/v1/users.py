@@ -6,7 +6,7 @@ from sqlmodel import Session, func, select
 from app.core.deps import get_current_user, get_db, require_superuser
 from app.core.pagination import Pagina, paginar
 from app.models.tfd import Paciente
-from app.models.user import User
+from app.models.user import User, UsuarioMedico
 from app.schemas import PrimeiraTrocaIn, ResetSenhaOut, TrocarSenhaIn, UserCreate, UserOut, UserUpdate
 from app.services.users import (
     create_user,
@@ -245,6 +245,14 @@ def excluir(
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="Não pode excluir a si mesmo")
+    # Limpa vínculos com médicos autorizados (FK) antes de excluir a conta.
+    try:
+        for vinculo in db.exec(
+            select(UsuarioMedico).where(UsuarioMedico.usuario_id == user.id)
+        ).all():
+            db.delete(vinculo)
+    except Exception:
+        pass
     # Limpa prefs do dashboard (FK) antes de excluir a conta.
     try:
         from app.models.dashboard_prefs import UserDashboardPrefs

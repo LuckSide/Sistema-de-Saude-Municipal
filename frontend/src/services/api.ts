@@ -106,6 +106,9 @@ export type Usuario = {
   unidade_saude_medico_id?: number | null;
   unidade_saude_medico_nome?: string | null;
   restringir_psf_unidade_medico?: boolean;
+  restringir_medicos_especificos?: boolean;
+  medicos_especificos_ids?: number[];
+  medicos_especificos_nomes?: string[];
   laboratorio_id?: number | null;
   laboratorio_nome?: string | null;
   paciente_id?: number | null;

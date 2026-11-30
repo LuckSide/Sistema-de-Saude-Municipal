@@ -171,7 +171,7 @@ def _init_db_impl() -> None:
         ViagemRecorrente,
         ViagemRecorrentePaciente,
     )
-    from app.models.user import User  # noqa: F401
+    from app.models.user import User, UsuarioMedico  # noqa: F401
     from app.models.settings import SystemSettings  # noqa: F401
     from app.models.integracoes import (  # noqa: F401
         IntegrationSettings,
@@ -573,6 +573,23 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_psf_unidade_medico BOOLEAN DEFAULT FALSE NOT NULL"))
             except Exception:
                 pass
+        if "restringir_medicos_especificos" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_medicos_especificos BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
+        try:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS usuarios_medicos ("
+                "id SERIAL PRIMARY KEY, "
+                "usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, "
+                "medico_id INTEGER NOT NULL REFERENCES medicos(id) ON DELETE CASCADE, "
+                "CONSTRAINT uq_usuario_medico UNIQUE (usuario_id, medico_id))"
+            ))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_medicos_usuario_id ON usuarios_medicos (usuario_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_medicos_medico_id ON usuarios_medicos (medico_id)"))
+        except Exception:
+            pass
         try:
             conn.execute(text("UPDATE usuarios SET permite_retroativo = TRUE WHERE permite_retroativo IS NULL"))
         except Exception:

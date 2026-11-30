@@ -71,6 +71,7 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useUndo } from "../../components/UndoToast";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { rotuloPrioridade } from "../../utils/rotulos";
 import { retornoAutomatico, useDisponibilidade } from "../../hooks/useDisponibilidade";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
@@ -215,7 +216,8 @@ export default function QuadroViagens() {
   const [destinoDropdownAberto, setDestinoDropdownAberto] = useState(false);
   // Gestão direta da viagem no card semanal.
   const [editViagem, setEditViagem] = useState<DiaViagem | null>(null);
-  const [formViagem, setFormViagem] = useState({ destino: "", data_viagem: "", hora_saida: "", hora_retorno: "", motorista: "", motorista_id: "", observacoes: "" });
+  const [formViagem, setFormViagem] = useState({ destino: "", data_viagem: "", hora_saida: "", hora_retorno: "", motorista: "", motorista_id: "", status: "", observacoes: "" });
+  const [formViagemOriginal, setFormViagemOriginal] = useState(formViagem);
   const [destinos, setDestinos] = useState<Destino[]>([]);
   const [trocaVeiculo, setTrocaVeiculo] = useState<DiaViagem | null>(null);
   const [trocaVeiculoId, setTrocaVeiculoId] = useState("");
@@ -279,6 +281,16 @@ export default function QuadroViagens() {
     acompanhante_cpf: "",
   });
   const [salvandoAddPax, setSalvandoAddPax] = useState(false);
+
+  const viagemDirty = useMemo(
+    () => !!editViagem && JSON.stringify(formViagem) !== JSON.stringify(formViagemOriginal),
+    [editViagem, formViagem, formViagemOriginal],
+  );
+  const viagemBackdrop = useBackdropClose({
+    onClose: () => setEditViagem(null),
+    aberto: !!editViagem,
+    isDirty: viagemDirty,
+  });
 
   useEffect(() => {
     if (visualizarOrdem) {
@@ -1325,18 +1337,36 @@ export default function QuadroViagens() {
     try {
       const full = await tfdObterViagem(v.id);
       setEditViagem(v);
-      setFormViagem({
+      const proximoForm = {
         destino: full.destino || v.destino || "",
         data_viagem: (full.data_viagem || "").slice(0, 10),
         hora_saida: full.hora_saida || "",
         hora_retorno: full.hora_retorno || "",
         motorista: full.motorista || "",
         motorista_id: full.motorista_id ? String(full.motorista_id) : "",
+        status: full.status || v.status || "agendada",
         observacoes: full.observacoes || "",
-      });
+      };
+      setFormViagem(proximoForm);
+      setFormViagemOriginal(proximoForm);
     } catch {
       setErro("Falha ao carregar viagem.");
     }
+  }
+
+  async function sairDaViagem(acao: () => void) {
+    if (viagemDirty) {
+      const ok = await confirmar({
+        titulo: "Descartar alterações?",
+        descricao: "Há alterações não salvas nos dados desta viagem. Deseja descartá-las e continuar?",
+        textoConfirmar: "Descartar e continuar",
+        textoCancelar: "Continuar editando",
+        variante: "danger",
+      });
+      if (!ok) return;
+    }
+    setEditViagem(null);
+    acao();
   }
 
   async function salvarEdicaoViagem() {
@@ -1375,7 +1405,7 @@ export default function QuadroViagens() {
         km_inicial: full.km_inicial,
         km_final: full.km_final,
         adiantamento: full.adiantamento,
-        status: full.status,
+        status: formViagem.status || full.status,
         finalidade: full.finalidade,
         observacoes: formViagem.observacoes,
       });
@@ -2042,16 +2072,36 @@ export default function QuadroViagens() {
                                 )}
                               </div>
                             )}
-                            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-sus-900/5 pt-1.5">
-                              <p className="text-[11px] font-semibold text-ink/60">
-                                Clique para editar/gerenciar
-                              </p>
-                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold text-sus-900">
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sus-900/5 pt-2">
+                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sus-900">
                                 {v.status}
                               </span>
-                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold text-sus-900">
-                                {v.confirmados ?? v.passageiros.filter((p) => p.status_confirmacao === "confirmado").length} confirmados
-                              </span>
+                              {podeVerPacientes && (
+                                <div className="ml-auto flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      abrirModalAddPassageiro(v);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1.5 text-[10px] font-bold text-white transition hover:brightness-110"
+                                    title="Adicionar pessoas à viagem"
+                                  >
+                                    <UserPlus className="h-3.5 w-3.5" /> Adicionar pessoas
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(ev) => {
+                                      ev.stopPropagation();
+                                      setVisualizarOrdem(v);
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2.5 py-1.5 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
+                                    title="Imprimir ordem de circulação"
+                                  >
+                                    <Printer className="h-3.5 w-3.5" /> Imprimir
+                                  </button>
+                                </div>
+                              )}
                             </div>
                           </div>
                         );
@@ -2531,186 +2581,229 @@ export default function QuadroViagens() {
       )}
 
       {editViagem && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={() => setEditViagem(null)}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between">
-              <p className="font-display text-base font-bold text-sus-950">
-                Editar {nomeViagem(editViagem)} · {fmtDia(editViagem.data_viagem)}
-              </p>
-              <button onClick={() => setEditViagem(null)} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              <div><Label>Data *</Label><Input type="date" value={formViagem.data_viagem} min={!podeEditarPassadas ? hoje : (retroativoBloqueado ? hoje : undefined)} onChange={(e) => setFormViagem({ ...formViagem, data_viagem: e.target.value })} /></div>
-              <div>
-                <Label>Destino *</Label>
-                <Select value={formViagem.destino} onChange={(e) => setFormViagem({ ...formViagem, destino: e.target.value })}>
-                  <option value="">Selecionar destino cadastrado…</option>
-                  {destinos.filter((d) => d.ativo).map((d) => (
-                    <option key={d.id} value={d.nome_destino}>
-                      {d.nome_destino}{d.hospital_referencia ? ` · ${d.hospital_referencia}` : ""}
-                    </option>
-                  ))}
-                  {formViagem.destino && !destinos.some((d) => d.nome_destino === formViagem.destino) && (
-                    <option value={formViagem.destino}>{formViagem.destino} (atual)</option>
-                  )}
-                </Select>
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-sus-950/50 p-3 sm:p-4 md:p-6"
+          onMouseDown={viagemBackdrop.onMouseDown}
+          onMouseUp={viagemBackdrop.onMouseUp}
+          onClick={viagemBackdrop.onClick}
+        >
+          <div
+            className="my-auto w-full max-w-6xl overflow-hidden rounded-2xl bg-white shadow-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-sus-900/10 bg-sand/30 px-5 py-4">
+              <div className="min-w-0">
+                <p className="truncate font-display text-base font-bold text-sus-950">
+                  {nomeViagem(editViagem)}
+                </p>
+                <p className="mt-0.5 text-xs text-ink/55">
+                  {fmtDia(editViagem.data_viagem)} · {editViagem.passageiros.length} passageiro(s) · {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos
+                </p>
               </div>
-              <div><Label>Horário de saída</Label><Input type="time" value={formViagem.hora_saida} onChange={(e) => { const h = e.target.value; setFormViagem({ ...formViagem, hora_saida: h, hora_retorno: formViagem.hora_retorno || retornoAutomatico(h) }); }} /></div>
-              <div><Label>Horário de retorno (auto +9h, editável)</Label><Input type="time" value={formViagem.hora_retorno} onChange={(e) => setFormViagem({ ...formViagem, hora_retorno: e.target.value })} placeholder={retornoAutomatico(formViagem.hora_saida || "05:00")} /></div>
-              <div className="md:col-span-2"><Label>Motorista</Label><CampoMotorista motoristas={motoristasLivresEdicao} motoristaId={formViagem.motorista_id} motoristaNome={formViagem.motorista} onMudar={(id, nome) => setFormViagem({ ...formViagem, motorista_id: id, motorista: nome })} /></div>
-              <div className="md:col-span-2"><Label>Observações</Label><Input value={formViagem.observacoes} onChange={(e) => setFormViagem({ ...formViagem, observacoes: e.target.value })} placeholder="Observações da viagem" /></div>
+              <button
+                onClick={() => viagemBackdrop.fecharProtegido()}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
 
-            {/* Passageiros e demais ações da viagem, concentrados no dialog unificado */}
-            <div className="mt-4 rounded-xl border border-sus-900/10">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/30 px-3 py-2">
-                <p className="text-xs font-bold text-sus-950">
-                  Passageiros ({editViagem.passageiros.length})
-                  <span className="ml-2 font-normal text-ink/55">
-                    {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos
-                  </span>
+            <div className="grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+              {/* Coluna esquerda: dados e edição da viagem */}
+              <div className="space-y-3 border-b border-sus-900/10 p-5 lg:border-b-0 lg:border-r">
+                <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                  Dados da viagem
                 </p>
-                <div className="flex flex-wrap gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const alvo = editViagem;
-                      setEditViagem(null);
-                      abrirModalAddPassageiro(alvo);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-teal px-2 py-1 text-[11px] font-bold text-white hover:brightness-110"
-                    title="Adicionar passageiro"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" /> Adicionar
-                  </button>
-                  {podeVerPacientes && (
-                    <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Label>Destino *</Label>
+                    <Select value={formViagem.destino} onChange={(e) => setFormViagem({ ...formViagem, destino: e.target.value })}>
+                      <option value="">Selecionar destino cadastrado…</option>
+                      {destinos.filter((d) => d.ativo).map((d) => (
+                        <option key={d.id} value={d.nome_destino}>
+                          {d.nome_destino}{d.hospital_referencia ? ` · ${d.hospital_referencia}` : ""}
+                        </option>
+                      ))}
+                      {formViagem.destino && !destinos.some((d) => d.nome_destino === formViagem.destino) && (
+                        <option value={formViagem.destino}>{formViagem.destino} (atual)</option>
+                      )}
+                    </Select>
+                  </div>
+                  <div><Label>Data *</Label><Input type="date" value={formViagem.data_viagem} min={!podeEditarPassadas ? hoje : (retroativoBloqueado ? hoje : undefined)} onChange={(e) => setFormViagem({ ...formViagem, data_viagem: e.target.value })} /></div>
+                  <div>
+                    <Label>Status</Label>
+                    <Select value={formViagem.status || editViagem.status || "agendada"} onChange={(e) => setFormViagem({ ...formViagem, status: e.target.value })}>
+                      <option value="agendada">Agendada</option>
+                      <option value="andamento">Em andamento</option>
+                      <option value="concluida">Concluída</option>
+                      <option value="cancelada">Cancelada</option>
+                    </Select>
+                  </div>
+                  <div><Label>Horário de saída</Label><Input type="time" value={formViagem.hora_saida} onChange={(e) => { const h = e.target.value; setFormViagem({ ...formViagem, hora_saida: h, hora_retorno: formViagem.hora_retorno || retornoAutomatico(h) }); }} /></div>
+                  <div><Label>Horário de retorno (auto +9h)</Label><Input type="time" value={formViagem.hora_retorno} onChange={(e) => setFormViagem({ ...formViagem, hora_retorno: e.target.value })} placeholder={retornoAutomatico(formViagem.hora_saida || "05:00")} /></div>
+                  <div className="sm:col-span-2">
+                    <Label>Veículo</Label>
+                    <div className="flex items-center gap-2 rounded-xl border border-sus-900/15 bg-sand/30 px-3 py-2">
+                      <Bus className="h-4 w-4 shrink-0 text-sus-900/70" />
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sus-950">
+                        {editViagem.veiculo_modelo
+                          ? `${editViagem.veiculo_modelo}${editViagem.veiculo_placa ? ` · ${editViagem.veiculo_placa}` : ""}`
+                          : "A definir carro"}
+                      </span>
+                      {podeGerirFrota && (
+                        <button
+                          type="button"
+                          onClick={() => { const alvo = editViagem; void sairDaViagem(() => setTrocaVeiculo(alvo)); }}
+                          className="shrink-0 rounded-lg bg-sus-900/10 px-3 py-1.5 text-xs font-bold text-sus-900 hover:bg-sus-900/15"
+                          title="Trocar veículo/motorista"
+                        >
+                          Trocar
+                        </button>
+                      )}
+                      {!editViagem.veiculo_id && podeGerirFrota && (
+                        <button
+                          type="button"
+                          onClick={() => { const alvo = editViagem; void sairDaViagem(() => sugerir(alvo.data_viagem, alvo.destino, alvo.id)); }}
+                          className="shrink-0 rounded-lg bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-200"
+                          title="Sugerir veículo"
+                        >
+                          <Sparkles className="inline h-3.5 w-3.5" /> Sugerir
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2"><Label>Motorista</Label><CampoMotorista motoristas={motoristasLivresEdicao} motoristaId={formViagem.motorista_id} motoristaNome={formViagem.motorista} onMudar={(id, nome) => setFormViagem({ ...formViagem, motorista_id: id, motorista: nome })} /></div>
+                  <div className="sm:col-span-2"><Label>Observações</Label><Input value={formViagem.observacoes} onChange={(e) => setFormViagem({ ...formViagem, observacoes: e.target.value })} placeholder="Observações da viagem" /></div>
+                </div>
+
+                {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button onClick={salvarEdicaoViagem} className="flex-1"><Pencil className="h-4 w-4" /> Salvar alterações</Button>
+                  <button onClick={() => viagemBackdrop.fecharProtegido()} className="rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-bold text-sus-900 hover:bg-sand">Cancelar</button>
+                </div>
+              </div>
+
+              {/* Coluna direita: pacientes e ações da viagem */}
+              <div className="flex min-h-[420px] flex-col p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                      Passageiros ({editViagem.passageiros.length})
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-ink/55">
+                      {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos ocupados
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const alvo = editViagem;
+                        void sairDaViagem(() => abrirModalAddPassageiro(alvo));
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-white hover:brightness-110"
+                      title="Adicionar passageiro"
+                    >
+                      <UserPlus className="h-4 w-4" /> Adicionar
+                    </button>
+                    {podeVerPacientes && (
                       <button
                         type="button"
-                        onClick={() => { const alvo = editViagem; setEditViagem(null); setVisualizarOrdem(alvo); }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
+                        onClick={() => { const alvo = editViagem; void sairDaViagem(() => setVisualizarOrdem(alvo)); }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-sus-900/10 px-3 py-2 text-xs font-bold text-sus-900 hover:bg-sus-900/15"
                         title="Imprimir ordem de circulação"
                       >
-                        <Printer className="h-3.5 w-3.5" /> Imprimir
+                        <Printer className="h-4 w-4" /> Imprimir
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => { const alvo = editViagem; setEditViagem(null); baixarDocx(alvo); }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
-                        title="Baixar DOCX"
-                      >
-                        <FileDown className="h-3.5 w-3.5" /> DOCX
-                      </button>
-                    </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5 lg:max-h-[52vh]">
+                  {editViagem.passageiros.length === 0 && (
+                    <p className="rounded-xl border border-dashed border-sus-900/15 px-3 py-8 text-center text-sm text-ink/50">
+                      Nenhum passageiro nesta viagem.
+                    </p>
                   )}
-                  {podeGerirFrota && (
-                    <button
-                      type="button"
-                      onClick={() => { const alvo = editViagem; setEditViagem(null); setTrocaVeiculo(alvo); }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900/15"
-                      title="Trocar veículo/motorista"
-                    >
-                      <Bus className="h-3.5 w-3.5" /> Veículo
-                    </button>
-                  )}
-                  {!editViagem.veiculo_id && podeGerirFrota && (
-                    <button
-                      type="button"
-                      onClick={() => { const alvo = editViagem; setEditViagem(null); sugerir(alvo.data_viagem, alvo.destino, alvo.id); }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
-                      title="Sugerir veículo"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" /> Sugerir veículo
-                    </button>
-                  )}
+                  {editViagem.passageiros.map((p) => {
+                    const acomp = (p.acompanhante_nome || p.acompanhante || "").trim();
+                    return (
+                      <div key={p.id} className="rounded-xl border border-sus-900/10 bg-white px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sus-950">
+                            {p.paciente_nome}
+                            {acomp ? <span className="font-normal text-ink/60"> + {acomp}</span> : null}
+                          </span>
+                          <select
+                            value={p.status_confirmacao || "pendente"}
+                            onChange={(e) => alterarStatusPresenca(editViagem.id, p.id, e.target.value)}
+                            className="rounded-lg border border-sus-900/15 bg-white px-2 py-1.5 text-xs font-bold"
+                            title="Status de presença"
+                          >
+                            <option value="pendente">Pendente</option>
+                            <option value="confirmado">Confirmado</option>
+                            <option value="desistiu">Desistiu</option>
+                            <option value="nao_compareceu">Faltou</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => enviarWhatsAppPassageiro(editViagem.id, p.id)}
+                            className="rounded-lg p-2 text-teal hover:bg-teal/10"
+                            title="Enviar confirmação no WhatsApp"
+                          >
+                            <MessageCircle className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void devolver(vid, pid); }); }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                            title="Excluir da viagem e devolver o pedido à fila"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" /> Devolver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void removerDaFila(vid, pid); }); }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                            title="Excluir da viagem e cancelar/remover o pedido da fila"
+                          >
+                            <XCircle className="h-3.5 w-3.5" /> Excluir
+                          </button>
+                        </div>
+                        {(p.tratamento || p.hora_consulta || p.unidade) && (
+                          <p className="mt-1 truncate text-[11px] text-ink/55">
+                            {[p.tratamento, p.unidade, p.hora_consulta].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2 border-t border-sus-900/10 pt-3">
                   {podeFaturar && (
                     <button
                       type="button"
-                      onClick={() => { const alvo = editViagem; setEditViagem(null); faturar(alvo); }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-teal/10 px-2 py-1 text-[11px] font-bold text-teal hover:bg-teal/20"
+                      onClick={() => { const alvo = editViagem; void sairDaViagem(() => faturar(alvo)); }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal/10 px-3 py-2 text-xs font-bold text-teal hover:bg-teal/20"
                       title="Gerar faturamento de deslocamento SIGTAP"
                     >
-                      <ReceiptText className="h-3.5 w-3.5" /> Faturar
+                      <ReceiptText className="h-4 w-4" /> Faturar viagem
                     </button>
                   )}
                   {podeEditar && (
                     <button
                       type="button"
-                      onClick={() => { const alvo = editViagem; setEditViagem(null); setExcluirViagem(alvo); }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-red-600 hover:bg-red-100"
+                      onClick={() => { const alvo = editViagem; void sairDaViagem(() => setExcluirViagem(alvo)); }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs font-bold text-red-600 hover:bg-red-100"
                       title="Excluir viagem"
                     >
-                      <Trash2 className="h-3.5 w-3.5" /> Excluir
+                      <Trash2 className="h-4 w-4" /> Excluir viagem
                     </button>
                   )}
                 </div>
               </div>
-              <div className="max-h-56 space-y-1.5 overflow-y-auto p-2">
-                {editViagem.passageiros.length === 0 && (
-                  <p className="px-2 py-3 text-center text-xs text-ink/50">
-                    Nenhum passageiro nesta viagem.
-                  </p>
-                )}
-                {editViagem.passageiros.map((p) => {
-                  const acomp = (p.acompanhante_nome || p.acompanhante || "").trim();
-                  return (
-                    <div key={p.id} className="rounded-lg border border-sus-900/10 bg-white px-2.5 py-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-sus-950">
-                          {p.paciente_nome}
-                          {acomp ? <span className="font-normal text-ink/60"> + {acomp}</span> : null}
-                        </span>
-                        <select
-                          value={p.status_confirmacao || "pendente"}
-                          onChange={(e) => alterarStatusPresenca(editViagem.id, p.id, e.target.value)}
-                          className="rounded-lg border border-sus-900/15 bg-white px-1.5 py-0.5 text-[10px] font-bold"
-                          title="Status de presença"
-                        >
-                          <option value="pendente">Pendente</option>
-                          <option value="confirmado">Confirmado</option>
-                          <option value="desistiu">Desistiu</option>
-                          <option value="nao_compareceu">Faltou</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => enviarWhatsAppPassageiro(editViagem.id, p.id)}
-                          className="rounded p-1 text-teal hover:bg-teal/10"
-                          title="Enviar confirmação no WhatsApp"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setEditViagem(null); void devolver(editViagem.id, p.id); }}
-                          className="rounded p-1 text-amber-700 hover:bg-amber-50"
-                          title="Excluir da viagem e devolver o pedido à fila"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { setEditViagem(null); void removerDaFila(editViagem.id, p.id); }}
-                          className="rounded p-1 text-red-600 hover:bg-red-50"
-                          title="Excluir da viagem e cancelar/remover o pedido da fila"
-                        >
-                          <XCircle className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                      {(p.tratamento || p.hora_consulta) && (
-                        <p className="mt-0.5 truncate text-[10px] text-ink/55">
-                          {[p.tratamento, p.hora_consulta].filter(Boolean).join(" · ")}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {erro && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
-            <div className="mt-4 flex gap-2">
-              <Button onClick={salvarEdicaoViagem} className="flex-1"><Pencil className="h-4 w-4" /> Salvar alterações</Button>
-              <button onClick={() => setEditViagem(null)} className="rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-bold text-sus-900 hover:bg-sand">Cancelar</button>
             </div>
           </div>
         </div>
@@ -2965,88 +3058,99 @@ export default function QuadroViagens() {
               </div>
             </div>
 
-            {/* Documento oficial formatado */}
-            <div className="font-sans text-black leading-tight">
+            {/* Documento oficial formatado — página única, colunas fixas e bordas uniformes */}
+            <div className="ordem-documento font-sans text-black leading-tight">
               {/* Cabeçalho */}
-              <div className="text-center mb-3">
+              <div className="mb-2.5 text-center">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-black">
                   Prefeitura Municipal de Guapé · Secretaria Municipal de Saúde
                 </p>
-                <h2 className="text-xs md:text-sm font-extrabold uppercase mt-1 tracking-tight">
+                <h2 className="mt-1 text-xs font-extrabold uppercase tracking-tight md:text-sm">
                   Ordem de Circulação de Veículos e Prestação de Contas de Viagem
                 </h2>
               </div>
 
               {/* Tabela de Dados do Veículo e Viagem */}
-              <table className="w-full border-collapse border border-black text-[10px] md:text-[11px] mb-3 table-fixed">
+              <table className="ordem-tabela mb-2.5 text-[10px] md:text-[11px]">
+                <colgroup>
+                  <col style={{ width: "18%" }} />
+                  <col style={{ width: "32%" }} />
+                  <col style={{ width: "16%" }} />
+                  <col style={{ width: "34%" }} />
+                </colgroup>
                 <tbody>
-                  <tr className="border-b border-black">
-                    <td className="border-r border-black p-1.5 font-bold bg-gray-50 w-1/4">VEÍCULO</td>
-                    <td className="border-r border-black p-1.5 w-1/4">{visualizarOrdem.veiculo_modelo || "—"}</td>
-                    <td className="border-r border-black p-1.5 font-bold bg-gray-50 w-1/6">PLACA</td>
-                    <td className="p-1.5 w-1/3 font-semibold">{visualizarOrdem.veiculo_placa || "—"}</td>
-                  </tr>
-                  <tr className="border-b border-black">
-                    <td className="border-r border-black p-1.5 font-bold bg-gray-50">DESTINO</td>
-                    <td className="border-r border-black p-1.5 break-words">{visualizarOrdem.destino || "—"}</td>
-                    <td className="border-r border-black p-1.5 font-bold bg-gray-50">DEPARTAMENTO</td>
-                    <td className="p-1.5 break-words">{visualizarOrdem.unidade || "Saúde"}</td>
-                  </tr>
-                  <tr className="border-b border-black">
-                    <td className="border-r border-black p-1.5 font-bold bg-gray-50">MOTORISTA/FAVORECIDO</td>
-                    <td colSpan={3} className="p-1.5 font-semibold break-words">{visualizarOrdem.motorista || "—"}</td>
-                  </tr>
-                  <tr className="border-b border-black">
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Data saída:</td>
-                    <td className="border-r border-black p-1">{fmtDia(visualizarOrdem.data_viagem)}</td>
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Hora saída:</td>
-                    <td className="p-1">{visualizarOrdem.hora_saida || "—"}</td>
-                  </tr>
-                  <tr className="border-b border-black">
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Data retorno:</td>
-                    <td className="border-r border-black p-1">{fmtDia(visualizarOrdem.data_viagem)}</td>
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Hora retorno:</td>
-                    <td className="p-1">{visualizarOrdem.hora_retorno || "—"}</td>
+                  <tr>
+                    <td className="ordem-rotulo">VEÍCULO</td>
+                    <td>{visualizarOrdem.veiculo_modelo || "—"}</td>
+                    <td className="ordem-rotulo">PLACA</td>
+                    <td className="font-semibold">{visualizarOrdem.veiculo_placa || "—"}</td>
                   </tr>
                   <tr>
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Km inicial:</td>
-                    <td className="border-r border-black p-1">__________</td>
-                    <td className="border-r border-black p-1 font-bold bg-gray-50">Km final:</td>
-                    <td className="p-1">__________</td>
+                    <td className="ordem-rotulo">DESTINO</td>
+                    <td className="break-words">{visualizarOrdem.destino || "—"}</td>
+                    <td className="ordem-rotulo">DEPARTAMENTO</td>
+                    <td className="break-words">{visualizarOrdem.unidade || "Saúde"}</td>
+                  </tr>
+                  <tr>
+                    <td className="ordem-rotulo">MOTORISTA/FAVORECIDO</td>
+                    <td colSpan={3} className="break-words font-semibold">{visualizarOrdem.motorista || "—"}</td>
+                  </tr>
+                  <tr>
+                    <td className="ordem-rotulo">Data saída</td>
+                    <td>{fmtDia(visualizarOrdem.data_viagem)}</td>
+                    <td className="ordem-rotulo">Hora saída</td>
+                    <td>{visualizarOrdem.hora_saida || "—"}</td>
+                  </tr>
+                  <tr>
+                    <td className="ordem-rotulo">Data retorno</td>
+                    <td>{fmtDia(visualizarOrdem.data_viagem)}</td>
+                    <td className="ordem-rotulo">Hora retorno</td>
+                    <td>{visualizarOrdem.hora_retorno || "—"}</td>
+                  </tr>
+                  <tr>
+                    <td className="ordem-rotulo">Km inicial</td>
+                    <td>__________</td>
+                    <td className="ordem-rotulo">Km final</td>
+                    <td>__________</td>
                   </tr>
                 </tbody>
               </table>
 
               {/* Despesas de Viagem */}
-              <div className="mb-3">
-                <p className="text-[11px] font-bold uppercase mb-1 tracking-wide">Despesas de Viagem</p>
-                <table className="w-full border-collapse border border-black text-[10px] table-fixed">
+              <div className="mb-2.5">
+                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide">Despesas de Viagem</p>
+                <table className="ordem-tabela text-[10px] md:text-[11px]">
+                  <colgroup>
+                    <col style={{ width: "52%" }} />
+                    <col style={{ width: "24%" }} />
+                    <col style={{ width: "24%" }} />
+                  </colgroup>
                   <thead>
-                    <tr className="border-b border-black bg-gray-100">
-                      <th className="border-r border-black p-1 text-left w-1/3">Despesa</th>
-                      <th className="border-r border-black p-1 text-center w-1/3">Valor (R$)</th>
-                      <th className="p-1 text-center w-1/3">Vistos</th>
+                    <tr>
+                      <th className="text-left">Despesa</th>
+                      <th className="text-center">Valor (R$)</th>
+                      <th className="text-center">Vistos</th>
                     </tr>
                   </thead>
                   <tbody>
                     {["Alimentação", "Hospedagem", "Combustível", "Peças", "Serviços", "Pedágio / Ônibus / Outros"].map((item) => (
-                      <tr key={item} className="border-b border-black h-5">
-                        <td className="border-r border-black px-1.5 py-0.5">{item}</td>
-                        <td className="border-r border-black px-1.5 py-0.5 text-center"></td>
-                        <td className="px-1.5 py-0.5 text-center"></td>
+                      <tr key={item} className="ordem-linha-despesa">
+                        <td>{item}</td>
+                        <td className="text-center"></td>
+                        <td className="text-center"></td>
                       </tr>
                     ))}
-                    <tr className="font-bold bg-gray-50 h-5">
-                      <td className="border-r border-black px-1.5 py-0.5">TOTAL</td>
-                      <td className="border-r border-black px-1.5 py-0.5 text-center">R$</td>
-                      <td className="px-1.5 py-0.5"></td>
+                    <tr className="ordem-total">
+                      <td>TOTAL</td>
+                      <td className="text-center">R$</td>
+                      <td></td>
                     </tr>
                   </tbody>
                 </table>
               </div>
 
               {/* Assinaturas */}
-              <div className="grid grid-cols-2 gap-3 mb-4 text-[10px]">
+              <div className="ordem-assinaturas mb-3 grid grid-cols-2 gap-6 text-[10px]">
                 <div className="border-t border-black pt-1 text-center">
                   <p className="font-bold">Favorecido / Motorista</p>
                 </div>
@@ -3092,8 +3196,8 @@ export default function QuadroViagens() {
                 }
                 return (
                   <>
-                    <div className="text-center mb-2">
-                      <h3 className="text-xs md:text-sm font-extrabold uppercase tracking-tight">
+                    <div className="mb-1.5 text-center">
+                      <h3 className="text-xs font-extrabold uppercase tracking-tight md:text-sm">
                         Relação de Passageiros
                       </h3>
                       <p className="text-[10px] text-gray-600">
@@ -3101,79 +3205,61 @@ export default function QuadroViagens() {
                       </p>
                     </div>
 
-                    {/* Tabela de Passageiros Centralizada na Página */}
-                    <div className="w-full flex justify-center">
-                      <style>{`
-                        @media print {
-                          #ordem-print table {
-                            table-layout: auto !important;
-                            width: 100% !important;
-                          }
-                          #ordem-print td, #ordem-print th {
-                            white-space: normal !important;
-                            word-break: break-word !important;
-                            overflow-wrap: anywhere !important;
-                            vertical-align: top !important;
-                          }
-                          #ordem-print .nowrap-cell {
-                            white-space: nowrap !important;
-                          }
-                        }
-                      `}</style>
-                      <table
-                        className="w-full border-collapse border border-black text-[10px] md:text-[11px] leading-tight"
-                        style={{ margin: "0 auto", tableLayout: "auto" }}
-                      >
-                        <thead>
-                          <tr className="border-b border-black bg-gray-100 font-bold text-center">
-                            <th className="border-r border-black p-1 w-8 text-center nowrap-cell">Nº</th>
-                            <th className="border-r border-black p-1 text-left w-[24%]">Passageiro</th>
-                            <th className="border-r border-black p-1 w-20 text-center nowrap-cell">Data Nasc.</th>
-                            <th className="border-r border-black p-1 text-left w-[32%]">Tratamento / Observação</th>
-                            <th className="border-r border-black p-1 text-left w-[18%]">Unidade</th>
-                            <th className="border-r border-black p-1 w-16 text-center nowrap-cell">Horário</th>
-                            <th className="p-1 text-left w-[16%]">Cidade</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {/* Linhas preenchidas (1 pessoa por linha) + completadas até 15 para impressão equilibrada */}
-                          {Array.from({ length: Math.max(15, linhasFicha.length) }).map((_, idx) => {
-                            const linha = linhasFicha[idx];
-                            const obsLimpa = (linha?.observacoes || "")
-                              .replace(/obs\s*:?\s*acompanhante do paciente/gi, "")
-                              .trim();
-                            const tratObs = linha
-                              ? [linha.tratamento, obsLimpa ? `Obs.: ${obsLimpa}` : ""].filter(Boolean).join(" - ")
-                              : "";
-                            return (
-                              <tr key={idx} className="border-b border-black min-h-[24px]">
-                                <td className="border-r border-black p-1 text-center font-bold align-top nowrap-cell">
-                                  {String(idx + 1).padStart(2, "0")}
-                                </td>
-                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
-                                  {linha ? <span className="font-semibold">{linha.nome}</span> : ""}
-                                </td>
-                                <td className="border-r border-black p-1 text-center align-top whitespace-normal break-words nowrap-cell">
-                                  {linha ? fmtNasc(linha.nascimento) : ""}
-                                </td>
-                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
-                                  {tratObs}
-                                </td>
-                                <td className="border-r border-black px-1.5 py-1 text-left align-top whitespace-normal break-words">
-                                  {linha?.unidade || ""}
-                                </td>
-                                <td className="border-r border-black p-1 text-center font-semibold align-top nowrap-cell">
-                                  {linha?.hora_consulta || ""}
-                                </td>
-                                <td className="px-1.5 py-1 text-left align-top whitespace-normal break-words">
-                                  {linha ? (visualizarOrdem.destino || "") : ""}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
+                    <table className={`ordem-tabela ordem-passageiros text-[10px] md:text-[11px] ${linhasFicha.length > 30 ? "ordem-passageiros-compacta" : ""}`}>
+                      <colgroup>
+                        <col style={{ width: "5%" }} />
+                        <col style={{ width: "23%" }} />
+                        <col style={{ width: "10%" }} />
+                        <col style={{ width: "30%" }} />
+                        <col style={{ width: "18%" }} />
+                        <col style={{ width: "7%" }} />
+                        <col style={{ width: "7%" }} />
+                      </colgroup>
+                      <thead>
+                        <tr>
+                          <th className="text-center nowrap-cell">Nº</th>
+                          <th className="text-left">Passageiro</th>
+                          <th className="text-center nowrap-cell">Data Nasc.</th>
+                          <th className="text-left">Tratamento / Observação</th>
+                          <th className="text-left">Unidade</th>
+                          <th className="text-center nowrap-cell">Horário</th>
+                          <th className="text-left">Cidade</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {/* Linhas preenchidas (1 pessoa por linha) + completadas até 15 para impressão equilibrada */}
+                        {Array.from({ length: Math.max(15, linhasFicha.length) }).map((_, idx) => {
+                          const linha = linhasFicha[idx];
+                          const obsLimpa = (linha?.observacoes || "")
+                            .replace(/obs\s*:?\s*acompanhante do paciente/gi, "")
+                            .trim();
+                          const tratObs = linha
+                            ? [linha.tratamento, obsLimpa ? `Obs.: ${obsLimpa}` : ""].filter(Boolean).join(" - ")
+                            : "";
+                          return (
+                            <tr key={idx} className="ordem-linha-passageiro">
+                              <td className="text-center font-bold nowrap-cell">
+                                {String(idx + 1).padStart(2, "0")}
+                              </td>
+                              <td className="text-left">
+                                {linha ? <span className="font-semibold">{linha.nome}</span> : ""}
+                              </td>
+                              <td className="text-center nowrap-cell">
+                                {linha ? fmtNasc(linha.nascimento) : ""}
+                              </td>
+                              <td className="text-left">{tratObs}</td>
+                              <td className="text-left">{linha?.unidade || ""}</td>
+                              <td className="text-center font-semibold nowrap-cell">
+                                {linha?.hora_consulta || ""}
+                              </td>
+                              <td className="text-left">
+                                {linha ? (visualizarOrdem.destino || "") : ""}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </>
                 );
               })()}

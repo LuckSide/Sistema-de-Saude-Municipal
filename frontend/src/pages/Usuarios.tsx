@@ -5,6 +5,7 @@ import {
   Copy,
   KeyRound,
   Link2,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -35,11 +36,14 @@ import {
   type UsuariosResumo,
 } from "../services/api";
 import { Badge, Button, Card, Input, Label, Select, cn } from "../components/ui/primitives";
+import { Combobox, type ComboOption } from "../components/ui/combobox";
 import Paginacao from "../components/Paginacao";
 import ExportarExcel from "../components/ExportarExcel";
 import PermissoesTree from "../components/PermissoesTree";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
+import BuscaMultiplaMedicos from "../components/BuscaMultiplaMedicos";
 import { useConfirm } from "../components/ConfirmDialog";
+import { useBackdropClose } from "../hooks/useBackdropClose";
 import { ACOES, MODULOS, concedida, type Acao } from "../permissoes";
 
 const ACAO_SET = new Set(ACOES.map((a) => a.id));
@@ -126,6 +130,8 @@ type Form = {
   medico_id: string;
   unidade_saude_id: string;
   restringir_psf_unidade_medico: boolean;
+  restringir_medicos_especificos: boolean;
+  medicos_especificos_ids: number[];
   laboratorio_id: string;
   paciente_id: string;
   permite_retroativo: boolean;
@@ -142,6 +148,8 @@ const vazio: Form = {
   medico_id: "",
   unidade_saude_id: "",
   restringir_psf_unidade_medico: false,
+  restringir_medicos_especificos: false,
+  medicos_especificos_ids: [],
   laboratorio_id: "",
   paciente_id: "",
   permite_retroativo: true,
@@ -182,12 +190,23 @@ export default function Usuarios() {
 
   // Modal e formulário
   const [form, setForm] = useState<Form>(vazio);
+  const [formSnapshot, setFormSnapshot] = useState<Form>(vazio);
   const [editId, setEditId] = useState<number | null>(null);
   const [editUserObj, setEditUserObj] = useState<Usuario | null>(null);
   const [pacienteVinculado, setPacienteVinculado] = useState<Paciente | null>(null);
   const [usernameEditadoManual, setUsernameEditadoManual] = useState(false);
   const [modal, setModal] = useState(false);
   const [salvando, setSalvando] = useState(false);
+
+  const modalDirty = useMemo(
+    () => modal && JSON.stringify(form) !== JSON.stringify(formSnapshot),
+    [modal, form, formSnapshot]
+  );
+  const modalBackdrop = useBackdropClose({
+    onClose: () => fecharModal(),
+    aberto: modal,
+    isDirty: modalDirty,
+  });
 
   useEffect(() => {
     if (modal) {
@@ -308,6 +327,10 @@ export default function Usuarios() {
       setErroModal("Selecione ao menos 1 tela permitida.");
       return;
     }
+    if (form.restringir_medicos_especificos && form.medicos_especificos_ids.length === 0) {
+      setErroModal("Selecione ao menos um médico autorizado para ativar a restrição por médicos específicos.");
+      return;
+    }
 
     setSalvando(true);
     try {
@@ -320,6 +343,8 @@ export default function Usuarios() {
           medico_id: form.medico_id ? Number(form.medico_id) : null,
           unidade_saude_id: form.unidade_saude_id ? Number(form.unidade_saude_id) : null,
           restringir_psf_unidade_medico: Boolean(form.unidade_saude_id && form.restringir_psf_unidade_medico),
+          restringir_medicos_especificos: form.restringir_medicos_especificos,
+          medicos_especificos_ids: form.medicos_especificos_ids,
           laboratorio_id: form.laboratorio_id ? Number(form.laboratorio_id) : null,
           paciente_id: form.paciente_id ? Number(form.paciente_id) : null,
           permite_retroativo: form.permite_retroativo,
@@ -359,12 +384,13 @@ export default function Usuarios() {
     setErroModal("");
     setOk("");
     setTemporaria(null);
+    let proximoForm: Form = vazio;
     if (u) {
       setEditId(u.id);
       setEditUserObj(u);
       setPacienteVinculado(usuarioParaPaciente(u));
       setUsernameEditadoManual(true);
-      setForm({
+      proximoForm = {
         username: u.username,
         nome: u.nome,
         area: u.area,
@@ -373,19 +399,22 @@ export default function Usuarios() {
         medico_id: u.medico_id ? String(u.medico_id) : "",
         unidade_saude_id: u.unidade_saude_id ? String(u.unidade_saude_id) : "",
         restringir_psf_unidade_medico: Boolean(u.restringir_psf_unidade_medico),
+        restringir_medicos_especificos: Boolean(u.restringir_medicos_especificos),
+        medicos_especificos_ids: u.medicos_especificos_ids ?? [],
         laboratorio_id: u.laboratorio_id ? String(u.laboratorio_id) : "",
         paciente_id: u.paciente_id ? String(u.paciente_id) : "",
         permite_retroativo: u.permite_retroativo !== false,
         is_superuser: u.is_superuser,
         is_active: u.is_active,
-      });
+      };
     } else {
       setEditId(null);
       setEditUserObj(null);
       setPacienteVinculado(null);
       setUsernameEditadoManual(false);
-      setForm(vazio);
     }
+    setForm(proximoForm);
+    setFormSnapshot(proximoForm);
     setModal(true);
   }
 
@@ -396,6 +425,7 @@ export default function Usuarios() {
     setPacienteVinculado(null);
     setUsernameEditadoManual(false);
     setForm(vazio);
+    setFormSnapshot(vazio);
     setErroModal("");
   }
 
@@ -464,6 +494,45 @@ export default function Usuarios() {
   const medicosPorId = useMemo(
     () => new Map(medicos.map((m) => [m.id, m.nome])),
     [medicos]
+  );
+
+  const medicoOptions = useMemo<ComboOption[]>(
+    () =>
+      medicos
+        .filter((m) => m.ativo || String(m.id) === form.medico_id)
+        .map((m) => ({
+          value: String(m.id),
+          label: m.nome,
+          sub: [m.crm ? `CRM ${m.crm}` : "", m.especialidade].filter(Boolean).join(" · "),
+          keywords: [m.crm, m.especialidade, m.especialidades, m.cbo_descricao]
+            .filter(Boolean)
+            .join(" "),
+        })),
+    [medicos, form.medico_id]
+  );
+  const unidadeOptions = useMemo<ComboOption[]>(
+    () =>
+      unidades
+        .filter((u) => u.ativo || String(u.id) === form.unidade_saude_id)
+        .map((u) => ({
+          value: String(u.id),
+          label: u.nome,
+          sub: [u.cnes ? `CNES ${u.cnes}` : "", u.municipio].filter(Boolean).join(" · "),
+          keywords: [u.cnes, u.municipio, u.bairro].filter(Boolean).join(" "),
+        })),
+    [unidades, form.unidade_saude_id]
+  );
+  const labOptions = useMemo<ComboOption[]>(
+    () =>
+      labs
+        .filter((l) => l.ativo || String(l.id) === form.laboratorio_id)
+        .map((l) => ({
+          value: String(l.id),
+          label: l.nome,
+          sub: l.cnpj ? `CNPJ ${l.cnpj}` : "",
+          keywords: l.cnpj || "",
+        })),
+    [labs, form.laboratorio_id]
   );
 
   return (
@@ -691,6 +760,13 @@ export default function Usuarios() {
                 const labNome =
                   u.laboratorio_nome || (u.laboratorio_id ? labsPorId.get(u.laboratorio_id) : undefined);
                 const medicoNome = u.medico_id ? medicosPorId.get(u.medico_id) : undefined;
+                const medicosEspNomes = u.restringir_medicos_especificos
+                  ? (u.medicos_especificos_nomes?.length
+                      ? u.medicos_especificos_nomes
+                      : (u.medicos_especificos_ids ?? []).map(
+                          (id) => medicosPorId.get(id) || `Médico #${id}`
+                        ))
+                  : [];
                 const modulosResumo = u.is_superuser ? [] : resumirModulos(u.telas);
 
                 return (
@@ -762,6 +838,15 @@ export default function Usuarios() {
                             🩺 {medicoNome || `Médico #${u.medico_id}`}
                           </span>
                         )}
+                        {u.restringir_medicos_especificos && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                            title={medicosEspNomes.join(", ") || "Médicos autorizados"}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {medicosEspNomes.length} médico(s) autorizado(s)
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -798,6 +883,9 @@ export default function Usuarios() {
                         {u.must_change_password && <Badge variant="warning">Troca pendente</Badge>}
                         {u.restringir_psf_unidade_medico && (
                           <Badge variant="outline">Bloq. PSF/Médico</Badge>
+                        )}
+                        {u.restringir_medicos_especificos && (
+                          <Badge variant="outline">Restr. médicos</Badge>
                         )}
                         {u.permite_retroativo === false && <Badge variant="outline">Sem retroativo</Badge>}
                       </div>
@@ -871,7 +959,9 @@ export default function Usuarios() {
         createPortal(
           <div
             className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-sus-950/60 backdrop-blur-xs overflow-y-auto"
-            onClick={fecharModal}
+            onMouseDown={modalBackdrop.onMouseDown}
+            onMouseUp={modalBackdrop.onMouseUp}
+            onClick={modalBackdrop.onClick}
             role="dialog"
             aria-modal="true"
           >
@@ -899,7 +989,7 @@ export default function Usuarios() {
                 </div>
               </div>
               <button
-                onClick={fecharModal}
+                onClick={() => modalBackdrop.fecharProtegido()}
                 className="rounded-lg p-2 text-ink/50 hover:bg-sand"
                 aria-label="Fechar"
               >
@@ -1010,24 +1100,21 @@ export default function Usuarios() {
 
                     <div>
                       <Label>Unidade de Saúde / PSF</Label>
-                      <Select
+                      <Combobox
                         value={form.unidade_saude_id}
-                        onChange={(e) => {
-                          const novaUid = e.target.value;
+                        onChange={(novaUid) =>
                           setForm((prev) => ({
                             ...prev,
                             unidade_saude_id: novaUid,
                             restringir_psf_unidade_medico: novaUid ? prev.restringir_psf_unidade_medico : false,
-                          }));
-                        }}
-                      >
-                        <option value="">Nenhuma / Secretaria Central</option>
-                        {unidades.filter((u) => u.ativo).map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.nome}
-                          </option>
-                        ))}
-                      </Select>
+                          }))
+                        }
+                        options={unidadeOptions}
+                        placeholder="Nenhuma / Secretaria Central"
+                        allLabel="Nenhuma / Secretaria Central"
+                        searchPlaceholder="Buscar unidade por nome, CNES ou município…"
+                        emptyText="Nenhuma unidade encontrada"
+                      />
 
                       {form.unidade_saude_id && (() => {
                         const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
@@ -1059,35 +1146,66 @@ export default function Usuarios() {
                       })()}
                     </div>
 
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
+                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">
+                        <input
+                          type="checkbox"
+                          checked={form.restringir_medicos_especificos}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              restringir_medicos_especificos: e.target.checked,
+                              medicos_especificos_ids: e.target.checked
+                                ? prev.medicos_especificos_ids
+                                : [],
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                        />
+                        <span>
+                          Restringir lançamentos somente aos médicos específicos selecionados
+                        </span>
+                      </label>
+                      <p className="pl-6 text-[11px] text-indigo-900/80">
+                        O usuário só poderá lançar pedidos com os médicos marcados abaixo. Os seletores de médico das telas de lançamento exibem apenas os autorizados.
+                      </p>
+                      {form.restringir_medicos_especificos && (
+                        <div className="pt-1">
+                          <BuscaMultiplaMedicos
+                            medicos={medicos}
+                            selecionados={form.medicos_especificos_ids}
+                            onChange={(ids) =>
+                              setForm((prev) => ({ ...prev, medicos_especificos_ids: ids }))
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <Label>Médico vinculado</Label>
-                        <Select
+                        <Combobox
                           value={form.medico_id}
-                          onChange={(e) => setForm({ ...form, medico_id: e.target.value })}
-                        >
-                          <option value="">Nenhum</option>
-                          {medicos.filter((m) => m.ativo).map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.nome}
-                              {m.crm ? ` · ${m.crm}` : ""}
-                            </option>
-                          ))}
-                        </Select>
+                          onChange={(v) => setForm({ ...form, medico_id: v })}
+                          options={medicoOptions}
+                          placeholder="Nenhum"
+                          allLabel="Nenhum"
+                          searchPlaceholder="Buscar médico por nome, CRM ou especialidade…"
+                          emptyText="Nenhum médico encontrado"
+                        />
                       </div>
                       <div>
                         <Label>Laboratório conveniado</Label>
-                        <Select
+                        <Combobox
                           value={form.laboratorio_id}
-                          onChange={(e) => setForm({ ...form, laboratorio_id: e.target.value })}
-                        >
-                          <option value="">Nenhum</option>
-                          {labs.filter((l) => l.ativo).map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {l.nome}
-                            </option>
-                          ))}
-                        </Select>
+                          onChange={(v) => setForm({ ...form, laboratorio_id: v })}
+                          options={labOptions}
+                          placeholder="Nenhum"
+                          allLabel="Nenhum"
+                          searchPlaceholder="Buscar laboratório por nome ou CNPJ…"
+                          emptyText="Nenhum laboratório encontrado"
+                        />
                       </div>
                     </div>
 
@@ -1176,7 +1294,7 @@ export default function Usuarios() {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" onClick={fecharModal} disabled={salvando}>
+                <Button type="button" variant="outline" onClick={() => modalBackdrop.fecharProtegido()} disabled={salvando}>
                   Cancelar
                 </Button>
                 <Button onClick={salvar} disabled={salvando}>
