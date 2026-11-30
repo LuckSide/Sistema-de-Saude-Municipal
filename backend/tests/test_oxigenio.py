@@ -1178,3 +1178,14 @@ def test_editar_e_excluir_comodato(client: TestClient, session: Session):
 
 
 
+
+
+def test_item_emprestimo_aceita_campo_legado_tipo_item():
+    """O bundle antigo da tela enviava tipo_item=CILINDRO; deve virar OXIGENIO."""
+    from app.schemas.oxigenio import ItemEmprestimoIn
+
+    item = ItemEmprestimoIn(tipo_item="CILINDRO", tipo_cilindro="10m3", quantidade=1)
+    assert item.tipo_servico == "OXIGENIO"
+
+    maquina = ItemEmprestimoIn(tipo_item="MAQUINA", equipamento_id=7)
+    assert maquina.tipo_servico == "MAQUINA"

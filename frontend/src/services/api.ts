@@ -147,6 +147,7 @@ export const fetchMedicos = (params?: {
   q?: string;
   somente_ativos?: boolean;
   unidade_saude_id?: number;
+  tipo?: "acs";
 }) => api.get<Medico[]>("/api/medicos", { params }).then((r) => r.data);
 export const createMedico = (payload: Record<string, unknown>) => api.post<Medico>("/api/medicos", payload).then((r) => r.data);
 export const updateMedico = (id: number, payload: Record<string, unknown>) => api.put<Medico>(`/api/medicos/${id}`, payload).then((r) => r.data);
@@ -1127,6 +1128,7 @@ export type Exame = {
   paciente_municipio?: string;
   paciente_telefone?: string;
   paciente_cns?: string;
+  paciente_acs?: string;
   paciente_nascimento?: string | null;
   codigo_curto?: string;
   numero_pedido?: string;
@@ -2903,6 +2905,39 @@ export const labTiposMarcacaoContexto = (params?: { competencia?: string }) =>
 export const labTiposMarcacaoPainel = (params?: { competencia?: string }) =>
   api
     .get<LabTipoMarcacaoPainel>("/api/exames/tipos-marcacao-direta/painel", { params })
+    .then((r) => r.data);
+
+export type LabTiposMarcacaoCompetencias = {
+  competencia_atual: string;
+  competencias: string[];
+};
+
+export const labTiposMarcacaoCompetencias = () =>
+  api
+    .get<LabTiposMarcacaoCompetencias>("/api/exames/tipos-marcacao-direta/competencias")
+    .then((r) => r.data);
+
+export type LabTiposMarcacaoReprocessar = {
+  competencia: string;
+  tipo_id: number | null;
+  pedidos_analisados: number;
+  tipos_atribuidos: number;
+  pedidos_sem_tipo: number;
+  itens_reprecificados: number;
+  valor_total_recalculado: number | string;
+  usuario: string;
+};
+
+export const labTiposMarcacaoReprocessar = (params?: {
+  competencia?: string;
+  tipo_id?: number;
+}) =>
+  api
+    .post<LabTiposMarcacaoReprocessar>(
+      "/api/exames/tipos-marcacao-direta/reprocessar",
+      null,
+      { params },
+    )
     .then((r) => r.data);
 
 export const labTipoMarcacaoCriar = (payload: LabTipoMarcacaoPayload) =>

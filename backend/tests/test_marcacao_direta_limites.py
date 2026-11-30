@@ -25,10 +25,13 @@ from app.schemas.cadastros_saude import UnidadeIn
 from app.services.lab_fase6 import criar_solicitacao_mestre, editar_pedido_exames
 from app.services.marcacao_direta_service import (
     competencia_de,
+    competencias_disponiveis,
+    consumo_tipo,
     criar_tipo,
     definir_limite_competencia,
     laboratorios_permitidos_ids,
     limite_tipo_efetivo,
+    reprocessar_pedidos_importados,
     validar_acesso_tipo_usuario,
 )
 from app.schemas.lab_fase6 import LabTipoMarcacaoDiretaIn
@@ -387,3 +390,122 @@ def test_painel_de_tipos_serializa_valores_decimais(db: Session):
 
 def test_competencia_de_data():
     assert competencia_de(date(2026, 3, 15)) == "2026-03"
+
+
+def _pedido_importado(db: Session, *, lab, proc, pac, unidade, dia):
+    pedido = SolicitacaoMestre(
+        codigo_solicitacao="IMP-001",
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        status="agendado",
+        unidade_saude_id=unidade.id,
+    )
+    db.add(pedido)
+    db.flush()
+    db.add(
+        ItemSolic(
+            solicitacao_id=pedido.id,
+            sigtap_id=proc.id,
+            quantidade=1,
+            valor_unitario_aplicado=0.0,
+            origem_preco="sigtap_padrao",
+        )
+    )
+    db.commit()
+    db.refresh(pedido)
+    return pedido
+
+
+def test_consumo_conta_pedido_importado_sem_tipo_pela_unidade(db: Session):
+    lab, _lab2, proc, pac = _cenario(db, valor=100.0)
+    unidade = UnidadeSaude(nome="UBS Verba Importada", ativo=True)
+    db.add(unidade)
+    db.commit()
+    db.refresh(unidade)
+    tipo = criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome="Verba Importada",
+            codigo="IMPORTADA",
+            unidade_saude_id=unidade.id,
+            limite_padrao_mensal=Decimal("500.00"),
+        ),
+    )
+    dia = date.today() + timedelta(days=20)
+    _pedido_importado(db, lab=lab, proc=proc, pac=pac, unidade=unidade, dia=dia)
+
+    # Sem tipo explícito, o pedido direto da unidade conta no teto e o valor
+    # zerado é recuperado da tabela SIGTAP.
+    assert consumo_tipo(db, tipo.id, competencia_de(dia)) == Decimal("100.00")
+
+
+def test_reprocessar_atribui_tipo_e_preco_retroativamente(db: Session):
+    lab, _lab2, proc, pac = _cenario(db, valor=100.0)
+    unidade = UnidadeSaude(nome="UBS Retro", ativo=True)
+    db.add(unidade)
+    db.commit()
+    db.refresh(unidade)
+    tipo = criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome="Verba Retro",
+            codigo="RETRO",
+            unidade_saude_id=unidade.id,
+            limite_padrao_mensal=Decimal("500.00"),
+        ),
+    )
+    dia = date.today() + timedelta(days=21)
+    pedido = _pedido_importado(db, lab=lab, proc=proc, pac=pac, unidade=unidade, dia=dia)
+
+    res = reprocessar_pedidos_importados(db, competencia=competencia_de(dia))
+    assert res["pedidos_analisados"] == 1
+    assert res["tipos_atribuidos"] == 1
+    assert res["itens_reprecificados"] == 1
+    assert Decimal(str(res["valor_total_recalculado"])) == Decimal("100.00")
+
+    db.expire_all()
+    atual = db.get(SolicitacaoMestre, pedido.id)
+    assert atual.tipo_marcacao_direta_id == tipo.id
+    item = db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == pedido.id)).one()
+    assert Decimal(str(item.valor_unitario_aplicado)) == Decimal("100.00")
+
+    # Idempotente: uma segunda execução não duplica nem altera valores.
+    res2 = reprocessar_pedidos_importados(db, competencia=competencia_de(dia))
+    assert res2["tipos_atribuidos"] == 0
+    assert res2["itens_reprecificados"] == 0
+
+
+def test_listar_medicos_filtra_somente_acs(db: Session):
+    acs = Medico(
+        nome="Maria ACS",
+        cbo_codigo="515105",
+        cbo_descricao="Agente comunitário de saúde",
+        ativo=True,
+    )
+    medico = Medico(nome="Dr. Clínico", cbo_codigo="225125", ativo=True)
+    ace = Medico(
+        nome="João ACE",
+        cbo_codigo="515140",
+        cbo_descricao="Agente de Combate às Endemias",
+        ativo=True,
+    )
+    db.add_all([acs, medico, ace])
+    db.commit()
+
+    lista = cadastros_saude.listar_medicos(
+        q="",
+        somente_ativos=True,
+        tipo="acs",
+        request=None,
+        db=db,
+        _ator=None,
+    )
+    assert [m.id for m in lista] == [acs.id]
+
+
+def test_competencias_disponiveis_inclui_mes_com_movimento(db: Session):
+    comp = date.today().strftime("%Y-%m")
+    painel = lab_fase6.competencias_tipos_marcacao_direta(db=db, _=None)
+    assert comp in painel["competencias"]
+    assert comp in competencias_disponiveis(db)

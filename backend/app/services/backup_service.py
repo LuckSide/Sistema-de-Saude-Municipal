@@ -1,12 +1,13 @@
 from datetime import date, datetime
 from decimal import Decimal
+import base64
 from enum import Enum
 import json
 import logging
 from typing import Any, get_args
 from uuid import UUID
 
-from sqlalchemy import column, insert, inspect, text
+from sqlalchemy import LargeBinary, column, insert, inspect, text
 from sqlmodel import Session, SQLModel, delete, select
 
 from app.models.apac import (  # noqa: F401
@@ -241,7 +242,9 @@ def _serializar_valor(val: Any) -> Any:
     if isinstance(val, (datetime, date)):
         return val.isoformat()
     if isinstance(val, Decimal):
-        return float(val)
+        # String preserva exatamente a escala monetária (ex.: 0.10), sem
+        # depender da representação binária de float no JSON.
+        return format(val, "f")
     if isinstance(val, UUID):
         return str(val)
     if isinstance(val, Enum):
@@ -271,6 +274,14 @@ def gerar_dump_dados(session: Session) -> dict[str, Any]:
     """
     tabelas_dump: dict[str, list[dict[str, Any]]] = {}
     total_registros = 0
+
+    # Um modelo novo no metadata que não esteja em TODOS_MODELOS seria omitido
+    # silenciosamente. Falha cedo para impedir backup incompleto.
+    nao_registrados = set(SQLModel.metadata.tables) - set(MODELO_POR_TABELA)
+    if nao_registrados:
+        raise ValueError(
+            "Modelos sem registro no backup: " + ", ".join(sorted(nao_registrados))
+        )
 
     insp = inspect(session.connection())
     tabelas_existentes = set(insp.get_table_names())
@@ -314,10 +325,45 @@ def gerar_dump_dados(session: Session) -> dict[str, Any]:
                 f"Falha ao exportar dados da tabela '{nome_tabela}': {e}"
             ) from e
 
+    # Garantia de completude: toda tabela do sistema presente no banco precisa
+    # ter sido percorrida. Se um modelo novo entrar no metadata sem ser
+    # registrado aqui, o backup falha em vez de sair silenciosamente incompleto.
+    faltantes = (set(MODELO_POR_TABELA) & tabelas_existentes) - set(tabelas_dump)
+    if faltantes:
+        raise ValueError(
+            "Backup incompleto: tabelas do sistema sem exportação: "
+            + ", ".join(sorted(faltantes))
+        )
+
     return {
-        "versao": "1.0",
+        "versao": "1.1",
         "data_geracao": datetime.utcnow().isoformat(),
         "total_registros": total_registros,
+        "tabelas_incluidas": len(tabelas_dump),
+        "tabelas_vazias": sorted(
+            nome for nome, linhas in tabelas_dump.items() if not linhas
+        ),
+        # Aviso explícito: somente os PDFs de laudo ficam no storage físico.
+        # Anexos de APAC (base64) e artefatos de lote (BLOB) estão no dump.
+        "arquivos_externos_nao_incluidos": [
+            "PDFs de laudo em storage/laudos (lab_resultado_arquivos.caminho_storage)",
+        ],
+        # Manifesto para detectar arquivos ausentes após uma restauração.
+        "arquivos_externos_referenciados": [
+            {
+                "tabela": "lab_resultado_arquivos",
+                "id": row.get("id"),
+                "caminho_storage": row.get("caminho_storage"),
+                "nome_arquivo_sistema": row.get("nome_arquivo_sistema"),
+                "tamanho_bytes": row.get("tamanho_bytes"),
+                "sha256_hash": row.get("sha256_hash"),
+            }
+            for row in tabelas_dump.get("lab_resultado_arquivos", [])
+        ],
+        "configuracao_externa_nao_incluida": [
+            ".env / variáveis de ambiente (DATABASE_URL, SECRET_KEY etc.)",
+            "Arquivos de log rotacionados fora do banco",
+        ],
         "tabelas": tabelas_dump,
     }
 
@@ -361,6 +407,9 @@ def _inserir_lote_tabela(
     nome_tabela = model.__tablename__
     table = model.__table__
     cols = list(table.columns)
+    colunas_binarias = {
+        c.key for c in cols if isinstance(c.type, LargeBinary)
+    }
     pk_keys = [c.key for c in table.primary_key.columns]
     batch_size = max(1, min(1000, max_params // max(1, len(cols))))
 
@@ -390,6 +439,19 @@ def _inserir_lote_tabela(
     for item in rows_data:
         if not isinstance(item, dict):
             continue
+        # BLOBs (ex.: artefatos de lote) são exportados em base64 e precisam
+        # voltar a bytes antes da validação do modelo.
+        if colunas_binarias:
+            item = dict(item)
+            for campo in colunas_binarias:
+                valor_bin = item.get(campo)
+                if isinstance(valor_bin, str):
+                    try:
+                        item[campo] = base64.b64decode(valor_bin.encode("ascii"))
+                    except Exception:
+                        # Mantém o valor original para que a validação acuse o
+                        # problema de forma explícita, em vez de gravar lixo.
+                        pass
         item_validacao = item
         if campos_default_nao_nulo and any(
             k in item and item[k] is None for k in campos_default_nao_nulo
@@ -450,8 +512,94 @@ def _atualizar_sequences_postgres(session: Session, modelos: list[type[SQLModel]
                         {"seq": seq_name},
                     )
         except Exception:
-            # Savepoint externo garante rollback limpo sem abortar a transação principal
-            pass
+            # Savepoint externo garante rollback limpo sem abortar a transação principal,
+            # mas o operador precisa saber que a sequence pode exigir ajuste manual.
+            logger.warning(
+                "Falha ao recalcular a sequence de '%s.%s' após restauração",
+                nome_tabela,
+                pk_col,
+                exc_info=True,
+            )
+
+
+def _validar_dump(dump: Any) -> dict[str, list]:
+    """Valida o dump ANTES de qualquer limpeza destrutiva no banco.
+
+    Retorna a seção normalizada de tabelas (aceita o formato legado com as
+    tabelas na raiz do JSON).
+    """
+    if not isinstance(dump, dict):
+        raise ValueError("Conteúdo de backup inválido: não é um objeto JSON.")
+
+    versao = str(dump.get("versao") or "1.0")
+    if not versao.startswith("1."):
+        raise ValueError(
+            f"Versão de backup não suportada ({versao}). "
+            "Use um backup gerado pelo sistema atual."
+        )
+
+    tabelas = dump.get("tabelas")
+    if tabelas is None:
+        # Formato legado: tabelas na raiz do JSON.
+        metadados = {
+            "versao",
+            "data_geracao",
+            "total_registros",
+            "tabelas_incluidas",
+            "tabelas_vazias",
+            "arquivos_externos_nao_incluidos",
+            "arquivos_externos_referenciados",
+            "configuracao_externa_nao_incluida",
+        }
+        tabelas = {
+            k: v
+            for k, v in dump.items()
+            if k not in metadados and isinstance(v, list)
+        }
+    if not isinstance(tabelas, dict) or not tabelas:
+        raise ValueError(
+            "Backup vazio ou sem a seção 'tabelas'. A restauração foi cancelada "
+            "para não apagar os dados atuais."
+        )
+
+    for nome, linhas in tabelas.items():
+        if not isinstance(linhas, list):
+            raise ValueError(f"Tabela '{nome}' inválida no backup: esperado uma lista de registros.")
+
+    centrais = {"usuarios", "tfd_pacientes", "system_settings"}
+    if not (set(tabelas) & centrais):
+        raise ValueError(
+            "Backup não contém nenhuma tabela central do sistema "
+            "(usuarios/tfd_pacientes/system_settings). Arquivo possivelmente incompatível."
+        )
+
+    total_declarado = dump.get("total_registros")
+    if total_declarado is not None:
+        soma = sum(len(v) for v in tabelas.values())
+        if int(total_declarado) != soma:
+            raise ValueError(
+                f"Backup inconsistente: total_registros={total_declarado}, "
+                f"mas as tabelas somam {soma} registros."
+            )
+
+    incluídas = dump.get("tabelas_incluidas")
+    if incluídas is not None and len(tabelas) < int(incluídas):
+        raise ValueError(
+            f"Backup incompleto: manifesto declara {incluídas} tabelas, "
+            f"mas apenas {len(tabelas)} foram encontradas."
+        )
+
+    return tabelas
+
+
+def _limpar_cache_diagnostico(session: Session) -> None:
+    """Remove cache derivado que não faz parte do dump e ficaria obsoleto."""
+    try:
+        insp = inspect(session.connection())
+        if "gerenciamento_dados_cache" in set(insp.get_table_names()):
+            session.execute(text("DELETE FROM gerenciamento_dados_cache"))
+    except Exception:
+        logger.warning("Não foi possível limpar o cache de diagnóstico após o restore", exc_info=True)
 
 
 def restaurar_dump_dados(session: Session, dump: dict[str, Any], autor_id: int) -> dict[str, Any]:
@@ -467,15 +615,9 @@ def restaurar_dump_dados(session: Session, dump: dict[str, Any], autor_id: int) 
        - Registra um log de auditoria documentando o evento de restauração.
     3. Confirma a transação no banco de dados.
     """
-    if not isinstance(dump, dict):
-        raise ValueError("Conteúdo de backup inválido: não é um JSON válido.")
-
-    dados_tabelas = dump.get("tabelas")
-    if dados_tabelas is None and "total_registros" not in dump:
-        # Tenta interpretar se o dump veio com as tabelas na raiz
-        dados_tabelas = dump
-    elif dados_tabelas is None:
-        dados_tabelas = {}
+    # Validação prévia: nunca limpar o banco com um arquivo parcial/corrompido.
+    # Retorna a seção de tabelas já normalizada (inclusive formato legado).
+    dados_tabelas = _validar_dump(dump)
 
     total_inseridos = 0
     contadores: dict[str, int] = {}
@@ -542,6 +684,9 @@ def restaurar_dump_dados(session: Session, dump: dict[str, Any], autor_id: int) 
             )
         )
         _atualizar_sequences_postgres(session, modelos_sequence)
+
+        # 3b. Cache derivado não faz parte do dump: precisa ser descartado.
+        _limpar_cache_diagnostico(session)
 
         # 4. Registrar evento na auditoria
         log_auditoria = AuditLog(

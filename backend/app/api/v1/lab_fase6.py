@@ -457,6 +457,43 @@ def painel_tipos_marcacao_direta(
     )
 
 
+@router.get("/exames/tipos-marcacao-direta/competencias")
+def competencias_tipos_marcacao_direta(
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+):
+    """Competências disponíveis para o seletor (com movimento ou configuração)."""
+    from app.services.marcacao_direta_service import competencias_disponiveis
+
+    return {
+        "competencia_atual": date.today().strftime("%Y-%m"),
+        "competencias": competencias_disponiveis(db),
+    }
+
+
+@router.post("/exames/tipos-marcacao-direta/reprocessar")
+def reprocessar_tipos_marcacao_direta(
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    tipo_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("editar",))
+    ),
+):
+    """Reprecifica pedidos importados e atribui o tipo pela unidade (retroativo).
+
+    Idempotente: só altera pedidos sem tipo e itens com valor zerado.
+    """
+    from app.services.marcacao_direta_service import reprocessar_pedidos_importados
+
+    return reprocessar_pedidos_importados(
+        db,
+        competencia=competencia,
+        tipo_id=tipo_id,
+        usuario_nome=getattr(user, "nome", "") or getattr(user, "username", "") or "",
+    )
+
+
 @router.post(
     "/exames/tipos-marcacao-direta",
     response_model=LabTipoMarcacaoDiretaOut,

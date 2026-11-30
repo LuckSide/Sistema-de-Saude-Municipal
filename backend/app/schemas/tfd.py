@@ -474,6 +474,7 @@ class ExameOut(ExameBase):
     paciente_municipio: str = ""
     paciente_telefone: str = ""
     paciente_cns: str = ""
+    paciente_acs: str = ""
     paciente_nascimento: date | None = None
     # Snapshot do agendamento (resolvido no momento da marcação)
     medico_nome: str = ""

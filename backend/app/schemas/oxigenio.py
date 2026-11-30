@@ -187,6 +187,9 @@ class EntradaCompraOxigenioIn(BaseModel):
     qtd_10m3: int = Field(default=0, ge=0)
     qtd_3m3: int = Field(default=0, ge=0)
     qtd_1m3: int = Field(default=0, ge=0)
+    # Valor total da nota informado pelo operador. Se omitido/zero, o backend
+    # calcula pelos preços unitários da licitação.
+    valor_total: float | None = Field(default=None, ge=0)
     responsavel_recebimento: str = Field(default="", max_length=150)
     observacoes: str = Field(default="")
 
@@ -273,6 +276,17 @@ class ItemEmprestimoIn(BaseModel):
     posse_cilindro: str = Field(default="PROPRIO", pattern=r"^(PROPRIO|COMODATO)$")
     acompanha_equipamento: bool = Field(default=False)
     observacoes: str = Field(default="")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _compat_tipo_item(cls, data: Any) -> Any:
+        """Aceita o rótulo antigo da tela (tipo_item=CILINDRO/MAQUINA)."""
+        if isinstance(data, dict) and not data.get("tipo_servico"):
+            tipo_item = str(data.get("tipo_item") or "").strip().upper()
+            if tipo_item:
+                data = dict(data)
+                data["tipo_servico"] = "MAQUINA" if tipo_item == "MAQUINA" else "OXIGENIO"
+        return data
 
 
 class ItemEmprestimoOut(BaseModel):

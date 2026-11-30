@@ -158,4 +158,9 @@ async def restaurar_backup(
         "ok": True,
         "mensagem": "Backup restaurado com sucesso!",
         "detalhes": detalhes,
+        "aviso": (
+            "Os dados do banco foram restaurados integralmente. PDFs de laudo "
+            "armazenados em disco não fazem parte do arquivo e precisam ser "
+            "copiados separadamente do storage."
+        ),
     }

@@ -58,6 +58,8 @@ export default function OxigenioPainelEstoque() {
   const [resumo, setResumo] = useState<EstoqueOxigenioResumo | null>(null);
   const [empresas, setEmpresas] = useState<EmpresaOxigenio[]>([]);
   const [licitacoes, setLicitacoes] = useState<LicitacaoOxigenio[]>([]);
+  // Inclui empresas inativas para permitir editar lançamentos históricos.
+  const [empresasTodas, setEmpresasTodas] = useState<EmpresaOxigenio[]>([]);
   const [filtroEmpresaId, setFiltroEmpresaId] = useState<number | undefined>(undefined);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
@@ -192,6 +194,13 @@ export default function OxigenioPainelEstoque() {
   useEffect(() => {
     carregarDados();
   }, [filtroEmpresaId]);
+
+  useEffect(() => {
+    // Lista completa (inclusive inativas) para editar lançamentos históricos.
+    oxigenioEmpresas()
+      .then(setEmpresasTodas)
+      .catch(() => setEmpresasTodas([]));
+  }, []);
 
   const handleSalvarCompra = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -398,6 +407,26 @@ export default function OxigenioPainelEstoque() {
     }
   };
 
+  // Empresas visíveis no modal de edição: todas (inclusive inativas) + a
+  // empresa do lançamento histórico, mesmo que não esteja mais cadastrada.
+  const empresasEdicao: EmpresaOxigenio[] = (() => {
+    const lista = [...empresasTodas];
+    for (const emp of empresas) {
+      if (!lista.some((e) => e.id === emp.id)) lista.push(emp);
+    }
+    if (
+      movComodatoEditando &&
+      !lista.some((e) => e.id === movComodatoEditando.empresa_id)
+    ) {
+      lista.push({
+        id: movComodatoEditando.empresa_id,
+        nome_fantasia: movComodatoEditando.empresa_nome,
+        razao_social: movComodatoEditando.empresa_nome,
+      } as EmpresaOxigenio);
+    }
+    return lista;
+  })();
+
   const abrirModalEdicaoComodato = (mov: ComodatoMovimentacao) => {
     setMovComodatoEditando(mov);
     setFormEditarComodato({
@@ -438,7 +467,8 @@ export default function OxigenioPainelEstoque() {
       );
       setModalEditarComodato(false);
       setMovComodatoEditando(null);
-      carregarDados();
+      // Recarrega do servidor para confirmar que o valor persistido é o exibido.
+      await Promise.all([carregarDados(), abrirHistoricoComodato()]);
     } catch (e: any) {
       setErroEdicaoComodato(e?.response?.data?.detail || "Erro ao atualizar lançamento de comodato");
     } finally {
@@ -462,7 +492,7 @@ export default function OxigenioPainelEstoque() {
       await oxigenioExcluirComodato(mov.id);
       setSucesso(`Lançamento de comodato #${mov.id} excluído com sucesso!`);
       setHistoricoComodato((atual) => atual.filter((m) => m.id !== mov.id));
-      carregarDados();
+      await Promise.all([carregarDados(), abrirHistoricoComodato()]);
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Erro ao excluir movimentação de comodato.");
     }
@@ -622,7 +652,10 @@ export default function OxigenioPainelEstoque() {
           <Button
             variant="outline"
             size="sm"
-            onClick={carregarDados}
+            onClick={() => {
+              carregarDados();
+              if (modalHistoricoComodato) abrirHistoricoComodato();
+            }}
             className="flex items-center gap-1.5 text-xs text-slate-600"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${carregando ? "animate-spin" : ""}`} />
@@ -1967,7 +2000,12 @@ export default function OxigenioPainelEstoque() {
                               {mov.numero_nota_remessa || mov.numero_documento || "—"}
                             </td>
                             <td className="p-3 text-slate-500 text-[11px]">
-                              {mov.observacoes || mov.responsavel || "—"}
+                              {mov.responsavel && (
+                                <span className="block font-medium text-slate-600">
+                                  Resp.: {mov.responsavel}
+                                </span>
+                              )}
+                              {mov.observacoes || (!mov.responsavel ? "—" : "")}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1">
@@ -2060,9 +2098,10 @@ export default function OxigenioPainelEstoque() {
                   className="w-full text-xs rounded-xl border border-slate-300 p-2.5 mt-1 bg-white outline-none focus:border-amber-600 font-medium"
                   required
                 >
-                  {empresas.map((emp) => (
+                  {empresasEdicao.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.nome_fantasia || emp.razao_social}
+                      {emp.ativo === false ? " (inativa)" : ""}
                     </option>
                   ))}
                 </select>

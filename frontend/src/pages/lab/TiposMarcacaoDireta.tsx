@@ -12,6 +12,7 @@ import {
   Power,
   RefreshCw,
   Save,
+  Sparkles,
   Ticket,
   Wallet,
   X,
@@ -24,7 +25,9 @@ import {
   labTipoMarcacaoDefinirLimite,
   labTipoMarcacaoDesativar,
   labTipoMarcacaoRemoverLimite,
+  labTiposMarcacaoCompetencias,
   labTiposMarcacaoPainel,
+  labTiposMarcacaoReprocessar,
   labsListar,
   type LabTipoMarcacaoDireta,
   type LabTipoMarcacaoPayload,
@@ -97,6 +100,8 @@ export default function TiposMarcacaoDireta() {
   const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
+  const [reprocessando, setReprocessando] = useState(false);
+  const [competencias, setCompetencias] = useState<string[]>([]);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
 
@@ -148,6 +153,47 @@ export default function TiposMarcacaoDireta() {
     carregar(competencia);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competencia]);
+
+  useEffect(() => {
+    labTiposMarcacaoCompetencias()
+      .then((r) => setCompetencias(r.competencias))
+      .catch(() => setCompetencias([]));
+  }, []);
+
+  async function reprocessarImportados() {
+    const confirmado = await confirmar({
+      titulo: "Reprocessar pedidos importados",
+      descricao:
+        "O sistema vai reprecificar pedidos antigos sem valor e atribuir o tipo de marcação pela unidade de saúde. Pedidos já tipados ou precificados não serão alterados. Deseja continuar?",
+      textoConfirmar: "Reprocessar",
+    });
+    if (!confirmado) return;
+    setReprocessando(true);
+    setErro("");
+    setOk("");
+    try {
+      const r = await labTiposMarcacaoReprocessar({ competencia });
+      const valor = Number(r.valor_total_recalculado || 0).toLocaleString("pt-BR", {
+        style: "currency",
+        currency: "BRL",
+      });
+      setOk(
+        `Reprocessamento concluído: ${r.pedidos_analisados} pedido(s) analisado(s), ` +
+          `${r.tipos_atribuidos} tipo(s) atribuído(s), ${r.itens_reprecificados} item(ns) ` +
+          `reprecificado(s). Consumo recalculado: ${valor}.` +
+          (r.pedidos_sem_tipo
+            ? ` ${r.pedidos_sem_tipo} pedido(s) seguem sem tipo por unidade não configurada/ambígua.`
+            : ""),
+      );
+      await carregar(competencia);
+      const comps = await labTiposMarcacaoCompetencias();
+      setCompetencias(comps.competencias);
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Falha ao reprocessar pedidos importados.");
+    } finally {
+      setReprocessando(false);
+    }
+  }
 
   useEffect(() => {
     if (!selecionado) {
@@ -330,18 +376,43 @@ export default function TiposMarcacaoDireta() {
           </h1>
           <p className="mt-1 text-sm text-ink/65">
             Verbas mensais por tipo/unidade, limite padrão recorrente, ajustes por competência e
-            matriz de laboratórios autorizados.
+            matriz de laboratórios autorizados. O consumo histórico já considera pedidos
+            importados; use <strong>Reprocessar importados</strong> para gravar tipo e preço nos
+            registros antigos.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Input
-            type="month"
+          <Select
             value={competencia}
             onChange={(e) => setCompetencia(e.target.value || mesAtual())}
-            className="w-40 font-mono font-bold"
-          />
+            className="w-44 font-mono font-bold"
+            aria-label="Competência"
+            title="Selecione a competência (mês/ano)"
+          >
+            {Array.from(new Set([competencia, ...competencias]))
+              .filter((c) => /^\d{4}-\d{2}$/.test(c))
+              .sort()
+              .reverse()
+              .map((c) => {
+                const [ano, mes] = c.split("-");
+                return (
+                  <option key={c} value={c}>
+                    {mes}/{ano}
+                  </option>
+                );
+              })}
+          </Select>
           <Button variant="outline" onClick={() => carregar()} className="gap-1.5">
             <RefreshCw className="h-4 w-4" /> Atualizar
+          </Button>
+          <Button
+            variant="outline"
+            onClick={reprocessarImportados}
+            disabled={reprocessando}
+            className="gap-1.5"
+            title="Reprecifica pedidos importados e atribui o tipo de marcação pela unidade"
+          >
+            <Sparkles className="h-4 w-4" /> {reprocessando ? "Reprocessando…" : "Reprocessar importados"}
           </Button>
           <Button onClick={abrirNovo} className="gap-1.5">
             <Plus className="h-4 w-4" /> Novo tipo

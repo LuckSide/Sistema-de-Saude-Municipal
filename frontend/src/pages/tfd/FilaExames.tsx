@@ -2946,6 +2946,10 @@ export default function FilaExames() {
               <div className="rounded-2xl border border-sus-900/10 p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-sus-900/50">Paciente</p>
                 <p className="mt-1 text-base font-bold text-sus-950">{detalhe.paciente_nome}</p>
+                <p className="mt-1 text-xs text-ink/75">
+                  <span className="font-semibold text-ink/55">Agente de Saúde (ACS):</span>{" "}
+                  <span className="font-semibold">{detalhe.paciente_acs?.trim() || "—"}</span>
+                </p>
                 {(detalhe.paciente_endereco || detalhe.paciente_bairro) && (
                   <p className="mt-1 flex items-center gap-1.5 text-xs text-ink/75">
                     <MapPin className="h-3.5 w-3.5 text-teal shrink-0" />

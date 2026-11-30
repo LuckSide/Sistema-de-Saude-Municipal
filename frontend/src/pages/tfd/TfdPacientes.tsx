@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle2, Eye, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import {
+  fetchMedicos,
   fetchUnidadesSaude,
   tfdAtualizarPaciente,
   tfdCriarPaciente,
@@ -11,6 +12,7 @@ import {
   msgErro,
   pagData,
   pagMeta,
+  type Medico,
   type Paciente,
   type UnidadeSaude,
 } from "../../services/api";
@@ -46,6 +48,7 @@ export default function TfdPacientes() {
   const [pages, setPages] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
+  const [agentesSaude, setAgentesSaude] = useState<Medico[]>([]);
   const [unidadesPaciente, setUnidadesPaciente] = useState<number[]>([]);
   const [perfilId, setPerfilId] = useState<number | null>(null);
   const [incluirInativos, setIncluirInativos] = useState(false);
@@ -92,6 +95,9 @@ export default function TfdPacientes() {
 
   useEffect(() => {
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
+    fetchMedicos({ tipo: "acs", somente_ativos: true })
+      .then(setAgentesSaude)
+      .catch(() => setAgentesSaude([]));
   }, []);
 
   useEffect(() => {
@@ -377,6 +383,9 @@ export default function TfdPacientes() {
                           {ubsNome ? `🏥 ${ubsNome}` : ""}{p.equipe_esf ? ` (${p.equipe_esf})` : ""}
                         </div>
                       )}
+                      <div className="mt-0.5 text-[11px] text-ink/60">
+                        ACS: <span className="font-medium text-ink/80">{p.acs_nome?.trim() || "—"}</span>
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-xs align-middle">
                       {(p.fila_total_qtd ?? 0) > 0 ? (
@@ -553,7 +562,20 @@ export default function TfdPacientes() {
                   </div>
                 </div>
                 <div><Label>Equipe (eSF)</Label><Input value={form.equipe_esf} onChange={(e) => setForm({ ...form, equipe_esf: e.target.value })} placeholder="Ex: eSF-01" /></div>
-                <div><Label>ACS</Label><Input value={form.acs_nome} onChange={(e) => setForm({ ...form, acs_nome: e.target.value })} placeholder="Nome do agente" /></div>
+                <div>
+                  <Label>Agente de Saúde (ACS)</Label>
+                  <Input
+                    list="acs-cadastrados"
+                    value={form.acs_nome}
+                    onChange={(e) => setForm({ ...form, acs_nome: e.target.value })}
+                    placeholder="Selecione ou digite o nome do agente"
+                  />
+                  <datalist id="acs-cadastrados">
+                    {agentesSaude.map((a) => (
+                      <option key={a.id} value={a.nome} />
+                    ))}
+                  </datalist>
+                </div>
                 <div className="md:col-span-4"><Label>Observações</Label><Input value={form.observacoes} onChange={(e) => setForm({ ...form, observacoes: e.target.value })} /></div>
               </div>
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}

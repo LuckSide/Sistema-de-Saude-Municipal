@@ -20,7 +20,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
 from fastapi import HTTPException
-from sqlmodel import Session, func, select
+from sqlalchemy import and_, case, func, or_
+from sqlmodel import Session, select
 
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
@@ -196,6 +197,51 @@ def validar_laboratorio_permitido(db: Session, tipo_id: int, laboratorio_id: int
 # ---------------------------------------------------------------------------
 # Consumo
 # ---------------------------------------------------------------------------
+def _valor_unitario_efetivo_expr():
+    """Valor do item, com fallback para a tabela SIGTAP em pedidos importados.
+
+    Pedidos antigos/importados foram gravados com ``valor_unitario_aplicado=0``.
+    Para que o consumo histórico apareça sem exigir reprocessamento manual,
+    usamos o valor combinado local ou o valor ambulatorial do SIGTAP quando o
+    valor gravado é zero.
+    """
+    return case(
+        (ItemSolic.valor_unitario_aplicado > 0, ItemSolic.valor_unitario_aplicado),
+        else_=func.coalesce(
+            func.nullif(SigtapProcedimento.valor_combinado, 0.0),
+            SigtapProcedimento.valor_sa,
+            SigtapProcedimento.valor_sp,
+            0.0,
+        ),
+    )
+
+
+def _condicao_consumo_tipo(db: Session, tipo: LabTipoMarcacaoDireta):
+    """Pedidos explícitos do tipo + pedidos diretos da unidade vinculada.
+
+    A segunda parte recupera automaticamente pedidos importados antes da
+    criação do tipo de marcação (que ficaram sem ``tipo_marcacao_direta_id``).
+    Só é aplicada quando a unidade tem um único tipo ativo, evitando contar o
+    mesmo pedido em duas verbas.
+    """
+    condicoes = [SolicitacaoMestre.tipo_marcacao_direta_id == int(tipo.id)]
+    if tipo.unidade_saude_id:
+        qtd_tipos_unidade = db.exec(
+            select(func.count(LabTipoMarcacaoDireta.id)).where(
+                LabTipoMarcacaoDireta.unidade_saude_id == int(tipo.unidade_saude_id),
+                LabTipoMarcacaoDireta.ativo == True,  # noqa: E712
+            )
+        ).one() or 0
+        if int(qtd_tipos_unidade) <= 1:
+            condicoes.append(
+                and_(
+                    SolicitacaoMestre.tipo_marcacao_direta_id == None,  # noqa: E711
+                    SolicitacaoMestre.unidade_saude_id == int(tipo.unidade_saude_id),
+                )
+            )
+    return or_(*condicoes)
+
+
 def consumo_tipo(
     db: Session,
     tipo_id: int,
@@ -204,15 +250,25 @@ def consumo_tipo(
     laboratorio_id: int | None = None,
     excluir_solicitacao_id: int | None = None,
 ) -> Decimal:
+    tipo = db.get(LabTipoMarcacaoDireta, tipo_id)
+    if tipo is None:
+        return ZERO
     de, ate = intervalo_competencia(competencia)
     stmt = (
         select(
-            func.coalesce(func.sum(ItemSolic.quantidade * ItemSolic.valor_unitario_aplicado), 0.0)
+            func.coalesce(
+                func.sum(ItemSolic.quantidade * _valor_unitario_efetivo_expr()), 0.0
+            )
         )
         .join(SolicitacaoMestre, SolicitacaoMestre.id == ItemSolic.solicitacao_id)
         .join(Paciente, Paciente.id == SolicitacaoMestre.paciente_id)
+        .join(
+            SigtapProcedimento,
+            SigtapProcedimento.id == ItemSolic.sigtap_id,
+            isouter=True,
+        )
         .where(
-            SolicitacaoMestre.tipo_marcacao_direta_id == tipo_id,
+            _condicao_consumo_tipo(db, tipo),
             SolicitacaoMestre.origem_fila_id == None,  # noqa: E711
             SolicitacaoMestre.status != "cancelado",
             SolicitacaoMestre.data_agendada >= de,
@@ -245,10 +301,203 @@ def valor_estimado_itens(
 
 def valor_total_solicitacao(db: Session, solicitacao_id: int) -> Decimal:
     total = db.exec(
-        select(func.coalesce(func.sum(ItemSolic.quantidade * ItemSolic.valor_unitario_aplicado), 0.0))
+        select(
+            func.coalesce(
+                func.sum(ItemSolic.quantidade * _valor_unitario_efetivo_expr()), 0.0
+            )
+        )
+        .join(
+            SigtapProcedimento,
+            SigtapProcedimento.id == ItemSolic.sigtap_id,
+            isouter=True,
+        )
         .where(ItemSolic.solicitacao_id == solicitacao_id)
     ).one()
     return dec(total)
+
+
+def competencias_disponiveis(db: Session) -> list[str]:
+    """Competências com movimento/configuração + meses próximos para o seletor."""
+    meses: set[str] = set()
+
+    for (data_ref,) in db.exec(
+        select(SolicitacaoMestre.data_agendada)
+        .where(SolicitacaoMestre.data_agendada != None)  # noqa: E711
+        .distinct()
+    ).all():
+        if data_ref:
+            meses.add(f"{data_ref.year:04d}-{data_ref.month:02d}")
+
+    for (comp,) in db.exec(
+        select(LabTipoMarcacaoLimite.competencia).distinct()
+    ).all():
+        if comp:
+            meses.add(str(comp)[:7])
+
+    hoje = date.today()
+    ano, mes = hoje.year, hoje.month
+    # Próximos meses (planejamento) e 24 meses anteriores (histórico).
+    for deslocamento in range(-24, 4):
+        alvo = mes + deslocamento
+        ano_alvo = ano + (alvo - 1) // 12
+        mes_alvo = (alvo - 1) % 12 + 1
+        meses.add(f"{ano_alvo:04d}-{mes_alvo:02d}")
+
+    return sorted(meses, reverse=True)
+
+
+def reprocessar_pedidos_importados(
+    db: Session,
+    *,
+    competencia: str | None = None,
+    tipo_id: int | None = None,
+    usuario_nome: str = "",
+) -> dict[str, Any]:
+    """Reprecifica pedidos antigos e atribui o tipo de marcação pela unidade.
+
+    A operação é idempotente e não altera pedidos já precificados/tipados.
+    Serve para que importações antigas passem a aparecer no consumo dos tetos.
+    """
+    from app.services.lab_contratos_service import resolver_preco_procedimento
+
+    de = ate = None
+    if competencia:
+        de, ate = intervalo_competencia(competencia)
+
+    stmt = select(SolicitacaoMestre).where(
+        SolicitacaoMestre.origem_fila_id == None,  # noqa: E711
+        SolicitacaoMestre.status != "cancelado",
+    )
+    if de is not None and ate is not None:
+        stmt = stmt.where(
+            SolicitacaoMestre.data_agendada >= de,
+            SolicitacaoMestre.data_agendada <= ate,
+        )
+    if tipo_id is not None:
+        tipo_alvo = obter_tipo(db, tipo_id)
+        condicoes = [SolicitacaoMestre.tipo_marcacao_direta_id == tipo_id]
+        if tipo_alvo.unidade_saude_id:
+            condicoes.append(
+                and_(
+                    SolicitacaoMestre.tipo_marcacao_direta_id == None,  # noqa: E711
+                    SolicitacaoMestre.unidade_saude_id == int(tipo_alvo.unidade_saude_id),
+                )
+            )
+        stmt = stmt.where(or_(*condicoes))
+
+    pedidos = list(db.exec(stmt).all())
+    tipos = list(
+        db.exec(
+            select(LabTipoMarcacaoDireta).where(
+                LabTipoMarcacaoDireta.ativo == True  # noqa: E712
+            )
+        ).all()
+    )
+    tipos_por_unidade: dict[int, list[LabTipoMarcacaoDireta]] = {}
+    labs_permitidos: dict[int, set[int] | None] = {}
+    for tipo in tipos:
+        if tipo.unidade_saude_id:
+            tipos_por_unidade.setdefault(int(tipo.unidade_saude_id), []).append(tipo)
+
+    def _permite_lab(tipo: LabTipoMarcacaoDireta, lab_id: int) -> bool:
+        if int(tipo.id) not in labs_permitidos:
+            configs = list(
+                db.exec(
+                    select(LabTipoMarcacaoLaboratorio).where(
+                        LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo.id
+                    )
+                ).all()
+            )
+            labs_permitidos[int(tipo.id)] = (
+                {int(c.laboratorio_id) for c in configs if c.permitido}
+                if configs
+                else None
+            )
+        permitidos = labs_permitidos[int(tipo.id)]
+        return permitidos is None or lab_id in permitidos
+
+    cache_sigtap: dict[int, SigtapProcedimento] = {}
+    cache_preco: dict[tuple[int, int, date], tuple[float, str, int | None]] = {}
+
+    pedidos_analisados = 0
+    tipos_atribuidos = 0
+    pedidos_sem_tipo = 0
+    itens_reprecificados = 0
+    valor_total = ZERO
+
+    for pedido in pedidos:
+        pedidos_analisados += 1
+        if pedido.tipo_marcacao_direta_id is None and pedido.unidade_saude_id:
+            candidatos_unidade = tipos_por_unidade.get(
+                int(pedido.unidade_saude_id), []
+            )
+            if len(candidatos_unidade) == 1:
+                # Unidade com uma única verba: o histórico pertence a ela,
+                # mesmo que a matriz atual já não permita o laboratório.
+                candidatos = candidatos_unidade
+            elif len(candidatos_unidade) > 1:
+                candidatos = [
+                    t
+                    for t in candidatos_unidade
+                    if _permite_lab(t, int(pedido.laboratorio_id))
+                ]
+            else:
+                candidatos = []
+            if len(candidatos) == 1:
+                pedido.tipo_marcacao_direta_id = int(candidatos[0].id)
+                db.add(pedido)
+                tipos_atribuidos += 1
+            else:
+                pedidos_sem_tipo += 1
+        elif pedido.tipo_marcacao_direta_id is None:
+            pedidos_sem_tipo += 1
+
+        itens = list(
+            db.exec(
+                select(ItemSolic).where(ItemSolic.solicitacao_id == pedido.id)
+            ).all()
+        )
+        for item in itens:
+            valor = dec(item.valor_unitario_aplicado)
+            if valor <= ZERO and item.sigtap_id:
+                chave = (int(pedido.laboratorio_id), int(item.sigtap_id), pedido.data_agendada)
+                if chave not in cache_preco:
+                    proc = cache_sigtap.get(int(item.sigtap_id))
+                    if proc is None:
+                        proc = db.get(SigtapProcedimento, int(item.sigtap_id))
+                        if proc is not None:
+                            cache_sigtap[int(item.sigtap_id)] = proc
+                    cache_preco[chave] = resolver_preco_procedimento(
+                        db,
+                        int(pedido.laboratorio_id),
+                        int(item.sigtap_id),
+                        pedido.data_agendada,
+                        proc_padrao=proc,
+                    )
+                preco, origem, contrato_id = cache_preco[chave]
+                valor = dec(preco)
+                if valor > ZERO:
+                    item.valor_unitario_aplicado = float(valor)
+                    item.origem_preco = origem
+                    if contrato_id is not None:
+                        item.contrato_id = contrato_id
+                    db.add(item)
+                    itens_reprecificados += 1
+            valor_total += valor * int(item.quantidade or 1)
+
+    if pedidos_analisados:
+        db.commit()
+
+    return {
+        "competencia": competencia or "",
+        "tipo_id": tipo_id,
+        "pedidos_analisados": pedidos_analisados,
+        "tipos_atribuidos": tipos_atribuidos,
+        "pedidos_sem_tipo": pedidos_sem_tipo,
+        "itens_reprecificados": itens_reprecificados,
+        "valor_total_recalculado": valor_total,
+        "usuario": usuario_nome,
+    }
 
 
 # ---------------------------------------------------------------------------

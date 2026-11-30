@@ -72,10 +72,30 @@ def _validar_nao_motorista(data: MedicoIn) -> None:
 
 # ---------- Médicos ----------
 @router.get("/medicos", response_model=list[MedicoOut])
+def _eh_agente_comunitario_saude(m: Medico) -> bool:
+    """Identifica ACS pelo CBO ou descrição (exclui Agente de Combate a Endemias)."""
+    cbo = (getattr(m, "cbo_codigo", "") or "").strip()
+    texto = " ".join(
+        [
+            (getattr(m, "cbo_descricao", "") or ""),
+            (getattr(m, "especialidade", "") or ""),
+        ]
+    ).lower()
+    if cbo.startswith(("515105", "322255", "352210")):
+        return True
+    return (
+        "agente comunit" in texto
+        or "agente de saúde" in texto
+        or "agente de saude" in texto
+        or "acs" == texto.strip()
+    )
+
+
 def listar_medicos(
     q: str = Query(default="", max_length=80),
     somente_ativos: bool | None = Query(default=None),
     unidade_saude_id: int | None = None,
+    tipo: str | None = None,
     request: Request = None,
     db: Session = Depends(_get_db),
     _ator: User = Depends(get_current_user),
@@ -129,6 +149,9 @@ def listar_medicos(
             if unidade_saude_id in ids_csv:
                 ids_vinculados.add(int(m.id))
         medicos = [m for m in medicos if int(m.id) in ids_vinculados]
+
+    if (tipo or "").strip().lower() in ("acs", "agente", "agente_saude", "agente-comunitario"):
+        medicos = [m for m in medicos if _eh_agente_comunitario_saude(m)]
 
     termo = (q or "").strip().lower()
     if termo:

@@ -646,11 +646,15 @@ def lancar_compra(
     if not lic:
         raise HTTPException(status_code=400, detail="Licitação informada não existe.")
 
-    # Calcula valor total com base no contrato
+    # Valor da nota informado prevalece; senão calcula pelos preços do contrato.
     val_total = (
-        (data.qtd_10m3 * lic.valor_unitario_10m3)
-        + (data.qtd_3m3 * lic.valor_unitario_3m3)
-        + (data.qtd_1m3 * lic.valor_unitario_1m3)
+        float(data.valor_total)
+        if data.valor_total is not None and data.valor_total > 0
+        else (
+            (data.qtd_10m3 * lic.valor_unitario_10m3)
+            + (data.qtd_3m3 * lic.valor_unitario_3m3)
+            + (data.qtd_1m3 * lic.valor_unitario_1m3)
+        )
     )
 
     compra = EntradaCompraOxigenio(
@@ -2346,7 +2350,7 @@ def editar_movimentacao_comodato(
         mov.data_movimento = data.data_movimento
     if data.numero_documento is not None:
         mov.numero_documento = data.numero_documento.strip()
-    if data.responsavel is not None and data.responsavel.strip():
+    if data.responsavel is not None:
         mov.responsavel = data.responsavel.strip()
     if data.observacoes is not None:
         mov.observacoes = data.observacoes.strip()

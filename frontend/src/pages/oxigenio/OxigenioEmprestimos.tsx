@@ -89,7 +89,7 @@ export default function OxigenioEmprestimos() {
   const [itensAtendimento, setItensAtendimento] = useState<ItemRascunho[]>([]);
   const [itemAtual, setItemAtual] = useState<ItemRascunho>({
     id: "1",
-    tipo_item: "OXIGENIO" as any,
+    tipo_item: "CILINDRO",
     tipo_cilindro: "10m3",
     finalidade_cilindro: "SEMANAL_CONCENTRADOR",
     quantidade: 1,
@@ -286,7 +286,9 @@ export default function OxigenioEmprestimos() {
         termo_assinado: formNovo.termo_assinado,
         observacoes: formNovo.observacoes,
         itens: itensFinais.map((it) => ({
-          tipo_item: it.tipo_item,
+          // O backend usa "tipo_servico" (MAQUINA | OXIGENIO); "CILINDRO" é
+          // apenas o rótulo visual da tela.
+          tipo_servico: it.tipo_item === "MAQUINA" ? "MAQUINA" : "OXIGENIO",
           equipamento_id: it.tipo_item === "MAQUINA" ? Number(it.equipamento_id) : null,
           tipo_cilindro: it.tipo_item === "CILINDRO" ? it.tipo_cilindro : null,
           quantidade: Number(it.quantidade) || 1,
