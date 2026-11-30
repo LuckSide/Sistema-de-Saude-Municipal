@@ -71,7 +71,6 @@ def _validar_nao_motorista(data: MedicoIn) -> None:
 
 
 # ---------- Médicos ----------
-@router.get("/medicos", response_model=list[MedicoOut])
 def _eh_agente_comunitario_saude(m: Medico) -> bool:
     """Identifica ACS pelo CBO ou descrição (exclui Agente de Combate a Endemias)."""
     cbo = (getattr(m, "cbo_codigo", "") or "").strip()
@@ -91,6 +90,7 @@ def _eh_agente_comunitario_saude(m: Medico) -> bool:
     )
 
 
+@router.get("/medicos", response_model=list[MedicoOut])
 def listar_medicos(
     q: str = Query(default="", max_length=80),
     somente_ativos: bool | None = Query(default=None),
