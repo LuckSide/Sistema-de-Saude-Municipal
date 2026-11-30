@@ -75,6 +75,7 @@ def _validar_nao_motorista(data: MedicoIn) -> None:
 def listar_medicos(
     q: str = Query(default="", max_length=80),
     somente_ativos: bool | None = Query(default=None),
+    unidade_saude_id: int | None = None,
     request: Request = None,
     db: Session = Depends(_get_db),
     _ator: User = Depends(get_current_user),
@@ -101,6 +102,34 @@ def listar_medicos(
         base = select(Medico).where(Medico.ativo == False, *filtros_exclusao).order_by(*ordem)  # noqa: E712
 
     medicos = list(db.exec(base).all())
+
+    if isinstance(unidade_saude_id, int) and unidade_saude_id > 0:
+        from app.models.cadastros_saude import UnidadeMedico
+
+        unidade = db.get(UnidadeSaude, unidade_saude_id)
+        ids_vinculados: set[int] = set()
+        if unidade and getattr(unidade, "medico_id", None):
+            ids_vinculados.add(int(unidade.medico_id))
+        for vinculo in db.exec(
+            select(UnidadeMedico).where(
+                UnidadeMedico.unidade_saude_id == unidade_saude_id,
+                UnidadeMedico.ativo == True,  # noqa: E712
+            )
+        ).all():
+            ids_vinculados.add(int(vinculo.medico_id))
+        # Compatibilidade com o CSV legado de unidades por médico.
+        for m in medicos:
+            ids_csv = {
+                int(str(x).strip())
+                for x in str(getattr(m, "unidades_ids", "") or "").replace("[", "")
+                .replace("]", "")
+                .split(",")
+                if str(x).strip().isdigit()
+            }
+            if unidade_saude_id in ids_csv:
+                ids_vinculados.add(int(m.id))
+        medicos = [m for m in medicos if int(m.id) in ids_vinculados]
+
     termo = (q or "").strip().lower()
     if termo:
         medicos = [
