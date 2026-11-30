@@ -161,6 +161,7 @@ export type UnidadeSaude = {
   responsavel_tecnico_conselho?: string;
   medico_id?: number | null;
   medico_nome?: string;
+  medicos_ids?: number[];
   endereco: string;
   numero: string;
   bairro: string;
@@ -782,6 +783,7 @@ export type Paciente = {
   fila_aguardando_qtd?: number;
   fila_agendado_qtd?: number;
   fila_total_qtd?: number;
+  unidades_vinculadas?: { id: number; nome: string; principal?: boolean }[];
 };
 
 export type PacienteHistoricoItem = {
@@ -823,6 +825,7 @@ export type DemandaItem = {
 export type PacientePerfil = {
   paciente: Paciente;
   unidade_saude_nome: string;
+  unidades_vinculadas?: { id: number; nome: string; principal?: boolean }[];
   demanda: DemandaItem[];
   historico?: PacienteHistoricoItem[];
 };
@@ -1173,6 +1176,7 @@ export type ExamePublico = {
   unidade_solicitante?: string;
   laboratorio_nome?: string;
   itens?: string[];
+  resultado_disponivel?: boolean;
 };
 
 export type Fatura = {
@@ -1213,6 +1217,30 @@ export const tfdAtualizarPaciente = (id: number, p: Record<string, unknown>) =>
   api.put<Paciente>(`/api/tfd/pacientes/${id}`, p).then((r) => r.data);
 export const tfdExcluirPaciente = (id: number) =>
   api.delete(`/api/tfd/pacientes/${id}`);
+export const tfdPacienteUnidades = (id: number) =>
+  api.get<{ id: number; nome: string; principal?: boolean }[]>(`/api/tfd/pacientes/${id}/unidades`).then((r) => r.data);
+export const tfdDefinirPacienteUnidades = (id: number, unidades_ids: number[]) =>
+  api.put<{ id: number; nome: string; principal?: boolean }[]>(`/api/tfd/pacientes/${id}/unidades`, { unidades_ids }).then((r) => r.data);
+export const tfdPacienteFamilia = (id: number) =>
+  api.get<{
+    disponivel: boolean;
+    fonte: string;
+    motivo: string;
+    familia_id: number | null;
+    integrantes: {
+      co_seq_cidadao: number;
+      nome: string;
+      nome_social?: string;
+      cpf?: string;
+      cns?: string;
+      nascimento?: string;
+      sexo?: string;
+      nome_mae?: string;
+      parentesco?: string;
+      responsavel?: string;
+      paciente_local_id?: number | null;
+    }[];
+  }>(`/api/tfd/pacientes/${id}/familia`).then((r) => r.data);
 
 export const tfdVeiculos = (page?: number, limit?: number, q?: string, ativo?: boolean, status?: string) =>
   api.get<Pagina<Veiculo> | Veiculo[]>("/api/tfd/veiculos", { params: { page, limit, q: q?.trim() || undefined, ativo, status } }).then((r) => r.data);
@@ -1853,6 +1881,18 @@ export const tfdRelatorioAgendados = (params?: {
 export const tfdConsultarExamePublico = (token: string) =>
   api.get<ExamePublico>(`/api/tfd/public/exames/${token}`).then((r) => r.data);
 
+export const tfdBaixarResultadoExamePublico = async (token: string, credencial: string) => {
+  const valor = (credencial || "").trim();
+  const params = /^\d{4}-\d{2}-\d{2}$/.test(valor)
+    ? { nascimento: valor }
+    : { cpf: valor.replace(/\D/g, "") };
+  const r = await api.get(`/api/exames/publico/${token}/resultado-pdf`, {
+    params,
+    responseType: "blob",
+  });
+  return r.data as Blob;
+};
+
 export type LeituraRapidaRes = {
   encontrado: boolean;
   tipo: "tfd" | "lab";
@@ -2245,6 +2285,7 @@ export type FilaPsfItem = {
   paciente_cpf?: string;
   paciente_cns?: string;
   paciente_prontuario?: string;
+  paciente_telefone?: string;
   paciente_endereco?: string;
   paciente_numero?: string;
   paciente_bairro?: string;
@@ -2436,6 +2477,15 @@ export type VagaDia = {
   total: number;
   ocupadas: number;
   livres: number;
+  vagas_diretas_totais?: number;
+  vagas_diretas_ocupadas?: number;
+  vagas_diretas_livres?: number;
+  vagas_fila_totais?: number;
+  vagas_fila_ocupadas?: number;
+  vagas_fila_livres?: number;
+  feriado?: boolean;
+  motivo_bloqueio?: string;
+  feriado_id?: number | null;
 };
 
 export type Vaga = {
@@ -2450,6 +2500,10 @@ export type Vaga = {
   ocupadas: number;
   vagas_livres: number;
   tipo_servico?: string;
+  vagas_diretas_totais?: number;
+  vagas_diretas_ocupadas?: number;
+  vagas_fila_totais?: number;
+  vagas_fila_ocupadas?: number;
 };
 
 export function mapVaga(o: any): Vaga {
@@ -2465,6 +2519,10 @@ export function mapVaga(o: any): Vaga {
     ocupadas: o.ocupadas ?? o.vagas_ocupadas ?? 0,
     vagas_livres: o.vagas_livres ?? Math.max(0, (o.vagas_totais ?? o.total ?? 0) - (o.vagas_ocupadas ?? o.ocupadas ?? 0)),
     tipo_servico: o.tipo_servico ?? "rotina",
+    vagas_diretas_totais: o.vagas_diretas_totais ?? 0,
+    vagas_diretas_ocupadas: o.vagas_diretas_ocupadas ?? 0,
+    vagas_fila_totais: o.vagas_fila_totais ?? 0,
+    vagas_fila_ocupadas: o.vagas_fila_ocupadas ?? 0,
   };
 }
 
@@ -2494,6 +2552,8 @@ export type VagaLoteMes = {
   ignorar_fins_semana: boolean;
   bloquear_feriados?: boolean;
   tipo_servico?: string;
+  vagas_diretas_diarias?: number;
+  vagas_fila_diarias?: number;
 };
 
 export type VagaLoteMesOut = {
@@ -2521,7 +2581,19 @@ export type LabFeriado = {
   laboratorio_id?: number | null;
   laboratorio_nome?: string;
   created_at?: string;
+  vagas_livres_removidas?: number;
+  vagas_preservadas_com_agendamento?: number;
 };
+
+export const labCriarMedicoSolicitante = (p: {
+  nome: string;
+  crm?: string;
+  cbo_codigo?: string;
+  especialidade?: string;
+  conselho_tipo?: string;
+}) =>
+  api.post<{ id: number; nome: string; existente: boolean }>("/api/exames/medicos-solicitantes", p)
+    .then((r) => r.data);
 
 export const labFeriadosListar = (laboratorio_id?: number) =>
   api.get<LabFeriado[]>("/api/exames/feriados", { params: { laboratorio_id } }).then((r) => r.data);
@@ -2532,6 +2604,13 @@ export const labFeriadoCriar = (p: {
   bloquear_agendamento?: boolean;
   laboratorio_id?: number | null;
 }) => api.post<LabFeriado>("/api/exames/feriados", p).then((r) => r.data);
+
+export const labFeriadoAtualizar = (id: number, p: {
+  data: string;
+  descricao: string;
+  bloquear_agendamento?: boolean;
+  laboratorio_id?: number | null;
+}) => api.put<LabFeriado>(`/api/exames/feriados/${id}`, p).then((r) => r.data);
 
 export const labFeriadoExcluir = (id: number) =>
   api.delete(`/api/exames/feriados/${id}`).then(() => undefined);
@@ -2544,6 +2623,7 @@ export type SolicMestre = {
   paciente_cns?: string;
   paciente_prontuario?: string;
   paciente_nascimento?: string;
+  paciente_telefone?: string;
   data_agendada: string;
   hora_agendada?: string;
   laboratorio_id: number;
@@ -2870,6 +2950,7 @@ export const labCalcularPreviaLote = (p: {
   datas_agendamento: string[];
   hora_padrao?: string;
   unidade_psf?: string;
+  medico_id?: number;
 }) => api.post<LabLotePrevia>("/api/lab/lotes/previa", p).then((r) => r.data);
 
 export const labConsolidarLote = (p: {
@@ -2880,6 +2961,7 @@ export const labConsolidarLote = (p: {
   hora_padrao?: string;
   fila_ids_confirmados?: number[];
   observacoes?: string;
+  medico_id?: number;
 }) => api.post<LabLote>("/api/lab/lotes/consolidar", p).then((r) => r.data);
 
 export const labListarLotes = (competencia?: string, laboratorio_id?: number) =>
@@ -5741,3 +5823,114 @@ export async function listarEquipesSaudeProducao(
 
 export default api;
 
+
+// ---------------------------------------------------------------------------
+// Agenda de profissionais + recepção com faturamento BPA automático
+// ---------------------------------------------------------------------------
+
+export interface AgendaProfissionalConfig {
+  id: number;
+  medico_id: number;
+  unidade_saude_id: number;
+  dia_semana: number;
+  hora_inicio: string;
+  hora_fim: string;
+  duracao_minutos: number;
+  procedimento_id?: number | null;
+  cbo_codigo?: string;
+  ativo: boolean;
+  observacoes?: string;
+  medico_nome?: string;
+  unidade_nome?: string;
+  procedimento_codigo?: string;
+  procedimento_nome?: string;
+}
+
+export interface AgendamentoProfissional {
+  id: number;
+  agenda_id?: number | null;
+  medico_id: number;
+  unidade_saude_id: number;
+  paciente_id: number;
+  data: string;
+  hora: string;
+  procedimento_id: number;
+  procedimento_codigo?: string;
+  procedimento_nome?: string;
+  cbo_codigo?: string;
+  cid10?: string;
+  servico_codigo?: string;
+  classificacao_codigo?: string;
+  observacoes?: string;
+  paciente_nome?: string;
+  paciente_cpf?: string;
+  paciente_cns?: string;
+  paciente_telefone?: string;
+  medico_nome?: string;
+  unidade_nome?: string;
+  status: string;
+  producao_id?: number | null;
+  recepcionado_em?: string | null;
+  recepcionado_por?: string;
+}
+
+export interface HorarioAgenda {
+  hora: string;
+  agenda_id: number;
+  unidade_saude_id: number;
+  procedimento_id?: number | null;
+  procedimento_codigo?: string;
+  procedimento_nome?: string;
+  cbo_codigo?: string;
+}
+
+export const listarAgendasProfissionais = (params?: { medico_id?: number; unidade_saude_id?: number; somente_ativas?: boolean }) =>
+  api.get<AgendaProfissionalConfig[]>("/api/v1/producoes-ambulatoriais/agendas", { params }).then((r) => r.data);
+
+export const criarAgendaProfissional = (payload: Omit<AgendaProfissionalConfig, "id" | "medico_nome" | "unidade_nome" | "procedimento_codigo" | "procedimento_nome">) =>
+  api.post<AgendaProfissionalConfig>("/api/v1/producoes-ambulatoriais/agendas", payload).then((r) => r.data);
+
+export const atualizarAgendaProfissional = (id: number, payload: Omit<AgendaProfissionalConfig, "id" | "medico_nome" | "unidade_nome" | "procedimento_codigo" | "procedimento_nome">) =>
+  api.put<AgendaProfissionalConfig>(`/api/v1/producoes-ambulatoriais/agendas/${id}`, payload).then((r) => r.data);
+
+export const excluirAgendaProfissional = (id: number) =>
+  api.delete(`/api/v1/producoes-ambulatoriais/agendas/${id}`);
+
+export const horariosAgendaProfissional = (medico_id: number, data: string, unidade_saude_id?: number) =>
+  api.get<HorarioAgenda[]>("/api/v1/producoes-ambulatoriais/agendas/horarios", { params: { medico_id, data, unidade_saude_id } }).then((r) => r.data);
+
+export const listarAgendamentosProfissionais = (params?: {
+  data_de?: string;
+  data_ate?: string;
+  medico_id?: number;
+  unidade_saude_id?: number;
+  status?: string;
+}) =>
+  api.get<AgendamentoProfissional[]>("/api/v1/producoes-ambulatoriais/agendamentos-profissionais", { params }).then((r) => r.data);
+
+export const marcarAgendamentoProfissional = (payload: {
+  agenda_id?: number | null;
+  medico_id: number;
+  unidade_saude_id: number;
+  paciente_id: number;
+  data: string;
+  hora: string;
+  procedimento_id?: number | null;
+  cbo_codigo?: string;
+  cid10?: string;
+  servico_codigo?: string;
+  classificacao_codigo?: string;
+  observacoes?: string;
+}) =>
+  api.post<AgendamentoProfissional>("/api/v1/producoes-ambulatoriais/agendamentos-profissionais", payload).then((r) => r.data);
+
+export const recepcionarAgendamentoProfissional = (id: number) =>
+  api.post<{ ok: boolean; ja_faturado: boolean; agendamento: AgendamentoProfissional; producao_id: number }>(
+    `/api/v1/producoes-ambulatoriais/agendamentos-profissionais/${id}/recepcionar`
+  ).then((r) => r.data);
+
+export const alterarStatusAgendamentoProfissional = (id: number, status: string, motivo?: string) =>
+  api.patch<AgendamentoProfissional>(
+    `/api/v1/producoes-ambulatoriais/agendamentos-profissionais/${id}/status`,
+    { status, motivo: motivo || "" }
+  ).then((r) => r.data);

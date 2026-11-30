@@ -1,4 +1,4 @@
-from sqlmodel import SQLModel, Field
+from sqlmodel import SQLModel, Field, UniqueConstraint
 
 
 class Medico(SQLModel, table=True):
@@ -45,6 +45,20 @@ class UnidadeSaude(SQLModel, table=True):
     municipio: str = Field(default="", max_length=100)
     cep: str = Field(default="", max_length=10)
     telefone: str = Field(default="", max_length=30)
+    ativo: bool = Field(default=True)
+
+
+class UnidadeMedico(SQLModel, table=True):
+    """Vínculo N:N entre unidades de saúde e médicos lotados/vinculados."""
+
+    __tablename__ = "unidades_medicos"
+    __table_args__ = (
+        UniqueConstraint("unidade_saude_id", "medico_id", name="uq_unidade_medico"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    unidade_saude_id: int = Field(foreign_key="unidades_saude.id", index=True)
+    medico_id: int = Field(foreign_key="medicos.id", index=True)
     ativo: bool = Field(default=True)
 
 

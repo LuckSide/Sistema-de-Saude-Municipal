@@ -17,6 +17,7 @@ import {
   examesSolicitarLote,
   expandirSigtapIds,
   filaPsfListar,
+  labFeriadoAtualizar,
   labFeriadoCriar,
   labFeriadoExcluir,
   labFeriadosListar,
@@ -68,7 +69,8 @@ export default function VagasAgenda() {
   const [buscaSig, setBuscaSig] = useState("");
   const [sigtap, setSigtap] = useState<SigtapProc[]>([]);
   const [itens, setItens] = useState<ItemLote[]>([]);
-  const [vagaQtd, setVagaQtd] = useState("20");
+  const [vagaDiretas, setVagaDiretas] = useState("0");
+  const [vagaFila, setVagaFila] = useState("20");
   const [vagaTipoServico, setVagaTipoServico] = useState("rotina");
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
@@ -92,13 +94,15 @@ export default function VagasAgenda() {
   const [novoFeriadoBloquear, setNovoFeriadoBloquear] = useState(true);
   const [novoFeriadoLabId, setNovoFeriadoLabId] = useState("");
   const [salvandoFeriado, setSalvandoFeriado] = useState(false);
+  const [feriadoEditId, setFeriadoEditId] = useState<number | null>(null);
 
   // Liberação em Lote no Mês
   const [modalLote, setModalLote] = useState(false);
   const [modalAgend, setModalAgend] = useState(false);
   const [loteLab, setLoteLab] = useState("");
   const [loteMes, setLoteMes] = useState(() => new Date().toISOString().slice(0, 7));
-  const [loteQtd, setLoteQtd] = useState("20");
+  const [loteDiretas, setLoteDiretas] = useState("0");
+  const [loteFila, setLoteFila] = useState("20");
   const [loteTipoServico, setLoteTipoServico] = useState("rotina");
   const [loteSemFds, setLoteSemFds] = useState(true);
   const [loteBloquearFeriados, setLoteBloquearFeriados] = useState(true);
@@ -126,11 +130,13 @@ export default function VagasAgenda() {
       const ultimoDia = new Date(ano, mes, 0).getDate();
       const ateData = `${month}-${String(ultimoDia).padStart(2, "0")}`;
 
-      const [g, v] = await Promise.all([
+      const [g, v, feriadosMes] = await Promise.all([
         vagasGrade(month, undefined, labId ? Number(labId) : undefined),
         vagasListar(`${month}-01`, ateData, labId ? Number(labId) : undefined),
+        labFeriadosListar(labId ? Number(labId) : undefined),
       ]);
       setGrade(g);
+      setFeriados(feriadosMes);
       const arr = pagData<any>(v);
       setVagasMes(arr.map(mapVaga));
       setErro("");
@@ -201,6 +207,19 @@ export default function VagasAgenda() {
     return m;
   }, [grade]);
 
+  const feriadosPorDia = useMemo(() => {
+    const m = new Map<string, { id?: number | null; descricao: string }>();
+    for (const f of feriados) {
+      const d = String(f.data).slice(0, 10);
+      const atual = m.get(d);
+      m.set(d, {
+        id: f.id,
+        descricao: atual ? `${atual.descricao}; ${f.descricao}` : f.descricao,
+      });
+    }
+    return m;
+  }, [feriados]);
+
   const vagaPorDia = useMemo(() => {
     const m = new Map<string, Vaga>();
     for (const v of vagasMes) m.set(String(v.data).slice(0, 10), v);
@@ -227,6 +246,15 @@ export default function VagasAgenda() {
   }
 
   function abrirDia(d: string) {
+    const feriadoDia = feriadosPorDia.get(d);
+    if (feriadoDia) {
+      // Clique no feriado abre diretamente a edição no calendário.
+      const item = feriados.find((f) => f.id === feriadoDia.id) || feriados.find((f) => String(f.data).slice(0, 10) === d);
+      if (item) {
+        editarFeriado(item);
+        return;
+      }
+    }
     setDiaSel(d);
     const ehPassado = d < hojeISO();
     if (ehPassado) {
@@ -235,7 +263,9 @@ export default function VagasAgenda() {
       setModoDia("agendar");
     }
     const v = vagaPorDia.get(d);
-    setVagaQtd(String(v?.vagas_totais ?? v?.total ?? 20));
+    setVagaDiretas(String(v?.vagas_diretas_totais || 0));
+    // Cota legada (sem separação) aparece como fila até o gestor definir as cotas.
+    setVagaFila(String(v?.vagas_fila_totais || v?.vagas_totais || v?.total || 20));
     setVagaTipoServico((v?.tipo_servico as string) || "rotina");
     setErro("");
     setOk("");
@@ -323,30 +353,34 @@ export default function VagasAgenda() {
   async function salvarVagaDia() {
     setErro("");
     setOk("");
-    const total = Number(vagaQtd);
+    const diretas = Number(vagaDiretas);
+    const fila = Number(vagaFila);
+    const total = diretas + fila;
     if (diaSel && diaSel < hojeISO()) {
       setErro("Dia passado indisponível (sem vagas).");
       return;
     }
-    if (!diaSel || !labId || !Number.isFinite(total) || total < 0) {
-      setErro("Escolha laboratório e informe um quantitativo válido.");
+    if (
+      !diaSel || !labId ||
+      !Number.isFinite(diretas) || diretas < 0 ||
+      !Number.isFinite(fila) || fila < 0
+    ) {
+      setErro("Escolha laboratório e informe quantitativos válidos para vagas diretas e de fila.");
       return;
     }
     try {
+      const payload = {
+        data: diaSel,
+        laboratorio_id: Number(labId),
+        vagas_totais: total,
+        vagas_diretas_totais: diretas,
+        vagas_fila_totais: fila,
+        tipo_servico: vagaTipoServico,
+      };
       if (vagaDiaSel) {
-        await vagasAtualizar(vagaDiaSel.id, {
-          data: diaSel,
-          laboratorio_id: Number(labId),
-          vagas_totais: total,
-          tipo_servico: vagaTipoServico,
-        });
+        await vagasAtualizar(vagaDiaSel.id, payload);
       } else {
-        await vagasCriar({
-          data: diaSel,
-          laboratorio_id: Number(labId),
-          vagas_totais: total,
-          tipo_servico: vagaTipoServico,
-        });
+        await vagasCriar(payload);
       }
       setOk(vagaDiaSel ? "Vagas do dia atualizadas." : "Vagas do dia criadas.");
       await carregar();
@@ -382,9 +416,14 @@ export default function VagasAgenda() {
   async function salvarLote() {
     setErro("");
     setOk("");
-    const qtd = Number(loteQtd);
-    if (!loteLab || !/^\d{4}-(0[1-9]|1[0-2])$/.test(loteMes) || !Number.isFinite(qtd) || qtd < 0 || qtd > 1000) {
-      setErro("Laboratório, mês/ano e vagas por dia (0..1000) são obrigatórios.");
+    const diretas = Number(loteDiretas);
+    const fila = Number(loteFila);
+    if (
+      !loteLab || !/^\d{4}-(0[1-9]|1[0-2])$/.test(loteMes) ||
+      !Number.isFinite(diretas) || diretas < 0 || diretas > 1000 ||
+      !Number.isFinite(fila) || fila < 0 || fila > 1000
+    ) {
+      setErro("Laboratório, mês/ano e quantitativos de vagas (0..1000) são obrigatórios.");
       return;
     }
     setLoteBusy(true);
@@ -394,7 +433,9 @@ export default function VagasAgenda() {
         laboratorio_id: Number(loteLab),
         ano,
         mes,
-        vagas_diarias: qtd,
+        vagas_diarias: diretas + fila,
+        vagas_diretas_diarias: diretas,
+        vagas_fila_diarias: fila,
         ignorar_fins_semana: loteSemFds,
         bloquear_feriados: loteBloquearFeriados,
         tipo_servico: loteTipoServico,
@@ -407,7 +448,6 @@ export default function VagasAgenda() {
           r.ignoradas_passado ? `, ${r.ignoradas_passado} dia(s) passado(s) ignorados` : ""
         }.`
       );
-      setLoteQtd("20");
       await carregar();
     } catch (e: any) {
       setErro(e?.response?.data?.detail ?? "Erro ao liberar mês.");
@@ -479,7 +519,26 @@ export default function VagasAgenda() {
     }
   }
 
-  // Feriados & Bloqueios: Adicionar
+  function editarFeriado(f: LabFeriado) {
+    setFeriadoEditId(f.id);
+    setNovoFeriadoData(String(f.data).slice(0, 10));
+    setNovoFeriadoDesc(f.descricao || "");
+    setNovoFeriadoBloquear(Boolean(f.bloquear_agendamento));
+    setNovoFeriadoLabId(f.laboratorio_id ? String(f.laboratorio_id) : "");
+    setModalFeriados(true);
+    setErro("");
+  }
+
+  function cancelarEdicaoFeriado() {
+    setFeriadoEditId(null);
+    setNovoFeriadoData("");
+    setNovoFeriadoDesc("");
+    setNovoFeriadoBloquear(true);
+    setNovoFeriadoLabId("");
+    setErro("");
+  }
+
+  // Feriados & Bloqueios: Adicionar / Editar
   async function adicionarFeriado() {
     if (!novoFeriadoData || !novoFeriadoDesc.trim()) {
       setErro("Data e descrição do feriado são obrigatórios.");
@@ -488,19 +547,29 @@ export default function VagasAgenda() {
     setSalvandoFeriado(true);
     setErro("");
     try {
-      await labFeriadoCriar({
+      const payload = {
         data: novoFeriadoData,
         descricao: novoFeriadoDesc.trim(),
         bloquear_agendamento: novoFeriadoBloquear,
         laboratorio_id: novoFeriadoLabId ? Number(novoFeriadoLabId) : null,
-      });
+      };
+      const r = feriadoEditId
+        ? await labFeriadoAtualizar(feriadoEditId, payload)
+        : await labFeriadoCriar(payload);
+      setFeriadoEditId(null);
       setNovoFeriadoDesc("");
       setNovoFeriadoData("");
       await carregarFeriados();
       await carregar();
-      setOk("Feriado / bloqueio adicionado com sucesso.");
+      const extra = r.vagas_livres_removidas
+        ? ` ${r.vagas_livres_removidas} vaga(s) livre(s) removida(s).`
+        : "";
+      const preservadas = r.vagas_preservadas_com_agendamento
+        ? ` ${r.vagas_preservadas_com_agendamento} dia(s)/cota(s) preservada(s) por já terem agendamentos.`
+        : "";
+      setOk(`Feriado / bloqueio salvo com sucesso.${extra}${preservadas}`);
     } catch (e: any) {
-      setErro(e?.response?.data?.detail ?? "Erro ao cadastrar feriado.");
+      setErro(e?.response?.data?.detail ?? "Erro ao salvar feriado.");
     } finally {
       setSalvandoFeriado(false);
     }
@@ -606,10 +675,11 @@ export default function VagasAgenda() {
           diaSel={diaSel ?? ""}
           bloqueado={!labId}
           permitirSemVaga
+          feriados={feriadosPorDia}
           onSelect={abrirDia}
         />
         {!labId && <p className="mt-2 text-xs text-ink/50">Selecione um laboratório para ver a disponibilidade.</p>}
-        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos.</p>
+        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos. Dias em amarelo são feriados/bloqueios: clique para editar ou remover.</p>
       </Card>
 
       {/* Modal de Detalhes do Dia */}
@@ -659,23 +729,44 @@ export default function VagasAgenda() {
                     <b>Data Histórica:</b> Este dia pertence a um período anterior a hoje. Consulte a aba <b>Agendados</b> para ver os exames realizados/marcados nesta data.
                   </div>
                 )}
-                <div>
-                  <Label>Quantitativo diário *</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    placeholder="Ex: 20"
-                    value={vagaQtd}
-                    onChange={(e) => setVagaQtd(e.target.value)}
-                    disabled={diaSel < hojeISO()}
-                  />
-                  {vagaDiaSel && (
-                    <p className="mt-1 text-xs text-ink/55">
-                      Atual: {vagaDiaSel.vagas_totais ?? vagaDiaSel.total} total ·{" "}
-                      {vagaDiaSel.vagas_ocupadas ?? vagaDiaSel.ocupadas} ocupadas · {vagaDiaSel.vagas_livres} livres.
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label>Vagas para agendamento direto *</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      placeholder="Ex: 5"
+                      value={vagaDiretas}
+                      onChange={(e) => setVagaDiretas(e.target.value)}
+                      disabled={diaSel < hojeISO()}
+                    />
+                    <p className="mt-1 text-[11px] text-ink/55">
+                      Usadas na marcação direta, sem origem em fila de rotina.
                     </p>
-                  )}
+                  </div>
+                  <div>
+                    <Label>Vagas para fila de rotina *</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      placeholder="Ex: 20"
+                      value={vagaFila}
+                      onChange={(e) => setVagaFila(e.target.value)}
+                      disabled={diaSel < hojeISO()}
+                    />
+                    <p className="mt-1 text-[11px] text-ink/55">
+                      Liberadas quando o exame é marcado a partir da fila PSF/rotina.
+                    </p>
+                  </div>
                 </div>
+                {vagaDiaSel && (
+                  <p className="rounded-xl bg-sand/60 px-3 py-2 text-xs text-ink/65">
+                    Atual: {(Number(vagaDiretas) || 0) + (Number(vagaFila) || 0)} total ·{" "}
+                    {vagaDiaSel.vagas_diretas_totais ?? 0} diretas ({vagaDiaSel.vagas_diretas_ocupadas ?? 0} ocup.) ·{" "}
+                    {vagaDiaSel.vagas_fila_totais ?? vagaDiaSel.vagas_totais ?? vagaDiaSel.total} fila ({vagaDiaSel.vagas_fila_ocupadas ?? vagaDiaSel.vagas_ocupadas ?? vagaDiaSel.ocupadas} ocup.) ·{" "}
+                    {vagaDiaSel.vagas_livres} livres.
+                  </p>
+                )}
                 <div>
                   <Label>Tipo de Serviço / Categoria da Vaga</Label>
                   <Select value={vagaTipoServico} onChange={(e) => setVagaTipoServico(e.target.value)} disabled={diaSel < hojeISO()}>
@@ -847,6 +938,9 @@ export default function VagasAgenda() {
                               <div className="flex flex-wrap items-center gap-2 text-ink/60 mt-0.5">
                                 {solic.paciente_cpf && <span>CPF: {solic.paciente_cpf}</span>}
                                 {solic.paciente_prontuario && <span>Pront: {solic.paciente_prontuario}</span>}
+                                {solic.paciente_telefone && (
+                                  <span className="font-semibold text-teal-800">Tel.: {solic.paciente_telefone}</span>
+                                )}
                                 <span>· {solic.itens?.length ?? 0} exame(s)</span>
                               </div>
                               <div className="mt-1 flex items-center gap-2">
@@ -1030,7 +1124,7 @@ export default function VagasAgenda() {
               {/* Formulário de Novo Feriado */}
               <div className="rounded-xl border border-sus-900/10 bg-sand/40 p-4 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-sus-950">
-                  Adicionar Feriado / Bloqueio
+                  {feriadoEditId ? "Editar Feriado / Bloqueio" : "Adicionar Feriado / Bloqueio"}
                 </p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -1075,13 +1169,25 @@ export default function VagasAgenda() {
 
                 {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{erro}</p>}
 
-                <Button
-                  onClick={adicionarFeriado}
-                  disabled={salvandoFeriado || !novoFeriadoData || !novoFeriadoDesc.trim()}
-                  className="!bg-teal !text-sus-950 font-bold"
-                >
-                  <Plus className="h-4 w-4" /> {salvandoFeriado ? "Salvando…" : "Cadastrar Feriado / Bloqueio"}
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={adicionarFeriado}
+                    disabled={salvandoFeriado || !novoFeriadoData || !novoFeriadoDesc.trim()}
+                    className="!bg-teal !text-sus-950 font-bold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    {salvandoFeriado
+                      ? "Salvando…"
+                      : feriadoEditId
+                        ? "Salvar alterações"
+                        : "Cadastrar Feriado / Bloqueio"}
+                  </Button>
+                  {feriadoEditId && (
+                    <Button variant="outline" onClick={cancelarEdicaoFeriado}>
+                      Cancelar edição
+                    </Button>
+                  )}
+                </div>
               </div>
 
               {/* Tabela de Feriados Cadastrados */}
@@ -1135,13 +1241,22 @@ export default function VagasAgenda() {
                               </span>
                             </td>
                             <td className="px-3 py-2.5 text-right">
-                              <button
-                                onClick={() => removerFeriado(f.id)}
-                                className="rounded p-1 text-red-600 hover:bg-red-50"
-                                title="Remover feriado"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  onClick={() => editarFeriado(f)}
+                                  className="rounded p-1 text-sus-900 hover:bg-sand"
+                                  title="Editar feriado"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => removerFeriado(f.id)}
+                                  className="rounded p-1 text-red-600 hover:bg-red-50"
+                                  title="Remover feriado"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -1184,16 +1299,29 @@ export default function VagasAgenda() {
                 <Label>Mês/ano de referência *</Label>
                 <MonthPicker value={loteMes} onChange={setLoteMes} />
               </div>
-              <div>
-                <Label>Vagas por dia *</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  placeholder="Ex: 20"
-                  value={loteQtd}
-                  onChange={(e) => setLoteQtd(e.target.value)}
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>Vagas diretas por dia *</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    placeholder="Ex: 5"
+                    value={loteDiretas}
+                    onChange={(e) => setLoteDiretas(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <Label>Vagas de fila por dia *</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1000}
+                    placeholder="Ex: 20"
+                    value={loteFila}
+                    onChange={(e) => setLoteFila(e.target.value)}
+                  />
+                </div>
               </div>
               <div>
                 <Label>Tipo de Serviço / Categoria da Vaga</Label>

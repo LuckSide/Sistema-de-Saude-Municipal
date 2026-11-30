@@ -30,12 +30,17 @@ class VagaIn(BaseModel):
     data: date
     vagas_totais: int = Field(ge=0, le=1000)
     tipo_servico: str = Field(default="rotina", max_length=50)
+    # Quando informados, prevalecem sobre vagas_totais e separam as cotas.
+    vagas_diretas_totais: int | None = Field(default=None, ge=0, le=1000)
+    vagas_fila_totais: int | None = Field(default=None, ge=0, le=1000)
 
 
 class VagaOut(VagaIn):
     id: int
     vagas_ocupadas: int
     vagas_livres: int = 0
+    vagas_diretas_ocupadas: int = 0
+    vagas_fila_ocupadas: int = 0
     laboratorio_nome: str = ""
 
 
@@ -47,6 +52,9 @@ class VagaLoteMesIn(BaseModel):
     ignorar_fins_semana: bool = True
     bloquear_feriados: bool = True
     tipo_servico: str = Field(default="rotina", max_length=50)
+    # Opcionais: separam a cota diária em agendamento direto x fila de rotina.
+    vagas_diretas_diarias: int | None = Field(default=None, ge=0, le=1000)
+    vagas_fila_diarias: int | None = Field(default=None, ge=0, le=1000)
 
 
 class VagaLoteMesOut(BaseModel):
@@ -76,6 +84,8 @@ class LabFeriadoBloqueioOut(LabFeriadoBloqueioIn):
     id: int
     laboratorio_nome: str = ""
     created_at: datetime | None = None
+    vagas_livres_removidas: int = 0
+    vagas_preservadas_com_agendamento: int = 0
 
 
 # ---------- Fila PSF ----------
@@ -117,6 +127,7 @@ class FilaPsfOut(FilaPsfIn):
     paciente_cpf: str = ""
     paciente_cns: str = ""
     paciente_prontuario: str = ""
+    paciente_telefone: str = ""
     paciente_endereco: str = ""
     paciente_numero: str = ""
     paciente_bairro: str = ""
@@ -304,6 +315,7 @@ class SolicMestreOut(BaseModel):
     paciente_cns: str = ""
     paciente_prontuario: str = ""
     paciente_nascimento: str = ""
+    paciente_telefone: str = ""
     data_agendada: date
     hora_agendada: str = "07:00"
     laboratorio_id: int
@@ -490,6 +502,7 @@ class LabLotePreviaIn(BaseModel):
     datas_agendamento: list[date] = Field(min_length=1)
     hora_padrao: str = Field(default="07:00", max_length=10)
     unidade_psf: str | None = None
+    medico_id: int | None = None
 
 
 class LabLotePreviaProcedimento(BaseModel):
@@ -558,6 +571,7 @@ class LabLoteConsolidarIn(BaseModel):
     hora_padrao: str = Field(default="07:00", max_length=10)
     fila_ids_confirmados: list[int] | None = None
     observacoes: str = Field(default="", max_length=500)
+    medico_id: int | None = None
 
 
 class LabLoteItemOut(BaseModel):

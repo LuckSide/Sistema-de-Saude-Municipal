@@ -6,6 +6,7 @@ import {
   BarChart3,
   BookOpenText,
   Building2,
+  CalendarCheck,
   CalendarClock,
   CalendarDays,
   Car,
@@ -131,6 +132,7 @@ const MODULOS_NAV: ModuloNav[] = [
     itens: [
       { to: "/faturamento/bpa", label: "Faturamento BPA (SIA/SUS)", icon: FileCheck, tela: "faturamento_bpa" },
       { to: "/producao-ambulatorial", label: "Produção Ambulatorial (BPA)", icon: Activity, tela: "producao_ambulatorial" },
+      { to: "/agenda-profissional", label: "Agenda dos Profissionais", icon: CalendarCheck, tela: "producao_ambulatorial" },
       { to: "/apac/faturamento", label: "Faturamento APAC-Mag", icon: ReceiptText, tela: "apac_faturamento" },
       { to: "/lab/faturamento", label: "Faturamento de Prestadores", icon: ReceiptText, tela: "lab_faturamento" },
       { to: "/lab/orcamento", label: "Orçamento e Lotes de Exames", icon: Coins, tela: "lab_orcamento" },

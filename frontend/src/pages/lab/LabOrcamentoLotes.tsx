@@ -23,6 +23,7 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Stethoscope,
   Ticket,
   User,
   Users,
@@ -39,10 +40,13 @@ import {
   labObterLote,
   labObterOrcamento,
   labsListar,
+  labCriarMedicoSolicitante,
+  listarMedicos,
   type LabLote,
   type LabLotePrevia,
   type LabOrcamento,
   type Laboratorio,
+  type Medico,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useAuth } from "../../hooks/useAuth";
@@ -71,6 +75,7 @@ export default function LabOrcamentoLotes() {
   const [orcamento, setOrcamento] = useState<LabOrcamento | null>(null);
   const [lotes, setLotes] = useState<LabLote[]>([]);
   const [laboratorios, setLaboratorios] = useState<Laboratorio[]>([]);
+  const [medicos, setMedicos] = useState<Medico[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erroMsg, setErroMsg] = useState<string>("");
 
@@ -94,6 +99,10 @@ export default function LabOrcamentoLotes() {
   const [pularFinsSemana, setPularFinsSemana] = useState<boolean>(true);
   const [formHora, setFormHora] = useState<string>("07:00");
   const [formObs, setFormObs] = useState<string>("");
+  const [formMedicoId, setFormMedicoId] = useState<number | "">("");
+  const [modalNovoMedico, setModalNovoMedico] = useState<boolean>(false);
+  const [novoMedico, setNovoMedico] = useState({ nome: "", crm: "", cbo_codigo: "", especialidade: "" });
+  const [salvandoMedico, setSalvandoMedico] = useState<boolean>(false);
 
   // Prévia e Consolidação
   const [calculandoPrevia, setCalculandoPrevia] = useState<boolean>(false);
@@ -110,12 +119,14 @@ export default function LabOrcamentoLotes() {
     setCarregando(true);
     setErroMsg("");
     try {
-      const [labsRes, lotesRes] = await Promise.all([
+      const [labsRes, lotesRes, medsRes] = await Promise.all([
         labsListar(true),
         labListarLotes(comp),
+        listarMedicos({ somente_ativos: true }),
       ]);
       setLaboratorios(labsRes);
       setLotes(lotesRes);
+      setMedicos(medsRes);
 
       try {
         const orcRes = await labObterOrcamento(comp);
@@ -182,8 +193,38 @@ export default function LabOrcamentoLotes() {
     setDataFimIntervalo("");
     setFormHora("07:00");
     setFormObs("");
+    setFormMedicoId("");
     setPreviaResultado(null);
     setLoteSucesso(null);
+  };
+
+  const handleCriarMedico = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novoMedico.nome.trim()) {
+      alert("Informe o nome do médico.");
+      return;
+    }
+    setSalvandoMedico(true);
+    try {
+      const criado = await labCriarMedicoSolicitante({
+        nome: novoMedico.nome.trim(),
+        crm: novoMedico.crm.trim(),
+        conselho_tipo: "CRM",
+        cbo_codigo: novoMedico.cbo_codigo.trim(),
+        especialidade: novoMedico.especialidade.trim(),
+      });
+      if (!criado.existente) {
+        const atualizado = await listarMedicos({ somente_ativos: true });
+        setMedicos(atualizado);
+      }
+      setFormMedicoId(criado.id);
+      setModalNovoMedico(false);
+      setNovoMedico({ nome: "", crm: "", cbo_codigo: "", especialidade: "" });
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || "Erro ao cadastrar médico.");
+    } finally {
+      setSalvandoMedico(false);
+    }
   };
 
   // Adicionar data única
@@ -257,6 +298,7 @@ export default function LabOrcamentoLotes() {
         valor_limite: vLim,
         datas_agendamento: formDatas,
         hora_padrao: formHora || "07:00",
+        medico_id: formMedicoId ? Number(formMedicoId) : undefined,
       });
       setPreviaResultado(res);
       setEtapaWizard(2);
@@ -285,6 +327,7 @@ export default function LabOrcamentoLotes() {
         hora_padrao: formHora || "07:00",
         fila_ids_confirmados: filaIds,
         observacoes: formObs,
+        medico_id: formMedicoId ? Number(formMedicoId) : undefined,
       });
       setLoteSucesso(loteCriado);
       setEtapaWizard(4);
@@ -867,6 +910,35 @@ export default function LabOrcamentoLotes() {
                     </div>
                   </div>
 
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <Label>Médico Solicitante do Lote</Label>
+                    <div className="mt-1 flex flex-col gap-2 sm:flex-row">
+                      <Select
+                        value={formMedicoId}
+                        onChange={(e) => setFormMedicoId(e.target.value ? Number(e.target.value) : "")}
+                        className="flex-1"
+                      >
+                        <option value="">Manter médico original de cada solicitação</option>
+                        {medicos.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.nome}{m.crm ? ` · CRM ${m.crm}` : ""}{m.cbo_codigo ? ` · CBO ${m.cbo_codigo}` : ""}
+                          </option>
+                        ))}
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setModalNovoMedico(true)}
+                        className="shrink-0"
+                      >
+                        <Plus className="h-4 w-4" /> Novo médico
+                      </Button>
+                    </div>
+                    <p className="mt-1 text-[11px] text-ink/60">
+                      Quando selecionado, este profissional será registrado como solicitante de todos os pedidos do lote.
+                    </p>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <Label>Horário Padrão de Recepção/Coleta</Label>
@@ -1319,6 +1391,70 @@ export default function LabOrcamentoLotes() {
                 Fechar
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* CADASTRO RÁPIDO DE MÉDICO NO LANÇAMENTO EM LOTE */}
+      {modalNovoMedico && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <Stethoscope className="h-5 w-5 text-teal" /> Cadastrar médico solicitante
+              </h3>
+              <button onClick={() => setModalNovoMedico(false)} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCriarMedico} className="mt-4 space-y-3">
+              <div>
+                <Label>Nome completo *</Label>
+                <Input
+                  value={novoMedico.nome}
+                  onChange={(e) => setNovoMedico({ ...novoMedico, nome: e.target.value })}
+                  placeholder="Ex: Dra. Maria da Silva"
+                  required
+                  autoFocus
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label>CRM</Label>
+                  <Input
+                    value={novoMedico.crm}
+                    onChange={(e) => setNovoMedico({ ...novoMedico, crm: e.target.value })}
+                    placeholder="Ex: 12345"
+                  />
+                </div>
+                <div>
+                  <Label>CBO</Label>
+                  <Input
+                    value={novoMedico.cbo_codigo}
+                    onChange={(e) => setNovoMedico({ ...novoMedico, cbo_codigo: e.target.value })}
+                    placeholder="Ex: 225125"
+                    maxLength={10}
+                  />
+                </div>
+              </div>
+              <div>
+                <Label>Especialidade</Label>
+                <Input
+                  value={novoMedico.especialidade}
+                  onChange={(e) => setNovoMedico({ ...novoMedico, especialidade: e.target.value })}
+                  placeholder="Ex: Clínica Geral"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setModalNovoMedico(false)}>
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={salvandoMedico} className="bg-teal text-white">
+                  {salvandoMedico ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <Plus className="h-4 w-4 mr-1" />}
+                  Salvar e selecionar
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -126,6 +126,7 @@ export default function ProducaoProfissional() {
     new Date().toISOString().split("T")[0]
   );
   const [formQuantidade, setFormQuantidade] = useState<number>(1);
+  const [modoLancamento, setModoLancamento] = useState<"individual" | "grupo">("individual");
   const [formCbo, setFormCbo] = useState<string>("");
   const [instrumentoSelecionado, setInstrumentoSelecionado] = useState<string>("BPA-C");
   const [idadePacienteInformada, setIdadePacienteInformada] = useState<string>("");
@@ -369,6 +370,7 @@ export default function ProducaoProfissional() {
     setInstrumentoSelecionado("BPA-C");
     setIdadePacienteInformada("");
     setFormQuantidade(1);
+    setModoLancamento("individual");
     setPacienteId("");
     setPacienteObj(null);
     setPacienteNome("");
@@ -415,6 +417,9 @@ export default function ProducaoProfissional() {
     setFormEquipeId(prod.equipe_id || "");
     setFormDataAtendimento(prod.data_atendimento);
     setFormQuantidade(prod.quantidade);
+    setModoLancamento(
+      (prod.origem || "").toUpperCase().includes("GRUPO") ? "grupo" : "individual",
+    );
     setFormCbo(prod.cbo_codigo);
     setInstrumentoSelecionado(prod.instrumento_registro || "BPA-C");
     setIdadePacienteInformada(
@@ -507,6 +512,13 @@ export default function ProducaoProfissional() {
     const instrEfetivo = (instrumentoSelecionado || procSelecionado.instrumento || "BPA-C").toUpperCase();
     const ehBpaI = instrEfetivo === "BPA-I";
 
+    if (modoLancamento === "grupo" && ehBpaI) {
+      setErroForm(
+        "Lançamento em grupo/coletivo é exclusivo de procedimentos BPA-C (produção consolidada). Selecione outro procedimento ou volte ao modo individual.",
+      );
+      return;
+    }
+
     if (!ehBpaI && procSelecionado.exige_idade_bpa && idadePacienteInformada.trim() === "") {
       setErroForm("Este procedimento exige a informação da idade do paciente no BPA-C.");
       return;
@@ -588,6 +600,10 @@ export default function ProducaoProfissional() {
         numero_autorizacao: ehBpaI ? numeroAutorizacao.trim() : "",
         servico_codigo: ehBpaI ? servicoCodigo.trim() : "",
         classificacao_codigo: ehBpaI ? classificacaoCodigo.trim() : "",
+        origem:
+          modoLancamento === "grupo"
+            ? "LANCAMENTO_GRUPO"
+            : "DIGITACAO_PROFISSIONAL",
       };
 
       if (editandoId) {
@@ -1047,7 +1063,7 @@ export default function ProducaoProfissional() {
       {/* MODAL DE NOVO LANÇAMENTO / EDIÇÃO */}
       {modalAberto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-sus-950/40 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl border border-sus-900/10 w-full max-w-2xl my-8 overflow-hidden animate-scale-up">
+          <div className="bg-white rounded-2xl shadow-xl border border-sus-900/10 w-full max-w-6xl my-8 overflow-hidden animate-scale-up">
             {/* Cabeçalho do Modal */}
             <div className="flex items-center justify-between p-4 px-6 border-b border-sus-900/10 bg-sus-900/5">
               <div className="flex items-center gap-2.5">
@@ -1073,6 +1089,42 @@ export default function ProducaoProfissional() {
 
             {/* Formulário */}
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sus-900/10 bg-sand/40 px-3.5 py-2.5">
+                <div>
+                  <p className="text-xs font-bold text-sus-950">Modo de lançamento</p>
+                  <p className="text-[11px] text-ink/60">
+                    Grupo/coletivo é destinado a procedimentos BPA-C da Tabela SIGTAP.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-xl border border-sus-900/15 bg-white p-0.5">
+                  {([
+                    { id: "individual", label: "Individual" },
+                    { id: "grupo", label: "Grupo / Coletivo" },
+                  ] as const).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setModoLancamento(m.id)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                        modoLancamento === m.id
+                          ? "bg-sus-900 text-white"
+                          : "text-sus-900/65 hover:text-sus-950"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {modoLancamento === "grupo" && (
+                <div className="rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-2.5 text-xs text-teal-950">
+                  <p className="font-bold">Lançamento em grupo/coletivo ativo</p>
+                  <p className="mt-0.5 text-[11px]">
+                    Informe a quantidade total de participantes/atendimentos no campo “Quantidade de Procedimentos”.
+                    O registro será gravado com origem <strong>LANCAMENTO_GRUPO</strong> e instrumento BPA-C.
+                  </p>
+                </div>
+              )}
               {erroForm && (
                 <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-xs rounded-xl flex items-center gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
@@ -1371,7 +1423,9 @@ export default function ProducaoProfissional() {
 
                 <div>
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
-                    Quantidade de Procedimentos *
+                    {modoLancamento === "grupo"
+                      ? "Quantidade de participantes / atendimentos do grupo *"
+                      : "Quantidade de Procedimentos *"}
                   </label>
                   <div className="flex items-center gap-2">
                     <input

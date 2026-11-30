@@ -1228,6 +1228,9 @@ export default function FilaPsf() {
                       )}
                       <div className="flex flex-wrap items-center gap-2 text-xs text-ink/50 mt-0.5">
                         {f.paciente_cpf && <span>CPF: {f.paciente_cpf}</span>}
+                        {f.paciente_telefone && (
+                          <span className="font-semibold text-teal-800">Tel.: {f.paciente_telefone}</span>
+                        )}
                         {f.paciente_prontuario && <span>Pront.: {f.paciente_prontuario}</span>}
                         {(f.criado_por_nome || f.criado_por) && (
                           <span title={`Inserido por ${f.criado_por_nome || f.criado_por}`}>

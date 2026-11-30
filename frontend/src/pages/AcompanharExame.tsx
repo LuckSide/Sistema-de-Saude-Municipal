@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { CalendarDays, Clock, Cross, FlaskConical, ListOrdered, MapPin, RefreshCw } from "lucide-react";
-import { tfdConsultarExamePublico, type ExamePublico } from "../services/api";
+import { CalendarDays, Clock, Cross, Download, FlaskConical, ListOrdered, MapPin, RefreshCw, ShieldCheck } from "lucide-react";
+import { tfdBaixarResultadoExamePublico, tfdConsultarExamePublico, type ExamePublico } from "../services/api";
 import { Card } from "../components/ui/primitives";
 import { rotuloPrioridade } from "../utils/rotulos";
 
@@ -42,6 +42,9 @@ export default function AcompanharExame() {
   const [erro, setErro] = useState("");
   const [atualizando, setAtualizando] = useState(false);
   const [ultimaAtualizacao, setUltimaAtualizacao] = useState("");
+  const [credencialResultado, setCredencialResultado] = useState("");
+  const [baixandoResultado, setBaixandoResultado] = useState(false);
+  const [erroResultado, setErroResultado] = useState("");
 
   const carregar = useCallback(async () => {
     if (!token || !/^[A-Za-z0-9-_]{10,128}$/.test(token)) {
@@ -66,6 +69,35 @@ export default function AcompanharExame() {
     const id = window.setInterval(carregar, 30000);
     return () => window.clearInterval(id);
   }, [carregar]);
+
+  async function baixarResultado() {
+    if (!token || !credencialResultado.trim()) {
+      setErroResultado("Informe o CPF ou a data de nascimento do paciente (AAAA-MM-DD).");
+      return;
+    }
+    setBaixandoResultado(true);
+    setErroResultado("");
+    try {
+      const blob = await tfdBaixarResultadoExamePublico(token, credencialResultado);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `resultado_exames_${dado?.protocolo || token.slice(0, 8)}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 15000);
+    } catch (e: unknown) {
+      const err = e as { response?: { status?: number } };
+      setErroResultado(
+        err?.response?.status === 403
+          ? "CPF ou data de nascimento não conferem com o cadastro do paciente."
+          : "Resultado ainda indisponível ou arquivo não encontrado.",
+      );
+    } finally {
+      setBaixandoResultado(false);
+    }
+  }
 
   const statusNorm = (dado?.status || "").toLowerCase();
   const isCancelado = ["cancelado", "cancelada", "desistiu"].includes(statusNorm);
@@ -159,6 +191,33 @@ export default function AcompanharExame() {
                 </p>
               )}
             </div>
+
+            {dado.resultado_disponivel && (
+              <div className="rounded-2xl border border-teal/30 bg-teal/5 p-4 text-left space-y-2">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-teal">
+                  <ShieldCheck className="h-4 w-4" /> Resultado disponível
+                </p>
+                <p className="text-xs text-ink/70">
+                  O laudo foi liberado. Para proteger seus dados (LGPD), confirme o CPF ou a data de nascimento do paciente.
+                </p>
+                <input
+                  value={credencialResultado}
+                  onChange={(e) => setCredencialResultado(e.target.value)}
+                  placeholder="CPF ou nascimento (AAAA-MM-DD)"
+                  className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-sm text-sus-950 outline-none focus:border-teal"
+                />
+                {erroResultado && <p className="text-xs text-red-700">{erroResultado}</p>}
+                <button
+                  type="button"
+                  onClick={baixarResultado}
+                  disabled={baixandoResultado}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-teal px-3 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                >
+                  <Download className="h-4 w-4" />
+                  {baixandoResultado ? "Preparando PDF…" : "Baixar PDF do resultado"}
+                </button>
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-[11px] text-ink/50 px-1">
               <span>{ultimaAtualizacao ? `Atualizado às ${ultimaAtualizacao}` : ""}</span>

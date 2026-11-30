@@ -3,6 +3,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlmodel import Session, col, func, select, or_
 
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db, get_user_from_header_or_query
@@ -19,6 +20,7 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
     VagaLab,
 )
+from app.models.cadastros_saude import Medico
 from app.models.tfd import Paciente, PacienteHistorico
 from app.models.user import User
 from app.services.geradores import gerar_prontuario_aleatorio
@@ -442,6 +444,21 @@ def grade_vagas(
         if dt_ag:
             agend_map[(dt_ag.isoformat(), lid or 0)] = cnt
 
+    # Feriados/bloqueios do mês: aparecem no calendário mesmo sem VagaLab.
+    feriados = list(
+        db.exec(
+            select(LabFeriadoBloqueio).where(
+                LabFeriadoBloqueio.data >= de,
+                LabFeriadoBloqueio.data <= ate,
+            )
+        ).all()
+    )
+    feriados_por_dia: dict[str, list[LabFeriadoBloqueio]] = {}
+    for f in feriados:
+        if laboratorio_id and f.laboratorio_id not in (None, laboratorio_id):
+            continue
+        feriados_por_dia.setdefault(f.data.isoformat(), []).append(f)
+
     dias_processados = set()
     out = []
     for v in vagas:
@@ -455,6 +472,12 @@ def grade_vagas(
             dias_processados.add((d_str, 0))
         ocup = max(v.vagas_ocupadas or 0, reais)
         tot = max(v.vagas_totais or 0, ocup)
+        feriado_dia = feriados_por_dia.get(d_str) or []
+        motivo = "; ".join(
+            f.descricao or "Feriado/Bloqueio"
+            for f in feriado_dia
+            if f.bloquear_agendamento
+        )
         out.append({
             "data": d_str,
             "laboratorio_id": v.laboratorio_id,
@@ -463,6 +486,19 @@ def grade_vagas(
             "total": tot,
             "ocupadas": ocup,
             "livres": max(0, tot - ocup),
+            "vagas_diretas_totais": v.vagas_diretas_totais or 0,
+            "vagas_diretas_ocupadas": v.vagas_diretas_ocupadas or 0,
+            "vagas_diretas_livres": max(
+                0, (v.vagas_diretas_totais or 0) - (v.vagas_diretas_ocupadas or 0)
+            ),
+            "vagas_fila_totais": v.vagas_fila_totais or 0,
+            "vagas_fila_ocupadas": v.vagas_fila_ocupadas or 0,
+            "vagas_fila_livres": max(
+                0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0)
+            ),
+            "feriado": bool(feriado_dia and motivo),
+            "motivo_bloqueio": motivo,
+            "feriado_id": feriado_dia[0].id if feriado_dia else None,
         })
 
     # Dias com agendamentos reais em SolicitacaoMestre que não tinham VagaLab prévia aberta
@@ -477,11 +513,155 @@ def grade_vagas(
                 "total": cnt,
                 "ocupadas": cnt,
                 "livres": 0,
+                "vagas_diretas_totais": 0,
+                "vagas_diretas_ocupadas": 0,
+                "vagas_diretas_livres": 0,
+                "vagas_fila_totais": 0,
+                "vagas_fila_ocupadas": 0,
+                "vagas_fila_livres": 0,
+                "feriado": False,
+                "motivo_bloqueio": "",
+                "feriado_id": None,
             })
             dias_processados.add((d_str, lid))
 
+    # Garante que feriados sem cota apareçam no calendário com o motivo.
+    for d_str, lista_f in feriados_por_dia.items():
+        if (d_str, laboratorio_id or 0) in dias_processados:
+            continue
+        if any((d_str, lid) in dias_processados for lid in labs):
+            continue
+        motivo = "; ".join(f.descricao or "Feriado/Bloqueio" for f in lista_f)
+        lid = laboratorio_id or (next(iter(labs.keys())) if labs else 1)
+        out.append({
+            "data": d_str,
+            "laboratorio_id": lid,
+            "laboratorio_nome": labs.get(lid, "Laboratório Municipal"),
+            "laboratorio": labs.get(lid, "Laboratório Municipal"),
+            "total": 0,
+            "ocupadas": 0,
+            "livres": 0,
+            "vagas_diretas_totais": 0,
+            "vagas_diretas_ocupadas": 0,
+            "vagas_diretas_livres": 0,
+            "vagas_fila_totais": 0,
+            "vagas_fila_ocupadas": 0,
+            "vagas_fila_livres": 0,
+            "feriado": True,
+            "motivo_bloqueio": motivo,
+            "feriado_id": lista_f[0].id if lista_f else None,
+        })
+
     out.sort(key=lambda x: x["data"])
     return out
+
+
+def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:
+    """Aplica a separação direta x fila preservando o agregado vagas_totais."""
+    if data.vagas_diretas_totais is not None or data.vagas_fila_totais is not None:
+        dr = data.vagas_diretas_totais or 0
+        fl = data.vagas_fila_totais or 0
+        obj.vagas_diretas_totais = dr
+        obj.vagas_fila_totais = fl
+    else:
+        # Compatibilidade com chamadas antigas: o total informado vira cota
+        # de fila quando ainda não há separação; se já há, preserva as diretas.
+        total = max(0, int(data.vagas_totais or 0))
+        if (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0:
+            obj.vagas_diretas_totais = 0
+            obj.vagas_fila_totais = total
+        else:
+            obj.vagas_fila_totais = max(0, total - (obj.vagas_diretas_totais or 0))
+    obj.vagas_totais = (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0)
+
+
+def _vaga_out_api(obj: VagaLab) -> VagaOut:
+    return VagaOut(
+        id=obj.id,
+        laboratorio_id=obj.laboratorio_id,
+        data=obj.data,
+        vagas_totais=obj.vagas_totais,
+        tipo_servico=obj.tipo_servico,
+        vagas_diretas_totais=obj.vagas_diretas_totais,
+        vagas_fila_totais=obj.vagas_fila_totais,
+        vagas_ocupadas=obj.vagas_ocupadas,
+        vagas_diretas_ocupadas=obj.vagas_diretas_ocupadas,
+        vagas_fila_ocupadas=obj.vagas_fila_ocupadas,
+        vagas_livres=max(
+            0,
+            (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0),
+        ) + max(
+            0,
+            (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
+        ),
+        laboratorio_nome="",
+    )
+
+
+def _reduzir_vagas_livres_por_bloqueio(
+    db: Session, data_bloqueio: date, laboratorio_id: int | None
+) -> tuple[int, int]:
+    """Remove vagas livres de um dia, preservando integralmente as ocupadas.
+
+    Retorna (vagas_livres_removidas, vagas_com_agendamentos_preservadas).
+    """
+    filtros = [VagaLab.data == data_bloqueio]
+    if laboratorio_id is not None:
+        filtros.append(VagaLab.laboratorio_id == laboratorio_id)
+    vagas = list(db.exec(select(VagaLab).where(*filtros)).all())
+    removidas = 0
+    preservadas = 0
+    for v in vagas:
+        reais = db.exec(
+            select(func.count(SolicitacaoMestre.id)).where(
+                SolicitacaoMestre.laboratorio_id == v.laboratorio_id,
+                SolicitacaoMestre.data_agendada == data_bloqueio,
+                SolicitacaoMestre.status.in_(
+                    ["agendado", "coletado", "realizado", "recepcionado"]
+                ),
+            )
+        ).one() or 0
+        ocup_agg = max(int(v.vagas_ocupadas or 0), int(reais))
+        if ocup_agg > int(v.vagas_ocupadas or 0):
+            # Corrige contador defasado antes de remover o excedente livre.
+            v.vagas_ocupadas = ocup_agg
+        dr_ocup = int(v.vagas_diretas_ocupadas or 0)
+        fl_ocup = int(v.vagas_fila_ocupadas or 0)
+        if dr_ocup + fl_ocup < ocup_agg:
+            fl_ocup = max(0, ocup_agg - dr_ocup)
+            v.vagas_fila_ocupadas = fl_ocup
+
+        tem_separacao = (v.vagas_diretas_totais or 0) + (v.vagas_fila_totais or 0) > 0
+        if not tem_separacao:
+            livre_legado = max(0, int(v.vagas_totais or 0) - ocup_agg)
+            if livre_legado <= 0:
+                continue
+            removidas += livre_legado
+            if ocup_agg <= 0:
+                db.delete(v)
+                continue
+            preservadas += 1
+            v.vagas_totais = ocup_agg
+            v.vagas_ocupadas = ocup_agg
+            db.add(v)
+            continue
+
+        dr_total = int(v.vagas_diretas_totais or 0)
+        fl_total = int(v.vagas_fila_totais or 0)
+        livres_antes = max(0, dr_total - dr_ocup) + max(0, fl_total - fl_ocup)
+        if livres_antes <= 0:
+            continue
+        removidas += livres_antes
+        if ocup_agg <= 0:
+            db.delete(v)
+            continue
+        preservadas += 1
+        v.vagas_diretas_totais = dr_ocup
+        v.vagas_fila_totais = fl_ocup
+        v.vagas_totais = dr_ocup + fl_ocup
+        v.vagas_ocupadas = dr_ocup + fl_ocup
+        db.add(v)
+    return removidas, preservadas
 
 
 def _parse_data_segura(val: str | date | None) -> date | None:
@@ -532,13 +712,12 @@ def listar_vagas(
     out = []
     for v in db.exec(base.offset(meta["offset"]).limit(limit)).all():
         lab = db.get(Laboratorio, v.laboratorio_id)
-        out.append(
-            VagaOut(
-                **v.model_dump(),
-                vagas_livres=max(0, v.vagas_totais - v.vagas_ocupadas),
-                laboratorio_nome=lab.nome if lab else "?",
-            )
-        )
+        item = _vaga_out_api(v)
+        item.laboratorio_nome = lab.nome if lab else "?"
+        item.vagas_livres = max(
+            0, (v.vagas_diretas_totais or 0) - (v.vagas_diretas_ocupadas or 0)
+        ) + max(0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0))
+        out.append(item)
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
 
@@ -574,15 +753,16 @@ def criar_vaga(
     ).first()
     if dup:
         raise HTTPException(400, "Vaga já existe p/ laboratório+data")
-    obj = VagaLab(**data.model_dump(), vagas_ocupadas=0)
+    dados_vaga = data.model_dump(exclude={"vagas_diretas_totais", "vagas_fila_totais"})
+    obj = VagaLab(**dados_vaga, vagas_ocupadas=0)
+    _aplicar_totais_vaga(obj, data)
     db.add(obj)
     db.commit()
     db.refresh(obj)
-    return VagaOut(
-        **obj.model_dump(),
-        vagas_livres=obj.vagas_totais,
-        laboratorio_nome=lab.nome,
-    )
+    out = _vaga_out_api(obj)
+    out.laboratorio_nome = lab.nome
+    out.vagas_livres = obj.vagas_totais
+    return out
 
 
 @router.post("/vagas/lote-mes", response_model=VagaLoteMesOut, status_code=201)
@@ -625,18 +805,28 @@ def liberar_mes(
                 ignoradas_feriados += 1
                 continue
         dias_alvo += 1
+        if data.vagas_diretas_diarias is not None or data.vagas_fila_diarias is not None:
+            dr_novo = data.vagas_diretas_diarias or 0
+            fl_novo = data.vagas_fila_diarias or 0
+            total_novo = dr_novo + fl_novo
+        else:
+            dr_novo = 0
+            fl_novo = data.vagas_diarias
+            total_novo = data.vagas_diarias
         ex = db.exec(
             select(VagaLab).where(
                 VagaLab.laboratorio_id == data.laboratorio_id, VagaLab.data == d
             )
         ).first()
         if ex:
-            if data.vagas_diarias < ex.vagas_ocupadas:
+            if dr_novo < (ex.vagas_diretas_ocupadas or 0) or fl_novo < (ex.vagas_fila_ocupadas or 0) or total_novo < ex.vagas_ocupadas:
                 mantidas += 1
                 continue
             ex.tipo_servico = data.tipo_servico
-            if ex.vagas_totais != data.vagas_diarias:
-                ex.vagas_totais = data.vagas_diarias
+            if (ex.vagas_diretas_totais, ex.vagas_fila_totais, ex.vagas_totais) != (dr_novo, fl_novo, total_novo):
+                ex.vagas_diretas_totais = dr_novo
+                ex.vagas_fila_totais = fl_novo
+                ex.vagas_totais = total_novo
                 db.add(ex)
                 atualizadas += 1
             continue
@@ -644,8 +834,10 @@ def liberar_mes(
             VagaLab(
                 laboratorio_id=data.laboratorio_id,
                 data=d,
-                vagas_totais=data.vagas_diarias,
+                vagas_totais=total_novo,
                 vagas_ocupadas=0,
+                vagas_diretas_totais=dr_novo,
+                vagas_fila_totais=fl_novo,
                 tipo_servico=data.tipo_servico,
             )
         )
@@ -674,8 +866,22 @@ def atualizar_vaga(
         raise HTTPException(404, "Vaga não encontrada")
     if data.data < date.today() or obj.data < date.today():
         raise HTTPException(400, "Dia passado indisponível (sem vagas)")
-    if data.vagas_totais < obj.vagas_ocupadas:
+    if data.vagas_diretas_totais is not None or data.vagas_fila_totais is not None:
+        dr_novo = data.vagas_diretas_totais or 0
+        fl_novo = data.vagas_fila_totais or 0
+    elif (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0:
+        dr_novo = 0
+        fl_novo = data.vagas_totais
+    else:
+        dr_novo = obj.vagas_diretas_totais or 0
+        fl_novo = max(0, data.vagas_totais - dr_novo)
+    if dr_novo + fl_novo < obj.vagas_ocupadas:
         raise HTTPException(400, "vagas_totais menor que vagas_ocupadas")
+    if dr_novo < (obj.vagas_diretas_ocupadas or 0) or fl_novo < (obj.vagas_fila_ocupadas or 0):
+        raise HTTPException(
+            400,
+            "A cota de vagas diretas/fila não pode ser menor que as vagas já ocupadas no respectivo tipo.",
+        )
     _lab = db.get(Laboratorio, data.laboratorio_id)
     if not _lab:
         raise HTTPException(404, "Laboratório não encontrado")
@@ -692,17 +898,20 @@ def atualizar_vaga(
         raise HTTPException(400, "Vaga já existe p/ laboratório+data")
     obj.laboratorio_id = data.laboratorio_id
     obj.data = data.data
-    obj.vagas_totais = data.vagas_totais
     obj.tipo_servico = data.tipo_servico
+    obj.vagas_diretas_totais = dr_novo
+    obj.vagas_fila_totais = fl_novo
+    obj.vagas_totais = dr_novo + fl_novo
     db.add(obj)
     db.commit()
     db.refresh(obj)
     lab = db.get(Laboratorio, obj.laboratorio_id)
-    return VagaOut(
-        **obj.model_dump(),
-        vagas_livres=max(0, obj.vagas_totais - obj.vagas_ocupadas),
-        laboratorio_nome=lab.nome if lab else "?",
-    )
+    out = _vaga_out_api(obj)
+    out.laboratorio_nome = lab.nome if lab else "?"
+    out.vagas_livres = max(
+        0, (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0)
+    ) + max(0, (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0))
+    return out
 
 
 @router.delete("/vagas/{vid}", status_code=204)
@@ -756,6 +965,12 @@ def cadastrar_feriado(
         raise HTTPException(400, "Já existe um bloqueio cadastrado para esta data.")
     obj = LabFeriadoBloqueio(**data.model_dump())
     db.add(obj)
+    db.flush()
+    removidas = preservadas = 0
+    if obj.bloquear_agendamento:
+        removidas, preservadas = _reduzir_vagas_livres_por_bloqueio(
+            db, obj.data, obj.laboratorio_id
+        )
     db.commit()
     db.refresh(obj)
     lab_nome = ""
@@ -765,6 +980,47 @@ def cadastrar_feriado(
             lab_nome = lab.nome
     item = LabFeriadoBloqueioOut.model_validate(obj)
     item.laboratorio_nome = lab_nome
+    item.vagas_livres_removidas = removidas
+    item.vagas_preservadas_com_agendamento = preservadas
+    return item
+
+
+@router.put("/exames/feriados/{fid}", response_model=LabFeriadoBloqueioOut)
+def atualizar_feriado(
+    fid: int,
+    data: LabFeriadoBloqueioIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_vagas", "cfg_laboratorios", acoes=("editar",))),
+):
+    obj = db.get(LabFeriadoBloqueio, fid)
+    if not obj:
+        raise HTTPException(404, "Bloqueio/feriado não encontrado.")
+    dup = db.exec(
+        select(LabFeriadoBloqueio).where(
+            LabFeriadoBloqueio.data == data.data,
+            LabFeriadoBloqueio.laboratorio_id == data.laboratorio_id,
+            LabFeriadoBloqueio.id != fid,
+        )
+    ).first()
+    if dup:
+        raise HTTPException(400, "Já existe um bloqueio cadastrado para esta data.")
+    for k, v in data.model_dump().items():
+        setattr(obj, k, v)
+    db.add(obj)
+    db.flush()
+    removidas = preservadas = 0
+    if obj.bloquear_agendamento:
+        removidas, preservadas = _reduzir_vagas_livres_por_bloqueio(
+            db, obj.data, obj.laboratorio_id
+        )
+    db.commit()
+    db.refresh(obj)
+    item = LabFeriadoBloqueioOut.model_validate(obj)
+    if obj.laboratorio_id:
+        lab = db.get(Laboratorio, obj.laboratorio_id)
+        item.laboratorio_nome = lab.nome if lab else ""
+    item.vagas_livres_removidas = removidas
+    item.vagas_preservadas_com_agendamento = preservadas
     return item
 
 
@@ -866,6 +1122,7 @@ def _formatar_fila_out(
         paciente_cpf=getattr(pac, "cpf", "") or "",
         paciente_cns=getattr(pac, "cns", "") or "",
         paciente_prontuario=prontuario,
+        paciente_telefone=getattr(pac, "telefone", "") or "",
         paciente_endereco=getattr(pac, "endereco", "") or "",
         paciente_numero=getattr(pac, "endereco_numero", "") or "",
         paciente_bairro=getattr(pac, "bairro", "") or "",
@@ -1732,6 +1989,41 @@ def criar_mestre(
     return enriquecer_mestre(db, m)
 
 
+class MedicoSolicitanteIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=150)
+    crm: str = Field(default="", max_length=40)
+    cbo_codigo: str = Field(default="", max_length=10)
+    especialidade: str = Field(default="", max_length=120)
+    conselho_tipo: str = Field(default="CRM", max_length=20)
+
+
+@router.post("/exames/medicos-solicitantes", response_model=dict, status_code=201)
+def criar_medico_solicitante_lab(
+    data: MedicoSolicitanteIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "lab_agenda", "lab_marcacao", "lab_vagas", "lab_fila", "lab")),
+):
+    """Cadastro rápido de médico solicitante para o fluxo de lote laboratorial."""
+    nome = data.nome.strip()
+    existente = db.exec(
+        select(Medico).where(func.lower(Medico.nome) == nome.lower())
+    ).first()
+    if existente:
+        return {"id": existente.id, "nome": existente.nome, "existente": True}
+    obj = Medico(
+        nome=nome,
+        crm=data.crm.strip(),
+        cbo_codigo=data.cbo_codigo.strip(),
+        especialidade=data.especialidade.strip(),
+        conselho_tipo=(data.conselho_tipo or "CRM").strip().upper(),
+        ativo=True,
+    )
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    return {"id": obj.id, "nome": obj.nome, "existente": False}
+
+
 @router.get("/exames/solicitacoes/{mid}", response_model=SolicMestreOut)
 def obter_mestre(
     mid: int,
@@ -1774,11 +2066,19 @@ def cancelar_solicitacao(
     rowcount = getattr(res, "rowcount", 0)
     if rowcount > 0:
         # Se cancelou nesta chamada, abate atômica e seguramente a vaga ocupada
+        bucket = "vagas_fila_ocupadas" if m.origem_fila_id else "vagas_diretas_ocupadas"
         db.exec(
             text(
                 "UPDATE lab_vagas "
                 "SET vagas_ocupadas = vagas_ocupadas - 1 "
                 "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
+            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
+        )
+        db.exec(
+            text(
+                f"UPDATE lab_vagas SET {bucket} = {bucket} - 1 "
+                "WHERE laboratorio_id = :lid AND data = :dt AND "
+                f"{bucket} > 0"
             ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
         )
         db.commit()
@@ -1824,20 +2124,33 @@ def transferir_agendamento(
 
     # Libera vaga antiga
     from sqlalchemy import text
+    bucket_antigo = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
     db.exec(
         text(
             "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
             "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
         ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
     )
+    db.exec(
+        text(
+            f"UPDATE lab_vagas SET {bucket_antigo} = {bucket_antigo} - 1 "
+            "WHERE laboratorio_id = :lid AND data = :dt AND "
+            f"{bucket_antigo} > 0"
+        ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
+    )
 
-    # Ocupa vaga nova
+    # Ocupa vaga nova respeitando a mesma origem (fila x direto).
     vaga_nova = db.exec(
         select(VagaLab).where(VagaLab.laboratorio_id == novo_lab_id, VagaLab.data == data.nova_data)
     ).first()
     if vaga_nova:
-        vaga_nova.vagas_ocupadas += 1
-        db.add(vaga_nova)
+        bucket_novo = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
+        db.exec(
+            text(
+                f"UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1, "
+                f"{bucket_novo} = {bucket_novo} + 1 WHERE id = :vid"
+            ).bindparams(vid=vaga_nova.id)
+        )
 
     # Atualiza dados do mestre
     mestre.data_agendada = data.nova_data
@@ -1875,11 +2188,19 @@ def alterar_status_agendamento(
         return enriquecer_mestre(db, mestre)
 
     from sqlalchemy import text
+    bucket_status = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
     if data.status in ("cancelado", "desativado") and status_antigo == "agendado":
         db.exec(
             text(
                 "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
                 "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
+            ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
+        )
+        db.exec(
+            text(
+                f"UPDATE lab_vagas SET {bucket_status} = {bucket_status} - 1 "
+                "WHERE laboratorio_id = :lid AND data = :dt AND "
+                f"{bucket_status} > 0"
             ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
         )
         if mestre.origem_fila_id and data.status == "cancelado":
@@ -1890,7 +2211,8 @@ def alterar_status_agendamento(
     elif data.status == "agendado" and status_antigo in ("cancelado", "desativado"):
         db.exec(
             text(
-                "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1 "
+                "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1, "
+                f"{bucket_status} = {bucket_status} + 1 "
                 "WHERE laboratorio_id = :lid AND data = :dt"
             ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
         )
@@ -2557,6 +2879,61 @@ def visualizar_resultado_pdf(
         path=str(caminho),
         media_type="application/pdf",
         filename=arquivo.nome_arquivo_sistema or f"laudo_SL_{mid:06d}.pdf",
+    )
+
+
+@router.get("/exames/publico/{token}/resultado-pdf")
+def resultado_pdf_publico(
+    token: str,
+    cpf: str = Query(default="", max_length=20),
+    nascimento: str = Query(default="", max_length=10),
+    db: Session = Depends(get_db),
+):
+    """Download tokenizado do laudo para o paciente, liberado apenas em REALIZADO.
+
+    LGPD: além do token de alta entropia, exige CPF ou data de nascimento do
+    próprio paciente como segundo fator de conhecimento.
+    """
+    tok = (token or "").strip()
+    if not tok or len(tok) > 128:
+        raise HTTPException(404, "Pedido não encontrado.")
+    m = db.exec(
+        select(SolicitacaoMestre).where(SolicitacaoMestre.public_token == tok)
+    ).first()
+    if not m:
+        raise HTTPException(404, "Pedido não encontrado.")
+    if (m.status or "").strip().lower() != "realizado":
+        raise HTTPException(400, "Os resultados ainda não foram liberados para este pedido.")
+
+    pac = db.get(Paciente, m.paciente_id)
+    if not pac:
+        raise HTTPException(404, "Paciente não encontrado.")
+    cpf_d = "".join(ch for ch in (cpf or "") if ch.isdigit())
+    cpf_pac = "".join(ch for ch in (pac.cpf or "") if ch.isdigit())
+    nasc_d = (nascimento or "").strip()[:10]
+    nasc_pac = pac.nascimento.isoformat() if pac.nascimento else ""
+    if not ((cpf_d and cpf_pac and cpf_d == cpf_pac) or (nasc_d and nasc_pac and nasc_d == nasc_pac)):
+        raise HTTPException(403, "Confirme o CPF ou a data de nascimento do paciente para baixar o resultado.")
+
+    arquivo = None
+    if m.laudo_arquivo_id:
+        arquivo = db.get(LabResultadoArquivo, m.laudo_arquivo_id)
+    if not arquivo:
+        arquivo = db.exec(
+            select(LabResultadoArquivo)
+            .where(LabResultadoArquivo.solicitacao_id == m.id, LabResultadoArquivo.ativo == True)  # noqa: E712
+            .order_by(LabResultadoArquivo.id.desc())
+        ).first()
+    if not arquivo:
+        raise HTTPException(404, "Nenhum arquivo de resultado anexado a este pedido.")
+    caminho = obter_caminho_arquivo_laudo(arquivo)
+    if not caminho:
+        raise HTTPException(404, "Arquivo de resultado indisponível no storage.")
+    return FileResponse(
+        path=str(caminho),
+        media_type="application/pdf",
+        filename=arquivo.nome_arquivo_sistema or f"resultado_{m.codigo_solicitacao or m.id}.pdf",
+        headers={"Cache-Control": "no-store"},
     )
 
 

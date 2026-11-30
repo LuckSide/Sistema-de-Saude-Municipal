@@ -666,6 +666,9 @@ export default function RecepcaoLab() {
                         {item.paciente_cpf && <span>CPF: {item.paciente_cpf}</span>}
                         {item.paciente_cns && <span>CNS: {item.paciente_cns}</span>}
                         {item.paciente_prontuario && <span>Pront.: {item.paciente_prontuario}</span>}
+                        {item.paciente_telefone && (
+                          <span className="font-semibold text-teal-800">Tel.: {item.paciente_telefone}</span>
+                        )}
                         {item.unidade_psf && (
                           <span className="rounded bg-sand px-1.5 py-0.5 font-medium text-sus-900 text-[10px]">
                             {item.unidade_psf}

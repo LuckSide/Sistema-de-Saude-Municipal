@@ -52,7 +52,8 @@ def validar_trava_psf_usuario(
         return unidade_id_req, medico_id_req, medico_nome_req
 
     from fastapi import HTTPException
-    from app.models.cadastros_saude import Medico, UnidadeSaude
+    from sqlmodel import select
+    from app.models.cadastros_saude import Medico, UnidadeMedico, UnidadeSaude
 
     uid_ator = int(ator.unidade_saude_id)
     if unidade_id_req is not None and int(unidade_id_req) != uid_ator:
@@ -62,22 +63,38 @@ def validar_trava_psf_usuario(
         )
 
     uni = db.get(UnidadeSaude, uid_ator)
-    med_id_uni = getattr(uni, "medico_id", None) if uni else None
-    if med_id_uni:
-        med_uni = db.get(Medico, int(med_id_uni))
-        nome_uni = med_uni.nome if med_uni else ""
-        if medico_id_req is not None and int(medico_id_req) != int(med_id_uni):
+    # Médicos vinculados: campo principal legado + vínculos N:N da unidade.
+    ids_vinculados: list[int] = []
+    if uni and getattr(uni, "medico_id", None):
+        ids_vinculados.append(int(uni.medico_id))
+    try:
+        for vinculo in db.exec(
+            select(UnidadeMedico).where(
+                UnidadeMedico.unidade_saude_id == uid_ator,
+                UnidadeMedico.ativo == True,  # noqa: E712
+            )
+        ).all():
+            if vinculo.medico_id not in ids_vinculados:
+                ids_vinculados.append(int(vinculo.medico_id))
+    except Exception:
+        pass
+
+    if ids_vinculados:
+        med_id_uni = ids_vinculados[0]
+        if medico_id_req is not None and int(medico_id_req) not in ids_vinculados:
             raise HTTPException(
                 403,
-                "Usuário bloqueado para lançar solicitações somente com o médico da unidade.",
+                "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
             )
+        med_uni = db.get(Medico, int(medico_id_req or med_id_uni))
+        nome_uni = med_uni.nome if med_uni else ""
         if medico_id_req is None and medico_nome_req and nome_uni:
             if medico_nome_req.strip().lower() != nome_uni.strip().lower():
                 raise HTTPException(
                     403,
-                    "Usuário bloqueado para lançar solicitações somente com o médico da unidade.",
+                    "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
                 )
-        return uid_ator, int(med_id_uni), (nome_uni or medico_nome_req)
+        return uid_ator, int(medico_id_req or med_id_uni), (nome_uni or medico_nome_req)
 
     return uid_ator, medico_id_req, medico_nome_req
 

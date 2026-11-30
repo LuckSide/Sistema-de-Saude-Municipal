@@ -24,6 +24,7 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
     VagaLab,
 )
+from app.models.cadastros_saude import Medico
 from app.models.tfd import Paciente
 from app.schemas.lab_fase6 import (
     LabLoteConsolidarIn,
@@ -290,7 +291,11 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         if not vaga:
             dias_ignorados_sem_vaga.append(f"{d.strftime('%d/%m/%Y')} (Sem cota cadastrada)")
             continue
-        v_livres = max(0, vaga.vagas_totais - vaga.vagas_ocupadas)
+        tem_sep = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
+        if tem_sep:
+            v_livres = max(0, (vaga.vagas_fila_totais or 0) - (vaga.vagas_fila_ocupadas or 0))
+        else:
+            v_livres = max(0, vaga.vagas_totais - vaga.vagas_ocupadas)
         if v_livres <= 0:
             dias_ignorados_sem_vaga.append(f"{d.strftime('%d/%m/%Y')} (Vagas esgotadas)")
             continue
@@ -391,8 +396,12 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         qtd_alocados = len(alocados)
         v_dia = round(sum(it.valor_total for it in alocados), 2)
         vaga = vagas_map.get(d)
-        v_totais = vaga.vagas_totais if vaga else 0
-        v_ocupadas = vaga.vagas_ocupadas if vaga else 0
+        if vaga and (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0:
+            v_totais = vaga.vagas_fila_totais or 0
+            v_ocupadas = vaga.vagas_fila_ocupadas or 0
+        else:
+            v_totais = vaga.vagas_totais if vaga else 0
+            v_ocupadas = vaga.vagas_ocupadas if vaga else 0
         v_livres = max(0, v_totais - v_ocupadas)
 
         deficit = max(0, qtd_alocados - v_livres)
@@ -630,6 +639,14 @@ def consolidar_lote_atomico(
     if not lab or not lab.ativo:
         raise HTTPException(400, "Laboratório selecionado não encontrado ou inativo.")
 
+    medico_lote = None
+    if getattr(dados, "medico_id", None):
+        medico_lote = db.get(Medico, dados.medico_id)
+        if not medico_lote:
+            raise HTTPException(404, "Médico solicitante do lote não encontrado.")
+        if not getattr(medico_lote, "ativo", True):
+            raise HTTPException(400, "Médico solicitante do lote está inativo.")
+
     comp = dados.competencia.strip()
     datas_alvo = sorted(list({d for d in dados.datas_agendamento if d >= date.today()}))
     if not datas_alvo:
@@ -675,10 +692,16 @@ def consolidar_lote_atomico(
         ).all()
         vagas_map = {v.data: v for v in vagas_db}
 
+        def _livres_fila(v: VagaLab) -> int:
+            tem_sep = (v.vagas_diretas_totais or 0) + (v.vagas_fila_totais or 0) > 0
+            if tem_sep:
+                return max(0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0))
+            return max(0, (v.vagas_totais or 0) - (v.vagas_ocupadas or 0))
+
         # Subagente 1: Ignora automaticamente dias sem vagas abertas ou em feriados
         datas_alvo_validas = [
             d for d in datas_alvo
-            if d not in feriados_set and d in vagas_map and (vagas_map[d].vagas_totais - vagas_map[d].vagas_ocupadas) > 0
+            if d not in feriados_set and d in vagas_map
         ]
         if not datas_alvo_validas:
             raise HTTPException(
@@ -770,7 +793,7 @@ def consolidar_lote_atomico(
 
         for d, pacs in alocacao_dia.items():
             vg = vagas_map[d]
-            v_livres = vg.vagas_totais - vg.vagas_ocupadas
+            v_livres = _livres_fila(vg)
             if len(pacs) > v_livres:
                 raise HTTPException(
                     400,
@@ -898,7 +921,10 @@ def consolidar_lote_atomico(
                 origem_fila_id=f.id,
                 lote_id=lote.id,
                 status_auditoria="pendente_conferencia",
-                medico_solicitante=f.medico_solicitante or "",
+                medico_id=getattr(medico_lote, "id", None),
+                medico_solicitante=(
+                    getattr(medico_lote, "nome", "") or f.medico_solicitante or ""
+                ),
                 unidade_psf=f.unidade_psf or "Secretaria de Saúde",
                 justificativa=f.justificativa or f"Agendamento via {codigo_lote}",
             )
@@ -920,9 +946,11 @@ def consolidar_lote_atomico(
                     )
                 )
 
-            # Consome cota na VagaLab
+            # Consome cota na VagaLab (lote é sempre originado da fila de rotina)
             vg = vagas_map[dt_agenda]
             vg.vagas_ocupadas += 1
+            if (vg.vagas_diretas_totais or 0) + (vg.vagas_fila_totais or 0) > 0:
+                vg.vagas_fila_ocupadas = (vg.vagas_fila_ocupadas or 0) + 1
             db.add(vg)
 
             # Atualiza status na FilaPsf

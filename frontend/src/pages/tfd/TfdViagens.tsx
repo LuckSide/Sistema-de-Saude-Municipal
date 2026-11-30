@@ -114,17 +114,21 @@ export default function TfdViagens() {
     return motoristas;
   }, [disp, motoristas, form.motorista_id]);
 
-  const viagemExistenteMesmoDestino = useMemo(() => {
-    if (!form.data_viagem || !form.destino || form.destino === "__outro__") return null;
-    const destNorm = form.destino.trim().toUpperCase();
-    return lista.find(
-      (v) =>
-        v.id !== editId &&
-        v.data_viagem === form.data_viagem &&
-        v.destino.trim().toUpperCase() === destNorm &&
-        v.status !== "cancelada"
-    );
-  }, [form.data_viagem, form.destino, editId, lista]);
+  // Aviso exclusivamente de colisão real: mesmo horário + mesmo veículo/motorista.
+  // Múltiplas viagens para o mesmo destino no dia são permitidas.
+  const conflitoVeiculo = useMemo(() => {
+    if (!form.veiculo_id || !disp) return null;
+    return disp.veiculos.find(
+      (f) => String(f.id) === String(form.veiculo_id) && !f.disponivel,
+    ) ?? null;
+  }, [form.veiculo_id, disp]);
+
+  const conflitoMotorista = useMemo(() => {
+    if (!form.motorista_id || !/^\d+$/.test(form.motorista_id) || !disp) return null;
+    return disp.motoristas.find(
+      (m) => String(m.id) === String(form.motorista_id) && !m.disponivel,
+    ) ?? null;
+  }, [form.motorista_id, disp]);
 
   async function carregar(p = page, limite = pageSize) {
     const params: Record<string, string | number> = { page: p, limit: limite };
@@ -668,15 +672,24 @@ export default function TfdViagens() {
                 </div>
               </div>
 
-              {/* ALERTA DE CRUZA DE DEMANDAS / VIAGEM EXISTENTE */}
-              {viagemExistenteMesmoDestino && (
-                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2.5">
-                  <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              {/* ALERTA EXCLUSIVO DE COLISÃO DE HORÁRIO + VEÍCULO/MOTORISTA */}
+              {(conflitoVeiculo || conflitoMotorista) && (
+                <div className="rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-950 flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
                   <div>
-                    <span className="font-bold text-amber-900">Atenção — Viagem existente detectada:</span>
-                    <p className="mt-0.5">
-                      Já existe uma viagem agendada para <strong>{viagemExistenteMesmoDestino.destino}</strong> nesta data ({viagemExistenteMesmoDestino.data_viagem.split("-").reverse().join("/")} às {viagemExistenteMesmoDestino.hora_saida}), com {viagemExistenteMesmoDestino.passageiros} passageiro(s) (Veículo: {viagemExistenteMesmoDestino.veiculo_modelo || "A definir"}). Verifique se não se trata de duplicidade antes de criar uma nova.
-                    </p>
+                    <span className="font-bold text-red-900">Conflito de agenda no mesmo horário:</span>
+                    {conflitoVeiculo && (
+                      <p className="mt-0.5">
+                        O veículo <strong>{conflitoVeiculo.placa || conflitoVeiculo.modelo}</strong> já está alocado
+                        {conflitoVeiculo.ocupado_por ? ` em ${conflitoVeiculo.ocupado_por}` : " em outra viagem"} neste horário.
+                      </p>
+                    )}
+                    {conflitoMotorista && (
+                      <p className="mt-0.5">
+                        O motorista <strong>{conflitoMotorista.nome}</strong> já está alocado
+                        {conflitoMotorista.ocupado_por ? ` em ${conflitoMotorista.ocupado_por}` : " em outra viagem"} neste horário.
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

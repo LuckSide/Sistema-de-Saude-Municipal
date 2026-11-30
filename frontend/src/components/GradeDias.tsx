@@ -1,6 +1,7 @@
 import { cn } from "./ui/primitives";
 
 export type DiaInfo = { total: number; livres: number };
+export type FeriadoInfo = { id?: number | null; descricao: string };
 
 const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
@@ -16,6 +17,7 @@ export default function GradeDias({
   diaSel,
   bloqueado,
   permitirSemVaga,
+  feriados,
   onSelect,
 }: {
   month: string;
@@ -23,6 +25,7 @@ export default function GradeDias({
   diaSel: string;
   bloqueado?: boolean;
   permitirSemVaga?: boolean;
+  feriados?: Map<string, FeriadoInfo>;
   onSelect: (d: string) => void;
 }) {
   const [y, m] = month.split("-").map(Number);
@@ -57,9 +60,10 @@ export default function GradeDias({
           const ativa = diaSel === d;
           const ehHoje = d === hoje;
           const passado = d < hoje;
+          const feriado = feriados?.get(d);
           const temAgendados = ocup > 0;
           const semVaga = total === 0 && !temAgendados;
-          const desab = bloqueado || (semVaga && !permitirSemVaga && !temAgendados);
+          const desab = bloqueado || (semVaga && !permitirSemVaga && !temAgendados && !feriado);
           const cheio = total > 0 && livres <= 0;
           return (
             <button
@@ -67,7 +71,15 @@ export default function GradeDias({
               type="button"
               disabled={desab}
               onClick={() => onSelect(d)}
-              title={passado ? (temAgendados ? `${ocup} agendamentos no histórico` : "Dia passado") : semVaga ? "Sem vagas cadastradas" : `Total ${total} · ${ocup} ocupadas · ${livres} livres`}
+              title={
+                feriado
+                  ? `Feriado/Bloqueio: ${feriado.descricao}${passado ? " (dia passado)" : ""}`
+                  : passado
+                    ? (temAgendados ? `${ocup} agendamentos no histórico` : "Dia passado")
+                    : semVaga
+                      ? "Sem vagas cadastradas"
+                      : `Total ${total} · ${ocup} ocupadas · ${livres} livres`
+              }
               className={cn(
                 "min-h-[64px] rounded-xl border bg-white p-1.5 text-left font-body transition active:scale-[.98]",
                 "disabled:cursor-not-allowed disabled:opacity-60",
@@ -75,14 +87,15 @@ export default function GradeDias({
                   ? "border-sus-900 bg-sus-900 text-white shadow-card"
                   : "text-sus-950 hover:border-teal/50",
                 !ativa && ehHoje && "ring-2 ring-teal ring-offset-1",
-                !ativa && semVaga && !temAgendados && "border-sus-900/10",
-                !ativa && passado && "bg-sand/60",
-                !ativa && !semVaga && !cheio && "border-teal/30 bg-teal/10",
-                !ativa && cheio && "border-sus-900/20 bg-sand"
+                !ativa && semVaga && !temAgendados && !feriado && "border-sus-900/10",
+                !ativa && feriado && "border-amber-300 bg-amber-50",
+                !ativa && passado && !feriado && "bg-sand/60",
+                !ativa && !semVaga && !cheio && !feriado && "border-teal/30 bg-teal/10",
+                !ativa && cheio && !feriado && "border-sus-900/20 bg-sand"
               )}
             >
               <span className="flex items-center justify-between">
-                <span className={cn("font-display text-xs font-bold", ativa ? "text-white" : "text-sus-950")}>
+                <span className={cn("font-display text-xs font-bold", ativa ? "text-white" : feriado ? "text-amber-900" : "text-sus-950")}>
                   {d.slice(8)}
                 </span>
                 {!ativa && ehHoje && (
@@ -90,8 +103,22 @@ export default function GradeDias({
                     hoje
                   </span>
                 )}
+                {!ativa && feriado && !ehHoje && (
+                  <span className="rounded-full bg-amber-500 px-1 py-px text-[8px] font-bold uppercase text-white">
+                    feriado
+                  </span>
+                )}
               </span>
-              {semVaga && !temAgendados ? (
+              {feriado ? (
+                <span className="mt-1 block">
+                  <span className={cn("block truncate text-[10px] font-bold", ativa ? "text-white" : "text-amber-900")}>
+                    {feriado.descricao}
+                  </span>
+                  <span className={cn("block text-[9px] font-medium", ativa ? "text-white/80" : "text-amber-800/70")}>
+                    bloqueado · editar
+                  </span>
+                </span>
+              ) : semVaga && !temAgendados ? (
                 <span className={cn("mt-1 block text-[10px] font-medium", ativa ? "text-white/80" : "text-sus-950/40")}>
                   {passado ? "passado" : permitirSemVaga && !bloqueado ? "+ abrir vagas" : "sem vaga"}
                 </span>

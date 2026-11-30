@@ -1882,6 +1882,19 @@ def processar_linhas(
                 ).one() or 0
                 if vaga.vagas_ocupadas != int(real_count):
                     vaga.vagas_ocupadas = int(real_count)
+                    if (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0:
+                        fila_count = db.exec(
+                            select(sm_func.count(SolicitacaoMestre.id)).where(
+                                SolicitacaoMestre.laboratorio_id == lab_id_v,
+                                SolicitacaoMestre.data_agendada == dt_v,
+                                SolicitacaoMestre.status != "cancelado",
+                                SolicitacaoMestre.origem_fila_id.is_not(None),
+                            )
+                        ).one() or 0
+                        vaga.vagas_fila_ocupadas = min(int(fila_count), int(real_count))
+                        vaga.vagas_diretas_ocupadas = max(
+                            0, int(real_count) - int(fila_count)
+                        )
                     db.add(vaga)
 
     n_tipos = n_esps = n_procs = 0

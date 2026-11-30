@@ -3,6 +3,10 @@ from datetime import date, datetime
 from sqlalchemy import BigInteger, Column, Date, DateTime, Numeric, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
+# Garante que a tabela de unidades esteja registrada no metadata mesmo quando
+# este módulo é importado isoladamente (testes e scripts de manutenção).
+from app.models.cadastros_saude import UnidadeSaude  # noqa: F401
+
 
 class Paciente(SQLModel, table=True):
     __tablename__ = "tfd_pacientes"
@@ -53,6 +57,24 @@ class Paciente(SQLModel, table=True):
     updated_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=False), default=None),
+    )
+
+
+class PacienteUnidade(SQLModel, table=True):
+    """Vínculo N:N entre pacientes e unidades de saúde (mantém unidade principal em Paciente)."""
+
+    __tablename__ = "tfd_paciente_unidades"
+    __table_args__ = (
+        UniqueConstraint("paciente_id", "unidade_saude_id", name="uq_tfd_paciente_unidade"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    paciente_id: int = Field(foreign_key="tfd_pacientes.id", index=True)
+    unidade_saude_id: int = Field(foreign_key="unidades_saude.id", index=True)
+    principal: bool = Field(default=False, index=True)
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
     )
 
 

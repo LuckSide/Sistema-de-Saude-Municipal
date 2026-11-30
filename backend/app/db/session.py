@@ -157,6 +157,7 @@ def _init_db_impl() -> None:
         Motorista,
         Paciente,
         PacienteHistorico,
+        PacienteUnidade,
         ProcedimentoCatalogo,
         TipoFila,
         Veiculo,
@@ -179,6 +180,7 @@ def _init_db_impl() -> None:
         UnidadeSaude,
         Prestador,
         UnidadeServicoEspecializado,
+        UnidadeMedico,
         EquipeSaude,
         EquipeProfissional,
     )
@@ -209,6 +211,10 @@ def _init_db_impl() -> None:
     )
     from app.models.suporte import TicketSuporte  # noqa: F401
     from app.models.producao_ambulatorial import ProducaoAmbulatorial  # noqa: F401
+    from app.models.agenda_profissional import (  # noqa: F401
+        AgendaProfissional,
+        AgendamentoProfissional,
+    )
 
     # create_all com checkfirst ainda tem janela de corrida entre workers
     # (2x uvicorn no lifespan) — ignora erro de "já existe" e segue.

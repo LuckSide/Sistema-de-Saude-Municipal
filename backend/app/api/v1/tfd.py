@@ -19,6 +19,7 @@ from app.models.tfd import (
     Motorista,
     Paciente,
     PacienteHistorico,
+    PacienteUnidade,
     ProcedimentoCatalogo,
     TipoFila,
     Veiculo,
@@ -596,6 +597,73 @@ def _enriquecer_pacientes_com_fila(db: Session, pacs: list[Paciente]) -> list[Pa
 
 
 # ---------- Pacientes ----------
+def _sincronizar_unidades_paciente(
+    db: Session, paciente: Paciente, ids: list[int] | None
+) -> None:
+    """Sincroniza vínculos N:N do paciente; a unidade principal permanece no cadastro."""
+    if ids is None:
+        return
+    from app.models.cadastros_saude import UnidadeSaude
+
+    desejados = {int(i) for i in ids if int(i) > 0}
+    if paciente.unidade_saude_id:
+        desejados.add(int(paciente.unidade_saude_id))
+    validos = {
+        int(u.id)
+        for u in db.exec(select(UnidadeSaude).where(UnidadeSaude.id.in_(desejados))).all()
+        if u.id
+    }
+    existentes = list(
+        db.exec(
+            select(PacienteUnidade).where(PacienteUnidade.paciente_id == paciente.id)
+        ).all()
+    )
+    por_unidade = {int(v.unidade_saude_id): v for v in existentes}
+    for uid in validos:
+        principal = bool(paciente.unidade_saude_id and int(paciente.unidade_saude_id) == uid)
+        if uid not in por_unidade:
+            db.add(
+                PacienteUnidade(
+                    paciente_id=paciente.id,
+                    unidade_saude_id=uid,
+                    principal=principal,
+                )
+            )
+        else:
+            if por_unidade[uid].principal != principal:
+                por_unidade[uid].principal = principal
+                db.add(por_unidade[uid])
+    for uid, vinculo in por_unidade.items():
+        if uid not in validos:
+            db.delete(vinculo)
+
+
+def _unidades_vinculadas_paciente(db: Session, paciente: Paciente) -> list[dict]:
+    from app.models.cadastros_saude import UnidadeSaude
+
+    ids = [int(v.unidade_saude_id) for v in db.exec(
+        select(PacienteUnidade).where(PacienteUnidade.paciente_id == paciente.id)
+    ).all()]
+    if paciente.unidade_saude_id and int(paciente.unidade_saude_id) not in ids:
+        ids.insert(0, int(paciente.unidade_saude_id))
+    if not ids:
+        return []
+    unidades = {
+        int(u.id): u
+        for u in db.exec(select(UnidadeSaude).where(UnidadeSaude.id.in_(ids))).all()
+        if u.id
+    }
+    return [
+        {
+            "id": uid,
+            "nome": unidades[uid].nome if uid in unidades else f"Unidade #{uid}",
+            "principal": bool(paciente.unidade_saude_id and int(paciente.unidade_saude_id) == uid),
+        }
+        for uid in ids
+        if uid in unidades
+    ]
+
+
 @router.get("/pacientes", response_model=Pagina[PacienteOut])
 def listar_pacientes(
     q: str = "",
@@ -848,9 +916,10 @@ def criar_paciente(
 
         if not db.get(UnidadeSaude, data.unidade_saude_id):
             raise HTTPException(404, "Unidade de saúde não encontrada")
-    obj = Paciente(**data.model_dump())
+    obj = Paciente(**data.model_dump(exclude={"unidades_vinculadas"}))
     db.add(obj)
     db.flush()
+    _sincronizar_unidades_paciente(db, obj, data.unidades_vinculadas)
     if not obj.codigo_prontuario:
         obj.codigo_prontuario = gerar_prontuario_aleatorio(db, obj.id)
         db.add(obj)
@@ -1005,10 +1074,11 @@ def atualizar_paciente(
 
         if not db.get(UnidadeSaude, data.unidade_saude_id):
             raise HTTPException(404, "Unidade de saúde não encontrada")
-    for k, v in data.model_dump().items():
+    for k, v in data.model_dump(exclude={"unidades_vinculadas"}).items():
         if k == "codigo_prontuario" and not v:
             continue
         setattr(obj, k, v)
+    _sincronizar_unidades_paciente(db, obj, data.unidades_vinculadas)
     if not obj.codigo_prontuario:
         obj.codigo_prontuario = gerar_prontuario_aleatorio(db, obj.id)
     db.add(obj)
@@ -1016,6 +1086,53 @@ def atualizar_paciente(
     db.refresh(obj)
     return obj
 
+
+
+@router.get("/pacientes/{pid}/unidades")
+def listar_unidades_paciente(
+    pid: int,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm(*_PERMS_PACIENTES_LEITURA)),
+):
+    obj = db.get(Paciente, pid)
+    if not obj:
+        raise HTTPException(404, "Paciente não encontrado")
+    return _unidades_vinculadas_paciente(db, obj)
+
+
+class PacienteUnidadesIn(BaseModel):
+    unidades_ids: list[int] = []
+
+
+@router.put("/pacientes/{pid}/unidades")
+def definir_unidades_paciente(
+    pid: int,
+    data: PacienteUnidadesIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_perm("tfd_pacientes", "editar")),
+):
+    obj = db.get(Paciente, pid)
+    if not obj:
+        raise HTTPException(404, "Paciente não encontrado")
+    _sincronizar_unidades_paciente(db, obj, data.unidades_ids)
+    db.commit()
+    db.refresh(obj)
+    return _unidades_vinculadas_paciente(db, obj)
+
+
+@router.get("/pacientes/{pid}/familia")
+def familia_paciente(
+    pid: int,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm(*_PERMS_PACIENTES_LEITURA)),
+):
+    """Composição familiar read-only consultada no e-SUS PEC (LGPD: acesso autenticado)."""
+    obj = db.get(Paciente, pid)
+    if not obj:
+        raise HTTPException(404, "Paciente não encontrado")
+    from app.services.pec_familia import buscar_familia_pec
+
+    return buscar_familia_pec(obj)
 
 
 @router.get("/pacientes/{pid}/perfil", response_model=PacientePerfilOut)
@@ -1292,6 +1409,7 @@ def perfil_paciente(
     return PacientePerfilOut(
         paciente=PacienteOut(**obj.model_dump()),
         unidade_saude_nome=unidade_nome,
+        unidades_vinculadas=_unidades_vinculadas_paciente(db, obj),
         demanda=demanda,
         historico=historico,
     )
@@ -6066,6 +6184,10 @@ def consultar_exame_publico(token: str, db: Session = Depends(get_db)):
                 total_fila=None,
                 grupo_fila="Exames de Sangue",
                 paciente_iniciais=_iniciais(pac.nome if pac else ""),
+                resultado_disponivel=(
+                    st_norm == "realizado"
+                    and bool(getattr(mestre, "laudo_arquivo_id", None))
+                ),
             )
         )
 

@@ -43,6 +43,8 @@ class PacienteBase(BaseModel):
 
 class PacienteIn(PacienteBase):
     nome: str = Field(min_length=2, max_length=150)
+    # Vínculos adicionais N:N (a unidade principal continua em unidade_saude_id).
+    unidades_vinculadas: list[int] | None = None
     cpf: str = Field(default="", max_length=14)
     cns: str = Field(default="", max_length=20)
     telefone: str = Field(default="", max_length=50)
@@ -146,6 +148,7 @@ class PacientePerfilOut(BaseModel):
 
     paciente: PacienteOut
     unidade_saude_nome: str = ""
+    unidades_vinculadas: list[dict] = []
     demanda: list[DemandaItemOut] = []
     historico: list[PacienteHistoricoOut] = []
 
@@ -600,6 +603,7 @@ class ExamePublicoOut(BaseModel):
     laboratorio_nome: str = ""
     itens: list[str] = Field(default_factory=list)
     justificativa: str = ""
+    resultado_disponivel: bool = False
 
 
 # ---------- Catálogo dinâmico e-SUS ----------

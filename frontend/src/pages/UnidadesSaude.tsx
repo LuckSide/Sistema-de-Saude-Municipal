@@ -131,6 +131,7 @@ export default function UnidadesSaude() {
 
   // Estados do Modal Principal
   const [form, setForm] = useState<typeof vazio>(vazio);
+  const [medicosUnidade, setMedicosUnidade] = useState<number[]>([]);
   const [editId, setEditId] = useState<number | null>(null);
   const [modal, setModal] = useState(false);
   const [abaAtiva, setAbaAtiva] = useState<"geral" | "servicos" | "equipes">("geral");
@@ -319,10 +320,19 @@ export default function UnidadesSaude() {
         telefone: u.telefone,
         ativo: u.ativo,
       });
+      setMedicosUnidade(
+        Array.from(
+          new Set([
+            ...(u.medicos_ids ?? []),
+            ...(u.medico_id ? [u.medico_id] : []),
+          ]),
+        ),
+      );
       carregarServicosEEquipes(u.id);
     } else {
       setEditId(null);
       setForm(vazio);
+      setMedicosUnidade([]);
       setServicos([]);
       setEquipes([]);
     }
@@ -333,6 +343,7 @@ export default function UnidadesSaude() {
     setModal(false);
     setEditId(null);
     setForm(vazio);
+    setMedicosUnidade([]);
     setErroModal("");
     setErros({});
     setModalNovaEquipe(false);
@@ -361,6 +372,12 @@ export default function UnidadesSaude() {
       const payload = {
         ...form,
         medico_id: form.medico_id ? Number(form.medico_id) : null,
+        medicos_ids: Array.from(
+          new Set([
+            ...medicosUnidade,
+            ...(form.medico_id ? [Number(form.medico_id)] : []),
+          ]),
+        ),
       };
       if (editId) {
         await updateUnidadeSaude(editId, payload);
@@ -901,6 +918,45 @@ export default function UnidadesSaude() {
                       <p className="mt-1 text-[11px] text-ink/55">
                         Usado como médico padrão da unidade e no bloqueio automático para usuários de PSF.
                       </p>
+                      <div className="mt-2.5 rounded-xl border border-sus-900/10 bg-sand/30 p-2.5">
+                        <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-sus-900/60">
+                          Médicos vinculados à unidade
+                        </p>
+                        <div className="grid max-h-36 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                          {profissionais.map((m) => {
+                            const principal = String(m.id) === String(form.medico_id);
+                            const marcado = principal || medicosUnidade.includes(m.id);
+                            return (
+                              <label
+                                key={m.id}
+                                className={`flex items-center gap-2 rounded-lg border px-2 py-1 text-xs ${
+                                  marcado ? "border-teal/40 bg-teal/5 font-semibold" : "border-sus-900/10 bg-white"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={marcado}
+                                  disabled={principal}
+                                  onChange={() =>
+                                    setMedicosUnidade((atual) =>
+                                      atual.includes(m.id)
+                                        ? atual.filter((id) => id !== m.id)
+                                        : [...atual, m.id]
+                                    )
+                                  }
+                                  className="h-3.5 w-3.5 accent-teal"
+                                />
+                                <span className="truncate">
+                                  {m.nome}{principal ? " (padrão)" : ""}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-1 text-[10px] text-ink/50">
+                          A trava de PSF aceita qualquer médico vinculado a esta unidade.
+                        </p>
+                      </div>
                     </div>
                   </div>
 

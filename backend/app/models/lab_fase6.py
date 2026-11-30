@@ -37,6 +37,12 @@ class VagaLab(SQLModel, table=True):
     vagas_totais: int = Field(default=0)
     vagas_ocupadas: int = Field(default=0)
     tipo_servico: str = Field(default="rotina", max_length=50, index=True)
+    # Separação operacional das cotas: agendamento direto x fila de rotina.
+    # vagas_totais/vagas_ocupadas permanecem como agregado para compatibilidade.
+    vagas_diretas_totais: int = Field(default=0)
+    vagas_diretas_ocupadas: int = Field(default=0)
+    vagas_fila_totais: int = Field(default=0)
+    vagas_fila_ocupadas: int = Field(default=0)
 
 
 class LabFeriadoBloqueio(SQLModel, table=True):

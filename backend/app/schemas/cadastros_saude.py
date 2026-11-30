@@ -139,6 +139,7 @@ class UnidadeIn(BaseModel):
     cep: str = Field(default="", max_length=10)
     telefone: str = Field(default="", max_length=30)
     ativo: bool = True
+    medicos_ids: list[int] | None = None
 
     @field_validator("cnes")
     @classmethod
@@ -193,6 +194,7 @@ class UnidadeOut(BaseModel):
     cep: str = ""
     telefone: str = ""
     ativo: bool = True
+    medicos_ids: list[int] = []
 
 
 # ---------- Serviços Especializados (CNES) ----------

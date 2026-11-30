@@ -6,6 +6,7 @@ import {
   tfdAtualizarPaciente,
   tfdCriarPaciente,
   tfdExcluirPaciente,
+  tfdPacienteUnidades,
   tfdPacientes,
   msgErro,
   pagData,
@@ -45,6 +46,7 @@ export default function TfdPacientes() {
   const [pages, setPages] = useState(1);
   const [pageSize, setPageSize] = useState(100);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
+  const [unidadesPaciente, setUnidadesPaciente] = useState<number[]>([]);
   const [perfilId, setPerfilId] = useState<number | null>(null);
   const [incluirInativos, setIncluirInativos] = useState(false);
 
@@ -105,11 +107,16 @@ export default function TfdPacientes() {
         setEditId(p.id);
         setEditProntuario(p.codigo_prontuario || `PR-${String(p.id).padStart(5, "0")}`);
         setForm({ nome: p.nome, cpf: p.cpf, cns: p.cns, nascimento: p.nascimento ?? "", nome_mae: p.nome_mae ?? "", nome_pai: p.nome_pai ?? "", telefone: p.telefone, endereco: p.endereco, endereco_numero: p.endereco_numero ?? "", complemento: p.complemento ?? "", bairro: p.bairro ?? "", cep: p.cep ?? "", unidade_saude_id: p.unidade_saude_id ? String(p.unidade_saude_id) : "", equipe_esf: p.equipe_esf ?? "", acs_nome: p.acs_nome ?? "", observacoes: p.observacoes });
+        setUnidadesPaciente([]);
+        tfdPacienteUnidades(p.id)
+          .then((lista) => setUnidadesPaciente(lista.map((u) => u.id)))
+          .catch(() => {});
       }
     } else {
       setEditId(null);
       setEditProntuario("");
       setForm(vazio);
+      setUnidadesPaciente([]);
     }
     setModal(true);
   }
@@ -119,6 +126,7 @@ export default function TfdPacientes() {
     setEditId(null);
     setEditProntuario("");
     setForm(vazio);
+    setUnidadesPaciente([]);
     setErro("");
     setOk("");
   }
@@ -134,6 +142,12 @@ export default function TfdPacientes() {
       ...form,
       nascimento: form.nascimento || null,
       unidade_saude_id: form.unidade_saude_id ? Number(form.unidade_saude_id) : null,
+      unidades_vinculadas: Array.from(
+        new Set([
+          ...unidadesPaciente,
+          ...(form.unidade_saude_id ? [Number(form.unidade_saude_id)] : []),
+        ]),
+      ),
     };
     try {
       if (editId) {
@@ -497,11 +511,46 @@ export default function TfdPacientes() {
                 <div><Label>Bairro</Label><Input value={form.bairro} onChange={(e) => setForm({ ...form, bairro: e.target.value })} /></div>
                 <div><Label>CEP</Label><Input value={form.cep} onChange={(e) => setForm({ ...form, cep: e.target.value })} placeholder="00000-000" /></div>
                 <div className="md:col-span-2">
-                  <Label>Unidade de Saúde (PSF/USF)</Label>
+                  <Label>Unidade de Saúde principal (PSF/USF)</Label>
                   <Select value={form.unidade_saude_id} onChange={(e) => setForm({ ...form, unidade_saude_id: e.target.value })}>
                     <option value="">Selecionar…</option>
                     {unidades.filter((u) => u.ativo).map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
                   </Select>
+                </div>
+                <div className="md:col-span-4 rounded-xl border border-sus-900/10 bg-sand/30 p-3">
+                  <Label>Outras unidades vinculadas ao paciente</Label>
+                  <p className="mb-2 text-[11px] text-ink/55">
+                    O paciente pode ser atendido em mais de uma unidade. A unidade principal acima continua sendo a referência padrão.
+                  </p>
+                  <div className="grid gap-1.5 sm:grid-cols-2 md:grid-cols-3">
+                    {unidades.filter((u) => u.ativo).map((u) => {
+                      const principal = String(u.id) === String(form.unidade_saude_id);
+                      const marcada = principal || unidadesPaciente.includes(u.id);
+                      return (
+                        <label
+                          key={u.id}
+                          className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                            marcada ? "border-teal/40 bg-teal/5 font-semibold" : "border-sus-900/10 bg-white"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={marcada}
+                            disabled={principal}
+                            onChange={() =>
+                              setUnidadesPaciente((atual) =>
+                                atual.includes(u.id)
+                                  ? atual.filter((id) => id !== u.id)
+                                  : [...atual, u.id]
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-teal"
+                          />
+                          <span className="truncate">{u.nome}{principal ? " (principal)" : ""}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div><Label>Equipe (eSF)</Label><Input value={form.equipe_esf} onChange={(e) => setForm({ ...form, equipe_esf: e.target.value })} placeholder="Ex: eSF-01" /></div>
                 <div><Label>ACS</Label><Input value={form.acs_nome} onChange={(e) => setForm({ ...form, acs_nome: e.target.value })} placeholder="Nome do agente" /></div>

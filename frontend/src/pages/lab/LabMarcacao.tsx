@@ -661,6 +661,9 @@ export default function LabMarcacao() {
                           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-ink/65">
                             {m.paciente_cpf && <span>CPF: {m.paciente_cpf}</span>}
                             {m.paciente_prontuario && <span>Pront.: {m.paciente_prontuario}</span>}
+                            {m.paciente_telefone && (
+                              <span className="font-semibold text-teal-800">Tel.: {m.paciente_telefone}</span>
+                            )}
                             {m.unidade_psf && (
                               <span className="rounded bg-sand px-1.5 py-0.5 font-medium text-sus-900">
                                 {m.unidade_psf}

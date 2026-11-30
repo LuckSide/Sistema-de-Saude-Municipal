@@ -107,6 +107,7 @@ const ApacRegulacao = lazyWithRetry(() => import("./pages/apac/ApacRegulacao"));
 const ApacFaturamento = lazyWithRetry(() => import("./pages/apac/ApacFaturamento"));
 const FaturamentoBpa = lazyWithRetry(() => import("./pages/FaturamentoBpa"));
 const ProducaoProfissional = lazyWithRetry(() => import("./pages/ProducaoProfissional"));
+const AgendaProfissional = lazyWithRetry(() => import("./pages/AgendaProfissional"));
 const OxigenioPainelEstoque = lazyWithRetry(() => import("./pages/oxigenio/OxigenioPainelEstoque"));
 const OxigenioEquipamentos = lazyWithRetry(() => import("./pages/oxigenio/OxigenioEquipamentos"));
 const OxigenioEmprestimos = lazyWithRetry(() => import("./pages/oxigenio/OxigenioEmprestimos"));
@@ -284,6 +285,7 @@ export default function App() {
                   <Route path="/faturamento/prestadores" element={<Navigate to="/lab/faturamento" replace />} />
                   <Route path="/regulacao/bpa" element={<Navigate to="/faturamento/bpa" replace />} />
                   <Route path="/producao-ambulatorial" element={<Guard tela="producao_ambulatorial"><ProducaoProfissional /></Guard>} />
+                  <Route path="/agenda-profissional" element={<Guard tela="producao_ambulatorial"><AgendaProfissional /></Guard>} />
                   <Route path="/producao-profissional" element={<Navigate to="/producao-ambulatorial" replace />} />
                   <Route path="/oxigenio" element={<Guard tela="oxigenio_estoque"><OxigenioPainelEstoque /></Guard>} />
                   <Route path="/oxigenio/equipamentos" element={<Guard tela="oxigenio_equipamentos"><OxigenioEquipamentos /></Guard>} />

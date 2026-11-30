@@ -22,8 +22,13 @@ from app.models.cadastros_saude import (
     EquipeSaude,
     Medico,
     Prestador,
+    UnidadeMedico,
     UnidadeSaude,
     UnidadeServicoEspecializado,
+)
+from app.models.agenda_profissional import (
+    AgendaProfissional,
+    AgendamentoProfissional,
 )
 from app.models.dashboard_prefs import UserDashboardPrefs
 from app.models.farmacia import (  # noqa: F401
@@ -93,6 +98,7 @@ from app.models.tfd import (
     Motorista,
     Paciente,
     PacienteHistorico,
+    PacienteUnidade,
     ProcedimentoCatalogo,
     TipoFila,
     Veiculo,
@@ -202,6 +208,10 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     LabResultadoArquivo,
     LabConferenciaAutomatica,
     LabInconsistenciaJustificativa,
+    PacienteUnidade,
+    UnidadeMedico,
+    AgendaProfissional,
+    AgendamentoProfissional,
 ]
 
 MODELO_POR_TABELA: dict[str, type[SQLModel]] = {

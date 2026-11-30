@@ -41,7 +41,24 @@ def get_lab_or_404(db: Session, laboratorio_id: int) -> Laboratorio:
     return lab
 
 
-def vaga_livre(db: Session, laboratorio_id: int, data: date) -> VagaLab:
+def _livres_por_tipo(vaga: VagaLab, origem: str) -> int:
+    """Livres na cota solicitada ('direta' ou 'fila')."""
+    tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
+    if not tem_separacao:
+        return max(0, int(vaga.vagas_totais or 0) - int(vaga.vagas_ocupadas or 0))
+    if origem == "direta":
+        return max(
+            0,
+            int(vaga.vagas_diretas_totais or 0) - int(vaga.vagas_diretas_ocupadas or 0),
+        )
+    return max(
+        0, int(vaga.vagas_fila_totais or 0) - int(vaga.vagas_fila_ocupadas or 0)
+    )
+
+
+def vaga_livre(
+    db: Session, laboratorio_id: int, data: date, origem: str = "fila"
+) -> VagaLab:
     if data < date.today():
         raise HTTPException(400, "Dia passado indisponível (sem vagas)")
     vaga = db.exec(
@@ -51,30 +68,61 @@ def vaga_livre(db: Session, laboratorio_id: int, data: date) -> VagaLab:
     ).first()
     if not vaga:
         raise HTTPException(400, "Sem vaga cadastrada p/ laboratório+data")
-    if vaga.vagas_ocupadas >= vaga.vagas_totais:
-        raise HTTPException(400, "Sem vaga livre p/ laboratório+data")
+    if _livres_por_tipo(vaga, origem) <= 0:
+        rotulo = "agendamento direto" if origem == "direta" else "fila de rotina"
+        raise HTTPException(400, f"Sem vaga livre de {rotulo} p/ laboratório+data")
     return vaga
 
 
-def ocupar_vaga(db: Session, vaga_id: int) -> VagaLab:
+def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
     """Abate 1 vaga com proteção contra concorrência.
 
-    UPDATE atômico só sucede se ainda houver livre; rowcount 0 = esgotou.
+    A cota é separada por origem (agendamento direto x fila de rotina) e o
+    agregado `vagas_ocupadas` é mantido em sincronia. UPDATE atômico só
+    sucede se ainda houver livre na cota correta; rowcount 0 = esgotou.
     """
     from sqlalchemy import text
 
-    res = db.exec(
-        text(
-            "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1 "
-            "WHERE id = :vid AND vagas_ocupadas < vagas_totais"
-        ).bindparams(vid=vaga_id)
-    )
-    rowcount = getattr(res, "rowcount", 1)
-    if rowcount == 0:
-        raise HTTPException(400, "Sem vaga livre p/ laboratório+data")
     vaga = db.get(VagaLab, vaga_id)
     if not vaga:
         raise HTTPException(400, "Vaga removida durante agendamento")
+    tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
+    if not tem_separacao:
+        # Cota legada sem separação: continua compartilhada (compatibilidade),
+        # até que o gestor a edite e defina as cotas direta/fila.
+        res = db.exec(
+            text(
+                "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1 "
+                "WHERE id = :vid AND vagas_ocupadas < vagas_totais"
+            ).bindparams(vid=vaga_id)
+        )
+        rowcount = getattr(res, "rowcount", 1)
+        if rowcount == 0:
+            raise HTTPException(400, "Sem vaga livre p/ laboratório+data")
+        db.refresh(vaga)
+        return vaga
+
+    if origem == "direta":
+        res = db.exec(
+            text(
+                "UPDATE lab_vagas SET vagas_diretas_ocupadas = vagas_diretas_ocupadas + 1, "
+                "vagas_ocupadas = vagas_ocupadas + 1 "
+                "WHERE id = :vid AND vagas_diretas_ocupadas < vagas_diretas_totais"
+            ).bindparams(vid=vaga_id)
+        )
+    else:
+        res = db.exec(
+            text(
+                "UPDATE lab_vagas SET vagas_fila_ocupadas = vagas_fila_ocupadas + 1, "
+                "vagas_ocupadas = vagas_ocupadas + 1 "
+                "WHERE id = :vid AND vagas_fila_ocupadas < vagas_fila_totais"
+            ).bindparams(vid=vaga_id)
+        )
+    rowcount = getattr(res, "rowcount", 1)
+    if rowcount == 0:
+        rotulo = "agendamento direto" if origem == "direta" else "fila de rotina"
+        raise HTTPException(400, f"Sem vaga livre de {rotulo} p/ laboratório+data")
+    db.refresh(vaga)
     return vaga
 
 
@@ -133,7 +181,8 @@ def criar_solicitacao_mestre(
         if fila.status != "na_fila":
             raise HTTPException(400, "Fila já agendada/cancelada")
 
-    vaga = vaga_livre(db, laboratorio_id, data_agendada)
+    origem_vaga = "fila" if origem_fila_id else "direta"
+    vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
 
     # Transação única
     try:
@@ -175,7 +224,7 @@ def criar_solicitacao_mestre(
         for sid, qtd in sorted(totais.items()):
             db.add(ItemSolic(solicitacao_id=mestre.id, sigtap_id=sid, quantidade=qtd))
         db.flush()
-        ocupar_vaga(db, vaga.id)
+        ocupar_vaga(db, vaga.id, origem=origem_vaga)
         if fila:
             fila.status = "agendado"
             db.add(fila)
@@ -226,6 +275,7 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "paciente_cns": getattr(pac, "cns", "") or "",
         "paciente_prontuario": getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(pac_id=pac.id) if pac and pac.id else ""),
         "paciente_nascimento": pac.data_nascimento.isoformat() if pac and getattr(pac, "data_nascimento", None) else "",
+        "paciente_telefone": getattr(pac, "telefone", "") or "",
         "data_agendada": m.data_agendada,
         "hora_agendada": getattr(m, "hora_agendada", "07:00") or "07:00",
         "laboratorio_id": m.laboratorio_id,
@@ -304,6 +354,7 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "paciente_cns": getattr(pac, "cns", "") or "",
             "paciente_prontuario": getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(pac_id=pac.id) if pac and pac.id else ""),
             "paciente_nascimento": pac.data_nascimento.isoformat() if pac and getattr(pac, "data_nascimento", None) else "",
+            "paciente_telefone": getattr(pac, "telefone", "") or "",
             "data_agendada": m.data_agendada,
             "hora_agendada": getattr(m, "hora_agendada", "07:00") or "07:00",
             "laboratorio_id": m.laboratorio_id,

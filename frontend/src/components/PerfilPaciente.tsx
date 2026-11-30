@@ -12,6 +12,7 @@ import {
   MapPin,
   Stethoscope,
   User,
+  Users,
   DollarSign,
   Printer,
   ReceiptText,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   tfdPerfilPaciente,
+  tfdPacienteFamilia,
   type PacientePerfil,
   labBiGastosPaciente,
   type PacienteGastosResumo,
@@ -73,6 +75,25 @@ export default function PerfilPaciente({
   const [modoVisao, setModoVisao] = useState<"geral" | "procedimento">("geral");
   const [gastos, setGastos] = useState<PacienteGastosResumo | null>(null);
   const [carregandoGastos, setCarregandoGastos] = useState(false);
+  const [familia, setFamilia] = useState<{
+    disponivel: boolean;
+    fonte: string;
+    motivo: string;
+    familia_id: number | null;
+    integrantes: {
+      co_seq_cidadao: number;
+      nome: string;
+      nome_social?: string;
+      cpf?: string;
+      cns?: string;
+      nascimento?: string;
+      sexo?: string;
+      parentesco?: string;
+      responsavel?: string;
+      paciente_local_id?: number | null;
+    }[];
+  } | null>(null);
+  const [carregandoFamilia, setCarregandoFamilia] = useState(false);
 
   const itensEspera = useMemo(() => {
     return (perfil?.demanda || []).filter((d) => (d.status || "").toLowerCase() === "aguardando");
@@ -95,7 +116,13 @@ export default function PerfilPaciente({
     setPerfil(null);
     setErro("");
     setGastos(null);
+    setFamilia(null);
     tfdPerfilPaciente(pid).then(setPerfil).catch(() => setErro("Falha ao carregar perfil."));
+    setCarregandoFamilia(true);
+    tfdPacienteFamilia(pid)
+      .then(setFamilia)
+      .catch(() => setFamilia({ disponivel: false, fonte: "e-SUS PEC", motivo: "Falha ao consultar o PEC.", familia_id: null, integrantes: [] }))
+      .finally(() => setCarregandoFamilia(false));
   }, [pid]);
 
   useEffect(() => {
@@ -180,10 +207,91 @@ export default function PerfilPaciente({
           <MapPin className="h-3.5 w-3.5" /> Vinculação APS / PSF
         </p>
         <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-2.5 text-xs md:grid-cols-3">
-          <div><dt className="text-ink/45">Unidade de Saúde (PSF/USF)</dt><dd className="font-semibold">{perfil.unidade_saude_nome || "—"}</dd></div>
+          <div><dt className="text-ink/45">Unidade de Saúde principal</dt><dd className="font-semibold">{perfil.unidade_saude_nome || "—"}</dd></div>
           <div><dt className="text-ink/45">Equipe de Saúde da Família (eSF)</dt><dd className="font-semibold">{p.equipe_esf || "—"}</dd></div>
           <div><dt className="text-ink/45">Agente Comunitário de Saúde (ACS)</dt><dd className="font-semibold">{p.acs_nome || "—"}</dd></div>
+          {perfil.unidades_vinculadas && perfil.unidades_vinculadas.length > 1 && (
+            <div className="md:col-span-3">
+              <dt className="text-ink/45">Unidades vinculadas</dt>
+              <dd className="mt-1 flex flex-wrap gap-1.5">
+                {perfil.unidades_vinculadas.map((u) => (
+                  <span
+                    key={u.id}
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      u.principal ? "bg-teal text-white" : "bg-white text-sus-900 border border-sus-900/15"
+                    }`}
+                  >
+                    {u.nome}{u.principal ? " · principal" : ""}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
         </dl>
+      </section>
+
+      {/* Composição familiar — consulta read-only ao e-SUS PEC */}
+      <section className="rounded-2xl border border-sus-900/10 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/60">
+            <Users className="h-3.5 w-3.5" /> Composição familiar (e-SUS PEC)
+          </p>
+          {familia?.familia_id && (
+            <span className="rounded-md bg-sus-900/10 px-2 py-0.5 font-mono text-[11px] font-bold text-sus-900">
+              Família #{familia.familia_id}
+            </span>
+          )}
+        </div>
+        {carregandoFamilia ? (
+          <p className="mt-3 text-xs text-ink/50">Consultando família no e-SUS PEC…</p>
+        ) : familia?.disponivel && familia.integrantes.length > 0 ? (
+          <div className="mt-3 overflow-x-auto rounded-xl border border-sus-900/10">
+            <table className="w-full min-w-[640px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-sus-900/10 bg-sand/50 text-[11px] uppercase text-sus-900/60">
+                  <th className="px-3 py-2">Nome</th>
+                  <th className="px-3 py-2">Parentesco</th>
+                  <th className="px-3 py-2">Nascimento</th>
+                  <th className="px-3 py-2">CPF / CNS</th>
+                  <th className="px-3 py-2">Vínculo local</th>
+                </tr>
+              </thead>
+              <tbody>
+                {familia.integrantes.map((m) => (
+                  <tr key={m.co_seq_cidadao} className="border-b border-sus-900/5 last:border-0">
+                    <td className="px-3 py-2 font-semibold text-sus-950">
+                      {m.nome}
+                      {m.nome_social && m.nome_social !== m.nome && (
+                        <span className="block text-[10px] font-normal text-ink/50">Social: {m.nome_social}</span>
+                      )}
+                      {m.responsavel && ["1", "true", "t", "S"].includes(m.responsavel.toLowerCase()) && (
+                        <span className="ml-1 rounded bg-amber-100 px-1 py-px text-[9px] font-bold text-amber-800">RESPONSÁVEL</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">{m.parentesco || "—"}</td>
+                    <td className="px-3 py-2">{m.nascimento ? fmtNasc(m.nascimento) : "—"}</td>
+                    <td className="px-3 py-2 font-mono text-[11px]">
+                      {m.cpf || "—"}<br />{m.cns || "—"}
+                    </td>
+                    <td className="px-3 py-2">
+                      {m.paciente_local_id ? (
+                        <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[10px] font-bold text-teal">
+                          Cadastro local #{m.paciente_local_id}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-ink/45">Somente PEC</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="mt-3 rounded-xl bg-sand/60 px-3 py-3 text-xs text-ink/60">
+            {familia?.motivo || "Nenhum integrante familiar localizado no e-SUS PEC para este paciente."}
+          </p>
+        )}
       </section>
 
       {/* Painel de demanda reprimida e histórico de procedimentos */}

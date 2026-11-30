@@ -332,8 +332,38 @@ def inativar_medico(
     db.commit()
 
 
-def _unidade_to_out(u: UnidadeSaude, medico_nome: str = "") -> UnidadeOut:
-    return UnidadeOut(**u.model_dump(), medico_nome=medico_nome)
+def _unidade_to_out(
+    u: UnidadeSaude, medico_nome: str = "", medicos_ids: list[int] | None = None
+) -> UnidadeOut:
+    ids = list(medicos_ids or [])
+    if getattr(u, "medico_id", None) and int(u.medico_id) not in ids:
+        ids.insert(0, int(u.medico_id))
+    return UnidadeOut(**u.model_dump(), medico_nome=medico_nome, medicos_ids=ids)
+
+
+def _sync_unidade_medicos(db: Session, unidade_id: int, ids: list[int] | None) -> None:
+    """Sincroniza vínculos N:N; o médico principal continua em UnidadeSaude.medico_id."""
+    from app.models.cadastros_saude import UnidadeMedico
+
+    if ids is None:
+        return
+    desejados = {int(i) for i in ids if int(i) > 0}
+    existentes = list(
+        db.exec(
+            select(UnidadeMedico).where(UnidadeMedico.unidade_saude_id == unidade_id)
+        ).all()
+    )
+    por_medico = {int(v.medico_id): v for v in existentes}
+    for mid in desejados:
+        if mid not in por_medico:
+            db.add(UnidadeMedico(unidade_saude_id=unidade_id, medico_id=mid, ativo=True))
+        elif not por_medico[mid].ativo:
+            por_medico[mid].ativo = True
+            db.add(por_medico[mid])
+    for mid, vinculo in por_medico.items():
+        if mid not in desejados and vinculo.ativo:
+            vinculo.ativo = False
+            db.add(vinculo)
 
 
 # ---------- Unidades / PSFs ----------
@@ -376,7 +406,32 @@ def listar_unidades(
             or termo in (u.municipio or "").lower()
             or termo in (u.endereco or "").lower()
         ]
-    return [_unidade_to_out(u, med_map.get(getattr(u, "medico_id", None) or 0, "")) for u in unidades]
+    from app.models.cadastros_saude import UnidadeMedico
+
+    uids = [u.id for u in unidades if u.id]
+    vinculos = (
+        list(
+            db.exec(
+                select(UnidadeMedico).where(
+                    UnidadeMedico.unidade_saude_id.in_(uids),
+                    UnidadeMedico.ativo == True,  # noqa: E712
+                )
+            ).all()
+        )
+        if uids
+        else []
+    )
+    meds_por_unidade: dict[int, list[int]] = {}
+    for v in vinculos:
+        meds_por_unidade.setdefault(int(v.unidade_saude_id), []).append(int(v.medico_id))
+    return [
+        _unidade_to_out(
+            u,
+            med_map.get(getattr(u, "medico_id", None) or 0, ""),
+            meds_por_unidade.get(int(u.id), []) if u.id else [],
+        )
+        for u in unidades
+    ]
 
 
 @router.post("/unidades-saude", response_model=UnidadeOut, status_code=201)
@@ -392,11 +447,13 @@ def criar_unidade(
         if not med:
             raise HTTPException(404, "Médico da unidade não encontrado")
         medico_nome = med.nome
-    obj = UnidadeSaude(**data.model_dump())
+    obj = UnidadeSaude(**data.model_dump(exclude={"medicos_ids"}))
     db.add(obj)
+    db.flush()
+    _sync_unidade_medicos(db, obj.id, data.medicos_ids)
     db.commit()
     db.refresh(obj)
-    return _unidade_to_out(obj, medico_nome)
+    return _unidade_to_out(obj, medico_nome, data.medicos_ids)
 
 
 @router.put("/unidades-saude/{uid}", response_model=UnidadeOut)
@@ -416,12 +473,13 @@ def atualizar_unidade(
         if not med:
             raise HTTPException(404, "Médico da unidade não encontrado")
         medico_nome = med.nome
-    for k, v in data.model_dump().items():
+    for k, v in data.model_dump(exclude={"medicos_ids"}).items():
         setattr(obj, k, v)
+    _sync_unidade_medicos(db, obj.id, data.medicos_ids)
     db.add(obj)
     db.commit()
     db.refresh(obj)
-    return _unidade_to_out(obj, medico_nome)
+    return _unidade_to_out(obj, medico_nome, data.medicos_ids)
 
 
 class UnidadeRtLoteIn(BaseModel):
