@@ -2529,6 +2529,9 @@ export type FilaPsfItem = {
   criado_por_nome?: string;
   agendado_por?: string;
   agendado_por_nome?: string;
+  posicao_fila?: number | null;
+  total_fila?: number | null;
+  grupo_fila?: string;
 };
 
 export function mapFila(o: any): FilaPsfItem {
@@ -2576,6 +2579,9 @@ export function mapFila(o: any): FilaPsfItem {
     criado_por_nome: o.criado_por_nome ?? o.criado_por ?? "",
     agendado_por: o.agendado_por ?? "",
     agendado_por_nome: o.agendado_por_nome ?? o.agendado_por ?? "",
+    posicao_fila: o.posicao_fila ?? null,
+    total_fila: o.total_fila ?? null,
+    grupo_fila: o.grupo_fila ?? "",
   };
 }
 

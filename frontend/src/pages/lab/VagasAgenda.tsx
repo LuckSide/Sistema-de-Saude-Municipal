@@ -851,7 +851,7 @@ export default function VagasAgenda() {
                     <option value="">Agendamento direto…</option>
                     {fila.slice(0, 50).map((f) => (
                       <option key={f.id} value={f.id}>
-                        #{f.id} · {f.paciente_nome} · {f.unidade_psf}
+                        {f.posicao_fila ? `${f.posicao_fila}º` : `#${f.id}`} · {f.paciente_nome} · {f.tipo_fila || f.especialidade || "Sangue"} · {f.unidade_psf}
                       </option>
                     ))}
                   </Select>

@@ -132,10 +132,18 @@ function formatarEnderecoPaciente(p?: {
   return [log, p.complemento, p.bairro, p.municipio, p.cep ? `CEP ${p.cep}` : ""].filter(Boolean).join(" · ");
 }
 
+function hojeISO(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export default function FilaPsf() {
   const { confirmar } = useConfirm();
   const auth = useAuth();
-  const { user, can, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos } = auth;
+  const { user, can, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado } = auth;
   const canAction = (tela: string, acao: "ver" | "criar" | "editar" | "excluir"): boolean => {
     if (typeof (auth as any).canAction === "function") {
       return Boolean((auth as any).canAction(tela, acao));
@@ -653,6 +661,11 @@ export default function FilaPsf() {
       setErro("A justificativa clínica deve conter no mínimo 12 caracteres.");
       return;
     }
+    const dataPedEff = form.data_pedido || form.data_solicitacao;
+    if (retroativoBloqueado && dataPedEff && dataPedEff < hojeISO()) {
+      setErro("Seu usuário está bloqueado para lançamentos retroativos (data anterior a hoje).");
+      return;
+    }
 
     const sigtap_ids: number[] = [];
     itens.forEach((it) => {
@@ -772,6 +785,10 @@ export default function FilaPsf() {
     }
     if (!loteData) {
       setErro("Selecione a data do agendamento.");
+      return;
+    }
+    if (retroativoBloqueado && loteData < hojeISO()) {
+      setErro("Seu usuário está bloqueado para agendamentos com data retroativa.");
       return;
     }
 
@@ -1175,6 +1192,7 @@ export default function FilaPsf() {
                   />
                 </th>
                 <th className="px-4 py-3 font-semibold">Nº Pedido</th>
+                <th className="px-4 py-3 font-semibold text-center">Posição</th>
                 <th className="px-4 py-3 font-semibold">Data Pedido</th>
                 <th className="px-4 py-3 font-semibold">Paciente</th>
                 <th className="px-4 py-3 font-semibold">Fila</th>
@@ -1214,6 +1232,18 @@ export default function FilaPsf() {
                       >
                         {numPedido}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                      {f.posicao_fila ? (
+                        <span
+                          className="inline-flex items-center justify-center rounded-full bg-teal/15 px-2.5 py-0.5 text-xs font-extrabold text-teal"
+                          title={f.grupo_fila ? `${f.posicao_fila}º na fila ${f.grupo_fila}` : `${f.posicao_fila}º na fila`}
+                        >
+                          {f.posicao_fila}º
+                        </span>
+                      ) : (
+                        <span className="text-xs text-ink/35">—</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs font-semibold text-sus-950 whitespace-nowrap">
                       <div>{fmtData(f.data_pedido || f.data_solicitacao)}</div>
@@ -1372,7 +1402,7 @@ export default function FilaPsf() {
               })}
               {lista.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-ink/45">
+                  <td colSpan={11} className="px-4 py-10 text-center text-ink/45">
                     Nenhum pedido aguardando na fila de exames.
                   </td>
                 </tr>
@@ -1504,6 +1534,7 @@ export default function FilaPsf() {
                         <Input
                           type="date"
                           value={form.data_pedido || form.data_solicitacao}
+                          min={retroativoBloqueado ? hojeISO() : undefined}
                           onChange={(e) => {
                             set("data_pedido", e.target.value);
                             set("data_solicitacao", e.target.value);
@@ -1926,6 +1957,7 @@ export default function FilaPsf() {
                   <Input
                     type="date"
                     value={loteData}
+                    min={retroativoBloqueado ? hojeISO() : undefined}
                     onChange={(e) => setLoteData(e.target.value)}
                   />
                 </div>

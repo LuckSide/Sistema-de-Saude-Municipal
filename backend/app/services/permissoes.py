@@ -287,3 +287,36 @@ def pode_cancelar_pedido(
         status_code=403,
         detail="Sem permissão para cancelar este pedido.",
     )
+
+
+def exige_sem_retroativo(user, valor, mudou: bool = True) -> None:
+    """Trava lançamentos retroativos (data < hoje) salvo permite_retroativo=True ou superuser."""
+    from datetime import date as _date, datetime as _datetime
+
+    if not mudou or valor is None:
+        return
+    if isinstance(valor, _datetime):
+        dt = valor.date()
+    elif isinstance(valor, _date):
+        dt = valor
+    elif isinstance(valor, str):
+        s = valor.strip()[:10]
+        if not s:
+            return
+        try:
+            dt = _date.fromisoformat(s)
+        except ValueError:
+            return
+    else:
+        return
+
+    if dt >= _date.today():
+        return
+    if bool(getattr(user, "is_superuser", False)):
+        return
+    if bool(getattr(user, "permite_retroativo", True)):
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Seu usuário está bloqueado para lançamentos retroativos (data anterior a hoje).",
+    )

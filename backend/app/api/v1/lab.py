@@ -605,8 +605,11 @@ def listar_solicitacoes(
 
 @router.post("/solicitacoes", response_model=SolicitacaoOut, status_code=201)
 def criar_solicitacao(
-    data: SolicitacaoIn, db: Session = Depends(get_db), _=Depends(need_perm("lab_marcacao", "criar"))
+    data: SolicitacaoIn, db: Session = Depends(get_db), ator=Depends(need_perm("lab_marcacao", "criar"))
 ):
+    from app.services.permissoes import exige_sem_retroativo
+
+    exige_sem_retroativo(ator, getattr(data, "data_solicitacao", None), True)
     if not db.get(Paciente, data.paciente_id):
         raise HTTPException(404, "Paciente não encontrado")
     if not db.get(SigtapProcedimento, data.sigtap_id):
@@ -631,11 +634,18 @@ def obter_solicitacao(sid: int, db: Session = Depends(get_db), _=Depends(need_pe
 
 @router.put("/solicitacoes/{sid}", response_model=SolicitacaoOut)
 def atualizar_solicitacao(
-    sid: int, data: SolicitacaoIn, db: Session = Depends(get_db), _=Depends(need_perm("lab_marcacao", "editar"))
+    sid: int, data: SolicitacaoIn, db: Session = Depends(get_db), ator=Depends(need_perm("lab_marcacao", "editar"))
 ):
+    from app.services.permissoes import exige_sem_retroativo
+
     obj = db.get(LabSolicitacao, sid)
     if not obj:
         raise HTTPException(404, "Solicitação não encontrada")
+    exige_sem_retroativo(
+        ator,
+        getattr(data, "data_solicitacao", None),
+        getattr(data, "data_solicitacao", None) != obj.data_solicitacao,
+    )
     if not db.get(Paciente, data.paciente_id):
         raise HTTPException(404, "Paciente não encontrado")
     if not db.get(SigtapProcedimento, data.sigtap_id):

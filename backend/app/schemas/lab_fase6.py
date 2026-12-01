@@ -220,6 +220,9 @@ class FilaPsfOut(FilaPsfIn):
     paciente_motivo_situacao: str = ""
     paciente_obito_ou_mudanca: bool = False
     alerta_situacao: str = ""
+    posicao_fila: int | None = None
+    total_fila: int | None = None
+    grupo_fila: str = ""
 
 
 class FilaPsfInelegivelItem(BaseModel):

@@ -1356,10 +1356,59 @@ def _resolver_cbo_medico_fila(
     return codigo[:10], descricao[:120]
 
 
+def _peso_prioridade_fila_psf(prioridade: str | None) -> int:
+    p = (prioridade or "rotina").strip().lower()
+    if p in ("urgente", "oncologico", "oncológico"):
+        return 0
+    if p in ("prioritario", "prioritário", "gestante", "idoso"):
+        return 1
+    return 2
+
+
+def _rank_fila_psf_por_grupo(db: Session) -> dict[int, tuple[int, int, str]]:
+    """Calcula posição (1-based), total no grupo e rótulo da fila para cada pedido aguardando na FilaPsf."""
+    from datetime import datetime
+
+    itens = list(
+        db.exec(
+            select(FilaPsf).where(FilaPsf.status.in_(["na_fila", "aguardando"]))
+        ).all()
+    )
+    grupos: dict[str, list[FilaPsf]] = {}
+    rotulos: dict[str, str] = {}
+    for o in itens:
+        rotulo = (getattr(o, "tipo_fila", None) or getattr(o, "especialidade", None) or "Exames de Sangue").strip()
+        if getattr(o, "fila_id", None):
+            chave = f"id:{o.fila_id}"
+        else:
+            chave = f"nome:{rotulo.lower()}"
+        grupos.setdefault(chave, []).append(o)
+        if chave not in rotulos:
+            rotulos[chave] = rotulo
+
+    rank: dict[int, tuple[int, int, str]] = {}
+    for chave, grupo_itens in grupos.items():
+        grupo_itens.sort(
+            key=lambda x: (
+                _peso_prioridade_fila_psf(getattr(x, "prioridade", None)),
+                getattr(x, "data_pedido", None) or getattr(x, "data_solicitacao", None) or date.max,
+                getattr(x, "created_at", None) or datetime.max,
+                x.id or 0,
+            )
+        )
+        total_g = len(grupo_itens)
+        rot = rotulos[chave]
+        for idx, x in enumerate(grupo_itens, 1):
+            if x.id is not None:
+                rank[int(x.id)] = (idx, total_g, rot)
+    return rank
+
+
 def _formatar_fila_out(
     o: FilaPsf,
     pac: Paciente | None,
     sigtap_nomes_map: dict[int, str] | None = None,
+    pos_info: tuple[int, int, str] | None = None,
 ) -> FilaPsfOut:
     sids = _extrair_sigtap_ids_fila(o)
     nomes: list[str] = []
@@ -1433,6 +1482,9 @@ def _formatar_fila_out(
         hora_agendada=getattr(o, "hora_agendada", "") or "",
         criado_por=getattr(o, "criado_por", "") or "",
         criado_por_nome=getattr(o, "criado_por", "") or "Sistema",
+        posicao_fila=pos_info[0] if pos_info else None,
+        total_fila=pos_info[1] if pos_info else None,
+        grupo_fila=pos_info[2] if pos_info else (getattr(o, "tipo_fila", "") or getattr(o, "especialidade", "") or ""),
     )
 
 
@@ -1571,10 +1623,28 @@ def listar_fila(
     if filtros:
         base = base.where(*filtros)
 
-    base = base.order_by(func.coalesce(FilaPsf.data_pedido, FilaPsf.data_solicitacao).desc(), FilaPsf.id.desc())
-    total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
-    meta = paginar(total, page, limit)
-    rows_page = list(db.exec(base.offset(meta["offset"]).limit(limit)).all())
+    rank_map = _rank_fila_psf_por_grupo(db)
+    eh_espera = bool(status_ and status_.strip() == "na_fila")
+    if eh_espera:
+        from datetime import datetime
+
+        all_rows = list(db.exec(base).all())
+        all_rows.sort(
+            key=lambda x: (
+                _peso_prioridade_fila_psf(getattr(x, "prioridade", None)),
+                getattr(x, "data_pedido", None) or getattr(x, "data_solicitacao", None) or date.max,
+                getattr(x, "created_at", None) or datetime.max,
+                x.id or 0,
+            )
+        )
+        total = len(all_rows)
+        meta = paginar(total, page, limit)
+        rows_page = all_rows[meta["offset"] : meta["offset"] + limit]
+    else:
+        base = base.order_by(func.coalesce(FilaPsf.data_pedido, FilaPsf.data_solicitacao).desc(), FilaPsf.id.desc())
+        total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
+        meta = paginar(total, page, limit)
+        rows_page = list(db.exec(base.offset(meta["offset"]).limit(limit)).all())
     all_sids: set[int] = set()
     for o in rows_page:
         all_sids.update(_extrair_sigtap_ids_fila(o))
@@ -1590,7 +1660,7 @@ def listar_fila(
     out = []
     for o in rows_page:
         pac = db.get(Paciente, o.paciente_id)
-        out.append(_formatar_fila_out(o, pac, sigtap_nomes_map))
+        out.append(_formatar_fila_out(o, pac, sigtap_nomes_map, pos_info=rank_map.get(o.id) if o.id else None))
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
 
@@ -1605,6 +1675,11 @@ def criar_fila(
     pac = db.get(Paciente, data.paciente_id)
     if not pac:
         raise HTTPException(404, "Paciente não encontrado")
+
+    from app.services.permissoes import exige_sem_retroativo
+
+    exige_sem_retroativo(user, getattr(data, "data_pedido", None), getattr(data, "data_pedido", None) is not None)
+    exige_sem_retroativo(user, getattr(data, "data_solicitacao", None), getattr(data, "data_solicitacao", None) is not None)
 
     from app.services.users import validar_acesso_tipo_fila_lab, validar_trava_psf_usuario
 
@@ -1807,7 +1882,19 @@ def atualizar_fila(
     obj = db.get(FilaPsf, fid)
     if not obj:
         raise HTTPException(404, "Fila não encontrada")
+    from app.services.permissoes import exige_sem_retroativo
     from app.services.users import validar_acesso_tipo_fila_lab
+
+    exige_sem_retroativo(
+        ator,
+        data.data_solicitacao,
+        data.data_solicitacao is not None and data.data_solicitacao != obj.data_solicitacao,
+    )
+    exige_sem_retroativo(
+        ator,
+        data.data_pedido,
+        data.data_pedido is not None and data.data_pedido != obj.data_pedido,
+    )
 
     validar_acesso_tipo_fila_lab(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if getattr(data, "fila_id", None) is not None or (getattr(data, "tipo_fila", None) or "").strip():
@@ -1882,7 +1969,10 @@ def agendar_fila_lote(
     user=Depends(need_any_perm("lab_marcacao", "lab_agenda", acoes=("criar",))),
 ):
     """Marcação mensal em lote dos exames da fila para as vagas dos laboratórios conveniados."""
+    from app.services.permissoes import exige_sem_retroativo
     from app.services.users import validar_acesso_tipo_fila_lab
+
+    exige_sem_retroativo(user, getattr(data, "data_agendada", None), True)
 
     if data.fila_ids:
         for f_obj in db.exec(select(FilaPsf).where(FilaPsf.id.in_(data.fila_ids))).all():
@@ -2359,6 +2449,9 @@ def criar_mestre(
     db: Session = Depends(get_db),
     user=Depends(need_any_perm("lab_marcacao", "lab_agenda", acoes=("criar",))),
 ):
+    from app.services.permissoes import exige_sem_retroativo
+
+    exige_sem_retroativo(user, getattr(data, "data_agendada", None), getattr(data, "data_agendada", None) is not None)
     try:
         totais = data.itens_normalizados()
     except ValueError as e:

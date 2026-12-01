@@ -559,7 +559,7 @@ export default function NovaSolicitacao() {
       return;
     }
     // CBO do executante é apenas informativo: NUNCA impede a requisição.
-    if (isTfdCentral && retroativoBloqueado && dataPedido < hojeISO()) {
+    if (retroativoBloqueado && dataPedido < hojeISO()) {
       setErro("Seu perfil não possui permissão para realizar lançamentos com datas retroativas.");
       return;
     }
@@ -1277,7 +1277,7 @@ export default function NovaSolicitacao() {
       return;
     }
 
-    if (isTfdCentral && retroativoBloqueado && dataPedido < hojeISO()) {
+    if (retroativoBloqueado && dataPedido < hojeISO()) {
       setErro("Seu perfil não possui permissão para realizar lançamentos com datas retroativas.");
       return;
     }
@@ -3336,7 +3336,7 @@ export default function NovaSolicitacao() {
                   <Input
                     type="date"
                     value={isTfdCentral ? dataPedido : hojeISO()}
-                    min={isTfdCentral && retroativoBloqueado ? hojeISO() : undefined}
+                    min={retroativoBloqueado ? hojeISO() : undefined}
                     onChange={(e) => setDataPedido(e.target.value)}
                     disabled={!isTfdCentral}
                     max={hojeISO()}

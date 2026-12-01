@@ -100,7 +100,7 @@ from app.services.geradores import (
 router = APIRouter()
 
 
-from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
+from app.services.permissoes import exige_sem_retroativo, need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
 
 
 JUSTIFICATIVA_MIN = 12
@@ -132,25 +132,6 @@ def exige_permissao_viagem_passada(user: User, valor) -> None:
         raise HTTPException(403, RETRO_MSG)
     if not tem_tela(user, "tfd_viagens_passadas"):
         raise HTTPException(403, VIAGEM_PASSADA_MSG)
-
-
-def exige_sem_retroativo(user: User, valor, mudou: bool = True) -> None:
-    """Trava lançamentos retroativos (data < hoje) salvo flag ou superuser."""
-    from datetime import date as _date
-
-    if not mudou or valor is None:
-        return
-    try:
-        passada = valor < _date.today()
-    except Exception:
-        return
-    if not passada:
-        return
-    if bool(getattr(user, "is_superuser", False)):
-        return
-    if bool(getattr(user, "permite_retroativo", True)):
-        return
-    raise HTTPException(403, RETRO_MSG)
 
 
 def medico_do_usuario(db: Session, user: User) -> Medico | None:
@@ -4412,6 +4393,11 @@ def criar_exames_lote(
         )
 
     exige_sem_retroativo(ator, data.data_pedido, data.data_pedido is not None)
+    for item in data.itens:
+        if getattr(item, "data_pedido", None) is not None:
+            exige_sem_retroativo(ator, item.data_pedido, True)
+        if getattr(item, "data_agendada", None) is not None:
+            exige_sem_retroativo(ator, item.data_agendada, True)
     is_central = eh_tfd_central(ator)
     hoje = date.today()
 
@@ -6698,6 +6684,8 @@ def consultar_exame_publico(token: str, db: Session = Depends(get_db)):
 
     fila = db.exec(select(FilaPsf).where(FilaPsf.public_token == tok)).first()
     if fila:
+        from app.api.v1.lab_fase6 import _rank_fila_psf_por_grupo
+
         pac = db.get(Paciente, fila.paciente_id)
         raw_ids: list[int] = []
         try:
@@ -6719,6 +6707,9 @@ def consultar_exame_publico(token: str, db: Session = Depends(get_db)):
         if not itens_nomes and fila.observacoes and "Exames:" in fila.observacoes:
             trecho = fila.observacoes.split("Exames:")[1].split("|")[0].strip()
             itens_nomes = [x.strip() for x in trecho.split(",") if x.strip()]
+        st_fila_norm = (fila.status or "na_fila").strip().lower()
+        rank_lab = _rank_fila_psf_por_grupo(db)
+        pos_lab, _total_lab, rotulo_lab = rank_lab.get(fila.id, (None, None, ""))
         return _resp_json(
             ExamePublicoOut(
                 origem_modulo="laboratorio",
@@ -6733,9 +6724,9 @@ def consultar_exame_publico(token: str, db: Session = Depends(get_db)):
                 hora_agendada="",
                 destino="",
                 unidade_solicitante=fila.unidade_psf or "",
-                posicao=None,
+                posicao=pos_lab if st_fila_norm in {"na_fila", "aguardando"} else None,
                 total_fila=None,
-                grupo_fila=fila.tipo_fila or "Fila de Exames de Sangue",
+                grupo_fila=rotulo_lab or fila.tipo_fila or "Fila de Exames de Sangue",
                 paciente_iniciais=_iniciais(pac.nome if pac else ""),
             )
         )
