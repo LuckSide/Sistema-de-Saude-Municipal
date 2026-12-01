@@ -1438,4 +1438,9 @@ def ensure_first_superuser(db: Session, username: str, password: str) -> None:
         must_change_password=False,
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Outro worker criou o superusuário entre o SELECT e o INSERT (boot
+        # concorrente do Gunicorn). O objetivo já foi atingido.
+        db.rollback()

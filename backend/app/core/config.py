@@ -14,10 +14,11 @@ class Settings(BaseSettings):
     FIRST_SUPERUSER: str = "admin"
     FIRST_SUPERUSER_PASSWORD: str = Field(default="admin123", min_length=6)
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
-    # Configurações do Pool de Conexões do Banco (para suportar 100+ usuários simultâneos)
-    DB_POOL_SIZE: int = 30
-    DB_MAX_OVERFLOW: int = 50
-    DB_POOL_TIMEOUT: int = 30
+    # Pool por worker do Gunicorn. 4 workers × (3 + 12) = no máximo 60 conexões,
+    # com poucas conexões ociosas no PostgreSQL em idle.
+    DB_POOL_SIZE: int = 3
+    DB_MAX_OVERFLOW: int = 12
+    DB_POOL_TIMEOUT: int = 10
     DB_POOL_RECYCLE: int = 1800
     GITHUB_OWNER: str = "LuckSide"
     GITHUB_REPO: str = "Sistema-de-Saude-Municipal"

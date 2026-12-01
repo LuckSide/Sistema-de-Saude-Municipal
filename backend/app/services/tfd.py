@@ -17,8 +17,9 @@ from app.models.tfd import (
 
 _ACENTOS_DE = "ÁÀÃÂÄÉÈÊËÍÌÎÏÓÒÕÔÖÚÙÛÜÇÑÝŸáàãâäéèêëíìîïóòõôöúùûüçñýÿ"
 _ACENTOS_PARA = "AAAAAEEEEIIIIOOOOOUUUUCNYYaaaaaeeeeiiiiooooouuuucnyy"
-_PG_UNACCENT_CACHE: weakref.WeakKeyDictionary[object, tuple[bool, float]] = weakref.WeakKeyDictionary()
-_PG_UNACCENT_FALSE_TTL = 60.0
+# modo de normalização por engine ("sa" | "unaccent" | "translate") + timestamp
+_PG_NORM_CACHE: weakref.WeakKeyDictionary[object, tuple[str, float]] = weakref.WeakKeyDictionary()
+_PG_NORM_RECHECK_TTL = 60.0
 
 
 def remover_acentos(texto: str) -> str:
@@ -29,8 +30,21 @@ def remover_acentos(texto: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
+def _expressao_normalizada(coluna, modo: str):
+    if modo == "sa":
+        return func.sa_search_norm(coluna)
+    if modo == "unaccent":
+        return func.unaccent(coluna)
+    return func.translate(coluna, _ACENTOS_DE, _ACENTOS_PARA)
+
+
 def coluna_sem_acento(db: Session, coluna):
-    """Retorna expressão SQL normalizada para acentos em PostgreSQL (com fallback sem extensão) e SQLite."""
+    """Retorna expressão SQL normalizada para acentos (PostgreSQL) ou a coluna (SQLite).
+
+    Quando a função ``sa_search_norm`` existe (criada junto com os índices GIN de
+    trigram), ela é usada — assim a consulta casa exatamente com o índice e a
+    busca por trecho deixa de varrer a tabela inteira.
+    """
     try:
         bind = db.get_bind()
         dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
@@ -43,26 +57,36 @@ def coluna_sem_acento(db: Session, coluna):
     alvo = getattr(bind, "engine", bind)
     agora = time.monotonic()
     try:
-        cached = _PG_UNACCENT_CACHE.get(alvo)
+        cached = _PG_NORM_CACHE.get(alvo)
     except TypeError:
         cached = None
     if cached is not None:
-        tem_ext, ts = cached
-        if tem_ext or (agora - ts) < _PG_UNACCENT_FALSE_TTL:
-            return func.unaccent(coluna) if tem_ext else func.translate(coluna, _ACENTOS_DE, _ACENTOS_PARA)
+        modo, ts = cached
+        # "sa" é estável; os fallbacks são reavaliados para pegar os índices
+        # criados em segundo plano logo após o boot.
+        if modo == "sa" or (agora - ts) < _PG_NORM_RECHECK_TTL:
+            return _expressao_normalizada(coluna, modo)
 
     try:
-        tem_ext = bool(
-            db.execute(text("SELECT EXISTS(SELECT 1 FROM pg_proc WHERE proname = 'unaccent')")).scalar()
+        modo = (
+            db.execute(
+                text(
+                    "SELECT CASE "
+                    "WHEN EXISTS(SELECT 1 FROM pg_proc WHERE proname = 'sa_search_norm') THEN 'sa' "
+                    "WHEN EXISTS(SELECT 1 FROM pg_proc WHERE proname = 'unaccent') THEN 'unaccent' "
+                    "ELSE 'translate' END"
+                )
+            ).scalar()
+            or "translate"
         )
     except Exception:
-        tem_ext = False
+        modo = "translate"
 
     try:
-        _PG_UNACCENT_CACHE[alvo] = (tem_ext, agora)
+        _PG_NORM_CACHE[alvo] = (modo, agora)
     except TypeError:
         pass
-    return func.unaccent(coluna) if tem_ext else func.translate(coluna, _ACENTOS_DE, _ACENTOS_PARA)
+    return _expressao_normalizada(coluna, modo)
 
 
 def resumo_tfd(db: Session, competencia: str) -> dict:

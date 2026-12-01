@@ -13,6 +13,9 @@ if "postgresql" in settings.DATABASE_URL:
         "max_overflow": settings.DB_MAX_OVERFLOW,
         "pool_timeout": settings.DB_POOL_TIMEOUT,
         "pool_recycle": settings.DB_POOL_RECYCLE,
+        # LIFO reaproveita as conexões mais recentes e deixa as antigas
+        # fecharem pelo pool_recycle: menos conexões ociosas no PostgreSQL.
+        "pool_use_lifo": True,
     }
 
 engine = create_engine(
@@ -206,37 +209,16 @@ def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
 
 
 def init_db() -> None:
-    # Lock distribuído entre workers Gunicorn no PostgreSQL para evitar corrida em DDL/seeds
-    lock_conn = None
-    if engine.dialect.name == "postgresql":
-        try:
-            lock_conn = engine.connect()
-            lock_conn.execute(text("SELECT pg_advisory_lock(847291988)"))
-            lock_conn.commit()
-        except Exception:
-            if lock_conn is not None:
-                try:
-                    lock_conn.close()
-                except Exception:
-                    pass
-                lock_conn = None
+    # Lock distribuído entre workers Gunicorn no PostgreSQL para evitar corrida em DDL/seeds.
+    # A conexão que adquire o lock fica dedicada até o fim (ver app.db.advisory).
+    from app.db.advisory import advisory_lock
 
-    try:
-        _init_db_impl()
-    except Exception as exc:
-        import logging
-        logging.getLogger("uvicorn.error").error(f"Aviso não-impeditivo em _init_db_impl: {exc}", exc_info=True)
-    finally:
-        if lock_conn is not None:
-            try:
-                lock_conn.execute(text("SELECT pg_advisory_unlock(847291988)"))
-                lock_conn.commit()
-            except Exception:
-                pass
-            try:
-                lock_conn.close()
-            except Exception:
-                pass
+    with advisory_lock(engine, 847291988, bloqueante=True):
+        try:
+            _init_db_impl()
+        except Exception as exc:
+            import logging
+            logging.getLogger("uvicorn.error").error(f"Aviso não-impeditivo em _init_db_impl: {exc}", exc_info=True)
 
 
 def _init_db_impl() -> None:

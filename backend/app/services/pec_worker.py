@@ -2,9 +2,9 @@ import logging
 import threading
 from datetime import datetime, timedelta
 
-from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.db.advisory import advisory_lock
 from app.db.session import engine
 from app.models.integracoes import IntegrationSettings
 from app.services.pec_sync import is_sync_running, sincronizar_pacientes_pec
@@ -18,8 +18,11 @@ _WORKER_THREAD: threading.Thread | None = None
 
 def _pec_sync_loop():
     """Loop em segundo plano que verifica periodicamente se é hora de executar a sincronização.
-    Utiliza eleição de líder via PostgreSQL advisory lock para que apenas um worker do cluster
-    execute as checagens e a sincronização.
+
+    A eleição de líder usa um advisory lock em conexão dedicada (ver
+    ``app.db.advisory``), então apenas um processo do cluster executa as
+    checagens e a sincronização — e a espera entre ciclos acontece sem segurar
+    conexão do pool.
     """
     logger.info("Worker de sincronização periódica do e-SUS PEC iniciado.")
     # Aguarda 15 segundos no boot inicial antes da primeira verificação
@@ -27,54 +30,50 @@ def _pec_sync_loop():
 
     while not _STOP_EVENT.is_set():
         try:
-            with Session(engine) as db:
-                eh_lider = False
-                try:
-                    res = db.execute(text(f"SELECT pg_try_advisory_lock({SCHEDULER_LEADER_LOCK})")).scalar()
-                    eh_lider = bool(res)
-                except Exception:
-                    # SQLite em testes
-                    eh_lider = True
-
+            with advisory_lock(engine, SCHEDULER_LEADER_LOCK) as eh_lider:
                 if not eh_lider:
-                    # Outro processo do Gunicorn já é o líder do agendador
-                    _STOP_EVENT.wait(60)
-                    continue
+                    logger.debug("Outro processo já é o líder do agendador PEC.")
+                else:
+                    with Session(engine) as db:
+                        try:
+                            cfg = db.exec(
+                                select(IntegrationSettings).where(IntegrationSettings.id == 1)
+                            ).first()
+                            if cfg and cfg.pec_sync_automatica and (
+                                cfg.pec_database_url or cfg.pec_ssh_habilitado
+                            ):
+                                intervalo_horas = cfg.pec_sync_intervalo_horas or 6
+                                ultima_exec = cfg.pec_sync_ultima_execucao
 
-                try:
-                    cfg = db.exec(select(IntegrationSettings).where(IntegrationSettings.id == 1)).first()
-                    if cfg and cfg.pec_sync_automatica and (cfg.pec_database_url or cfg.pec_ssh_habilitado):
-                        intervalo_horas = cfg.pec_sync_intervalo_horas or 6
-                        ultima_exec = cfg.pec_sync_ultima_execucao
+                                deve_rodar = False
+                                if not ultima_exec:
+                                    deve_rodar = True
+                                else:
+                                    proxima_exec = ultima_exec + timedelta(hours=intervalo_horas)
+                                    if datetime.utcnow() >= proxima_exec:
+                                        deve_rodar = True
 
-                        deve_rodar = False
-                        if not ultima_exec:
-                            deve_rodar = True
-                        else:
-                            proxima_exec = ultima_exec + timedelta(hours=intervalo_horas)
-                            if datetime.utcnow() >= proxima_exec:
-                                deve_rodar = True
+                                if deve_rodar and not is_sync_running():
+                                    logger.info(
+                                        "Iniciando rotina agendada de sincronização de pacientes com o e-SUS PEC..."
+                                    )
+                                    sincronizar_pacientes_pec(db, origem="agendado")
+                                    try:
+                                        from app.services.pec import atualizar_cache_indicadores
 
-                        if deve_rodar and not is_sync_running():
-                            logger.info("Iniciando rotina agendada de sincronização de pacientes com o e-SUS PEC...")
-                            sincronizar_pacientes_pec(db, origem="agendado")
+                                        logger.info(
+                                            "Atualizando cache local de indicadores do e-SUS PEC..."
+                                        )
+                                        atualizar_cache_indicadores(db)
+                                    except Exception as ex_ind:
+                                        logger.warning(
+                                            f"Erro ao atualizar cache de indicadores no worker: {ex_ind}"
+                                        )
+                        finally:
                             try:
-                                from app.services.pec import atualizar_cache_indicadores
-                                logger.info("Atualizando cache local de indicadores do e-SUS PEC...")
-                                atualizar_cache_indicadores(db)
-                            except Exception as ex_ind:
-                                logger.warning(f"Erro ao atualizar cache de indicadores no worker: {ex_ind}")
-                finally:
-                    try:
-                        db.rollback()
-                    except Exception:
-                        pass
-                    try:
-                        db.execute(text(f"SELECT pg_advisory_unlock({SCHEDULER_LEADER_LOCK})"))
-                        db.commit()
-                    except Exception:
-                        pass
-
+                                db.rollback()
+                            except Exception:
+                                pass
         except Exception as e:
             logger.error(f"Erro no loop do worker PEC: {e}", exc_info=True)
 

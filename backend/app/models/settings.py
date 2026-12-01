@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from sqlalchemy import Column, DateTime
 from sqlmodel import Field, SQLModel
 
 
@@ -28,3 +31,8 @@ class SystemSettings(SQLModel, table=True):
     cbo_responsavel_tfd: str = Field(default="225142", max_length=6)
     cns_responsavel_lab: str = Field(default="700508575563459", max_length=15)
     cbo_responsavel_lab: str = Field(default="223415", max_length=6)
+    # Marca a última execução da higienização pesada pós-boot (evita refazer a
+    # deduplicação global a cada reinício da API/container).
+    higienizacao_executada_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False), default=None)
+    )

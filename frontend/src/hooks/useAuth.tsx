@@ -13,7 +13,7 @@ import { acoesEfetivas, concedida, type Acao } from "../permissoes";
 type AuthCtx = {
   user: Usuario | null;
   loading: boolean;
-  login: (u: string, p: string) => Promise<void>;
+  login: (u: string, p: string) => Promise<Usuario>;
   logout: () => void;
   refreshMe: () => Promise<Usuario>;
   can: (tela: string) => boolean;
@@ -60,7 +60,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { token, must_change_password } = await apiLogin(u, p);
     localStorage.setItem("guape:token", token);
     const me = await fetchMe();
-    setUser({ ...me, must_change_password: me.must_change_password || must_change_password });
+    const usuario = { ...me, must_change_password: me.must_change_password || must_change_password };
+    setUser(usuario);
+    // Devolve o usuário para a tela de login navegar sem um /me extra.
+    return usuario;
   }, []);
 
   const refreshMe = useCallback(async () => {

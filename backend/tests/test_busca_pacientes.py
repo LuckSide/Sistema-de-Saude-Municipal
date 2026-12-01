@@ -115,24 +115,30 @@ def test_coluna_sem_acento_fallback_sem_unaccent_postgresql():
             return self._val
 
     class FakeSession:
-        def __init__(self, tem_ext: bool):
+        def __init__(self, modo: str):
             self._bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
-            self._tem_ext = tem_ext
+            self._modo = modo
 
         def get_bind(self):
             return self._bind
 
         def execute(self, *_args, **_kwargs):
-            return FakeResult(self._tem_ext)
+            return FakeResult(self._modo)
 
-    expr_sem_ext = coluna_sem_acento(FakeSession(False), Paciente.nome)
+    expr_sem_ext = coluna_sem_acento(FakeSession("translate"), Paciente.nome)
     sql_sem_ext = str(expr_sem_ext.compile(dialect=postgresql.dialect()))
     assert "translate(" in sql_sem_ext
     assert "unaccent(" not in sql_sem_ext
 
-    expr_com_ext = coluna_sem_acento(FakeSession(True), Paciente.nome)
+    expr_com_ext = coluna_sem_acento(FakeSession("unaccent"), Paciente.nome)
     sql_com_ext = str(expr_com_ext.compile(dialect=postgresql.dialect()))
     assert "unaccent(" in sql_com_ext
+
+    # Com a função normalizada (usada pelos índices GIN/trigram) a consulta
+    # precisa casar exatamente com a expressão indexada.
+    expr_indexavel = coluna_sem_acento(FakeSession("sa"), Paciente.nome)
+    sql_indexavel = str(expr_indexavel.compile(dialect=postgresql.dialect()))
+    assert "sa_search_norm(" in sql_indexavel
 
 
 def test_cadastro_e_retorno_nascimento_mae_pai(session: Session):

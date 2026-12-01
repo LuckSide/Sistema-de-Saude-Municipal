@@ -3,9 +3,9 @@ import threading
 from datetime import datetime, date, timedelta
 from typing import Any
 
-from sqlalchemy import text
 from sqlmodel import Session, select
 
+from app.db.advisory import advisory_lock
 from app.db.session import engine
 from app.models.integracoes import IntegrationSettings, WhatsAppLog
 from app.models.tfd import Paciente, ExameFila
@@ -241,35 +241,21 @@ def _whatsapp_reminder_loop():
 
     while not _STOP_EVENT.is_set():
         try:
-            with Session(engine) as db:
-                eh_lider = False
-                try:
-                    res = db.execute(text(f"SELECT pg_try_advisory_lock({LEMBRETE_LOCK_ID})")).scalar()
-                    eh_lider = bool(res)
-                except Exception:
-                    # SQLite em ambiente de teste
-                    eh_lider = True
-
+            with advisory_lock(engine, LEMBRETE_LOCK_ID) as eh_lider:
                 if not eh_lider:
-                    _STOP_EVENT.wait(60)
-                    continue
-
-                try:
-                    agora = datetime.now()
-                    # Roda durante o dia (entre 08:00 e 20:00)
-                    if 8 <= agora.hour <= 20:
-                        executar_disparo_lembretes_dia_anterior(db)
-                finally:
-                    try:
-                        db.rollback()
-                    except Exception:
-                        pass
-                    try:
-                        db.execute(text(f"SELECT pg_advisory_unlock({LEMBRETE_LOCK_ID})"))
-                        db.commit()
-                    except Exception:
-                        pass
-
+                    logger.debug("Outro processo já é o líder dos lembretes de WhatsApp.")
+                else:
+                    with Session(engine) as db:
+                        try:
+                            agora = datetime.now()
+                            # Roda durante o dia (entre 08:00 e 20:00)
+                            if 8 <= agora.hour <= 20:
+                                executar_disparo_lembretes_dia_anterior(db)
+                        finally:
+                            try:
+                                db.rollback()
+                            except Exception:
+                                pass
         except Exception as e:
             logger.error(f"Erro no loop do worker de lembretes WhatsApp: {e}", exc_info=True)
 

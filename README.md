@@ -138,7 +138,8 @@ Aguarde até que o container do banco indique `(healthy)`. O backend inicializar
 
 O arquivo [docker-compose.prod.yml](file:///home/mateus/Documentos/Saude%20guape/docker-compose.prod.yml) é configurado com hardening de segurança para servidores municipais:
 - Nginx com terminação HTTPS (porta 443 com redirecionamento automático da porta 80), HTTP/2, Gzip e Rate Limiting.
-- Gunicorn com multi-workers ASGI para alto volume de requisições simultâneas.
+- Gunicorn com 4 workers ASGI; sincronizações e rotinas pesadas rodam em um serviço `worker` separado (com limite próprio de CPU), para não disputar recursos com login e buscas.
+- Índices GIN/trigram criados automaticamente no boot para as buscas por trecho (`ILIKE '%termo%'`) — ver `backend/migrations/004_indices_busca_trgm.sql`.
 - PostgreSQL com tuning de buffers (`shared_buffers=512MB`, `effective_cache_size=1536MB`, conexões seguras).
 - Isolamento de rede em rede interna do Docker (`app-network`).
 - Limites estritos de CPU e Memória para evitar esgotamento de recursos.
@@ -192,6 +193,20 @@ docker compose -f docker-compose.prod.yml ps
 
 # Visualizar logs em tempo real
 docker compose -f docker-compose.prod.yml logs -f backend
+
+# Logs das sincronizações PEC/SIGTAP e higienização (processo separado)
+docker compose -f docker-compose.prod.yml logs -f worker
+```
+
+#### Passo 5: Desempenho e consumo em idle
+- O serviço `backend` atende apenas HTTP. Sincronizações PEC/SIGTAP/SIA, lembretes e a higienização de pacientes rodam no serviço `worker` (1 CPU), sem disputar CPU com login e buscas.
+- As buscas por trecho (`ILIKE '%termo%'`) usam índices GIN/trigram criados automaticamente no boot (`DB_TRGM_INDEXES_ENABLED=true`). Para aplicar manualmente: `psql "$DATABASE_URL" -f backend/migrations/004_indices_busca_trgm.sql`.
+- O `init_db()` roda uma única vez no master do Gunicorn (`GUNICORN_INIT_DB_ON_START=true`), não mais em cada worker.
+- Para conferir consumo e conexões ociosas:
+```bash
+docker stats --no-stream
+docker exec -it sistema-saude-db-prod psql -U guape -d saude_guape -c \
+  "SELECT state, count(*) FROM pg_stat_activity GROUP BY state;"
 ```
 
 ---
@@ -293,9 +308,9 @@ O arquivo `.env` na raiz controla as configurações centrais do sistema:
 | `POSTGRES_PASSWORD` | Senha do banco PostgreSQL | `guape123` | **Sim (Definir senha forte)** |
 | `POSTGRES_DB` | Nome da base de dados | `saude_guape` | Sim |
 | `DATABASE_URL` | DSN de conexão SQLAlchemy | *(calculada via compose)* | Apenas em bare-metal |
-| `DB_POOL_SIZE` | Tamanho do pool de conexões | `30` | Não |
-| `DB_MAX_OVERFLOW` | Conexões excedentes sob pico | `50` | Não |
-| `DB_POOL_TIMEOUT` | Timeout para obter conexão | `30` (segundos) | Não |
+| `DB_POOL_SIZE` | Tamanho do pool de conexões por worker | `3` | Não |
+| `DB_MAX_OVERFLOW` | Conexões excedentes sob pico | `12` | Não |
+| `DB_POOL_TIMEOUT` | Timeout para obter conexão | `10` (segundos) | Não |
 | `DB_POOL_RECYCLE` | Tempo de reciclagem da conexão | `1800` (30 min) | Não |
 
 ### Autenticação & Segurança (FastAPI)
@@ -313,7 +328,10 @@ O arquivo `.env` na raiz controla as configurações centrais do sistema:
 |----------|-----------|--------------|
 | `PORT_HTTP` | Porta externa HTTP para redirecionamento | `80` |
 | `PORT_HTTPS` | Porta externa HTTPS segura | `443` |
-| `GUNICORN_WORKERS` | Número de workers Gunicorn em produção | `4` (ou `(2 x CPUs) + 1`) |
+| `GUNICORN_WORKERS` | Número de workers Gunicorn em produção | `4` (máx. 4, limitado pelas CPUs) |
+| `BACKGROUND_WORKERS_ENABLED` | Sobe sync PEC/SIGTAP e lembretes dentro da API (`false` em prod: usa o serviço `worker`) | `true` |
+| `STARTUP_HYGIENE_INTERVAL_HOURS` | Intervalo mínimo da higienização pesada pós-boot | `24` |
+| `DB_TRGM_INDEXES_ENABLED` | Cria/atualiza índices GIN de busca no boot | `true` |
 
 ### Integrações Opcionais (PEC, WhatsApp, RNDS, Auto-Update)
 

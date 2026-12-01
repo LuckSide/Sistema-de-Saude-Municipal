@@ -35,6 +35,7 @@ const MAPA_STATUS: Record<number, string> = {
   404: "Recurso ou rota não encontrada no sistema.",
   405: "Operação não permitida. A rota de salvamento/sugestão enviou uma requisição inválida ao servidor.",
   422: "Dados inválidos. Confira os campos e tente novamente.",
+  429: "Muitas tentativas em pouco tempo. Aguarde alguns instantes e tente novamente.",
   500: "Ocorreu um erro interno ao processar a solicitação. Tente novamente mais tarde.",
 };
 

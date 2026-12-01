@@ -7,9 +7,12 @@ com reciclagem segura de workers e controle de concorrência.
 import multiprocessing
 import os
 
-# Número de workers: 2 * CPUs + 1 (mínimo 4)
-cpu_count = multiprocessing.cpu_count()
-default_workers = max(4, (cpu_count * 2) + 1)
+# Número de workers: no máximo 4 (o suficiente para o banco e para o volume
+# de usuários) e nunca mais do que CPUs disponíveis. A fórmula antiga
+# (2 × CPU + 1) criava 17 workers em um host de 8 CPUs, multiplicando pools de
+# banco e threads de background por 17.
+cpu_count = multiprocessing.cpu_count() or 1
+default_workers = max(2, min(4, cpu_count))
 workers = int(os.environ.get("GUNICORN_WORKERS", default_workers))
 
 # Classe do worker ASGI
@@ -29,6 +32,54 @@ max_requests_jitter = int(os.environ.get("GUNICORN_MAX_REQUESTS_JITTER", 200))
 timeout = int(os.environ.get("GUNICORN_TIMEOUT", 120))
 keepalive = int(os.environ.get("GUNICORN_KEEPALIVE", 65))
 graceful_timeout = int(os.environ.get("GUNICORN_GRACEFUL_TIMEOUT", 30))
+
+# Heartbeat do master em memória (evita I/O em disco no /tmp do container).
+worker_tmp_dir = os.environ.get("GUNICORN_WORKER_TMP_DIR", "/dev/shm")
+
+# Importa a aplicação uma vez no master e compartilha as páginas de código
+# entre os workers (menos RAM). Seguro porque nenhuma conexão de banco é
+# aberta no import: o pool é criado sob demanda e o master o descarta antes
+# do fork (ver on_starting).
+preload_app = os.environ.get("GUNICORN_PRELOAD", "true").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "sim",
+    "on",
+)
+
+
+def on_starting(server):
+    """Inicializa o schema UMA vez no master, antes do fork.
+
+    Sem isso cada um dos workers executa `init_db()` (DDL + seeds + backfills)
+    em sequência, segurando o startup e queimando CPU em todo deploy. O env
+    `DB_INITIALIZED` é herdado pelos workers, que então pulam a rotina.
+    """
+    if os.environ.get("GUNICORN_INIT_DB_ON_START", "true").strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "sim",
+        "on",
+    ):
+        return
+    try:
+        from app.db.session import init_db
+
+        init_db()
+        os.environ["DB_INITIALIZED"] = "1"
+    except Exception as exc:  # workers tentam de novo no lifespan
+        print(f"[gunicorn] init_db no master falhou: {exc}", flush=True)
+    finally:
+        # CRÍTICO: o master não pode forkar workers com conexões abertas no
+        # pool (elas seriam compartilhadas entre processos). Zera o pool.
+        try:
+            from app.db.session import engine
+
+            engine.dispose()
+        except Exception:
+            pass
 
 # Logs
 accesslog = "-"

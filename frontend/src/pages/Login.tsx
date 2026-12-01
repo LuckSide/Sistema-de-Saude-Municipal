@@ -2,12 +2,12 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Ambulance, Cross, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
-import { fetchMe } from "../services/api";
+import { msgErro } from "../services/api";
 import { useCidadeDinamica, nomeCidade } from "../hooks/useCidade";
 import { Button, Input, Label } from "../components/ui/primitives";
 
 export default function Login() {
-  const { login, user } = useAuth();
+  const { login } = useAuth();
   const settings = useCidadeDinamica();
   const cidade = nomeCidade(settings);
   const nav = useNavigate();
@@ -22,12 +22,12 @@ export default function Login() {
     setErro("");
     setBusy(true);
     try {
-      await login(username.trim(), password);
-      // user do context atualiza async; confere via API p/ redirecionar certo
-      const me = await fetchMe().catch(() => user);
-      nav(me?.must_change_password ? "/alterar-senha-inicial" : "/", { replace: true });
-    } catch {
-      setErro("Usuário ou senha inválidos.");
+      const me = await login(username.trim(), password);
+      nav(me.must_change_password ? "/alterar-senha-inicial" : "/", { replace: true });
+    } catch (err) {
+      // 429 (muitas tentativas), 401 e falha de rede têm mensagens diferentes;
+      // antes tudo virava "usuário ou senha inválidos".
+      setErro(msgErro(err, "Usuário ou senha inválidos."));
     } finally {
       setBusy(false);
     }

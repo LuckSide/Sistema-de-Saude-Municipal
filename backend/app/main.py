@@ -33,10 +33,28 @@ from app.db.session import engine, init_db
 from app.services.users import ensure_first_superuser
 from app.services.pec_worker import iniciar_worker_pec, parar_worker_pec
 from app.services.sigtap_worker import iniciar_worker_sigtap, parar_worker_sigtap
+from app.services.startup_hygiene import iniciar_higienizacao_startup
 from app.services.whatsapp_reminder_worker import (
     iniciar_worker_lembretes_whatsapp,
     parar_worker_lembretes_whatsapp,
 )
+
+
+def _background_workers_habilitados() -> bool:
+    """Jobs periódicos rodam no serviço `worker` dedicado em produção.
+
+    Sem eles o Gunicorn sobe só o servidor web: login e buscas não disputam
+    CPU com sincronizações PEC/SIGTAP nem com a higienização de pacientes.
+    """
+    import os
+
+    return os.getenv("BACKGROUND_WORKERS_ENABLED", "true").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "sim",
+        "on",
+    )
 
 
 @asynccontextmanager
@@ -59,103 +77,29 @@ async def lifespan(app: FastAPI):
             logger.warning(
                 "⚠️  [ALERTA DE SEGURANÇA] SECRET_KEY padrão em uso. Configure uma chave segura no .env para ambientes de produção."
             )
-    init_db()
+    if os.getenv("DB_INITIALIZED") != "1":
+        init_db()
     with Session(engine) as db:
         ensure_first_superuser(
             db, settings.FIRST_SUPERUSER, settings.FIRST_SUPERUSER_PASSWORD
         )
-    iniciar_worker_pec()
-    iniciar_worker_sigtap()
-    iniciar_worker_lembretes_whatsapp()
-    _iniciar_higienizacao_startup()
+    if _background_workers_habilitados():
+        iniciar_worker_pec()
+        iniciar_worker_sigtap()
+        iniciar_worker_lembretes_whatsapp()
+        iniciar_higienizacao_startup()
     try:
         yield
     finally:
-        parar_worker_pec()
-        parar_worker_sigtap()
-        parar_worker_lembretes_whatsapp()
+        if _background_workers_habilitados():
+            parar_worker_pec()
+            parar_worker_sigtap()
+            parar_worker_lembretes_whatsapp()
         try:
             from app.services.pec_tunnel import parar_tunel
             parar_tunel()
         except Exception:
             pass
-
-
-def _iniciar_higienizacao_startup() -> None:
-    """Executa unificação pesada (SIGTAP/CBOs e deduplicação global de pacientes) em segundo
-    plano após a API responder ao healthcheck, evitando timeout de startup em bases grandes.
-    """
-    import logging
-    import os
-    import threading
-    import time
-
-    from sqlalchemy import text
-
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return
-
-    def _run():
-        log = logging.getLogger("startup_hygiene")
-        time.sleep(5)
-        lock_conn = None
-        eh_lider = False
-        if engine.dialect.name == "postgresql":
-            try:
-                lock_conn = engine.connect()
-                eh_lider = bool(lock_conn.execute(text("SELECT pg_try_advisory_lock(847291989)")).scalar())
-                lock_conn.commit()
-            except Exception:
-                eh_lider = True
-                if lock_conn is not None:
-                    try:
-                        lock_conn.close()
-                    except Exception:
-                        pass
-                    lock_conn = None
-        else:
-            eh_lider = True
-
-        try:
-            if not eh_lider:
-                return
-            with Session(engine) as db:
-                try:
-                    from app.services.sigtap_hierarquia import seed_arvore_sigtap
-
-                    seed_arvore_sigtap(db)
-                except Exception as exc:
-                    log.warning(f"Higienização SIGTAP pós-boot: {exc}")
-                    db.rollback()
-                try:
-                    from app.services.cbo_normalizacao import unificar_cbos_duplicados
-
-                    unificar_cbos_duplicados(db)
-                except Exception as exc:
-                    log.warning(f"Unificação CBO pós-boot: {exc}")
-                    db.rollback()
-                try:
-                    from app.services.pec_sync import consolidar_pacientes_duplicados
-
-                    res = consolidar_pacientes_duplicados(db, remover_inelegiveis_sem_vinculo=True)
-                    log.info(f"Consolidação de pacientes pós-boot concluída: {res}")
-                except Exception as exc:
-                    log.warning(f"Consolidação de pacientes pós-boot: {exc}")
-                    db.rollback()
-        finally:
-            if lock_conn is not None:
-                if eh_lider:
-                    try:
-                        lock_conn.execute(text("SELECT pg_advisory_unlock(847291989)"))
-                        lock_conn.commit()
-                    except Exception:
-                        pass
-                try:
-                    lock_conn.close()
-                except Exception:
-                    pass
-
-    threading.Thread(target=_run, daemon=True, name="startup_hygiene").start()
 
 
 import os as _os
