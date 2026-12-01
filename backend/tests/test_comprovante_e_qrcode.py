@@ -193,22 +193,23 @@ def test_geradores_aleatorios_nao_procedurais(session: Session):
     prontuarios = [gerar_prontuario_aleatorio(session) for _ in range(30)]
     assert len(set(prontuarios)) == 30
     for p in prontuarios:
-        assert re.match(r"^PR-\d{5}$", p)
+        # Fallback criptográfico é PR-<8 hex> quando os 6/7/8 dígitos esgotam.
+        assert re.match(r"^PR-(\d{6,8}|[0-9A-F]{8})$", p)
 
     exames = [gerar_exame_curto_aleatorio(session) for _ in range(30)]
     assert len(set(exames)) == 30
     for e in exames:
-        assert re.match(r"^EX-\d{6}$", e)
+        assert re.match(r"^SL-(\d{6,8}|[0-9A-F]{8})$", e)
 
     pedidos = [gerar_numero_pedido_aleatorio(session) for _ in range(30)]
     assert len(set(pedidos)) == 30
     for ped in pedidos:
-        assert re.match(r"^PED-\d{4}-\d{6}$", ped)
+        assert re.match(r"^SL-\d{4}-(\d{6,8}|[0-9A-F]{8})$", ped)
 
     protocolos = [gerar_protocolo_lab_aleatorio() for _ in range(30)]
     assert len(set(protocolos)) == 30
     for proto in protocolos:
-        assert re.match(r"^LAB-\d{4}-\d{6}$", proto)
+        assert re.match(r"^SL-(\d{6,8}|[0-9A-F]{6,8})$", proto)
 
 
 def test_fila_psf_com_exames_sigtap_e_data_solicitacao(session: Session):

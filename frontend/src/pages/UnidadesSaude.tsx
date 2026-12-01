@@ -44,6 +44,7 @@ import {
   validaTelefone,
 } from "../utils/validacoes";
 import ExportarExcel from "../components/ExportarExcel";
+import BuscaMultiplaMedicos from "../components/BuscaMultiplaMedicos";
 
 const TIPOS_ESTABELECIMENTO = [
   { codigo: "01", descricao: "01 - POSTO DE SAÚDE" },
@@ -922,37 +923,23 @@ export default function UnidadesSaude() {
                         <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-sus-900/60">
                           Médicos vinculados à unidade
                         </p>
-                        <div className="grid max-h-36 gap-1.5 overflow-y-auto sm:grid-cols-2">
-                          {profissionais.map((m) => {
-                            const principal = String(m.id) === String(form.medico_id);
-                            const marcado = principal || medicosUnidade.includes(m.id);
-                            return (
-                              <label
-                                key={m.id}
-                                className={`flex items-center gap-2 rounded-lg border px-2 py-1 text-xs ${
-                                  marcado ? "border-teal/40 bg-teal/5 font-semibold" : "border-sus-900/10 bg-white"
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={marcado}
-                                  disabled={principal}
-                                  onChange={() =>
-                                    setMedicosUnidade((atual) =>
-                                      atual.includes(m.id)
-                                        ? atual.filter((id) => id !== m.id)
-                                        : [...atual, m.id]
-                                    )
-                                  }
-                                  className="h-3.5 w-3.5 accent-teal"
-                                />
-                                <span className="truncate">
-                                  {m.nome}{principal ? " (padrão)" : ""}
-                                </span>
-                              </label>
-                            );
-                          })}
-                        </div>
+                        <BuscaMultiplaMedicos
+                          medicos={profissionais}
+                          selecionados={Array.from(
+                            new Set([
+                              ...medicosUnidade,
+                              ...(form.medico_id ? [Number(form.medico_id)] : []),
+                            ]),
+                          )}
+                          fixos={form.medico_id ? [Number(form.medico_id)] : []}
+                          onChange={(ids) =>
+                            setMedicosUnidade(
+                              ids.filter((id) => String(id) !== String(form.medico_id)),
+                            )
+                          }
+                          placeholder="Buscar profissional por nome ou CRM…"
+                          contagemLabel="profissional(is) vinculado(s) à unidade"
+                        />
                         <p className="mt-1 text-[10px] text-ink/50">
                           A trava de PSF aceita qualquer médico vinculado a esta unidade.
                         </p>

@@ -278,7 +278,7 @@ export default function ModalPedidosInelegiveis({
                                 />
                               </td>
                               <td className="py-2 px-3 font-mono font-bold text-sus-900 whitespace-nowrap">
-                                {p.codigo_curto || p.codigo_solicitacao || `PED-${p.id}`}
+                                {p.codigo_curto || p.codigo_solicitacao || `#${p.id}`}
                               </td>
                               <td className="py-2 px-3">
                                 <p className="font-semibold text-sus-950">{p.paciente_nome}</p>

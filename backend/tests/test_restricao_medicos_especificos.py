@@ -174,6 +174,60 @@ def test_preserva_modo_psf_e_intersecao_com_medicos_especificos(db: Session):
     assert "médicos autorizados" in exc.value.detail
 
 
+def test_psf_com_medico_fixo_permite_adicionar_outros_medicos(db: Session):
+    """Trava "somente nesta unidade e com o médico da unidade" + médicos extras.
+
+    A unidade continua travada, o médico da unidade é fixado e médicos
+    adicionais autorizados na conta também podem lançar.
+    """
+    m1, m2, m3 = _medico(db, "MG-1001"), _medico(db, "MG-1002"), _medico(db, "MG-1003")
+    unidade = _unidade(db)
+    unidade.medico_id = m1.id
+    db.add(unidade)
+    db.commit()
+
+    user = User(
+        username="psf.medico.fixo",
+        password_hash="hash",
+        nome="PSF Médico Fixo",
+        unidade_saude_id=unidade.id,
+        restringir_psf_unidade_medico=True,
+        restringir_medicos_especificos=True,
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    db.add(UsuarioMedico(usuario_id=user.id, medico_id=m1.id))
+    db.add(UsuarioMedico(usuario_id=user.id, medico_id=m3.id))
+    db.commit()
+
+    # Unidade segue travada.
+    with pytest.raises(HTTPException) as exc_uni:
+        validar_trava_psf_usuario(db, user, unidade.id + 999, m1.id, None)
+    assert exc_uni.value.status_code == 403
+
+    # Médico da unidade (fixo) autorizado.
+    uid, mid, _ = validar_trava_psf_usuario(db, user, unidade.id, m1.id, None)
+    assert (uid, mid) == (unidade.id, m1.id)
+
+    # Médico adicional liberado na conta, mesmo fora da unidade, também lança.
+    uid_extra, mid_extra, _ = validar_trava_psf_usuario(db, user, unidade.id, m3.id, None)
+    assert (uid_extra, mid_extra) == (unidade.id, m3.id)
+
+    # Médico não autorizado continua bloqueado.
+    with pytest.raises(HTTPException) as exc_bloq:
+        validar_trava_psf_usuario(db, user, unidade.id, m2.id, None)
+    assert exc_bloq.value.status_code == 403
+    assert "médicos autorizados" in exc_bloq.value.detail
+
+    # Sem médico informado, assume o médico da unidade (primeiro autorizado).
+    _, mid_padrao, nome_padrao = validar_trava_psf_usuario(db, user, unidade.id, None, None)
+    assert mid_padrao == m1.id
+    assert nome_padrao == m1.nome
+
+
 def test_listagem_medicos_filtra_usuario_restrito(db: Session):
     m1, m2, m3 = _medico(db, "MG-1001"), _medico(db, "MG-1002"), _medico(db, "MG-1003")
     user = _usuario_restrito(db, [m1.id, m2.id])

@@ -72,6 +72,7 @@ export default function LabMarcacao() {
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
   const [contextoRestrito, setContextoRestrito] = useState(false);
+  const [contextoTiposRestritos, setContextoTiposRestritos] = useState(false);
   const [contextoCompetencia, setContextoCompetencia] = useState("");
   const [modal, setModal] = useState(false);
   const [buscaPac, setBuscaPac] = useState("");
@@ -214,10 +215,13 @@ export default function LabMarcacao() {
         if (cancelado) return;
         setTiposMarcacao(ctx.tipos);
         setContextoRestrito(ctx.restrito_unidade);
+        setContextoTiposRestritos(Boolean(ctx.restrito_tipos));
         setContextoCompetencia(ctx.competencia);
         setTipoMarcacaoId((atual) => {
           if (atual && ctx.tipos.some((t) => String(t.id) === atual)) return atual;
-          if (ctx.restrito_unidade && ctx.tipos.length === 1) return String(ctx.tipos[0].id);
+          if ((ctx.restrito_unidade || ctx.restrito_tipos) && ctx.tipos.length === 1) {
+            return String(ctx.tipos[0].id);
+          }
           return atual || "";
         });
       })
@@ -225,6 +229,7 @@ export default function LabMarcacao() {
         if (!cancelado) {
           setTiposMarcacao([]);
           setContextoRestrito(false);
+          setContextoTiposRestritos(false);
         }
       });
     return () => {
@@ -485,13 +490,13 @@ export default function LabMarcacao() {
       return;
     }
     if (tiposMarcacao.length > 0 && !tipoMarcacaoId) {
-      setErro("Selecione o tipo de marcação direta/verba mensal para concluir o lançamento.");
+      setErro("Selecione o tipo de marcação direta para concluir o lançamento.");
       return;
     }
     if (tipoSelecionado?.bloqueado) {
       setErro(
-        `O teto mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
-          "O lançamento está bloqueado. Entre em contato com a Secretaria de Saúde para revisar a verba.",
+        `O limite mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
+          "O lançamento está bloqueado. Entre em contato com a Secretaria de Saúde.",
       );
       return;
     }
@@ -998,7 +1003,7 @@ export default function LabMarcacao() {
                     <div className="rounded-xl border border-teal/25 bg-teal/[0.04] p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <Label className="!mb-0 flex items-center gap-1.5">
-                          <Wallet className="h-3.5 w-3.5 text-teal" /> Tipo de Marcação Direta / Verba *
+                          <Wallet className="h-3.5 w-3.5 text-teal" /> Tipo de Marcação Direta *
                         </Label>
                         <span className="text-[10px] font-semibold uppercase tracking-wide text-teal/80">
                           Competência {contextoCompetencia || (diaSel ? diaSel.slice(0, 7) : month)}
@@ -1007,9 +1012,12 @@ export default function LabMarcacao() {
                       <Select
                         value={tipoMarcacaoId}
                         onChange={(e) => setTipoMarcacaoId(e.target.value)}
-                        disabled={contextoRestrito && tiposMarcacao.length === 1}
+                        disabled={
+                          (contextoRestrito || contextoTiposRestritos) &&
+                          tiposMarcacao.length === 1
+                        }
                       >
-                        <option value="">Selecione o tipo de verba…</option>
+                        <option value="">Selecione o tipo de marcação…</option>
                         {tiposMarcacao.map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.nome} ({t.codigo})
@@ -1018,64 +1026,37 @@ export default function LabMarcacao() {
                       </Select>
                       {tipoSelecionado ? (
                         <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                            <span className="text-ink/65">
-                              Teto:{" "}
-                              <b className="font-mono text-sus-950">
-                                {tipoSelecionado.limite_efetivo != null
-                                  ? Number(tipoSelecionado.limite_efetivo).toLocaleString("pt-BR", {
-                                      style: "currency",
-                                      currency: "BRL",
-                                    })
-                                  : "sem teto definido"}
-                              </b>
-                            </span>
-                            <span className="text-ink/65">
-                              Consumido:{" "}
-                              <b className="font-mono text-sus-950">
-                                {Number(tipoSelecionado.valor_consumido || 0).toLocaleString("pt-BR", {
-                                  style: "currency",
-                                  currency: "BRL",
-                                })}
-                              </b>
-                            </span>
-                            <span
-                              className={`font-mono font-bold ${
-                                tipoSelecionado.bloqueado ? "text-rose-700" : "text-emerald-700"
-                              }`}
-                            >
-                              Saldo:{" "}
-                              {tipoSelecionado.saldo_disponivel != null
-                                ? Number(tipoSelecionado.saldo_disponivel).toLocaleString("pt-BR", {
-                                    style: "currency",
-                                    currency: "BRL",
-                                  })
-                                : "livre"}
-                            </span>
-                          </div>
                           {tipoSelecionado.bloqueado ? (
                             <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
-                              Teto mensal atingido. O lançamento está bloqueado — entre em contato com a
-                              Secretaria de Saúde para revisar a verba.
+                              Limite mensal atingido. O lançamento está bloqueado — entre em contato com a
+                              Secretaria de Saúde.
                             </p>
                           ) : (
                             <p className="text-[10px] text-ink/50">
-                              {contextoRestrito && tiposMarcacao.length === 1
-                                ? "Tipo travado automaticamente pelo vínculo da sua unidade."
-                                : "A verba é debitada ao concluir o lançamento direto."}
+                              {(contextoRestrito || contextoTiposRestritos) &&
+                              tiposMarcacao.length === 1
+                                ? contextoRestrito
+                                  ? "Tipo travado automaticamente pelo vínculo da sua unidade."
+                                  : "Tipo travado automaticamente pelos tipos autorizados para sua conta."
+                                : "Lançamento direto para o tipo de marcação selecionado."}
                             </p>
                           )}
                         </div>
                       ) : (
                         <p className="text-[10px] text-ink/50">
-                          Selecione o tipo para conferir o saldo da verba mensal.
+                          Selecione o tipo de marcação direta para o lançamento.
                         </p>
                       )}
                     </div>
                   ) : contextoRestrito ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
                       Sua unidade ainda não possui tipo de marcação direta vinculado. Avise a
-                      Secretaria de Saúde para configurar a verba antes de lançar.
+                      Secretaria de Saúde para configurar o tipo de marcação direta antes de lançar.
+                    </div>
+                  ) : contextoTiposRestritos ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                      Sua conta ainda não possui tipo de marcação direta autorizado. Avise a
+                      Secretaria de Saúde para liberar os tipos que você pode marcar.
                     </div>
                   ) : null}
 

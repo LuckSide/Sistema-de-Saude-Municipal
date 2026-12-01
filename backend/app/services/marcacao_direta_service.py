@@ -648,16 +648,34 @@ def _mensagem_bloqueio(
 def validar_acesso_tipo_usuario(
     db: Session, user: User | None, tipo_id: int
 ) -> None:
-    """Aplica o vínculo unidade -> tipo para usuários restritos.
+    """Aplica as travas de tipo de marcação direta do usuário.
 
-    Usuário restrito à própria unidade só pode lançar nos tipos vinculados a
-    ela. Se a unidade ainda não tiver tipo configurado, mantém compatibilidade
-    com o fluxo legado (não bloqueia).
+    - Contas com "tipos de marcação direta" autorizados (N:N) só lançam nos
+      tipos escolhidos, independentemente da unidade.
+    - Contas restritas à própria unidade (sem lista explícita) só lançam nos
+      tipos vinculados a ela.
     """
     if user is None:
         return
     if getattr(user, "is_superuser", False):
         return
+    from app.services.users import tipos_marcacao_autorizados_usuario
+
+    autorizados = tipos_marcacao_autorizados_usuario(db, user)
+    if autorizados is not None:
+        if not autorizados:
+            raise HTTPException(
+                403,
+                "Sua conta ainda não possui tipo de marcação direta autorizado. "
+                "Entre em contato com a Secretaria de Saúde para configurar o acesso.",
+            )
+        if int(tipo_id) not in autorizados:
+            raise HTTPException(
+                403,
+                "O tipo de marcação direta selecionado não está autorizado para sua conta.",
+            )
+        return
+
     unidade_id = getattr(user, "unidade_saude_id", None)
     restrito = bool(getattr(user, "restringir_psf_unidade_medico", False))
     if not restrito or not unidade_id:
@@ -950,13 +968,28 @@ def contexto_usuario(db: Session, user: User | None, competencia: str) -> dict[s
         ).all()
     )
     unidade_id = getattr(user, "unidade_saude_id", None) if user else None
+    tipos_autorizados: set[int] | None = None
+    if (
+        user
+        and not getattr(user, "is_superuser", False)
+        and getattr(user, "restringir_tipos_marcacao_direta", False)
+    ):
+        from app.services.users import ids_tipos_marcacao_usuario
+
+        tipos_autorizados = set(
+            ids_tipos_marcacao_usuario(db, getattr(user, "id", None))
+        )
     restrito = bool(
         user
         and not getattr(user, "is_superuser", False)
+        and tipos_autorizados is None
         and getattr(user, "restringir_psf_unidade_medico", False)
         and unidade_id
     )
-    if restrito:
+    if tipos_autorizados is not None:
+        # Lista explícita da conta governa os tipos disponíveis.
+        tipos = [t for t in tipos if int(t.id) in tipos_autorizados]
+    elif restrito:
         vinculados = [t for t in tipos if t.unidade_saude_id == unidade_id]
         # Com verbas configuradas, a unidade só enxerga as suas; se nenhuma
         # estiver vinculada, a tela orienta a Secretaria em vez de liberar tudo.
@@ -970,6 +1003,7 @@ def contexto_usuario(db: Session, user: User | None, competencia: str) -> dict[s
         "tipos": itens,
         "unidade_saude_id": unidade_id,
         "restrito_unidade": restrito,
+        "restrito_tipos": tipos_autorizados is not None,
         "laboratorios_permitidos_ids": sorted(permitidos),
     }
 

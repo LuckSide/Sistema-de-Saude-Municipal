@@ -2442,7 +2442,7 @@ export default function FilaExames() {
                 </div>
                 <div>
                   <Label>Número do Pedido</Label>
-                  <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: PED-2026-00123" />
+                  <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: SL-2611-123456" />
                   <p className="mt-1 text-xs text-ink/50">Identificação operacional do pedido (o nº oficial segue sendo o #{editId ?? "novo"}).</p>
                 </div>
               </div>

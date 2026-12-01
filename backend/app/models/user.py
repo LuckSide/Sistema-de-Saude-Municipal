@@ -18,6 +18,7 @@ class User(SQLModel, table=True):
     unidade_saude_id: int | None = Field(default=None, index=True)  # vínculo conta <-> unidade de saúde / PSF
     restringir_psf_unidade_medico: bool = Field(default=False)  # trava lançamentos somente para unidade_saude_id e médico da unidade
     restringir_medicos_especificos: bool = Field(default=False)  # trava lançamentos somente para os médicos de UsuarioMedico
+    restringir_tipos_marcacao_direta: bool = Field(default=False)  # trava marcação direta somente para os tipos de UsuarioTipoMarcacaoDireta
     laboratorio_id: int | None = Field(default=None, index=True)  # vínculo conta <-> laboratório conveniado
     paciente_id: int | None = Field(default=None, index=True)  # vínculo conta <-> cadastro de pessoa/paciente do município
     permite_retroativo: bool = Field(default=True)  # trava de lançamentos retroativos (data < hoje)
@@ -42,3 +43,22 @@ class UsuarioMedico(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     usuario_id: int = Field(foreign_key="usuarios.id", index=True)
     medico_id: int = Field(foreign_key="medicos.id", index=True)
+
+
+class UsuarioTipoMarcacaoDireta(SQLModel, table=True):
+    """Vínculo N:N entre contas de usuário e tipos de marcação direta autorizados."""
+
+    __tablename__ = "usuarios_tipos_marcacao_direta"
+    __table_args__ = (
+        UniqueConstraint(
+            "usuario_id",
+            "tipo_marcacao_id",
+            name="uq_usuario_tipo_marcacao_direta",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    usuario_id: int = Field(foreign_key="usuarios.id", index=True)
+    tipo_marcacao_id: int = Field(
+        foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )

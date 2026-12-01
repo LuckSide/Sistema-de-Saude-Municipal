@@ -24,11 +24,13 @@ import {
   fetchUsuarios,
   fetchUsuariosResumo,
   labsListar,
+  labTiposMarcacaoPainel,
   resetSenhaUsuario,
   updateUsuario,
   pagData,
   pagMeta,
   type Laboratorio,
+  type LabTipoMarcacaoDireta,
   type Medico,
   type Paciente,
   type UnidadeSaude,
@@ -42,6 +44,7 @@ import ExportarExcel from "../components/ExportarExcel";
 import PermissoesTree from "../components/PermissoesTree";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import BuscaMultiplaMedicos from "../components/BuscaMultiplaMedicos";
+import BuscaMultipla, { type ItemBuscaMultipla } from "../components/BuscaMultipla";
 import { useConfirm } from "../components/ConfirmDialog";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { ACOES, MODULOS, concedida, type Acao } from "../permissoes";
@@ -132,6 +135,8 @@ type Form = {
   restringir_psf_unidade_medico: boolean;
   restringir_medicos_especificos: boolean;
   medicos_especificos_ids: number[];
+  restringir_tipos_marcacao_direta: boolean;
+  tipos_marcacao_direta_ids: number[];
   laboratorio_id: string;
   paciente_id: string;
   permite_retroativo: boolean;
@@ -150,6 +155,8 @@ const vazio: Form = {
   restringir_psf_unidade_medico: false,
   restringir_medicos_especificos: false,
   medicos_especificos_ids: [],
+  restringir_tipos_marcacao_direta: false,
+  tipos_marcacao_direta_ids: [],
   laboratorio_id: "",
   paciente_id: "",
   permite_retroativo: true,
@@ -231,6 +238,7 @@ export default function Usuarios() {
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
   const [labs, setLabs] = useState<Laboratorio[]>([]);
+  const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
 
   async function carregar(
     p = page,
@@ -267,6 +275,9 @@ export default function Usuarios() {
     fetchMedicos().then(setMedicos).catch(() => {});
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
     labsListar().then(setLabs).catch(() => {});
+    labTiposMarcacaoPainel()
+      .then((r) => setTiposMarcacao(r.tipos))
+      .catch(() => setTiposMarcacao([]));
   }, []);
 
   // Debounce na busca e filtros server-side
@@ -331,6 +342,30 @@ export default function Usuarios() {
       setErroModal("Selecione ao menos um médico autorizado para ativar a restrição por médicos específicos.");
       return;
     }
+    if (form.restringir_tipos_marcacao_direta && form.tipos_marcacao_direta_ids.length === 0) {
+      setErroModal("Selecione ao menos um tipo de marcação direta autorizado para ativar a restrição.");
+      return;
+    }
+    if (form.restringir_psf_unidade_medico) {
+      if (!form.unidade_saude_id) {
+        setErroModal("Selecione a unidade de saúde antes de ativar o bloqueio por unidade.");
+        return;
+      }
+      if (!medicoUnidadeId) {
+        setErroModal(
+          "A unidade selecionada não possui médico vinculado. Defina o médico padrão em Configurações → Unidades."
+        );
+        return;
+      }
+    }
+
+    // Garante que o médico da unidade permaneça autorizado junto aos adicionais.
+    const medicosEspecificosFinal =
+      form.restringir_psf_unidade_medico && medicoUnidadeId
+        ? Array.from(new Set([...form.medicos_especificos_ids, medicoUnidadeId]))
+        : form.medicos_especificos_ids;
+    const restringirEspecificosFinal =
+      form.restringir_medicos_especificos || medicosEspecificosFinal.length > 0;
 
     setSalvando(true);
     try {
@@ -343,8 +378,10 @@ export default function Usuarios() {
           medico_id: form.medico_id ? Number(form.medico_id) : null,
           unidade_saude_id: form.unidade_saude_id ? Number(form.unidade_saude_id) : null,
           restringir_psf_unidade_medico: Boolean(form.unidade_saude_id && form.restringir_psf_unidade_medico),
-          restringir_medicos_especificos: form.restringir_medicos_especificos,
-          medicos_especificos_ids: form.medicos_especificos_ids,
+          restringir_medicos_especificos: restringirEspecificosFinal,
+          medicos_especificos_ids: medicosEspecificosFinal,
+          restringir_tipos_marcacao_direta: form.restringir_tipos_marcacao_direta,
+          tipos_marcacao_direta_ids: form.tipos_marcacao_direta_ids,
           laboratorio_id: form.laboratorio_id ? Number(form.laboratorio_id) : null,
           paciente_id: form.paciente_id ? Number(form.paciente_id) : null,
           permite_retroativo: form.permite_retroativo,
@@ -357,6 +394,8 @@ export default function Usuarios() {
         const { medico_id, unidade_saude_id, laboratorio_id, paciente_id, ...resto } = form;
         const r = await createUsuario({
           ...resto,
+          restringir_medicos_especificos: restringirEspecificosFinal,
+          medicos_especificos_ids: medicosEspecificosFinal,
           medico_id: medico_id ? Number(medico_id) : null,
           unidade_saude_id: unidade_saude_id ? Number(unidade_saude_id) : null,
           restringir_psf_unidade_medico: Boolean(unidade_saude_id && resto.restringir_psf_unidade_medico),
@@ -401,6 +440,8 @@ export default function Usuarios() {
         restringir_psf_unidade_medico: Boolean(u.restringir_psf_unidade_medico),
         restringir_medicos_especificos: Boolean(u.restringir_medicos_especificos),
         medicos_especificos_ids: u.medicos_especificos_ids ?? [],
+        restringir_tipos_marcacao_direta: Boolean(u.restringir_tipos_marcacao_direta),
+        tipos_marcacao_direta_ids: u.tipos_marcacao_direta_ids ?? [],
         laboratorio_id: u.laboratorio_id ? String(u.laboratorio_id) : "",
         paciente_id: u.paciente_id ? String(u.paciente_id) : "",
         permite_retroativo: u.permite_retroativo !== false,
@@ -495,6 +536,78 @@ export default function Usuarios() {
     () => new Map(medicos.map((m) => [m.id, m.nome])),
     [medicos]
   );
+  const tiposMarcacaoPorId = useMemo(
+    () => new Map(tiposMarcacao.map((t) => [t.id, t.nome])),
+    [tiposMarcacao]
+  );
+  const tiposMarcacaoOptions = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      tiposMarcacao.map((t) => ({
+        id: t.id,
+        titulo: t.nome,
+        subtitulo: [
+          t.codigo,
+          t.unidade_saude_nome ? `Unidade: ${t.unidade_saude_nome}` : "Sem unidade vinculada",
+          t.ativo ? "" : "inativo",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        subtituloChip: t.codigo,
+        busca: [t.codigo, t.unidade_saude_nome, t.observacoes].filter(Boolean).join(" "),
+      })),
+    [tiposMarcacao]
+  );
+  const tiposMarcacaoAtivos = useMemo(
+    () =>
+      tiposMarcacaoOptions.filter((opcao) => {
+        const original = tiposMarcacao.find((t) => t.id === opcao.id);
+        return original?.ativo !== false;
+      }),
+    [tiposMarcacaoOptions, tiposMarcacao]
+  );
+
+  // Telas de lançamento que usam tipo de marcação direta.
+  const usaMarcacaoDireta = useMemo(
+    () =>
+      ["lab_marcacao", "lab_agenda", "lab_vagas"].some((tela) =>
+        form.telas.includes(tela)
+      ),
+    [form.telas]
+  );
+  const mostraRestricaoTipos =
+    usaMarcacaoDireta ||
+    form.restringir_tipos_marcacao_direta ||
+    form.tipos_marcacao_direta_ids.length > 0;
+
+  // Médico padrão da unidade selecionada (trava "somente nesta unidade").
+  const medicoUnidadeId = useMemo(() => {
+    const uni = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
+    return uni?.medico_id ? Number(uni.medico_id) : null;
+  }, [unidades, form.unidade_saude_id]);
+
+  // Trava "somente nesta unidade e com o médico da unidade": fixa o médico da
+  // unidade na lista de médicos autorizados. Outros médicos podem ser somados.
+  useEffect(() => {
+    if (!modal || !form.restringir_psf_unidade_medico || !medicoUnidadeId) return;
+    if (
+      form.restringir_medicos_especificos &&
+      form.medicos_especificos_ids.includes(medicoUnidadeId)
+    )
+      return;
+    setForm((prev) => ({
+      ...prev,
+      restringir_medicos_especificos: true,
+      medicos_especificos_ids: prev.medicos_especificos_ids.includes(medicoUnidadeId)
+        ? prev.medicos_especificos_ids
+        : [...prev.medicos_especificos_ids, medicoUnidadeId],
+    }));
+  }, [
+    modal,
+    form.restringir_psf_unidade_medico,
+    form.restringir_medicos_especificos,
+    form.medicos_especificos_ids,
+    medicoUnidadeId,
+  ]);
 
   const medicoOptions = useMemo<ComboOption[]>(
     () =>
@@ -767,6 +880,13 @@ export default function Usuarios() {
                           (id) => medicosPorId.get(id) || `Médico #${id}`
                         ))
                   : [];
+                const tiposEspNomes = u.restringir_tipos_marcacao_direta
+                  ? (u.tipos_marcacao_direta_nomes?.length
+                      ? u.tipos_marcacao_direta_nomes
+                      : (u.tipos_marcacao_direta_ids ?? []).map(
+                          (id) => tiposMarcacaoPorId.get(id) || `Tipo #${id}`
+                        ))
+                  : [];
                 const modulosResumo = u.is_superuser ? [] : resumirModulos(u.telas);
 
                 return (
@@ -845,6 +965,15 @@ export default function Usuarios() {
                           >
                             <Lock className="h-3 w-3" />
                             {medicosEspNomes.length} médico(s) autorizado(s)
+                          </span>
+                        )}
+                        {u.restringir_tipos_marcacao_direta && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                            title={tiposEspNomes.join(", ") || "Tipos de marcação direta autorizados"}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {tiposEspNomes.length} tipo(s) de marcação autorizado(s)
                           </span>
                         )}
                       </div>
@@ -1102,6 +1231,7 @@ export default function Usuarios() {
                       <Label>Unidade de Saúde / PSF</Label>
                       <Combobox
                         value={form.unidade_saude_id}
+                        disabled={form.restringir_psf_unidade_medico}
                         onChange={(novaUid) =>
                           setForm((prev) => ({
                             ...prev,
@@ -1115,21 +1245,47 @@ export default function Usuarios() {
                         searchPlaceholder="Buscar unidade por nome, CNES ou município…"
                         emptyText="Nenhuma unidade encontrada"
                       />
+                      {form.restringir_psf_unidade_medico && (
+                        <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-900">
+                          <Lock className="h-3 w-3" /> Unidade travada: o usuário lança somente nesta unidade.
+                        </p>
+                      )}
 
                       {form.unidade_saude_id && (() => {
                         const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
+                        const midUni = uniSel?.medico_id ? Number(uniSel.medico_id) : null;
                         return (
                           <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-1">
-                            <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                            <label
+                              className={`flex items-start gap-2 text-xs font-semibold text-amber-950 ${
+                                midUni ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+                              }`}
+                            >
                               <input
                                 type="checkbox"
                                 checked={form.restringir_psf_unidade_medico}
-                                onChange={(e) =>
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    restringir_psf_unidade_medico: e.target.checked,
-                                  }))
-                                }
+                                disabled={!midUni}
+                                onChange={(e) => {
+                                  const marcado = e.target.checked;
+                                  setForm((prev) => {
+                                    const semMedicoUnidade = prev.medicos_especificos_ids.filter(
+                                      (id) => id !== midUni
+                                    );
+                                    return {
+                                      ...prev,
+                                      restringir_psf_unidade_medico: marcado,
+                                      restringir_medicos_especificos: marcado
+                                        ? true
+                                        : semMedicoUnidade.length > 0
+                                          ? prev.restringir_medicos_especificos
+                                          : false,
+                                      medicos_especificos_ids:
+                                        marcado && midUni
+                                          ? [...semMedicoUnidade, midUni]
+                                          : semMedicoUnidade,
+                                    };
+                                  });
+                                }}
                                 className="mt-0.5 h-4 w-4 accent-teal shrink-0"
                               />
                               <span>
@@ -1141,16 +1297,26 @@ export default function Usuarios() {
                                 ? `Médico da unidade vinculado: ${uniSel.medico_nome}`
                                 : "Nenhum médico vinculado no cadastro desta unidade (defina em Configurações → Unidades)."}
                             </p>
+                            {form.restringir_psf_unidade_medico && midUni && (
+                              <p className="pl-6 text-[11px] text-amber-900/80">
+                                Marcado abaixo como médico fixo. Você pode liberar outros médicos para este usuário no painel de médicos autorizados.
+                              </p>
+                            )}
                           </div>
                         );
                       })()}
                     </div>
 
                     <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
-                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">
+                      <label
+                        className={`flex items-start gap-2 text-xs font-semibold text-indigo-950 ${
+                          form.restringir_psf_unidade_medico ? "cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={form.restringir_medicos_especificos}
+                          disabled={form.restringir_psf_unidade_medico}
                           onChange={(e) =>
                             setForm((prev) => ({
                               ...prev,
@@ -1169,11 +1335,21 @@ export default function Usuarios() {
                       <p className="pl-6 text-[11px] text-indigo-900/80">
                         O usuário só poderá lançar pedidos com os médicos marcados abaixo. Os seletores de médico das telas de lançamento exibem apenas os autorizados.
                       </p>
+                      {form.restringir_psf_unidade_medico && (
+                        <p className="pl-6 text-[11px] font-semibold text-indigo-900">
+                          O médico da unidade está fixado pela trava de unidade. Acrescente quantos outros médicos precisar.
+                        </p>
+                      )}
                       {form.restringir_medicos_especificos && (
                         <div className="pt-1">
                           <BuscaMultiplaMedicos
                             medicos={medicos}
                             selecionados={form.medicos_especificos_ids}
+                            fixos={
+                              form.restringir_psf_unidade_medico && medicoUnidadeId
+                                ? [medicoUnidadeId]
+                                : []
+                            }
                             onChange={(ids) =>
                               setForm((prev) => ({ ...prev, medicos_especificos_ids: ids }))
                             }
@@ -1181,6 +1357,57 @@ export default function Usuarios() {
                         </div>
                       )}
                     </div>
+
+                    {mostraRestricaoTipos && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                        <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-emerald-950">
+                          <input
+                            type="checkbox"
+                            checked={form.restringir_tipos_marcacao_direta}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                restringir_tipos_marcacao_direta: e.target.checked,
+                                tipos_marcacao_direta_ids: e.target.checked
+                                  ? prev.tipos_marcacao_direta_ids
+                                  : [],
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                          />
+                          <span>
+                            Restringir marcação direta somente aos tipos selecionados
+                          </span>
+                        </label>
+                        <p className="pl-6 text-[11px] text-emerald-900/80">
+                          O usuário só poderá lançar pedidos nos tipos de marcação direta marcados abaixo. O seletor{" "}
+                          <b>Tipo de Marcação Direta</b> das telas de marcação e agendamento exibe apenas os autorizados.
+                        </p>
+                        {tiposMarcacao.length === 0 ? (
+                          <p className="pl-6 text-[11px] font-semibold text-amber-800">
+                            Nenhum tipo de marcação direta cadastrado. Configure em Prestadores → Tipos de Marcação Direta.
+                          </p>
+                        ) : form.restringir_tipos_marcacao_direta ? (
+                          <div className="pt-1">
+                            <BuscaMultipla
+                              itens={tiposMarcacaoOptions}
+                              disponiveis={tiposMarcacaoAtivos}
+                              selecionados={form.tipos_marcacao_direta_ids}
+                              onChange={(ids) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  tipos_marcacao_direta_ids: ids,
+                                }))
+                              }
+                              placeholder="Buscar tipo de marcação por nome, código ou unidade…"
+                              contagemLabel="tipo(s) de marcação autorizado(s)"
+                              vazioTexto="Nenhum tipo de marcação encontrado"
+                              dicaBusca="A busca considera nome, código e unidade."
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>

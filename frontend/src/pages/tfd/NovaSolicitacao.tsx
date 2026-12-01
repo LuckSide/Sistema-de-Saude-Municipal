@@ -76,12 +76,27 @@ import {
   isMedicoGenericoNome,
   keywordsMedico,
   medicoAtendeCbo,
-  medicosPorCbo,
   normalizarCodigoCbo,
 } from "../../utils/medicos";
 
 function hojeISO(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+/** Código SL no formato oficial SL-YYMM-XXXXXX (6 dígitos aleatórios). */
+function gerarNumeroPedidoSL(): string {
+  const agora = new Date();
+  const yy = String(agora.getFullYear()).slice(-2);
+  const mm = String(agora.getMonth() + 1).padStart(2, "0");
+  let sufixo = "";
+  try {
+    const bytes = new Uint32Array(1);
+    crypto.getRandomValues(bytes);
+    sufixo = String(bytes[0] % 1_000_000).padStart(6, "0");
+  } catch {
+    sufixo = String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+  }
+  return `SL-${yy}${mm}-${sufixo}`;
 }
 
 function normalizarTexto(texto: string): string {
@@ -1301,9 +1316,7 @@ export default function NovaSolicitacao() {
     setErro("");
     try {
       const listaFinalProcs = obterListaFinalProcs();
-      const numPedidoEfetivo =
-        numeroPedido.trim() ||
-        `PED-${hojeISO().replace(/-/g, "")}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const numPedidoEfetivo = numeroPedido.trim() || gerarNumeroPedidoSL();
 
       let primeiroCriado: Exame | null = null;
 
@@ -1695,52 +1708,6 @@ export default function NovaSolicitacao() {
             showAll={Boolean(cboFiltroSig)}
           />
         </div>
-        {(codigoEspecialidade || especialidade) && (() => {
-          const profsCompat = medicosPorCbo(medicos, codigoEspecialidade, especialidade);
-          if (profsCompat.length === 0) return null;
-          return (
-            <div className="mt-1.5 rounded-xl border border-teal/20 bg-teal/5 px-2.5 py-2 text-[11px]">
-              <p className="font-bold text-teal-950">
-                Profissionais vinculados a {codigoEspecialidade ? `CBO ${codigoEspecialidade}` : especialidade} ({profsCompat.length}):
-              </p>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {profsCompat.slice(0, 12).map((pm) => {
-                  const selecionado = String(medicoId) === String(pm.id);
-                  return (
-                    <button
-                      key={pm.id}
-                      type="button"
-                      disabled={isBloqueadoPsfUnidadeMedico}
-                      onClick={() => !isBloqueadoPsfUnidadeMedico && setMedicoId(String(pm.id))}
-                      className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
-                        selecionado
-                          ? "bg-teal text-white"
-                          : "bg-white text-sus-950 border border-teal/25 hover:bg-teal/15"
-                      } ${isBloqueadoPsfUnidadeMedico ? "cursor-default opacity-80" : ""}`}
-                      title={pm.cbo_codigo ? `CBO ${pm.cbo_codigo}` : undefined}
-                    >
-                      {pm.nome}
-                    </button>
-                  );
-                })}
-                {profsCompat.length > 12 && (
-                  <span className="px-1.5 py-0.5 text-[10px] text-ink/60">+{profsCompat.length - 12} outros</span>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-        <p className="mt-1 text-[11px] text-ink/60">
-          {cbosLiberadosServico.length > 0
-            ? "Exibindo somente os CBOs liberados para este tipo de serviço."
-            : cboFiltroSig
-              ? "Exibindo exclusivamente as especialidades correspondentes e autorizadas ao CBO selecionado."
-              : isConsulta
-                ? "Para consultas, selecione o CBO acima ou escolha diretamente a especialidade médica."
-                : cbosAutorizados.length > 0
-                  ? "Especialidades restritas estritamente aos CBOs autorizados no SIGTAP para o procedimento."
-                  : "Preenchida automaticamente pelo CBO ou procedimento selecionado."}
-        </p>
       </div>
     );
   }
@@ -2141,19 +2108,19 @@ export default function NovaSolicitacao() {
                           Tipo de Serviço <span className="text-red-500">*</span>
                         </Label>
                       </div>
-                      <Select
+                      <Combobox
                         value={tipoServico}
-                        onChange={(e) => aoMudarTipoServico(e.target.value)}
-                        className="text-xs font-semibold text-sus-950"
-                        required
-                      >
-                        <option value="">Selecione o Tipo de Serviço…</option>
-                        {tiposServicoDisponiveis.map((tf) => (
-                          <option key={tf.id} value={tf.nome}>
-                            {tf.nome}
-                          </option>
-                        ))}
-                      </Select>
+                        onChange={(v) => aoMudarTipoServico(v)}
+                        options={tiposServicoDisponiveis.map((tf) => ({
+                          value: tf.nome,
+                          label: tf.nome,
+                          keywords: tf.codigo || "",
+                        }))}
+                        placeholder="Selecione ou busque o Tipo de Serviço…"
+                        searchPlaceholder="Digite o nome do tipo de serviço…"
+                        emptyText="Nenhum tipo de serviço encontrado"
+                        showAll={false}
+                      />
                       <p className="mt-1 text-[11px] text-ink/60">
                         {isConsulta
                           ? "Consulta médica especializada: requer apenas a definição do CBO/especialidade."
@@ -3177,19 +3144,19 @@ export default function NovaSolicitacao() {
                       Tipo de Serviço <span className="text-red-500">*</span>
                     </Label>
                   </div>
-                  <Select
+                  <Combobox
                     value={tipoServico}
-                    onChange={(e) => aoMudarTipoServico(e.target.value)}
-                    className="text-xs font-semibold text-sus-950"
-                    required
-                  >
-                    <option value="">Selecione o Tipo de Serviço…</option>
-                    {tiposServicoDisponiveis.map((tf) => (
-                      <option key={tf.id} value={tf.nome}>
-                        {tf.nome}
-                      </option>
-                    ))}
-                  </Select>
+                    onChange={(v) => aoMudarTipoServico(v)}
+                    options={tiposServicoDisponiveis.map((tf) => ({
+                      value: tf.nome,
+                      label: tf.nome,
+                      keywords: tf.codigo || "",
+                    }))}
+                    placeholder="Selecione ou busque o Tipo de Serviço…"
+                    searchPlaceholder="Digite o nome do tipo de serviço…"
+                    emptyText="Nenhum tipo de serviço encontrado"
+                    showAll={false}
+                  />
                   <p className="mt-1 text-[11px] text-ink/60">
                     {isConsulta
                       ? "Consulta médica especializada em lote: requer apenas a definição do CBO/especialidade."

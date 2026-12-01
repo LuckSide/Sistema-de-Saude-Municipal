@@ -10,7 +10,7 @@ from app.core.security import (
     validar_forca_senha,
     verify_password,
 )
-from app.models.user import User, UsuarioMedico
+from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta
 from app.schemas import UserCreate, UserUpdate
 from app.services.permissoes import TODAS_TELAS, acoes_map, validar_acoes
 
@@ -85,6 +85,74 @@ def _sincronizar_medicos_usuario(db: Session, usuario_id: int, ids: list[int]) -
         db.add(UsuarioMedico(usuario_id=int(usuario_id), medico_id=medico_id))
 
 
+def ids_tipos_marcacao_usuario(db: Session, usuario_id: int | None) -> list[int]:
+    """IDs dos tipos de marcação direta autorizados para a conta (N:N)."""
+    if not usuario_id:
+        return []
+    try:
+        vinculos = db.exec(
+            select(UsuarioTipoMarcacaoDireta).where(
+                UsuarioTipoMarcacaoDireta.usuario_id == int(usuario_id)
+            )
+        ).all()
+    except Exception:
+        return []
+    return sorted({int(v.tipo_marcacao_id) for v in vinculos if v.tipo_marcacao_id})
+
+
+def tipos_marcacao_autorizados_usuario(
+    db: Session, user: User | None
+) -> set[int] | None:
+    """Retorna os tipos de marcação direta permitidos ou None quando não há trava.
+
+    Superusuários e contas sem a trava continuam vendo todos os tipos.
+    """
+    if not user or getattr(user, "is_superuser", False):
+        return None
+    if not getattr(user, "restringir_tipos_marcacao_direta", False):
+        return None
+    return set(ids_tipos_marcacao_usuario(db, getattr(user, "id", None)))
+
+
+def _validar_tipos_marcacao_ids(db: Session, ids: list[int] | None) -> list[int]:
+    if not ids:
+        return []
+    from app.models.lab_fase6 import LabTipoMarcacaoDireta
+
+    limpos = sorted({int(i) for i in ids if i is not None})
+    if not limpos:
+        return []
+    existentes = {
+        int(t.id)
+        for t in db.exec(
+            select(LabTipoMarcacaoDireta).where(LabTipoMarcacaoDireta.id.in_(limpos))
+        ).all()
+    }
+    faltantes = [i for i in limpos if i not in existentes]
+    if faltantes:
+        raise ValueError("tipo de marcação direta autorizado não encontrado")
+    return limpos
+
+
+def _sincronizar_tipos_marcacao_usuario(
+    db: Session, usuario_id: int, ids: list[int]
+) -> None:
+    atuais = db.exec(
+        select(UsuarioTipoMarcacaoDireta).where(
+            UsuarioTipoMarcacaoDireta.usuario_id == int(usuario_id)
+        )
+    ).all()
+    for vinculo in atuais:
+        db.delete(vinculo)
+    db.flush()
+    for tipo_id in sorted({int(i) for i in ids}):
+        db.add(
+            UsuarioTipoMarcacaoDireta(
+                usuario_id=int(usuario_id), tipo_marcacao_id=tipo_id
+            )
+        )
+
+
 def validar_trava_psf_usuario(
     db: Session,
     ator: User | None,
@@ -94,8 +162,11 @@ def validar_trava_psf_usuario(
 ) -> tuple[int | None, int | None, str | None]:
     """Enforça as travas de lançamento do usuário.
 
-    - PSF: somente a própria unidade e médicos vinculados à unidade.
-    - Médicos específicos: somente os médicos autorizados no cadastro da conta.
+    - PSF: somente a própria unidade (e, sem restrição específica, apenas os
+      médicos vinculados à unidade).
+    - Médicos específicos: somente os médicos autorizados no cadastro da conta;
+      quando ativa, é essa lista que governa os médicos, permitindo liberar
+      médicos adicionais além dos vinculados à unidade.
 
     Retorna (unidade_id_efetivo, medico_id_efetivo, medico_nome_efetivo).
     Lança HTTPException(403) se o usuário tentar lançar com unidade/médico não autorizado.
@@ -122,44 +193,54 @@ def validar_trava_psf_usuario(
             )
         uid_eff = uid_ator
 
-        uni = db.get(UnidadeSaude, uid_ator)
-        # Médicos vinculados: campo principal legado + vínculos N:N da unidade.
-        ids_vinculados: list[int] = []
-        if uni and getattr(uni, "medico_id", None):
-            ids_vinculados.append(int(uni.medico_id))
-        try:
-            for vinculo in db.exec(
-                select(UnidadeMedico).where(
-                    UnidadeMedico.unidade_saude_id == uid_ator,
-                    UnidadeMedico.ativo == True,  # noqa: E712
-                )
-            ).all():
-                if vinculo.medico_id not in ids_vinculados:
-                    ids_vinculados.append(int(vinculo.medico_id))
-        except Exception:
-            pass
+        # Com restrição explícita por médicos específicos, a lista autorizada da
+        # conta governa quais médicos podem ser usados. Assim é possível liberar
+        # médicos adicionais além dos vinculados à unidade, mantendo a unidade
+        # travada. Sem essa lista, vale a regra clássica do PSF (médicos da unidade).
+        if getattr(ator, "restringir_medicos_especificos", False):
+            if mid_eff is not None:
+                med = db.get(Medico, int(mid_eff))
+                if med and med.nome:
+                    nome_eff = med.nome
+        else:
+            uni = db.get(UnidadeSaude, uid_ator)
+            # Médicos vinculados: campo principal legado + vínculos N:N da unidade.
+            ids_vinculados: list[int] = []
+            if uni and getattr(uni, "medico_id", None):
+                ids_vinculados.append(int(uni.medico_id))
+            try:
+                for vinculo in db.exec(
+                    select(UnidadeMedico).where(
+                        UnidadeMedico.unidade_saude_id == uid_ator,
+                        UnidadeMedico.ativo == True,  # noqa: E712
+                    )
+                ).all():
+                    if vinculo.medico_id not in ids_vinculados:
+                        ids_vinculados.append(int(vinculo.medico_id))
+            except Exception:
+                pass
 
-        if ids_vinculados:
-            med_id_uni = ids_vinculados[0]
-            if mid_eff is not None and int(mid_eff) not in ids_vinculados:
-                raise HTTPException(
-                    403,
-                    "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
-                )
-            if mid_eff is None:
-                med_uni = db.get(Medico, med_id_uni)
-                nome_uni = med_uni.nome if med_uni else ""
-                if nome_eff and nome_uni and nome_eff.strip().lower() != nome_uni.strip().lower():
+            if ids_vinculados:
+                med_id_uni = ids_vinculados[0]
+                if mid_eff is not None and int(mid_eff) not in ids_vinculados:
                     raise HTTPException(
                         403,
                         "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
                     )
-                mid_eff = med_id_uni
-                nome_eff = nome_uni or nome_eff
-            else:
-                med_uni = db.get(Medico, int(mid_eff))
-                if med_uni and med_uni.nome:
-                    nome_eff = med_uni.nome
+                if mid_eff is None:
+                    med_uni = db.get(Medico, med_id_uni)
+                    nome_uni = med_uni.nome if med_uni else ""
+                    if nome_eff and nome_uni and nome_eff.strip().lower() != nome_uni.strip().lower():
+                        raise HTTPException(
+                            403,
+                            "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
+                        )
+                    mid_eff = med_id_uni
+                    nome_eff = nome_uni or nome_eff
+                else:
+                    med_uni = db.get(Medico, int(mid_eff))
+                    if med_uni and med_uni.nome:
+                        nome_eff = med_uni.nome
 
     # Trava por médicos específicos autorizados na conta.
     if getattr(ator, "restringir_medicos_especificos", False):
@@ -211,6 +292,8 @@ def _montar_user_out(
     perfil_profissional: dict | None = None,
     medicos_especificos_ids: list[int] | None = None,
     medicos_especificos_nomes: list[str] | None = None,
+    tipos_marcacao_direta_ids: list[int] | None = None,
+    tipos_marcacao_direta_nomes: list[str] | None = None,
 ) -> dict:
     pid = getattr(user, "paciente_id", None)
     p_nasc = getattr(paciente, "nascimento", None) if paciente else None
@@ -235,6 +318,11 @@ def _montar_user_out(
         "restringir_medicos_especificos": bool(getattr(user, "restringir_medicos_especificos", False)),
         "medicos_especificos_ids": list(medicos_especificos_ids or []),
         "medicos_especificos_nomes": list(medicos_especificos_nomes or []),
+        "restringir_tipos_marcacao_direta": bool(
+            getattr(user, "restringir_tipos_marcacao_direta", False)
+        ),
+        "tipos_marcacao_direta_ids": list(tipos_marcacao_direta_ids or []),
+        "tipos_marcacao_direta_nomes": list(tipos_marcacao_direta_nomes or []),
         "laboratorio_id": getattr(user, "laboratorio_id", None),
         "laboratorio_nome": lab_nome,
         "paciente_id": pid,
@@ -312,6 +400,23 @@ def to_out(user: User, db: Session | None = None) -> dict:
             medicos_nomes = [nomes_map[i] for i in medicos_ids if i in nomes_map]
         except Exception:
             medicos_nomes = []
+    tipos_ids = ids_tipos_marcacao_usuario(db, getattr(user, "id", None)) if db else []
+    tipos_nomes: list[str] = []
+    if tipos_ids and db:
+        try:
+            from app.models.lab_fase6 import LabTipoMarcacaoDireta
+
+            tipos_map = {
+                int(t.id): t.nome
+                for t in db.exec(
+                    select(LabTipoMarcacaoDireta).where(
+                        LabTipoMarcacaoDireta.id.in_(tipos_ids)
+                    )
+                ).all()
+            }
+            tipos_nomes = [tipos_map[i] for i in tipos_ids if i in tipos_map]
+        except Exception:
+            tipos_nomes = []
     return _montar_user_out(
         user,
         unidade_nome=unidade_nome,
@@ -322,6 +427,8 @@ def to_out(user: User, db: Session | None = None) -> dict:
         perfil_profissional=perfil_profissional,
         medicos_especificos_ids=medicos_ids,
         medicos_especificos_nomes=medicos_nomes,
+        tipos_marcacao_direta_ids=tipos_ids,
+        tipos_marcacao_direta_nomes=tipos_nomes,
     )
 
 
@@ -401,11 +508,45 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
         else {}
     )
 
+    # Tipos de marcação direta autorizados (N:N), resolvidos em lote.
+    vinculos_tipos = (
+        list(
+            db.exec(
+                select(UsuarioTipoMarcacaoDireta).where(
+                    UsuarioTipoMarcacaoDireta.usuario_id.in_(usuarios_ids)
+                )
+            ).all()
+        )
+        if usuarios_ids
+        else []
+    )
+    tipos_por_usuario: dict[int, list[int]] = {}
+    for v in vinculos_tipos:
+        tipos_por_usuario.setdefault(int(v.usuario_id), []).append(
+            int(v.tipo_marcacao_id)
+        )
+    for ids in tipos_por_usuario.values():
+        ids.sort()
+    tipos_ids = {tid for ids in tipos_por_usuario.values() for tid in ids}
+    tipos_nomes_map: dict[int, str] = {}
+    if tipos_ids:
+        from app.models.lab_fase6 import LabTipoMarcacaoDireta
+
+        tipos_nomes_map = {
+            int(t.id): t.nome
+            for t in db.exec(
+                select(LabTipoMarcacaoDireta).where(
+                    LabTipoMarcacaoDireta.id.in_(tipos_ids)
+                )
+            ).all()
+        }
+
     out_list = []
     for u in users:
         u_obj = unidades_objs.get(getattr(u, "unidade_saude_id", None))
         u_med_id = getattr(u_obj, "medico_id", None) if u_obj else None
         ids_esp = med_esp_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        ids_tipos = tipos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         out_list.append(
             _montar_user_out(
                 u,
@@ -417,6 +558,10 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
                 medicos_especificos_ids=ids_esp,
                 medicos_especificos_nomes=[
                     med_esp_nomes_map[i] for i in ids_esp if i in med_esp_nomes_map
+                ],
+                tipos_marcacao_direta_ids=ids_tipos,
+                tipos_marcacao_direta_nomes=[
+                    tipos_nomes_map[i] for i in ids_tipos if i in tipos_nomes_map
                 ],
             )
         )
@@ -548,6 +693,14 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
     )
     if restringir_medicos and not medicos_especificos:
         raise ValueError("Selecione ao menos um médico autorizado para a restrição por médicos específicos.")
+    restringir_tipos = bool(getattr(data, "restringir_tipos_marcacao_direta", False))
+    tipos_marcacao = _validar_tipos_marcacao_ids(
+        db, getattr(data, "tipos_marcacao_direta_ids", None)
+    )
+    if restringir_tipos and not tipos_marcacao:
+        raise ValueError(
+            "Selecione ao menos um tipo de marcação direta autorizado para a restrição."
+        )
     nome_final = (data.nome or "").strip() or (pac_vinculado.nome if pac_vinculado else "")
     user = User(
         username=username,
@@ -560,6 +713,7 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         unidade_saude_id=uid_val,
         restringir_psf_unidade_medico=restringir_psf,
         restringir_medicos_especificos=restringir_medicos,
+        restringir_tipos_marcacao_direta=restringir_tipos,
         laboratorio_id=_validar_laboratorio_id(db, data.laboratorio_id),
         paciente_id=pid,
         permite_retroativo=data.permite_retroativo,
@@ -572,6 +726,8 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         db.flush()
         if medicos_especificos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos)
+        if tipos_marcacao:
+            _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -610,6 +766,19 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     )
     if "restringir_medicos_especificos" in patch and patch["restringir_medicos_especificos"] is not None:
         user.restringir_medicos_especificos = bool(patch.pop("restringir_medicos_especificos"))
+    tipos_marcacao_providos = "tipos_marcacao_direta_ids" in patch
+    tipos_marcacao = (
+        _validar_tipos_marcacao_ids(db, patch.pop("tipos_marcacao_direta_ids"))
+        if tipos_marcacao_providos
+        else None
+    )
+    if (
+        "restringir_tipos_marcacao_direta" in patch
+        and patch["restringir_tipos_marcacao_direta"] is not None
+    ):
+        user.restringir_tipos_marcacao_direta = bool(
+            patch.pop("restringir_tipos_marcacao_direta")
+        )
     if "laboratorio_id" in patch:
         user.laboratorio_id = _validar_laboratorio_id(db, patch.pop("laboratorio_id"))
     pac_vinculado = None
@@ -637,11 +806,23 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     if bool(getattr(user, "restringir_medicos_especificos", False)) and not ids_finais:
         raise ValueError("Selecione ao menos um médico autorizado para a restrição por médicos específicos.")
 
+    tipos_finais = (
+        tipos_marcacao
+        if tipos_marcacao_providos
+        else ids_tipos_marcacao_usuario(db, getattr(user, "id", None))
+    )
+    if bool(getattr(user, "restringir_tipos_marcacao_direta", False)) and not tipos_finais:
+        raise ValueError(
+            "Selecione ao menos um tipo de marcação direta autorizado para a restrição."
+        )
+
     db.add(user)
     try:
         db.flush()
         if medicos_especificos_providos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos or [])
+        if tipos_marcacao_providos:
+            _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao or [])
         db.commit()
     except IntegrityError:
         db.rollback()

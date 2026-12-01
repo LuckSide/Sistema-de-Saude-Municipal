@@ -361,12 +361,12 @@ export default function VagasAgenda() {
       return;
     }
     if (!origemFilaId && tiposMarcacao.length > 0 && !tipoMarcacaoId) {
-      setErro("Selecione o tipo de marcação direta/verba mensal para concluir o lançamento.");
+      setErro("Selecione o tipo de marcação direta para concluir o lançamento.");
       return;
     }
     if (!origemFilaId && tipoSelecionado?.bloqueado) {
       setErro(
-        `O teto mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
+        `O limite mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
           "O lançamento está bloqueado — entre em contato com a Secretaria de Saúde.",
       );
       return;
@@ -858,46 +858,18 @@ export default function VagasAgenda() {
                 </div>
                 {!origemFilaId && tiposMarcacao.length > 0 && (
                   <div className="rounded-xl border border-teal/25 bg-teal/[0.04] p-3 space-y-2">
-                    <Label className="!mb-0">Tipo de Marcação Direta / Verba *</Label>
+                    <Label className="!mb-0">Tipo de Marcação Direta *</Label>
                     <Select value={tipoMarcacaoId} onChange={(e) => setTipoMarcacaoId(e.target.value)}>
-                      <option value="">Selecione o tipo de verba…</option>
+                      <option value="">Selecione o tipo de marcação…</option>
                       {tiposMarcacao.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.nome} ({t.codigo})
                         </option>
                       ))}
                     </Select>
-                    {tipoSelecionado && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink/65">
-                        <span>
-                          Teto:{" "}
-                          <b className="font-mono text-sus-950">
-                            {tipoSelecionado.limite_efetivo != null
-                              ? Number(tipoSelecionado.limite_efetivo).toLocaleString("pt-BR", {
-                                  style: "currency",
-                                  currency: "BRL",
-                                })
-                              : "sem teto"}
-                          </b>
-                        </span>
-                        <span
-                          className={`font-mono font-bold ${
-                            tipoSelecionado.bloqueado ? "text-rose-700" : "text-emerald-700"
-                          }`}
-                        >
-                          Saldo:{" "}
-                          {tipoSelecionado.saldo_disponivel != null
-                            ? Number(tipoSelecionado.saldo_disponivel).toLocaleString("pt-BR", {
-                                style: "currency",
-                                currency: "BRL",
-                              })
-                            : "livre"}
-                        </span>
-                      </div>
-                    )}
                     {tipoSelecionado?.bloqueado && (
                       <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
-                        Teto atingido: lançamento bloqueado. Contate a Secretaria de Saúde.
+                        Limite mensal atingido: lançamento bloqueado. Contate a Secretaria de Saúde.
                       </p>
                     )}
                   </div>

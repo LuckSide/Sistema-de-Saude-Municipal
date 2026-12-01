@@ -109,6 +109,9 @@ export type Usuario = {
   restringir_medicos_especificos?: boolean;
   medicos_especificos_ids?: number[];
   medicos_especificos_nomes?: string[];
+  restringir_tipos_marcacao_direta?: boolean;
+  tipos_marcacao_direta_ids?: number[];
+  tipos_marcacao_direta_nomes?: string[];
   laboratorio_id?: number | null;
   laboratorio_nome?: string | null;
   paciente_id?: number | null;
@@ -2967,6 +2970,7 @@ export type LabTipoMarcacaoContexto = {
   tipos: LabTipoMarcacaoDireta[];
   unidade_saude_id: number | null;
   restrito_unidade: boolean;
+  restrito_tipos?: boolean;
   laboratorios_permitidos_ids: number[];
 };
 

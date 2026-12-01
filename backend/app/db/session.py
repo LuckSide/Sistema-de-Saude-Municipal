@@ -82,6 +82,129 @@ def _sincronizar_colunas_faltantes(target_engine) -> None:
         _session_log.warning("Aviso geral em _sincronizar_colunas_faltantes: %s", exc_sync)
 
 
+def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
+    """Converte códigos legados ``PED-*`` em códigos oficiais ``SL-AAMM-XXXXXX``.
+
+    Aditivo e idempotente: apenas linhas cujo valor começa com ``PED-`` são
+    tocadas. Todas as linhas que compartilham o mesmo código antigo recebem o
+    MESMO código novo, inclusive entre tabelas (``lab_fila_psf`` e
+    ``lab_solic_mestre`` compartilham a mesma solicitação), preservando o
+    agrupamento e as referências. Os novos códigos são gerados com
+    ``secrets.randbelow`` e verificados contra as três tabelas envolvidas,
+    evitando colisões com códigos já existentes e entre si.
+
+    Roda somente em PostgreSQL no fluxo normal de ``_init_db_impl``; ``force``
+    existe para permitir testes unitários em SQLite.
+    """
+    import secrets as _sec
+    from datetime import datetime as _dt
+
+    stats = {"tfd_exames_fila": 0, "lab_solic_mestre": 0, "lab_fila_psf": 0}
+    try:
+        if not force and conn.dialect.name != "postgresql":
+            return stats
+        insp = inspect(conn)
+        tables = set(insp.get_table_names())
+    except Exception:
+        return stats
+
+    alvos = (
+        ("tfd_exames_fila", "numero_pedido"),
+        ("lab_solic_mestre", "codigo_solicitacao"),
+        ("lab_fila_psf", "codigo_solicitacao"),
+    )
+    colunas: dict[str, set[str]] = {}
+    for tabela, _col in alvos:
+        if tabela not in tables:
+            continue
+        try:
+            colunas[tabela] = {c["name"] for c in insp.get_columns(tabela)}
+        except Exception:
+            colunas[tabela] = set()
+
+    def _tem(tabela: str, coluna: str) -> bool:
+        return coluna in colunas.get(tabela, set())
+
+    def _antigos_de(tabela: str, coluna: str) -> list[str]:
+        if not _tem(tabela, coluna):
+            return []
+        try:
+            rows = conn.execute(
+                text(
+                    f"SELECT DISTINCT {coluna} FROM {tabela} "
+                    f"WHERE {coluna} LIKE 'PED-%' LIMIT 10000"
+                )
+            ).all()
+            return [str(valor) for (valor,) in rows if valor]
+        except Exception:
+            return []
+
+    # Mapa único por código antigo: o mesmo PED- vira o mesmo SL- em todas as
+    # tabelas, preservando referências entre lab_fila_psf e lab_solic_mestre.
+    antigos = sorted({cod for tabela, col in alvos for cod in _antigos_de(tabela, col)})
+    if not antigos:
+        return stats
+
+    usados: set[str] = set()
+    for tabela, coluna in alvos:
+        if not _tem(tabela, coluna):
+            continue
+        try:
+            rows = conn.execute(
+                text(
+                    f"SELECT DISTINCT {coluna} FROM {tabela} "
+                    f"WHERE {coluna} IS NOT NULL AND {coluna} != ''"
+                )
+            ).all()
+            for (valor,) in rows:
+                if valor:
+                    usados.add(str(valor))
+        except Exception:
+            pass
+
+    ym = _dt.now().strftime("%y%m")
+
+    def _novo_codigo() -> str:
+        for digitos in (6, 7, 8):
+            minimo = 10 ** (digitos - 1)
+            alcance = 9 * minimo
+            for _ in range(40):
+                cand = f"SL-{ym}-{minimo + _sec.randbelow(alcance)}"
+                if cand not in usados:
+                    usados.add(cand)
+                    return cand
+        while True:
+            cand = f"SL-{ym}-{_sec.token_hex(4).upper()}"
+            if cand not in usados:
+                usados.add(cand)
+                return cand
+
+    mapa = {antigo: _novo_codigo() for antigo in antigos}
+
+    for tabela, coluna in alvos:
+        if not _tem(tabela, coluna):
+            continue
+        try:
+            with conn.begin_nested():
+                for antigo in _antigos_de(tabela, coluna):
+                    novo = mapa.get(antigo)
+                    if novo is None:  # código surgiu após o levantamento inicial
+                        novo = _novo_codigo()
+                        mapa[antigo] = novo
+                    res = conn.execute(
+                        text(
+                            f"UPDATE {tabela} SET {coluna} = :novo "
+                            f"WHERE {coluna} = :antigo"
+                        ),
+                        {"novo": novo, "antigo": antigo},
+                    )
+                    stats[tabela] += max(int(res.rowcount or 0), 0)
+        except Exception as exc:
+            _session_log.warning("Aviso no backfill PED->SL em %s.%s: %s", tabela, coluna, exc)
+
+    return stats
+
+
 def init_db() -> None:
     # Lock distribuído entre workers Gunicorn no PostgreSQL para evitar corrida em DDL/seeds
     lock_conn = None
@@ -171,7 +294,7 @@ def _init_db_impl() -> None:
         ViagemRecorrente,
         ViagemRecorrentePaciente,
     )
-    from app.models.user import User, UsuarioMedico  # noqa: F401
+    from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta  # noqa: F401
     from app.models.settings import SystemSettings  # noqa: F401
     from app.models.integracoes import (  # noqa: F401
         IntegrationSettings,
@@ -578,6 +701,11 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_medicos_especificos BOOLEAN DEFAULT FALSE NOT NULL"))
             except Exception:
                 pass
+        if "restringir_tipos_marcacao_direta" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_tipos_marcacao_direta BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
         try:
             conn.execute(text(
                 "CREATE TABLE IF NOT EXISTS usuarios_medicos ("
@@ -588,6 +716,18 @@ def _init_db_impl() -> None:
             ))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_medicos_usuario_id ON usuarios_medicos (usuario_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_medicos_medico_id ON usuarios_medicos (medico_id)"))
+        except Exception:
+            pass
+        try:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS usuarios_tipos_marcacao_direta ("
+                "id SERIAL PRIMARY KEY, "
+                "usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, "
+                "tipo_marcacao_id INTEGER NOT NULL REFERENCES lab_tipos_marcacao_direta(id) ON DELETE CASCADE, "
+                "CONSTRAINT uq_usuario_tipo_marcacao_direta UNIQUE (usuario_id, tipo_marcacao_id))"
+            ))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_md_usuario_id ON usuarios_tipos_marcacao_direta (usuario_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_md_tipo_id ON usuarios_tipos_marcacao_direta (tipo_marcacao_id)"))
         except Exception:
             pass
         try:
@@ -1358,6 +1498,12 @@ def _init_db_impl() -> None:
                     )
             except Exception:
                 pass
+
+        # Backfill idempotente: códigos legados PED-* -> SL-AAMM-XXXXXX (preserva agrupamento)
+        try:
+            _backfill_ped_para_sl(conn)
+        except Exception as exc_ped_sl:
+            _session_log.warning("Aviso no backfill PED->SL: %s", exc_ped_sl)
 
         # Colunas adicionais para Contratos, Agendas e Tipos de Serviço
         try:

@@ -87,6 +87,7 @@ class LabTipoMarcacaoContextoOut(BaseModel):
     tipos: list[LabTipoMarcacaoDiretaOut] = Field(default_factory=list)
     unidade_saude_id: int | None = None
     restrito_unidade: bool = False
+    restrito_tipos: bool = False
     laboratorios_permitidos_ids: list[int] = Field(default_factory=list)
 
 
