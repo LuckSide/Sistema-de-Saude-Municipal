@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CalendarDays,
@@ -101,7 +101,12 @@ export default function Agendamentos() {
   const [visao, setVisao] = useState<Visao>("semana");
   const [qtdDias, setQtdDias] = useState<number>(5);
   const [dia, setDia] = useState(hojeISO());
-  const [lista, setLista] = useState<Exame[]>([]);
+  const [dataInicio, setDataInicio] = useState(hojeISO());
+  const [dataFim, setDataFim] = useState(() => somaDias(hojeISO(), 6));
+  const [listaBruta, setListaBruta] = useState<Exame[]>([]);
+  const [carregando, setCarregando] = useState(false);
+  const [diaDialogo, setDiaDialogo] = useState<string | null>(null);
+  const reqSeqRef = useRef(0);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
 
@@ -168,6 +173,7 @@ export default function Agendamentos() {
   }, [medicos]);
 
   const selBackdrop = useBackdropClose(() => setSel(null), !!sel);
+  const diaDialogoBackdrop = useBackdropClose(() => setDiaDialogo(null), !!diaDialogo);
   const loteStatusBackdrop = useBackdropClose(() => setModalLoteStatus(null), !!modalLoteStatus);
   const agendarFilaBackdrop = useBackdropClose(() => setModalAgendarFila(false), modalAgendarFila);
 
@@ -197,11 +203,23 @@ export default function Agendamentos() {
     return Array.from({ length: totalCells }, (_, i) => somaDias(ini, i));
   }, [dia, visao, semanaPills]);
 
+  const periodoBusca = useMemo(() => {
+    if (formato === "lista") {
+      const ini = dataInicio || hojeISO();
+      const fim = dataFim && dataFim >= ini ? dataFim : ini;
+      return { de: ini, ate: fim };
+    }
+    const de = visao === "mes" ? diasVisiveis[0] : semanaPills[0];
+    const ate = visao === "mes" ? diasVisiveis[diasVisiveis.length - 1] : semanaPills[semanaPills.length - 1];
+    return { de, ate };
+  }, [formato, dataInicio, dataFim, visao, diasVisiveis, semanaPills]);
+
   const carregar = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setErro("");
+    setCarregando(true);
     try {
-      const de = visao === "mes" ? diasVisiveis[0] : semanaPills[0];
-      const ate = visao === "mes" ? diasVisiveis[diasVisiveis.length - 1] : semanaPills[semanaPills.length - 1];
+      const { de, ate } = periodoBusca;
       const r = await tfdExames({
         agendada_de: de,
         agendada_ate: ate,
@@ -209,32 +227,38 @@ export default function Agendamentos() {
         page: 1,
         limit: 1000,
       });
-      let itens = pagData<Exame>(r);
-      // Filtra agendados com data no intervalo visível
-      itens = itens.filter((e) => {
+      if (seq !== reqSeqRef.current) return;
+      const itens = pagData<Exame>(r).filter((e) => {
         const d = (e.data_agendada || "").slice(0, 10);
-        if (!d || d < de || d > ate) return false;
-        if (fStatus && e.status !== fStatus) return false;
-        if (fTipo && !`${e.tipo_fila} ${e.exame}`.toLowerCase().includes(fTipo.toLowerCase())) return false;
-        if (fUnidade && String(e.unidade_saude_id ?? "") !== fUnidade && (e.unidade_nome || "") !== fUnidade) return false;
-        if (fMedico && String(e.medico_id ?? "") !== fMedico) return false;
-        if (fBusca.trim()) {
-          const termo = fBusca.trim().toLowerCase();
-          const matchPac = (e.paciente_nome || "").toLowerCase().includes(termo);
-          const matchProc = (e.exame || "").toLowerCase().includes(termo);
-          const matchCod = (e.codigo_curto || "").toLowerCase().includes(termo);
-          if (!matchPac && !matchProc && !matchCod) return false;
-        }
-        return true;
+        return Boolean(d && d >= de && d <= ate);
       });
       itens.sort((a, b) =>
         `${a.data_agendada}${a.hora_agendada}`.localeCompare(`${b.data_agendada}${b.hora_agendada}`),
       );
-      setLista(itens);
+      setListaBruta(itens);
     } catch {
-      setErro("Falha ao carregar agendamentos.");
+      if (seq === reqSeqRef.current) setErro("Falha ao carregar agendamentos.");
+    } finally {
+      if (seq === reqSeqRef.current) setCarregando(false);
     }
-  }, [diasVisiveis, semanaPills, visao, fStatus, fTipo, fUnidade, fMedico, fBusca]);
+  }, [periodoBusca]);
+
+  const lista = useMemo(() => {
+    const termo = fBusca.trim().toLowerCase();
+    return listaBruta.filter((e) => {
+      if (fStatus && e.status !== fStatus) return false;
+      if (fTipo && !`${e.tipo_fila} ${e.exame}`.toLowerCase().includes(fTipo.toLowerCase())) return false;
+      if (fUnidade && String(e.unidade_saude_id ?? "") !== fUnidade && (e.unidade_nome || "") !== fUnidade) return false;
+      if (fMedico && String(e.medico_id ?? "") !== fMedico) return false;
+      if (termo) {
+        const matchPac = (e.paciente_nome || "").toLowerCase().includes(termo);
+        const matchProc = (e.exame || "").toLowerCase().includes(termo);
+        const matchCod = (e.codigo_curto || "").toLowerCase().includes(termo);
+        if (!matchPac && !matchProc && !matchCod) return false;
+      }
+      return true;
+    });
+  }, [listaBruta, fStatus, fTipo, fUnidade, fMedico, fBusca]);
 
   useEffect(() => {
     carregar().catch(() => setErro("Falha ao carregar agendamentos."));
@@ -274,11 +298,12 @@ export default function Agendamentos() {
 
   // Lista linear de itens para a visualização em formato de Lista
   const itensListaExibicao = useMemo(() => {
+    if (formato === "lista") return lista;
     if (visao === "dia") {
       return porDia.get(dia) ?? [];
     }
     return lista;
-  }, [visao, dia, porDia, lista]);
+  }, [formato, visao, dia, porDia, lista]);
 
   // Seleção Múltipla
   const todosSelecionados = useMemo(() => {
@@ -570,19 +595,25 @@ export default function Agendamentos() {
   }
 
   const tiposUnicos = useMemo(() => {
-    const s = new Set(lista.map((e) => (e.tipo_fila || "—").trim() || "—"));
+    const s = new Set(listaBruta.map((e) => (e.tipo_fila || "—").trim() || "—"));
     return [...s].sort();
-  }, [lista]);
+  }, [listaBruta]);
 
   const totalVisivel = useMemo(() => {
+    if (formato === "lista") return lista.length;
     return diasVisiveis.reduce((acc, d) => acc + (porDia.get(d)?.length ?? 0), 0);
-  }, [diasVisiveis, porDia]);
+  }, [formato, lista.length, diasVisiveis, porDia]);
 
   const periodoRotulo = useMemo(() => {
+    if (formato === "lista") {
+      return periodoBusca.de === periodoBusca.ate
+        ? fmtDia(periodoBusca.de)
+        : `${fmtDia(periodoBusca.de)} a ${fmtDia(periodoBusca.ate)}`;
+    }
     if (visao === "dia") return fmtDia(dia);
     if (visao === "semana") return `${fmtDia(semanaPills[0])} a ${fmtDia(semanaPills[semanaPills.length - 1])}`;
     return `${fmtDia(diasVisiveis[0])} a ${fmtDia(diasVisiveis[diasVisiveis.length - 1])}`;
-  }, [visao, dia, semanaPills, diasVisiveis]);
+  }, [formato, periodoBusca, visao, dia, semanaPills, diasVisiveis]);
 
   return (
     <div className="space-y-4">
@@ -655,7 +686,11 @@ export default function Agendamentos() {
             url="/api/tfd/agenda/exportar"
             arquivo="agendamentos"
             rotulo="Exportar Excel"
-            params={{ dia }}
+            params={
+              formato === "lista"
+                ? { data_de: periodoBusca.de, data_ate: periodoBusca.ate }
+                : { dia }
+            }
           />
         </div>
       </div>
@@ -673,142 +708,152 @@ export default function Agendamentos() {
 
       {/* Barra de Filtros e Navegação Temporal */}
       <Card className="p-3.5 space-y-3 shadow-xs">
-        {/* Linha 1: Controles de Navegação de Dias e Granularidade */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Seletor Mês / Semana / Dia e Dias Flexíveis */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-sus-900/10 bg-sand/50 p-1" title="Período de visualização">
-              {(["mes", "semana", "dia"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setVisao(m)}
-                  className={`min-h-[36px] rounded-lg px-3.5 py-1 text-xs font-bold transition ${
-                    visao === m ? "bg-sus-900 text-white shadow-xs" : "text-sus-900 hover:bg-white"
-                  }`}
-                >
-                  {m === "mes" ? "Mês" : m === "semana" ? "Semana" : "Dia"}
-                </button>
-              ))}
-            </div>
-
-            {/* Seletor dinâmico de quantidade de dias (1, 3, 5, 7) */}
-            <div className="inline-flex items-center gap-1 rounded-xl border border-sus-900/10 bg-white p-1 shadow-2xs" title="Dias visíveis na grade">
-              <span className="px-2 text-[11px] font-bold text-ink/55">Dias:</span>
-              {([1, 3, 5, 7] as const).map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => {
-                    setQtdDias(n);
-                    if (n === 1) setVisao("dia");
-                    else setVisao("semana");
-                  }}
-                  aria-pressed={(visao === "dia" && n === 1) || (visao === "semana" && qtdDias === n)}
-                  className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                    (visao === "dia" && n === 1) || (visao === "semana" && qtdDias === n)
-                      ? "bg-sus-900 text-white shadow-xs"
-                      : "text-sus-900 hover:bg-sand"
-                  }`}
-                >
-                  {n}d
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Navegação de Datas */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setDia(somaDias(dia, -(visao === "semana" ? qtdDias : visao === "mes" ? 30 : 1)))}
-              title="Período anterior"
-              className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
-            >
-              <ChevronsLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDia(somaDias(dia, -1))}
-              title="Dia anterior (-1 dia)"
-              className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-
-            <Input
-              type="date"
-              value={dia}
-              onChange={(e) => e.target.value && setDia(e.target.value)}
-              className="!w-auto !min-h-[36px] text-xs font-semibold"
-            />
-
-            <button
-              type="button"
-              onClick={() => setDia(somaDias(dia, 1))}
-              title="Próximo dia (+1 dia)"
-              className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDia(somaDias(dia, (visao === "semana" ? qtdDias : visao === "mes" ? 30 : 1)))}
-              title="Próximo período"
-              className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
-            >
-              <ChevronsRight className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDia(hojeISO())}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-teal px-3 py-1 text-xs font-bold text-white shadow-2xs hover:brightness-110 transition"
-            >
-              <CalendarDays className="h-3.5 w-3.5" /> Hoje
-            </button>
-          </div>
-        </div>
-
-        {/* Linha 2: Faixa Semanal de Dias (SEG - DOM) com Contagens (Exibido no Modo Lista; ocultado no Modo Calendário para evitar calendário duplo) */}
-        {formato === "lista" && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5">
-            {semanaPills.map((d) => {
-              const itensDoDia = porDia.get(d) ?? [];
-              const ativo = d === dia;
-              const ehHoje = d === hojeISO();
-              const di = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
-              return (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDia(d)}
-                  className={`flex min-w-[95px] flex-1 flex-col items-center justify-center rounded-xl border px-2 py-1.5 transition ${
-                    ativo
-                      ? "border-sus-900 bg-sus-900 text-white shadow-xs font-bold"
-                      : ehHoje
-                      ? "border-teal/60 bg-teal/5 text-sus-950 font-bold hover:bg-teal/10"
-                      : "border-sus-900/10 bg-white text-sus-900 hover:border-sus-900/25"
-                  }`}
-                >
-                  <span className={`text-[10px] uppercase font-bold tracking-wider ${ativo ? "text-white/80" : "text-ink/50"}`}>
-                    {NOMES_DIA[di]}
-                  </span>
-                  <span className="font-display text-xs font-extrabold">{fmtDia(d).slice(0, 5)}</span>
-                  <span
-                    className={`mt-0.5 rounded-full px-1.5 text-[9px] font-black leading-tight ${
-                      ativo
-                        ? "bg-white/20 text-white"
-                        : itensDoDia.length > 0
-                        ? "bg-teal/15 text-teal"
-                        : "text-ink/30"
+        {formato === "calendario" ? (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Seletor Mês / Semana / Dia e Dias Flexíveis */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-sus-900/10 bg-sand/50 p-1" title="Período de visualização">
+                {(["mes", "semana", "dia"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setVisao(m)}
+                    className={`min-h-[36px] rounded-lg px-3.5 py-1 text-xs font-bold transition ${
+                      visao === m ? "bg-sus-900 text-white shadow-xs" : "text-sus-900 hover:bg-white"
                     }`}
                   >
-                    {itensDoDia.length}
-                  </span>
-                </button>
-              );
-            })}
+                    {m === "mes" ? "Mês" : m === "semana" ? "Semana" : "Dia"}
+                  </button>
+                ))}
+              </div>
+
+              {/* Seletor dinâmico de quantidade de dias (1, 3, 5, 7) */}
+              <div className="inline-flex items-center gap-1 rounded-xl border border-sus-900/10 bg-white p-1 shadow-2xs" title="Dias visíveis na grade">
+                <span className="px-2 text-[11px] font-bold text-ink/55">Dias:</span>
+                {([1, 3, 5, 7] as const).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => {
+                      setQtdDias(n);
+                      if (n === 1) setVisao("dia");
+                      else setVisao("semana");
+                    }}
+                    aria-pressed={(visao === "dia" && n === 1) || (visao === "semana" && qtdDias === n)}
+                    className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      (visao === "dia" && n === 1) || (visao === "semana" && qtdDias === n)
+                        ? "bg-sus-900 text-white shadow-xs"
+                        : "text-sus-900 hover:bg-sand"
+                    }`}
+                  >
+                    {n}d
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Navegação de Datas */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {carregando && (
+                <span className="mr-1 text-[11px] font-semibold text-teal">Atualizando…</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setDia(somaDias(dia, -(visao === "semana" ? qtdDias : visao === "mes" ? 30 : 1)))}
+                title="Período anterior"
+                className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
+              >
+                <ChevronsLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDia(somaDias(dia, -1))}
+                title="Dia anterior (-1 dia)"
+                className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <Input
+                type="date"
+                value={dia}
+                onChange={(e) => e.target.value && setDia(e.target.value)}
+                className="!w-auto !min-h-[36px] text-xs font-semibold"
+              />
+
+              <button
+                type="button"
+                onClick={() => setDia(somaDias(dia, 1))}
+                title="Próximo dia (+1 dia)"
+                className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDia(somaDias(dia, (visao === "semana" ? qtdDias : visao === "mes" ? 30 : 1)))}
+                title="Próximo período"
+                className="grid min-h-[36px] min-w-[36px] place-items-center rounded-xl border border-sus-900/10 bg-white text-sus-900 shadow-2xs hover:bg-sand transition"
+              >
+                <ChevronsRight className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDia(hojeISO())}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-teal px-3 py-1 text-xs font-bold text-white shadow-2xs hover:brightness-110 transition"
+              >
+                <CalendarDays className="h-3.5 w-3.5" /> Hoje
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <Label className="text-[11px] font-bold text-ink/70">Data Inicial</Label>
+                <Input
+                  type="date"
+                  value={dataInicio}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    setDataInicio(v);
+                    if (dataFim && v > dataFim) setDataFim(v);
+                  }}
+                  className="mt-1 !w-auto !min-h-[36px] text-xs font-semibold"
+                />
+              </div>
+              <div>
+                <Label className="text-[11px] font-bold text-ink/70">Data Final</Label>
+                <Input
+                  type="date"
+                  value={dataFim}
+                  min={dataInicio}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    setDataFim(v);
+                    if (dataInicio && v < dataInicio) setDataInicio(v);
+                  }}
+                  className="mt-1 !w-auto !min-h-[36px] text-xs font-semibold"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const h = hojeISO();
+                  setDataInicio(h);
+                  setDataFim(h);
+                }}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-teal px-3 py-1 text-xs font-bold text-white shadow-2xs hover:brightness-110 transition"
+              >
+                <CalendarDays className="h-3.5 w-3.5" /> Hoje
+              </button>
+            </div>
+            {carregando && (
+              <span className="text-[11px] font-semibold text-teal">Carregando atendimentos…</span>
+            )}
           </div>
         )}
 
@@ -1103,16 +1148,21 @@ export default function Agendamentos() {
           <div className="grid grid-cols-7 gap-1.5">
             {diasVisiveis.map((d) => {
               const itens = porDia.get(d) ?? [];
+              const qtdAgendados = itens.filter((e) => e.status === "agendado").length;
+              const qtdRecepcionados = itens.filter((e) => e.status === "recepcionado").length;
+              const qtdCancelados = itens.filter((e) => e.status === "cancelado").length;
               const ehHoje = d === hojeISO();
               const foraMes = d.slice(0, 7) !== dia.slice(0, 7);
               const selecionado = d === dia;
               return (
-                <div
+                <button
                   key={d}
+                  type="button"
                   onClick={() => {
                     setDia(d);
+                    setDiaDialogo(d);
                   }}
-                  className={`min-h-[100px] rounded-xl border p-2 transition cursor-pointer ${
+                  className={`min-h-[104px] rounded-xl border p-2 text-left transition cursor-pointer flex flex-col justify-between ${
                     selecionado
                       ? "border-sus-900 ring-2 ring-sus-900/20 bg-sus-900/[0.02]"
                       : ehHoje
@@ -1120,47 +1170,35 @@ export default function Agendamentos() {
                       : "border-sus-900/10 bg-white hover:border-sus-900/25"
                   } ${foraMes ? "opacity-40" : ""}`}
                 >
-                  <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center justify-between w-full mb-1.5">
                     <span className={`font-display text-xs font-extrabold ${ehHoje ? "text-teal" : "text-sus-950"}`}>
                       {d.slice(8, 10)}
                     </span>
                     {itens.length > 0 && (
-                      <span className="rounded-full bg-sus-900/10 px-1.5 py-0.2 text-[9px] font-bold text-sus-900">
+                      <span className="rounded-full bg-sus-900/10 px-1.5 py-0.5 text-[9px] font-bold text-sus-900">
                         {itens.length}
                       </span>
                     )}
                   </div>
-                  <div className="space-y-1">
-                    {itens.slice(0, 3).map((e) => (
-                      <button
-                        key={e.id}
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          abrirAcao(e);
-                        }}
-                        className="block w-full truncate rounded-md bg-sand/70 px-1.5 py-0.5 text-left text-[10px] font-semibold hover:bg-teal/15 transition"
-                        title={`${e.paciente_nome} · ${e.exame} · ${e.hora_agendada || "s/ hora"}`}
-                      >
-                        {e.hora_agendada ? `${e.hora_agendada} ` : ""}
-                        {e.paciente_nome}
-                      </button>
-                    ))}
-                    {itens.length > 3 && (
-                      <button
-                        type="button"
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setDia(d);
-                          setVisao("dia");
-                        }}
-                        className="block w-full rounded-md px-1 py-0.5 text-left text-[10px] font-bold text-teal hover:bg-teal/10"
-                      >
-                        +{itens.length - 3} ver dia
-                      </button>
-                    )}
-                  </div>
-                </div>
+                  {itens.length > 0 ? (
+                    <div className="space-y-1 w-full">
+                      <div className="flex items-center justify-between rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800">
+                        <span>Agendados</span>
+                        <span className="font-bold">{qtdAgendados}</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-md bg-teal/10 px-1.5 py-0.5 text-[10px] font-semibold text-teal">
+                        <span>Recepcionados</span>
+                        <span className="font-bold">{qtdRecepcionados}</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-md bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                        <span>Cancelados</span>
+                        <span className="font-bold">{qtdCancelados}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-[10px] text-ink/35">Sem registros</span>
+                  )}
+                </button>
               );
             })}
           </div>
@@ -1192,12 +1230,7 @@ export default function Agendamentos() {
             return (
               <div
                 key={d}
-                onClick={() => {
-                  if (visao === "semana" && d !== dia) {
-                    setDia(d);
-                  }
-                }}
-                className={`flex flex-col rounded-2xl border p-2.5 transition cursor-pointer ${
+                className={`flex flex-col rounded-2xl border p-2.5 transition ${
                   selecionado && visao === "semana"
                     ? "border-sus-900 ring-2 ring-sus-900/20 bg-sus-900/[0.02] shadow-sm"
                     : ehHoje
@@ -1906,6 +1939,110 @@ export default function Agendamentos() {
                 className="bg-teal text-white hover:brightness-110 text-xs font-bold"
               >
                 {recepcionandoLote ? "Recepcionando…" : "Confirmar Recepção em Lote"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Pacientes do Dia (ao clicar em um dia na visão Mensal) */}
+      {diaDialogo && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          {...diaDialogoBackdrop}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl bg-white shadow-2xl border border-sus-900/10 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-sus-900/10 bg-sand/40 px-5 py-3.5">
+              <div>
+                <h2 className="font-display text-base font-bold text-sus-950 flex items-center gap-2">
+                  <CalendarDays className="h-4 w-4 text-teal" />
+                  Atendimentos de {fmtDia(diaDialogo)}
+                </h2>
+                <p className="text-[11px] text-ink/60">
+                  {(porDia.get(diaDialogo) ?? []).length} paciente(s) encontrado(s) para esta data
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDiaDialogo(null)}
+                className="rounded-lg p-1.5 text-ink/50 hover:bg-sus-900/10 hover:text-sus-950 transition"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {(porDia.get(diaDialogo) ?? []).length === 0 ? (
+                <p className="py-10 text-center text-xs text-ink/55">
+                  Nenhum paciente agendado neste dia para os filtros atuais.
+                </p>
+              ) : (
+                (porDia.get(diaDialogo) ?? []).map((it) => (
+                  <div
+                    key={it.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sus-900/10 bg-white p-3 hover:border-teal/40 transition"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-sus-900">
+                          {it.hora_agendada || "--:--"}
+                        </span>
+                        <span className="font-bold text-sm text-sus-950">
+                          {it.paciente_nome}
+                        </span>
+                        <span className="rounded bg-sus-900/10 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sus-900">
+                          {it.codigo_curto || `EX-${String(it.id).padStart(6, "0")}`}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            COR_STATUS[it.status] || "bg-gray-100 text-gray-800"
+                          }`}
+                        >
+                          {ROTULO_STATUS[it.status] || it.status}
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold text-ink/75">
+                        {it.exame}
+                        {it.tipo_fila ? ` · ${it.tipo_fila}` : ""}
+                      </p>
+                      <p className="text-[11px] text-ink/55">
+                        {it.unidade_nome || it.destino || "—"} · {it.medico_nome || "—"}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setComprovanteExameId(it.id)}
+                        className="rounded-lg p-1.5 text-teal hover:bg-teal/10 transition"
+                        title="Comprovante Unificado / QR Code"
+                      >
+                        <Printer className="h-4 w-4" />
+                      </button>
+                      <BotaoWhatsApp exameId={it.id} exame={it} tipo="agendamento" variante="compacto" />
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setDiaDialogo(null);
+                          abrirAcao(it);
+                        }}
+                        className="!px-2.5 !py-1 text-xs"
+                      >
+                        Opções…
+                      </Button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-sus-900/10 bg-sand/30 px-5 py-3">
+              <Button variant="outline" onClick={() => setDiaDialogo(null)} className="text-xs">
+                Fechar
               </Button>
             </div>
           </div>
