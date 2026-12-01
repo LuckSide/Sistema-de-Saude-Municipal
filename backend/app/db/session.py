@@ -277,6 +277,7 @@ def _init_db_impl() -> None:
         ViagemRecorrentePaciente,
     )
     from app.models.user import (  # noqa: F401
+        PerfilUsuarioTemplate,
         User,
         UsuarioCboBloqueado,
         UsuarioMedico,
@@ -344,6 +345,8 @@ def _init_db_impl() -> None:
             insp = inspect(conn)
             if "tickets_suporte" not in insp.get_table_names():
                 TicketSuporte.__table__.create(conn, checkfirst=True)
+            if "perfis_usuario_template" not in insp.get_table_names():
+                PerfilUsuarioTemplate.__table__.create(conn, checkfirst=True)
         except Exception:
             pass
 
@@ -2163,4 +2166,17 @@ def _init_db_impl() -> None:
     except Exception as exc_sync_md:
         _session_log.warning(
             "Aviso na sincronização de tipos de marcação direta: %s", exc_sync_md
+        )
+
+    # Seed idempotente dos perfis/tags padrão do sistema (Operador TFD, Recepção PSF, Médico, etc.).
+    try:
+        from sqlmodel import Session as _SessionSeedPerfis
+
+        from app.services.users import seed_perfis_usuario_template
+
+        with _SessionSeedPerfis(engine) as _db_perfis:
+            seed_perfis_usuario_template(_db_perfis)
+    except Exception as exc_seed_perfis:
+        _session_log.warning(
+            "Aviso no seed de perfis de usuário template: %s", exc_seed_perfis
         )

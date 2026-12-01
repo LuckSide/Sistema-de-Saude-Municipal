@@ -1,3 +1,4 @@
+from datetime import datetime
 import json
 import secrets
 
@@ -10,14 +11,23 @@ from app.core.security import (
     validar_forca_senha,
     verify_password,
 )
+from app.models.audit import AuditLog
 from app.models.user import (
+    PerfilUsuarioTemplate,
     User,
     UsuarioCboBloqueado,
     UsuarioMedico,
     UsuarioTipoFila,
     UsuarioTipoMarcacaoDireta,
 )
-from app.schemas import UserCreate, UserUpdate
+from app.schemas import (
+    PerfilTemplateCreate,
+    PerfilTemplateOut,
+    PerfilTemplateUpdate,
+    UserCreate,
+    UserUpdate,
+    UsuarioConfigBaseOut,
+)
 from app.services.permissoes import TODAS_TELAS, acoes_map, validar_acoes
 
 TELAS_VALIDAS = set(TODAS_TELAS)
@@ -1444,3 +1454,434 @@ def ensure_first_superuser(db: Session, username: str, password: str) -> None:
         # Outro worker criou o superusuário entre o SELECT e o INSERT (boot
         # concorrente do Gunicorn). O objetivo já foi atingido.
         db.rollback()
+
+
+_CAMPOS_CONFIG_PERFIL = (
+    "area",
+    "telas",
+    "acoes",
+    "permite_retroativo",
+    "restringir_psf_unidade_medico",
+    "restringir_medicos_especificos",
+    "medicos_autorizados_ids",
+    "restringir_cbos",
+    "cbos_bloqueados",
+    "restringir_tipos_marcacao_direta",
+    "tipos_marcacao_direta_ids",
+    "restringir_tipos_fila_tfd",
+    "tipos_fila_tfd_ids",
+    "restringir_tipos_fila_lab",
+    "tipos_fila_lab_ids",
+)
+
+PERFIS_PRESETS_SISTEMA: tuple[dict, ...] = (
+    {
+        "nome": "Operador TFD",
+        "descricao": "Operação de viagens, agendamentos, pacientes, frota e motoristas TFD.",
+        "cor": "sky",
+        "area": "painel",
+        "telas": [
+            "dashboard",
+            "tfd_viagens",
+            "tfd_pacientes",
+            "tfd_exames",
+            "tfd_agenda",
+            "tfd_relatorio_agendados",
+            "tfd_frota",
+            "tfd_motoristas",
+        ],
+    },
+    {
+        "nome": "Recepção PSF",
+        "descricao": "Recepção de unidade/PSF com lançamento restrito em filas TFD e Laboratório.",
+        "cor": "emerald",
+        "area": "painel",
+        "telas": ["dashboard", "tfd_pacientes", "tfd_fila_lancamento", "lab_fila"],
+    },
+    {
+        "nome": "Médico",
+        "descricao": "Atendimento e regulação médica TFD com visualização de pacientes e exames.",
+        "cor": "indigo",
+        "area": "painel",
+        "telas": ["dashboard", "tfd_medico", "tfd_pacientes", "tfd_exames"],
+    },
+    {
+        "nome": "Laboratório",
+        "descricao": "Recepção, marcação direta, fila e agenda de exames laboratoriais.",
+        "cor": "violet",
+        "area": "painel",
+        "telas": [
+            "dashboard",
+            "lab_recepcao",
+            "lab_marcacao",
+            "lab_fila",
+            "lab_agenda",
+        ],
+    },
+    {
+        "nome": "Farmácia",
+        "descricao": "Gestão de estoque, validade, insumos e links públicos da farmácia.",
+        "cor": "amber",
+        "area": "painel",
+        "telas": [
+            "dashboard",
+            "farmacia_estoque",
+            "farmacia_validade",
+            "farmacia_links",
+            "farmacia_insumos",
+        ],
+    },
+    {
+        "nome": "Oxigênio",
+        "descricao": "Gestão de estoque, equipamentos respiratórios, empréstimos e empresas de oxigênio.",
+        "cor": "teal",
+        "area": "painel",
+        "telas": [
+            "dashboard",
+            "oxigenio_estoque",
+            "oxigenio_equipamentos",
+            "oxigenio_emprestimos",
+            "oxigenio_empresas",
+            "oxigenio_relatorios",
+        ],
+    },
+)
+
+
+def _default_config_permissoes() -> dict:
+    return {
+        "area": "painel",
+        "telas": [],
+        "acoes": {},
+        "permite_retroativo": True,
+        "restringir_psf_unidade_medico": False,
+        "restringir_medicos_especificos": False,
+        "medicos_autorizados_ids": [],
+        "restringir_cbos": False,
+        "cbos_bloqueados": [],
+        "restringir_tipos_marcacao_direta": False,
+        "tipos_marcacao_direta_ids": [],
+        "restringir_tipos_fila_tfd": False,
+        "tipos_fila_tfd_ids": [],
+        "restringir_tipos_fila_lab": False,
+        "tipos_fila_lab_ids": [],
+    }
+
+
+def _normalizar_config_permissoes(db: Session, raw: dict) -> dict:
+    area = str(raw.get("area") or "painel").strip()
+    if area not in ("painel", "ferramentas"):
+        raise ValueError("area inválida (use 'painel' ou 'ferramentas')")
+
+    telas_raw = [str(t) for t in (raw.get("telas") or []) if str(t).strip()]
+    telas = telas_to_list(telas_to_str(telas_raw))
+    acoes = validar_acoes(raw.get("acoes") or {})
+
+    medicos_ids = _validar_medicos_especificos_ids(
+        db, raw.get("medicos_autorizados_ids")
+    )
+    cbos = _validar_cbos_bloqueados(db, raw.get("cbos_bloqueados"))
+    tipos_md_ids = _validar_tipos_marcacao_ids(
+        db, raw.get("tipos_marcacao_direta_ids")
+    )
+    tipos_tfd_ids = _validar_tipos_fila_ids(
+        db, raw.get("tipos_fila_tfd_ids"), categoria="tfd"
+    )
+    tipos_lab_ids = _validar_tipos_fila_ids(
+        db, raw.get("tipos_fila_lab_ids"), categoria="lab"
+    )
+
+    return {
+        "area": area,
+        "telas": telas,
+        "acoes": acoes,
+        "permite_retroativo": bool(raw.get("permite_retroativo", True)),
+        "restringir_psf_unidade_medico": bool(
+            raw.get("restringir_psf_unidade_medico", False)
+        ),
+        "restringir_medicos_especificos": bool(
+            raw.get("restringir_medicos_especificos", False)
+        ),
+        "medicos_autorizados_ids": medicos_ids,
+        "restringir_cbos": bool(raw.get("restringir_cbos", False)),
+        "cbos_bloqueados": cbos,
+        "restringir_tipos_marcacao_direta": bool(
+            raw.get("restringir_tipos_marcacao_direta", False)
+        ),
+        "tipos_marcacao_direta_ids": tipos_md_ids,
+        "restringir_tipos_fila_tfd": bool(raw.get("restringir_tipos_fila_tfd", False)),
+        "tipos_fila_tfd_ids": tipos_tfd_ids,
+        "restringir_tipos_fila_lab": bool(raw.get("restringir_tipos_fila_lab", False)),
+        "tipos_fila_lab_ids": tipos_lab_ids,
+    }
+
+
+def extrair_config_base_usuario(db: Session, user: User) -> UsuarioConfigBaseOut:
+    """Extrai somente configurações operacionais e travas do usuário, sem dados pessoais."""
+    uid = getattr(user, "id", None)
+    return UsuarioConfigBaseOut(
+        area=user.area if user.area in ("painel", "ferramentas") else "painel",
+        telas=telas_to_list(user.telas),
+        acoes=acoes_map(user),
+        permite_retroativo=bool(getattr(user, "permite_retroativo", True)),
+        restringir_psf_unidade_medico=bool(
+            getattr(user, "restringir_psf_unidade_medico", False)
+        ),
+        restringir_medicos_especificos=bool(
+            getattr(user, "restringir_medicos_especificos", False)
+        ),
+        medicos_autorizados_ids=ids_medicos_especificos_usuario(db, uid),
+        restringir_cbos=bool(getattr(user, "restringir_cbos", False)),
+        cbos_bloqueados=ids_cbos_bloqueados_usuario(db, uid),
+        restringir_tipos_marcacao_direta=bool(
+            getattr(user, "restringir_tipos_marcacao_direta", False)
+        ),
+        tipos_marcacao_direta_ids=ids_tipos_marcacao_usuario(db, uid),
+        restringir_tipos_fila_tfd=bool(getattr(user, "restringir_tipos_fila_tfd", False)),
+        tipos_fila_tfd_ids=ids_tipos_fila_usuario(db, uid, categoria="tfd"),
+        restringir_tipos_fila_lab=bool(getattr(user, "restringir_tipos_fila_lab", False)),
+        tipos_fila_lab_ids=ids_tipos_fila_usuario(db, uid, categoria="lab"),
+    )
+
+
+def _parse_permissoes_json(raw_json: str | None) -> dict:
+    base = _default_config_permissoes()
+    if not raw_json:
+        return base
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        return base
+    if not isinstance(parsed, dict):
+        return base
+    for key in _CAMPOS_CONFIG_PERFIL:
+        if key in parsed:
+            base[key] = parsed[key]
+    return base
+
+
+def _perfil_to_out(perfil: PerfilUsuarioTemplate) -> PerfilTemplateOut:
+    cfg = _parse_permissoes_json(perfil.permissoes_json)
+    return PerfilTemplateOut(
+        id=int(perfil.id or 0),
+        nome=perfil.nome,
+        descricao=perfil.descricao,
+        cor=perfil.cor,
+        ativo=bool(perfil.ativo),
+        padrao_sistema=bool(perfil.padrao_sistema),
+        criado_por_id=perfil.criado_por_id,
+        created_at=perfil.created_at,
+        updated_at=perfil.updated_at,
+        **cfg,
+    )
+
+
+def _registrar_auditoria_perfil(
+    db: Session,
+    actor: User | None,
+    action: str,
+    perfil: PerfilUsuarioTemplate,
+    extra: dict | None = None,
+) -> None:
+    payload = {
+        "perfil_id": perfil.id,
+        "nome": perfil.nome,
+        "ativo": bool(perfil.ativo),
+        "padrao_sistema": bool(perfil.padrao_sistema),
+    }
+    if extra:
+        payload.update(extra)
+    db.add(
+        AuditLog(
+            user_id=getattr(actor, "id", None),
+            user_name=(getattr(actor, "nome", "") or getattr(actor, "username", "") or "sistema")[:120],
+            action=action,
+            entity="PERFIL_USUARIO_TEMPLATE",
+            entity_id=perfil.id,
+            details=json.dumps(payload, ensure_ascii=False),
+        )
+    )
+
+
+def seed_perfis_usuario_template(db: Session) -> int:
+    """Popula de forma idempotente os presets iniciais de perfis/tags do sistema."""
+    existentes = {
+        p.nome.strip(): p
+        for p in db.exec(select(PerfilUsuarioTemplate)).all()
+        if p.nome
+    }
+    criados = 0
+    for preset in PERFIS_PRESETS_SISTEMA:
+        nome = preset["nome"]
+        if nome in existentes:
+            continue
+        cfg = _default_config_permissoes()
+        cfg["area"] = preset["area"]
+        cfg["telas"] = sorted({t for t in preset["telas"] if t in TELAS_VALIDAS})
+        perfil = PerfilUsuarioTemplate(
+            nome=nome,
+            descricao=preset["descricao"],
+            cor=preset["cor"],
+            ativo=True,
+            padrao_sistema=True,
+            permissoes_json=json.dumps(cfg, ensure_ascii=False),
+        )
+        db.add(perfil)
+        criados += 1
+    if criados:
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            return 0
+    return criados
+
+
+def listar_perfis_template(
+    db: Session,
+    *,
+    somente_ativos: bool = False,
+    q: str = "",
+) -> list[PerfilTemplateOut]:
+    stmt = select(PerfilUsuarioTemplate)
+    if somente_ativos:
+        stmt = stmt.where(PerfilUsuarioTemplate.ativo == True)  # noqa: E712
+    termo = (q or "").strip()
+    if termo:
+        like = f"%{termo}%"
+        stmt = stmt.where(
+            PerfilUsuarioTemplate.nome.ilike(like)
+            | PerfilUsuarioTemplate.descricao.ilike(like)
+        )
+    stmt = stmt.order_by(
+        PerfilUsuarioTemplate.padrao_sistema.desc(),
+        PerfilUsuarioTemplate.nome.asc(),
+    )
+    rows = list(db.exec(stmt).all())
+    return [_perfil_to_out(p) for p in rows]
+
+
+def criar_perfil_template(
+    db: Session,
+    data: PerfilTemplateCreate,
+    *,
+    actor: User | None = None,
+) -> PerfilTemplateOut:
+    nome = data.nome.strip()
+    if not nome:
+        raise ValueError("Nome do perfil é obrigatório")
+    existente = db.exec(
+        select(PerfilUsuarioTemplate).where(PerfilUsuarioTemplate.nome == nome)
+    ).first()
+    if existente:
+        raise ValueError("Já existe um perfil com este nome")
+
+    if data.base_user_id is not None:
+        base_user = db.get(User, data.base_user_id)
+        if not base_user:
+            raise ValueError("Usuário base não encontrado")
+        config = extrair_config_base_usuario(db, base_user).model_dump()
+    else:
+        config = _default_config_permissoes()
+
+    for campo in _CAMPOS_CONFIG_PERFIL:
+        valor = getattr(data, campo, None)
+        if valor is not None:
+            config[campo] = valor
+
+    config_norm = _normalizar_config_permissoes(db, config)
+    agora = datetime.utcnow()
+    perfil = PerfilUsuarioTemplate(
+        nome=nome,
+        descricao=(data.descricao or "").strip(),
+        cor=(data.cor or "teal").strip() or "teal",
+        ativo=bool(data.ativo),
+        padrao_sistema=False,
+        permissoes_json=json.dumps(config_norm, ensure_ascii=False),
+        criado_por_id=getattr(actor, "id", None),
+        created_at=agora,
+        updated_at=agora,
+    )
+    db.add(perfil)
+    db.flush()
+    _registrar_auditoria_perfil(
+        db,
+        actor,
+        "CREATE_PERFIL_TEMPLATE",
+        perfil,
+        {"base_user_id": data.base_user_id},
+    )
+    db.commit()
+    db.refresh(perfil)
+    return _perfil_to_out(perfil)
+
+
+def atualizar_perfil_template(
+    db: Session,
+    perfil: PerfilUsuarioTemplate,
+    data: PerfilTemplateUpdate,
+    *,
+    actor: User | None = None,
+) -> PerfilTemplateOut:
+    if data.nome is not None:
+        nome = data.nome.strip()
+        if not nome:
+            raise ValueError("Nome do perfil é obrigatório")
+        if nome != perfil.nome:
+            conflito = db.exec(
+                select(PerfilUsuarioTemplate).where(
+                    PerfilUsuarioTemplate.nome == nome,
+                    PerfilUsuarioTemplate.id != perfil.id,
+                )
+            ).first()
+            if conflito:
+                raise ValueError("Já existe um perfil com este nome")
+            perfil.nome = nome
+
+    if data.descricao is not None:
+        perfil.descricao = data.descricao.strip()
+    if data.cor is not None:
+        perfil.cor = data.cor.strip() or "teal"
+    if data.ativo is not None:
+        perfil.ativo = bool(data.ativo)
+
+    config = _parse_permissoes_json(perfil.permissoes_json)
+    alterou_config = False
+    for campo in _CAMPOS_CONFIG_PERFIL:
+        valor = getattr(data, campo, None)
+        if valor is not None:
+            config[campo] = valor
+            alterou_config = True
+
+    if alterou_config:
+        config_norm = _normalizar_config_permissoes(db, config)
+        perfil.permissoes_json = json.dumps(config_norm, ensure_ascii=False)
+
+    perfil.updated_at = datetime.utcnow()
+    db.add(perfil)
+    _registrar_auditoria_perfil(db, actor, "UPDATE_PERFIL_TEMPLATE", perfil)
+    db.commit()
+    db.refresh(perfil)
+    return _perfil_to_out(perfil)
+
+
+def alternar_ativo_perfil_template(
+    db: Session,
+    perfil: PerfilUsuarioTemplate,
+    *,
+    ativo: bool | None = None,
+    actor: User | None = None,
+) -> PerfilTemplateOut:
+    perfil.ativo = (not perfil.ativo) if ativo is None else bool(ativo)
+    perfil.updated_at = datetime.utcnow()
+    db.add(perfil)
+    _registrar_auditoria_perfil(
+        db,
+        actor,
+        "TOGGLE_PERFIL_TEMPLATE",
+        perfil,
+        {"novo_ativo": bool(perfil.ativo)},
+    )
+    db.commit()
+    db.refresh(perfil)
+    return _perfil_to_out(perfil)

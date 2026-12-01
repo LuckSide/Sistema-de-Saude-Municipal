@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 from pydantic import BaseModel, Field
 
@@ -114,6 +115,87 @@ class UserOut(BaseModel):
     is_superuser: bool
     is_active: bool
     must_change_password: bool = False
+
+
+class UsuarioConfigBaseOut(BaseModel):
+    """Configuração operacional e permissões extraídas de um usuário (sem dados pessoais)."""
+
+    area: str = Field(default="painel", pattern="^(painel|ferramentas)$")
+    telas: list[str] = Field(default_factory=list)
+    acoes: dict[str, list[str]] = Field(default_factory=dict)
+    permite_retroativo: bool = True
+    restringir_psf_unidade_medico: bool = False
+    restringir_medicos_especificos: bool = False
+    medicos_autorizados_ids: list[int] = Field(default_factory=list)
+    restringir_cbos: bool = False
+    cbos_bloqueados: list[str] = Field(default_factory=list)
+    restringir_tipos_marcacao_direta: bool = False
+    tipos_marcacao_direta_ids: list[int] = Field(default_factory=list)
+    restringir_tipos_fila_tfd: bool = False
+    tipos_fila_tfd_ids: list[int] = Field(default_factory=list)
+    restringir_tipos_fila_lab: bool = False
+    tipos_fila_lab_ids: list[int] = Field(default_factory=list)
+
+
+class PerfilTemplateCreate(BaseModel):
+    nome: str = Field(min_length=2, max_length=80)
+    descricao: str = Field(default="", max_length=255)
+    cor: str = Field(default="teal", max_length=32)
+    ativo: bool = True
+    base_user_id: int | None = None
+    area: str | None = Field(default=None, pattern="^(painel|ferramentas)$")
+    telas: list[str] | None = None
+    acoes: dict[str, list[str]] | None = None
+    permite_retroativo: bool | None = None
+    restringir_psf_unidade_medico: bool | None = None
+    restringir_medicos_especificos: bool | None = None
+    medicos_autorizados_ids: list[int] | None = None
+    restringir_cbos: bool | None = None
+    cbos_bloqueados: list[str] | None = None
+    restringir_tipos_marcacao_direta: bool | None = None
+    tipos_marcacao_direta_ids: list[int] | None = None
+    restringir_tipos_fila_tfd: bool | None = None
+    tipos_fila_tfd_ids: list[int] | None = None
+    restringir_tipos_fila_lab: bool | None = None
+    tipos_fila_lab_ids: list[int] | None = None
+
+
+class PerfilTemplateUpdate(BaseModel):
+    nome: str | None = Field(default=None, min_length=2, max_length=80)
+    descricao: str | None = Field(default=None, max_length=255)
+    cor: str | None = Field(default=None, max_length=32)
+    ativo: bool | None = None
+    area: str | None = Field(default=None, pattern="^(painel|ferramentas)$")
+    telas: list[str] | None = None
+    acoes: dict[str, list[str]] | None = None
+    permite_retroativo: bool | None = None
+    restringir_psf_unidade_medico: bool | None = None
+    restringir_medicos_especificos: bool | None = None
+    medicos_autorizados_ids: list[int] | None = None
+    restringir_cbos: bool | None = None
+    cbos_bloqueados: list[str] | None = None
+    restringir_tipos_marcacao_direta: bool | None = None
+    tipos_marcacao_direta_ids: list[int] | None = None
+    restringir_tipos_fila_tfd: bool | None = None
+    tipos_fila_tfd_ids: list[int] | None = None
+    restringir_tipos_fila_lab: bool | None = None
+    tipos_fila_lab_ids: list[int] | None = None
+
+
+class PerfilTemplateOut(UsuarioConfigBaseOut):
+    id: int
+    nome: str
+    descricao: str
+    cor: str
+    ativo: bool
+    padrao_sistema: bool
+    criado_por_id: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PerfilAtivoToggleIn(BaseModel):
+    ativo: bool | None = None
 
 
 # ---------- Dashboard customizável ----------

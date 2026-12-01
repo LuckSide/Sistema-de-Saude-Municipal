@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, func, select
@@ -7,15 +7,34 @@ from app.core.deps import get_current_user, get_db, require_superuser
 from app.core.pagination import Pagina, paginar
 from app.models.tfd import Paciente
 from app.models.user import (
+    PerfilUsuarioTemplate,
     User,
     UsuarioCboBloqueado,
     UsuarioMedico,
     UsuarioTipoFila,
     UsuarioTipoMarcacaoDireta,
 )
-from app.schemas import PrimeiraTrocaIn, ResetSenhaOut, TrocarSenhaIn, UserCreate, UserOut, UserUpdate
+from app.schemas import (
+    PerfilAtivoToggleIn,
+    PerfilTemplateCreate,
+    PerfilTemplateOut,
+    PerfilTemplateUpdate,
+    PrimeiraTrocaIn,
+    ResetSenhaOut,
+    TrocarSenhaIn,
+    UserCreate,
+    UserOut,
+    UserUpdate,
+    UsuarioConfigBaseOut,
+)
+from app.services.permissoes import need_perm
 from app.services.users import (
+    alternar_ativo_perfil_template,
+    atualizar_perfil_template,
     create_user,
+    criar_perfil_template,
+    extrair_config_base_usuario,
+    listar_perfis_template,
     primeira_troca,
     reset_senha,
     to_out,
@@ -85,6 +104,78 @@ def resumo_usuarios(
         "com_vinculo": com_vinculo,
         "sem_vinculo": max(0, total - com_vinculo),
     }
+
+
+@router.get("/perfis", response_model=list[PerfilTemplateOut])
+def listar_perfis(
+    somente_ativos: bool = Query(default=False),
+    q: str = Query(default="", max_length=80),
+    db: Session = Depends(get_db),
+    _: User = Depends(need_perm("usuarios", "ver")),
+):
+    return listar_perfis_template(db, somente_ativos=somente_ativos, q=q)
+
+
+@router.post("/perfis", response_model=PerfilTemplateOut, status_code=status.HTTP_201_CREATED)
+def criar_perfil(
+    data: PerfilTemplateCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(need_perm("usuarios", "criar")),
+):
+    try:
+        return criar_perfil_template(db, data, actor=actor)
+    except (ValueError, IntegrityError) as e:
+        db.rollback()
+        msg = str(e)
+        if isinstance(e, IntegrityError) or "duplicate" in msg.lower() or "unique" in msg.lower():
+            msg = "Já existe um perfil com este nome"
+        raise HTTPException(status_code=400, detail=msg)
+
+
+@router.put("/perfis/{perfil_id}", response_model=PerfilTemplateOut)
+def atualizar_perfil(
+    perfil_id: int,
+    data: PerfilTemplateUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(need_perm("usuarios", "editar")),
+):
+    perfil = db.get(PerfilUsuarioTemplate, perfil_id)
+    if not perfil:
+        raise HTTPException(status_code=404, detail="Perfil não encontrado")
+    try:
+        return atualizar_perfil_template(db, perfil, data, actor=actor)
+    except (ValueError, IntegrityError) as e:
+        db.rollback()
+        msg = str(e)
+        if isinstance(e, IntegrityError) or "duplicate" in msg.lower() or "unique" in msg.lower():
+            msg = "Já existe um perfil com este nome"
+        raise HTTPException(status_code=400, detail=msg)
+
+
+@router.patch("/perfis/{perfil_id}/ativo", response_model=PerfilTemplateOut)
+def alternar_ativo_perfil(
+    perfil_id: int,
+    data: PerfilAtivoToggleIn | None = Body(default=None),
+    db: Session = Depends(get_db),
+    actor: User = Depends(need_perm("usuarios", "editar")),
+):
+    perfil = db.get(PerfilUsuarioTemplate, perfil_id)
+    if not perfil:
+        raise HTTPException(status_code=404, detail="Perfil não encontrado")
+    ativo = data.ativo if data is not None else None
+    return alternar_ativo_perfil_template(db, perfil, ativo=ativo, actor=actor)
+
+
+@router.get("/{user_id}/configuracao-base", response_model=UsuarioConfigBaseOut)
+def obter_configuracao_base_usuario(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(need_perm("usuarios", "ver")),
+):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    return extrair_config_base_usuario(db, user)
 
 
 @router.get("/", response_model=Pagina[UserOut])

@@ -341,6 +341,83 @@ export const primeiraTrocaSenha = (nova_senha: string, confirmar_senha: string, 
 export const resetSenhaUsuario = (id: number) =>
   api.post<{ ok: boolean; senha_temporaria: string; detail: string }>(`/api/usuarios/${id}/reset-senha`).then((r) => r.data);
 
+export const fetchUsers = fetchUsuarios;
+
+export type UsuarioConfigBase = {
+  user_id?: number;
+  username?: string;
+  nome?: string;
+  area: "painel" | "ferramentas";
+  telas: string[];
+  acoes: Record<string, string[]>;
+  permite_retroativo: boolean;
+  restringir_psf_unidade_medico: boolean;
+  restringir_medicos_especificos: boolean;
+  medicos_autorizados_ids: number[];
+  restringir_cbos: boolean;
+  cbos_bloqueados: string[];
+  restringir_tipos_marcacao_direta: boolean;
+  tipos_marcacao_direta_ids: number[];
+  restringir_tipos_fila_tfd: boolean;
+  tipos_fila_tfd_ids: number[];
+  restringir_tipos_fila_lab: boolean;
+  tipos_fila_lab_ids: number[];
+};
+
+export type PerfilUsuarioTemplateIn = {
+  nome: string;
+  descricao?: string | null;
+  cor?: string;
+  area: "painel" | "ferramentas";
+  telas: string[];
+  acoes: Record<string, string[]>;
+  permite_retroativo: boolean;
+  restringir_psf_unidade_medico: boolean;
+  restringir_medicos_especificos: boolean;
+  medicos_autorizados_ids: number[];
+  restringir_cbos: boolean;
+  cbos_bloqueados: string[];
+  restringir_tipos_marcacao_direta: boolean;
+  tipos_marcacao_direta_ids: number[];
+  restringir_tipos_fila_tfd: boolean;
+  tipos_fila_tfd_ids: number[];
+  restringir_tipos_fila_lab: boolean;
+  tipos_fila_lab_ids: number[];
+  ativo?: boolean;
+};
+
+export type PerfilUsuarioTemplate = PerfilUsuarioTemplateIn & {
+  id: number;
+  slug?: string;
+  cor: string;
+  eh_sistema?: boolean;
+  ativo: boolean;
+  criado_em?: string | null;
+  atualizado_em?: string | null;
+  total_usuarios?: number;
+};
+
+export type PerfilTag = PerfilUsuarioTemplate;
+export type PerfilTagConfiguracao = UsuarioConfigBase;
+
+export const fetchPerfisTags = (params?: { somente_ativos?: boolean; q?: string }): Promise<PerfilUsuarioTemplate[]> =>
+  api.get<PerfilUsuarioTemplate[]>("/api/usuarios/perfis", { params }).then((r) => r.data);
+
+export const createPerfilTag = (payload: PerfilUsuarioTemplateIn): Promise<PerfilUsuarioTemplate> =>
+  api.post<PerfilUsuarioTemplate>("/api/usuarios/perfis", payload).then((r) => r.data);
+
+export const updatePerfilTag = (
+  id: number,
+  payload: Partial<PerfilUsuarioTemplateIn>
+): Promise<PerfilUsuarioTemplate> =>
+  api.put<PerfilUsuarioTemplate>(`/api/usuarios/perfis/${id}`, payload).then((r) => r.data);
+
+export const togglePerfilTagAtivo = (id: number, ativo: boolean): Promise<PerfilUsuarioTemplate> =>
+  api.patch<PerfilUsuarioTemplate>(`/api/usuarios/perfis/${id}/ativo`, { ativo }).then((r) => r.data);
+
+export const fetchUsuarioConfiguracaoBase = (userId: number): Promise<UsuarioConfigBase> =>
+  api.get<UsuarioConfigBase>(`/api/usuarios/${userId}/configuracao-base`).then((r) => r.data);
+
 export type SystemSettings = {
   cidade: string;
   uf: string;

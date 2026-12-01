@@ -95,3 +95,31 @@ class UsuarioTipoFila(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     usuario_id: int = Field(foreign_key="usuarios.id", index=True)
     tipo_fila_id: int = Field(foreign_key="tfd_tipos_fila.id", index=True)
+
+
+class PerfilUsuarioTemplate(SQLModel, table=True):
+    """Perfil/tag customizável de permissões e travas operacionais (sem dados pessoais)."""
+
+    __tablename__ = "perfis_usuario_template"
+
+    id: int | None = Field(default=None, primary_key=True)
+    nome: str = Field(index=True, unique=True, max_length=80)
+    descricao: str = Field(default="", max_length=255)
+    cor: str = Field(default="teal", max_length=32)
+    ativo: bool = Field(default=True)
+    padrao_sistema: bool = Field(default=False)
+    permissoes_json: str = Field(
+        default="{}",
+        sa_column=Column(Text, nullable=False, default="{}"),
+    )
+    criado_por_id: int | None = Field(
+        default=None, foreign_key="usuarios.id", index=True
+    )
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
+    )
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
+    )

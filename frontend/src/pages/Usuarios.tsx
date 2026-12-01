@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  BookmarkPlus,
   Copy,
   KeyRound,
   Link2,
@@ -10,6 +11,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Tags,
   Trash2,
   UserCheck,
   UserCog,
@@ -17,10 +19,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  createPerfilTag,
   createUsuario,
   deleteUsuario,
   fetchMedicos,
+  fetchPerfisTags,
   fetchUnidadesSaude,
+  fetchUsuarioConfiguracaoBase,
   fetchUsuarios,
   fetchUsuariosResumo,
   labsListar,
@@ -36,6 +41,8 @@ import {
   type LabTipoMarcacaoDireta,
   type Medico,
   type Paciente,
+  type PerfilTag,
+  type PerfilTagConfiguracao,
   type TipoFila,
   type UnidadeSaude,
   type Usuario,
@@ -46,6 +53,7 @@ import { Combobox, type ComboOption } from "../components/ui/combobox";
 import Paginacao from "../components/Paginacao";
 import ExportarExcel from "../components/ExportarExcel";
 import PermissoesTree from "../components/PermissoesTree";
+import PerfisTagsManager from "../components/PerfisTagsManager";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import BuscaMultiplaMedicos from "../components/BuscaMultiplaMedicos";
 import BuscaMultipla, { type ItemBuscaMultipla } from "../components/BuscaMultipla";
@@ -99,37 +107,15 @@ function resumirModulos(telas: string[]): { rotulo: string; qtd: number }[] {
   return resumo;
 }
 
-const PRESETS_PERMISSAO: { rotulo: string; area: "painel" | "ferramentas"; telas: string[] }[] = [
-  {
-    rotulo: "Operador TFD",
-    area: "painel",
-    telas: ["dashboard", "tfd_viagens", "tfd_pacientes", "tfd_exames", "tfd_agenda", "tfd_relatorio_agendados", "tfd_frota", "tfd_motoristas"],
-  },
-  {
-    rotulo: "Recepção PSF",
-    area: "painel",
-    telas: ["dashboard", "tfd_pacientes", "tfd_fila_lancamento", "lab_fila"],
-  },
-  {
-    rotulo: "Médico",
-    area: "painel",
-    telas: ["dashboard", "tfd_medico", "tfd_pacientes", "tfd_exames"],
-  },
-  {
-    rotulo: "Laboratório",
-    area: "painel",
-    telas: ["dashboard", "lab_recepcao", "lab_marcacao", "lab_fila", "lab_agenda"],
-  },
-  {
-    rotulo: "Farmácia",
-    area: "painel",
-    telas: ["dashboard", "farmacia_estoque", "farmacia_validade", "farmacia_links", "farmacia_insumos"],
-  },
-  {
-    rotulo: "Oxigênio",
-    area: "painel",
-    telas: ["dashboard", "oxigenio_estoque", "oxigenio_equipamentos", "oxigenio_emprestimos", "oxigenio_empresas", "oxigenio_relatorios"],
-  },
+const CORES_TAG_PADRAO = [
+  "#0d9488",
+  "#0284c7",
+  "#4f46e5",
+  "#7c3aed",
+  "#db2777",
+  "#d97706",
+  "#059669",
+  "#475569",
 ];
 
 type Form = {
@@ -157,6 +143,30 @@ type Form = {
   is_superuser: boolean;
   is_active: boolean;
 };
+
+function extrairConfiguracaoForm(f: Form): PerfilTagConfiguracao {
+  return {
+    area: (f.area === "ferramentas" ? "ferramentas" : "painel") as "painel" | "ferramentas",
+    telas: [...f.telas],
+    acoes: sanitizarAcoes(f.acoes),
+    permite_retroativo: f.permite_retroativo,
+    restringir_psf_unidade_medico: f.restringir_psf_unidade_medico,
+    restringir_medicos_especificos: f.restringir_medicos_especificos,
+    medicos_autorizados_ids: [...f.medicos_especificos_ids],
+    restringir_cbos: f.restringir_cbos,
+    cbos_bloqueados: Array.from(new Set(f.cbos_bloqueados.map(apenasDigitos).filter(Boolean))),
+    restringir_tipos_marcacao_direta: f.restringir_tipos_marcacao_direta,
+    tipos_marcacao_direta_ids: [...f.tipos_marcacao_direta_ids],
+    restringir_tipos_fila_tfd: f.restringir_tipos_fila_tfd,
+    tipos_fila_tfd_ids: [...f.tipos_fila_tfd_ids],
+    restringir_tipos_fila_lab: f.restringir_tipos_fila_lab,
+    tipos_fila_lab_ids: [...f.tipos_fila_lab_ids],
+  };
+}
+
+function permissoesForamAlteradas(a: Form, b: Form): boolean {
+  return JSON.stringify(extrairConfiguracaoForm(a)) !== JSON.stringify(extrairConfiguracaoForm(b));
+}
 
 const vazio: Form = {
   username: "",
@@ -206,7 +216,9 @@ function usuarioParaPaciente(u: Usuario): Paciente | null {
 
 export default function Usuarios() {
   const { confirmar } = useConfirm();
+  const [abaPagina, setAbaPagina] = useState<"usuarios" | "perfis">("usuarios");
   const [lista, setLista] = useState<Usuario[]>([]);
+  const [usuariosBase, setUsuariosBase] = useState<Usuario[]>([]);
   const [resumo, setResumo] = useState<UsuariosResumo | null>(null);
   const [carregando, setCarregando] = useState(false);
 
@@ -214,6 +226,21 @@ export default function Usuarios() {
   const [busca, setBusca] = useState("");
   const [filtroArea, setFiltroArea] = useState("");
   const [filtroPerfil, setFiltroPerfil] = useState("");
+
+  // Tags de perfil e clonagem de usuário base
+  const [perfisTags, setPerfisTags] = useState<PerfilTag[]>([]);
+  const [carregandoTags, setCarregandoTags] = useState(false);
+  const [usuarioBaseId, setUsuarioBaseId] = useState("");
+  const [carregandoBase, setCarregandoBase] = useState(false);
+  const [tagAplicadaFeedback, setTagAplicadaFeedback] = useState("");
+
+  // Mini-modal "Salvar como Nova Tag"
+  const [modalNovaTag, setModalNovaTag] = useState(false);
+  const [novaTagNome, setNovaTagNome] = useState("");
+  const [novaTagDescricao, setNovaTagDescricao] = useState("");
+  const [novaTagCor, setNovaTagCor] = useState("#0d9488");
+  const [salvandoNovaTag, setSalvandoNovaTag] = useState(false);
+  const [erroNovaTag, setErroNovaTag] = useState("");
 
   // Modal e formulário
   const [form, setForm] = useState<Form>(vazio);
@@ -236,14 +263,24 @@ export default function Usuarios() {
     isDirty: modalDirty,
   });
 
+  const novaTagDirty = useMemo(
+    () => modalNovaTag && (novaTagNome.trim() !== "" || novaTagDescricao.trim() !== ""),
+    [modalNovaTag, novaTagNome, novaTagDescricao]
+  );
+  const novaTagBackdrop = useBackdropClose({
+    onClose: () => fecharModalNovaTag(),
+    aberto: modalNovaTag,
+    isDirty: novaTagDirty,
+  });
+
   useEffect(() => {
-    if (modal) {
+    if (modal || modalNovaTag) {
       document.body.style.overflow = "hidden";
       return () => {
         document.body.style.overflow = "";
       };
     }
-  }, [modal]);
+  }, [modal, modalNovaTag]);
 
   const [erro, setErro] = useState("");
   const [erroModal, setErroModal] = useState("");
@@ -262,6 +299,28 @@ export default function Usuarios() {
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tiposFila, setTiposFila] = useState<TipoFila[]>([]);
   const [especialidadesCbo, setEspecialidadesCbo] = useState<EspecialidadeCat[]>([]);
+
+  async function carregarPerfisTags() {
+    setCarregandoTags(true);
+    try {
+      const res = await fetchPerfisTags({ somente_ativos: true });
+      const itens = Array.isArray(res) ? res : (res as { items?: PerfilTag[] })?.items ?? [];
+      setPerfisTags(itens);
+    } catch {
+      setPerfisTags([]);
+    } finally {
+      setCarregandoTags(false);
+    }
+  }
+
+  async function carregarUsuariosBase() {
+    try {
+      const res = await fetchUsuarios(1, 500);
+      setUsuariosBase(pagData<Usuario>(res));
+    } catch {
+      // Fallback: mantém lista atual se falhar
+    }
+  }
 
   async function carregar(
     p = page,
@@ -295,6 +354,8 @@ export default function Usuarios() {
 
   useEffect(() => {
     carregar(1, pageSize, "", "", "").catch(() => setErro("Falha ao carregar usuários."));
+    carregarPerfisTags();
+    carregarUsuariosBase();
     fetchMedicos().then(setMedicos).catch(() => {});
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
     labsListar().then(setLabs).catch(() => {});
@@ -449,7 +510,10 @@ export default function Usuarios() {
         setOk(`Conta ${form.username.trim()} criada e vinculada com senha temporária.`);
         fecharModal();
       }
-      await carregar(page, pageSize, busca, filtroArea, filtroPerfil);
+      await Promise.all([
+        carregar(page, pageSize, busca, filtroArea, filtroPerfil),
+        carregarUsuariosBase(),
+      ]);
     } catch (e: unknown) {
       const msg =
         (e as { response?: { data?: { detail?: string } } }).response?.data
@@ -460,10 +524,133 @@ export default function Usuarios() {
     }
   }
 
+  /**
+   * Aplica exclusivamente permissões e travas operacionais no formulário,
+   * preservando integralmente os campos pessoais e de vínculo do usuário.
+   */
+  function aplicarConfiguracaoNoForm(cfg: PerfilTagConfiguracao) {
+    setForm((f) => ({
+      ...f,
+      area: cfg.area || f.area,
+      telas: Array.isArray(cfg.telas) ? [...cfg.telas] : f.telas,
+      acoes: sanitizarAcoes(cfg.acoes),
+      permite_retroativo:
+        cfg.permite_retroativo !== undefined ? Boolean(cfg.permite_retroativo) : f.permite_retroativo,
+      restringir_psf_unidade_medico: Boolean(cfg.restringir_psf_unidade_medico),
+      restringir_medicos_especificos: Boolean(cfg.restringir_medicos_especificos),
+      medicos_especificos_ids: [...(cfg.medicos_autorizados_ids ?? [])],
+      restringir_cbos: Boolean(cfg.restringir_cbos),
+      cbos_bloqueados: [...(cfg.cbos_bloqueados ?? [])],
+      restringir_tipos_marcacao_direta: Boolean(cfg.restringir_tipos_marcacao_direta),
+      tipos_marcacao_direta_ids: [...(cfg.tipos_marcacao_direta_ids ?? [])],
+      restringir_tipos_fila_tfd: Boolean(cfg.restringir_tipos_fila_tfd),
+      tipos_fila_tfd_ids: [...(cfg.tipos_fila_tfd_ids ?? [])],
+      restringir_tipos_fila_lab: Boolean(cfg.restringir_tipos_fila_lab),
+      tipos_fila_lab_ids: [...(cfg.tipos_fila_lab_ids ?? [])],
+    }));
+  }
+
+  function aplicarPerfilTag(tag: PerfilTag) {
+    setErroModal("");
+    aplicarConfiguracaoNoForm(tag);
+    setTagAplicadaFeedback(
+      `Tag "${tag.nome}" aplicada: permissões e restrições preenchidas (ajuste livremente antes de salvar).`
+    );
+  }
+
+  async function selecionarUsuarioBase(novoId: string) {
+    setErroModal("");
+    if (!novoId) {
+      setUsuarioBaseId("");
+      return;
+    }
+
+    if (permissoesForamAlteradas(form, formSnapshot)) {
+      const confirmado = await confirmar({
+        titulo: "Sobrescrever permissões e restrições?",
+        descricao:
+          "Você já alterou permissões ou travas manualmente neste formulário. Deseja substituí-las pela configuração do usuário selecionado? (Dados pessoais e vínculos serão mantidos.)",
+        textoConfirmar: "Sobrescrever",
+        variante: "warning",
+      });
+      if (!confirmado) return;
+    }
+
+    setCarregandoBase(true);
+    try {
+      const cfg = await fetchUsuarioConfiguracaoBase(Number(novoId));
+      aplicarConfiguracaoNoForm(cfg);
+      setUsuarioBaseId(novoId);
+      const baseUser = usuariosBase.find((u) => String(u.id) === novoId) || lista.find((u) => String(u.id) === novoId);
+      const nomeBase = baseUser ? baseUser.nome || baseUser.username : `#${novoId}`;
+      setTagAplicadaFeedback(
+        `Configuração de acesso copiada de "${nomeBase}" (campos pessoais e vínculos preservados).`
+      );
+    } catch (e: unknown) {
+      const msg =
+        (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
+        "Falha ao carregar configuração base do usuário selecionado.";
+      setErroModal(msg);
+    } finally {
+      setCarregandoBase(false);
+    }
+  }
+
+  function abrirModalNovaTag() {
+    setErroNovaTag("");
+    setNovaTagNome("");
+    setNovaTagDescricao("");
+    setNovaTagCor("#0d9488");
+    setModalNovaTag(true);
+  }
+
+  function fecharModalNovaTag() {
+    setModalNovaTag(false);
+    setNovaTagNome("");
+    setNovaTagDescricao("");
+    setNovaTagCor("#0d9488");
+    setErroNovaTag("");
+  }
+
+  async function salvarNovaTag() {
+    setErroNovaTag("");
+    if (!novaTagNome.trim()) {
+      setErroNovaTag("Informe um nome para a nova tag.");
+      return;
+    }
+    if (form.telas.length === 0) {
+      setErroNovaTag("Selecione ao menos 1 tela permitida antes de salvar como tag.");
+      return;
+    }
+    setSalvandoNovaTag(true);
+    try {
+      const criada = await createPerfilTag({
+        nome: novaTagNome.trim(),
+        descricao: novaTagDescricao.trim() || undefined,
+        cor: novaTagCor || "#0d9488",
+        ativo: true,
+        ...extrairConfiguracaoForm(form),
+      });
+      await carregarPerfisTags();
+      setTagAplicadaFeedback(`Nova tag "${criada?.nome || novaTagNome.trim()}" salva e adicionada à lista.`);
+      fecharModalNovaTag();
+    } catch (e: unknown) {
+      const msg =
+        (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
+        "Erro ao salvar nova tag.";
+      setErroNovaTag(msg);
+    } finally {
+      setSalvandoNovaTag(false);
+    }
+  }
+
   function abrirModal(u?: Usuario) {
     setErroModal("");
     setOk("");
     setTemporaria(null);
+    setUsuarioBaseId("");
+    setTagAplicadaFeedback("");
+    carregarPerfisTags();
     let proximoForm: Form = vazio;
     if (u) {
       setEditId(u.id);
@@ -513,6 +700,9 @@ export default function Usuarios() {
     setEditUserObj(null);
     setPacienteVinculado(null);
     setUsernameEditadoManual(false);
+    setUsuarioBaseId("");
+    setTagAplicadaFeedback("");
+    fecharModalNovaTag();
     setForm(vazio);
     setFormSnapshot(vazio);
     setErroModal("");
@@ -765,6 +955,17 @@ export default function Usuarios() {
         })),
     [labs, form.laboratorio_id]
   );
+  const usuarioBaseOptions = useMemo<ComboOption[]>(() => {
+    const fonte = usuariosBase.length > 0 ? usuariosBase : lista;
+    return fonte
+      .filter((u) => u.id !== editId)
+      .map((u) => ({
+        value: String(u.id),
+        label: u.nome ? `${u.nome} (${u.username})` : u.username,
+        sub: `${u.area} · ${u.is_superuser ? "Superuser" : `${u.telas?.length ?? 0} tela(s)`}`,
+        keywords: [u.username, u.nome, u.area].filter(Boolean).join(" "),
+      }));
+  }, [usuariosBase, lista, editId]);
 
   return (
     <div className="space-y-5">
@@ -784,13 +985,52 @@ export default function Usuarios() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ExportarExcel url="/api/usuarios/exportar" arquivo="usuarios" />
-          <Button onClick={() => abrirModal()}>
-            <Plus className="h-4 w-4" /> Novo Usuário
-          </Button>
+          <div className="inline-flex rounded-xl border border-sus-900/10 bg-sand/50 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAbaPagina("usuarios");
+                carregarPerfisTags();
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
+                abaPagina === "usuarios"
+                  ? "bg-sus-900 text-white shadow-xs"
+                  : "text-ink/70 hover:text-sus-950"
+              )}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Usuários
+            </button>
+            <button
+              type="button"
+              onClick={() => setAbaPagina("perfis")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
+                abaPagina === "perfis"
+                  ? "bg-sus-900 text-white shadow-xs"
+                  : "text-ink/70 hover:text-sus-950"
+              )}
+            >
+              <Tags className="h-3.5 w-3.5" />
+              Perfis / Tags de Acesso
+            </button>
+          </div>
+          {abaPagina === "usuarios" && (
+            <>
+              <ExportarExcel url="/api/usuarios/exportar" arquivo="usuarios" />
+              <Button onClick={() => abrirModal()}>
+                <Plus className="h-4 w-4" /> Novo Usuário
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
+      {abaPagina === "perfis" ? (
+        <PerfisTagsManager />
+      ) : (
+        <>
       {/* Cards de resumo ocupando toda a largura */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Card
@@ -1230,6 +1470,8 @@ export default function Usuarios() {
           onPage={(p) => carregar(p, pageSize, busca, filtroArea, filtroPerfil)}
         />
       </Card>
+        </>
+      )}
 
       {/* Modal amplo em 2 colunas aproveitando espaço horizontal */}
       {modal &&
@@ -1342,7 +1584,44 @@ export default function Usuarios() {
             {/* Corpo rolável organizado por abas */}
             <div className="flex-1 overflow-y-auto p-6">
               {abaModal === "dados" && (
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
+                    <div className="grid grid-cols-1 items-end gap-3 lg:grid-cols-12">
+                      <div className="lg:col-span-6">
+                        <Label>Usar usuário existente como base</Label>
+                        <Combobox
+                          value={usuarioBaseId}
+                          disabled={carregandoBase}
+                          onChange={(val) => {
+                            void selecionarUsuarioBase(val);
+                          }}
+                          options={usuarioBaseOptions}
+                          placeholder="Selecionar usuário para copiar permissões e travas…"
+                          allLabel="Nenhum (configurar manualmente)"
+                          searchPlaceholder="Buscar usuário por nome, login ou área…"
+                          emptyText="Nenhum usuário encontrado"
+                        />
+                      </div>
+                      <div className="lg:col-span-6 text-xs text-ink/65">
+                        {carregandoBase ? (
+                          <span className="font-semibold text-teal">
+                            Carregando permissões e restrições do usuário base…
+                          </span>
+                        ) : (
+                          <span>
+                            Copia apenas <b>área, módulos, ações e restrições</b>. Nome, login, pessoa vinculada, lotação e status permanecem intactos.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    {tagAplicadaFeedback && (
+                      <p className="mt-2 rounded-lg border border-teal/25 bg-teal/10 px-3 py-1.5 text-xs font-semibold text-sus-950">
+                        {tagAplicadaFeedback}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
                   {/* Coluna Esquerda: Pessoa do Município + Credenciais */}
                   <div className="space-y-4 lg:col-span-6">
                     <div className="rounded-2xl border border-teal/25 bg-teal/5 p-4 space-y-3">
@@ -1529,12 +1808,13 @@ export default function Usuarios() {
                       </div>
                     </div>
                   </div>
+                  </div>
                 </div>
               )}
 
               {abaModal === "modulos" && (
                 <div className="flex flex-col space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <Label className="mb-0">Permissões — módulos, telas e ações *</Label>
                       <p className="text-xs text-ink/55">
@@ -1543,28 +1823,59 @@ export default function Usuarios() {
                           : `${form.telas.length} permissão(ões) selecionada(s).`}
                       </p>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {PRESETS_PERMISSAO.map((preset) => (
-                        <button
-                          key={preset.rotulo}
-                          type="button"
-                          onClick={() =>
-                            setForm((f) => ({
-                              ...f,
-                              area: preset.area,
-                              telas: preset.telas,
-                              acoes: {},
-                            }))
-                          }
-                          className="rounded-lg border border-sus-900/15 bg-sand/50 px-2.5 py-1 text-[11px] font-semibold text-sus-900 transition hover:bg-sus-100"
-                        >
-                          {preset.rotulo}
-                        </button>
-                      ))}
-                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={abrirModalNovaTag}
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" />
+                      Salvar como Nova Tag
+                    </Button>
                   </div>
 
-                  <div className="max-h-[58vh] overflow-y-auto rounded-2xl border border-sus-900/10 bg-sand/20 p-3">
+                  <div className="rounded-xl border border-sus-900/10 bg-sand/30 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-sus-900/70">
+                        Aplicar Tag de Perfil ({perfisTags.length})
+                      </span>
+                      {carregandoTags && (
+                        <span className="text-[11px] text-ink/50">Carregando tags…</span>
+                      )}
+                    </div>
+                    {perfisTags.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {perfisTags.map((tag) => (
+                          <button
+                            key={tag.id}
+                            type="button"
+                            title={tag.descricao || undefined}
+                            onClick={() => aplicarPerfilTag(tag)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-sus-900/15 bg-white px-2.5 py-1 text-[11px] font-semibold text-sus-900 transition hover:border-teal/50 hover:bg-teal/5"
+                          >
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: tag.cor || "#0d9488" }}
+                            />
+                            {tag.nome}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      !carregandoTags && (
+                        <p className="text-xs text-ink/55">
+                          Nenhuma tag de perfil ativa cadastrada. Configure abaixo e clique em "Salvar como Nova Tag".
+                        </p>
+                      )
+                    )}
+                    {tagAplicadaFeedback && (
+                      <p className="rounded-lg border border-teal/25 bg-teal/10 px-2.5 py-1 text-[11px] font-semibold text-sus-950">
+                        {tagAplicadaFeedback}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="max-h-[54vh] overflow-y-auto rounded-2xl border border-sus-900/10 bg-sand/20 p-3">
                     <PermissoesTree
                       telas={form.telas}
                       acoes={form.acoes}
@@ -1857,6 +2168,123 @@ export default function Usuarios() {
         </div>,
         document.body
       )}
+
+      {/* Mini-modal: Salvar configuração atual como Nova Tag */}
+      {modalNovaTag &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-sus-950/60 backdrop-blur-xs overflow-y-auto"
+            onMouseDown={novaTagBackdrop.onMouseDown}
+            onMouseUp={novaTagBackdrop.onMouseUp}
+            onClick={novaTagBackdrop.onClick}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-sus-900/15 bg-white shadow-2xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-sus-900/10 bg-sand/40 px-5 py-3.5">
+                <div className="flex items-center gap-2.5">
+                  <div className="rounded-lg bg-teal/15 p-1.5 text-teal">
+                    <BookmarkPlus className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-sus-950">
+                      Salvar como Nova Tag de Perfil
+                    </h3>
+                    <p className="text-[11px] text-ink/55">
+                      Grava área, {form.telas.length} tela(s), ações e restrições atuais.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => novaTagBackdrop.fecharProtegido()}
+                  className="rounded-lg p-1.5 text-ink/50 hover:bg-sand"
+                  aria-label="Fechar"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3 p-5">
+                <div>
+                  <Label>Nome da Tag *</Label>
+                  <Input
+                    value={novaTagNome}
+                    onChange={(e) => setNovaTagNome(e.target.value)}
+                    placeholder="ex: Recepção PSF Padrão"
+                    autoFocus
+                  />
+                </div>
+
+                <div>
+                  <Label>Descrição (opcional)</Label>
+                  <Input
+                    value={novaTagDescricao}
+                    onChange={(e) => setNovaTagDescricao(e.target.value)}
+                    placeholder="Resumo do perfil de acesso"
+                  />
+                </div>
+
+                <div>
+                  <Label>Cor de identificação</Label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {CORES_TAG_PADRAO.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNovaTagCor(c)}
+                        className={cn(
+                          "h-6 w-6 rounded-full border-2 transition",
+                          novaTagCor === c ? "border-sus-950 scale-110" : "border-transparent"
+                        )}
+                        style={{ backgroundColor: c }}
+                        aria-label={`Cor ${c}`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={novaTagCor}
+                      onChange={(e) => setNovaTagCor(e.target.value)}
+                      className="h-7 w-9 cursor-pointer rounded border border-sus-900/15 bg-white p-0.5"
+                      title="Escolher cor personalizada"
+                    />
+                  </div>
+                </div>
+
+                {erroNovaTag && (
+                  <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {erroNovaTag}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-sus-900/10 bg-sand/30 px-5 py-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => novaTagBackdrop.fecharProtegido()}
+                  disabled={salvandoNovaTag}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={salvarNovaTag}
+                  disabled={salvandoNovaTag}
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  {salvandoNovaTag ? "Salvando…" : "Salvar Tag"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
