@@ -42,6 +42,7 @@ import {
   type UnidadeSaude,
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
+import { filtrarTiposFilaPermitidos, podeCancelarPedido } from "../../permissoes";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
@@ -881,7 +882,15 @@ export default function FilaExames() {
     // Opções com contagem p/ Tipo / Procedimento / CBO ao abrir a tela + filas cadastradas no banco.
     carregarOpcoes("aguardando").catch(() => {});
     tfdTipos({ ativos: true, limit: 500 })
-      .then((r) => setTiposCadastrados(pagData<TipoFila>(r).filter((t) => t.ativo)))
+      .then((r) =>
+        setTiposCadastrados(
+          filtrarTiposFilaPermitidos(
+            user,
+            pagData<TipoFila>(r).filter((t) => t.ativo && t.tipo_fila !== "EXAME_LABORATORIAL"),
+            "tfd"
+          )
+        )
+      )
       .catch(() => setTiposCadastrados([]));
     fetchMedicos({ somente_ativos: true })
       .then((m) => { setMedicos(m); setMedicosErro(""); })
@@ -1844,7 +1853,9 @@ export default function FilaExames() {
                     <button onClick={() => setComprovante(e)} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Comprovante / QR"><QrCode className="h-4 w-4" /></button>
                   )}
                   <button onClick={() => abrirModal(e.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
-                  <button onClick={() => { setRemoverAlvo(e); setRemoverMotivo(""); setErro(""); }} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Remover da fila"><Trash2 className="h-4 w-4" /></button>
+                  {podeCancelarPedido(user, e, ["tfd_exames", "tfd_agenda"], ["tfd_fila_lancamento"], ["aguardando", "pendente", "na_fila", ""]) && (
+                    <button onClick={() => { setRemoverAlvo(e); setRemoverMotivo(""); setErro(""); }} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Remover da fila"><Trash2 className="h-4 w-4" /></button>
+                  )}
                 </div></td>
               </tr>
             ))}

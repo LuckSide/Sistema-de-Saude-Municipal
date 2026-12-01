@@ -1549,12 +1549,18 @@ export default function QuadroViagens() {
   const escalaGrade = useMemo(() => {
     const modo = (ehMobile || qtdDias === 1) ? "amplo" : (qtdDias === 3 ? "medio" : "compacto");
     if (modo === "amplo") {
+      const gridAmplo = ehMobile
+        ? "grid grid-cols-1 gap-2.5"
+        : "grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3";
       return {
         modo,
+        multiColuna: !ehMobile,
+        destinosGrid: gridAmplo,
+        viagensGrid: gridAmplo,
         colunaPad: "p-3.5 sm:p-4",
         diaNome: "text-xs font-bold",
         diaNumero: "text-base font-extrabold",
-        viagemPad: "p-3 mb-2.5",
+        viagemPad: "p-3",
         viagemTitulo: "text-sm font-extrabold",
         viagemVeiculo: "text-xs px-2 py-0.5",
         viagemMotorista: "text-xs",
@@ -1565,12 +1571,16 @@ export default function QuadroViagens() {
       };
     }
     if (modo === "medio") {
+      const gridMedio = "grid grid-cols-1 gap-2 xl:grid-cols-2";
       return {
         modo,
+        multiColuna: true,
+        destinosGrid: gridMedio,
+        viagensGrid: gridMedio,
         colunaPad: "p-2.5 sm:p-3",
         diaNome: "text-[11px] font-bold",
         diaNumero: "text-sm font-extrabold",
-        viagemPad: "p-2.5 mb-2",
+        viagemPad: "p-2.5",
         viagemTitulo: "text-xs font-extrabold",
         viagemVeiculo: "text-[11px] px-2 py-0.5",
         viagemMotorista: "text-[11px]",
@@ -1583,10 +1593,13 @@ export default function QuadroViagens() {
     // compacto (5 a 7 dias)
     return {
       modo,
+      multiColuna: false,
+      destinosGrid: "grid grid-cols-1 gap-2",
+      viagensGrid: "grid grid-cols-1 gap-1.5",
       colunaPad: "p-2",
       diaNome: "text-[10px] font-bold",
       diaNumero: "text-xs font-extrabold",
-      viagemPad: "p-2 mb-1.5",
+      viagemPad: "p-2",
       viagemTitulo: "text-[11px] font-bold leading-tight",
       viagemVeiculo: "text-[10px] px-1.5 py-0.5",
       viagemMotorista: "text-[10px]",
@@ -1945,22 +1958,27 @@ export default function QuadroViagens() {
                       <p className="text-xs font-medium text-ink/40">Sem viagens</p>
                     </div>
                   )}
-                  {colunas.map((dd) => (
-                    <div key={dd.destino} className="mb-2.5 rounded-xl bg-sand/50 p-2.5">
-                      <div className="mb-1.5 flex items-center gap-1.5">
-                        <p className="truncate text-xs font-extrabold text-sus-950">{dd.destino}</p>
-                        {podeGerirFrota && podeEditar && dd.viagens.length === 0 && (data >= hoje || podeEditarPassadas) && (
-                          <button
-                            type="button"
-                            onClick={() => gerarViagemAuto(data, dd.destino)}
-                            className="ml-auto inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1 text-[10px] font-bold text-white hover:brightness-110"
-                            title="Gerar viagem com base nos pacientes da fila e organizar passageiros"
-                          >
-                            <Sparkles className="h-3 w-3" /> Gerar viagem
-                          </button>
-                        )}
-                      </div>
-                      {dd.viagens.map((v) => {
+                  <div className={escalaGrade.destinosGrid}>
+                    {colunas.map((dd) => (
+                      <div
+                        key={dd.destino}
+                        className={`min-w-0 rounded-xl bg-sand/50 p-2.5 ${escalaGrade.multiColuna && dd.viagens.length > 1 ? "col-span-full" : ""}`}
+                      >
+                        <div className="mb-1.5 flex items-center gap-1.5">
+                          <p className="truncate text-xs font-extrabold text-sus-950">{dd.destino}</p>
+                          {podeGerirFrota && podeEditar && dd.viagens.length === 0 && (data >= hoje || podeEditarPassadas) && (
+                            <button
+                              type="button"
+                              onClick={() => gerarViagemAuto(data, dd.destino)}
+                              className="ml-auto inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1 text-[10px] font-bold text-white hover:brightness-110"
+                              title="Gerar viagem com base nos pacientes da fila e organizar passageiros"
+                            >
+                              <Sparkles className="h-3 w-3" /> Gerar viagem
+                            </button>
+                          )}
+                        </div>
+                        <div className={escalaGrade.viagensGrid}>
+                          {dd.viagens.map((v) => {
                         const chave = `${v.id}`;
                         const bloqueado = !!destArrasto && !destinoCompativel(destArrasto, v.destino);
                         const arrastViag = arrastando?.startsWith("viag:") ?? false;
@@ -2018,7 +2036,7 @@ export default function QuadroViagens() {
                                 mover(vid, pid, v.id, v.destino);
                               }
                             }}
-                            className={`${escalaGrade.viagemPad} rounded-xl border bg-white ${bloqueado ? "border-red-400 ring-1 ring-red-300" : arrastando ? "border-dashed border-teal" : "border-sus-900/15"} ${podeGerirFrota ? "cursor-grab active:cursor-grabbing" : ""} ${arrastViag && arrastando === `viag:${v.id}:${data}` ? "opacity-50" : ""}`}
+                            className={`min-w-0 ${escalaGrade.viagemPad} rounded-xl border bg-white ${bloqueado ? "border-red-400 ring-1 ring-red-300" : arrastando ? "border-dashed border-teal" : "border-sus-900/15"} ${podeGerirFrota ? "cursor-grab active:cursor-grabbing" : ""} ${arrastViag && arrastando === `viag:${v.id}:${data}` ? "opacity-50" : ""}`}
                             title={bloqueado && destArrasto ? msgDestino(destArrasto) : nomeViagem(v)}
                           >
                             <p className={`truncate font-extrabold text-sus-950 ${escalaGrade.viagemTitulo}`} title={v.nome || nomeViagem(v)}>
@@ -2106,8 +2124,10 @@ export default function QuadroViagens() {
                           </div>
                         );
                       })}
-                    </div>
-                  ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               );
             })}

@@ -117,6 +117,7 @@ export const MODULOS: NoPermissao[] = [
     apenasGrupo: true,
     filhos: [
       { codigo: "tfd_pacientes", rotulo: "Pacientes", icone: Users, rota: "/tfd/pacientes" },
+      { codigo: "documentos_pacientes", rotulo: "Documentos de Pacientes (PDF)", icone: FileText, rota: "/documentos-pacientes" },
       { codigo: "cfg_laboratorios", rotulo: "Prestadores de Serviços", icone: Building2, rota: "/prestadores" },
       { codigo: "tfd_catalogo", rotulo: "Catálogo de Procedimentos", icone: ListOrdered, rota: "/tfd/catalogo" },
       { codigo: "lab_sigtap", rotulo: "Tabela Oficial SIGTAP (SUS)", icone: BookOpenText, rota: "/tfd/catalogo?aba=sigtap" },
@@ -217,6 +218,7 @@ export const PAI_DE: Record<string, string> = {
   tfd_viagens: "tfd",
   tfd_viagens_passadas: "tfd",
   tfd_pacientes: "tfd",
+  documentos_pacientes: "tfd",
   tfd_exames: "tfd",
   tfd_catalogo: "tfd",
   tfd_destinos: "tfd",
@@ -303,4 +305,116 @@ export function acoesEfetivas(acoes: Record<string, Acao[]>, codigo: string): Ac
   if (acoes[codigo]) return acoes[codigo];
   if (!EXCLUSIVAS.has(codigo) && PAI_DE[codigo]) return acoes[PAI_DE[codigo]] ?? todas;
   return todas;
+}
+
+export interface UsuarioRestricaoFila {
+  is_superuser?: boolean;
+  restringir_tipos_fila_tfd?: boolean;
+  tipos_fila_tfd_ids?: number[];
+  restringir_tipos_fila_lab?: boolean;
+  tipos_fila_lab_ids?: number[];
+}
+
+export function podeAcessarTipoFila(
+  user: UsuarioRestricaoFila | null | undefined,
+  tipoFilaId: number | null | undefined,
+  categoria: "tfd" | "lab"
+): boolean {
+  if (!user || user.is_superuser) return true;
+  if (categoria === "tfd") {
+    if (!user.restringir_tipos_fila_tfd) return true;
+    const ids = user.tipos_fila_tfd_ids ?? [];
+    return tipoFilaId != null && ids.includes(Number(tipoFilaId));
+  }
+  if (!user.restringir_tipos_fila_lab) return true;
+  const ids = user.tipos_fila_lab_ids ?? [];
+  return tipoFilaId != null && ids.includes(Number(tipoFilaId));
+}
+
+export function filtrarTiposFilaPermitidos<
+  T extends { id?: number | null; tipo_fila?: string | null }
+>(
+  user: UsuarioRestricaoFila | null | undefined,
+  tipos: T[],
+  categoria: "tfd" | "lab"
+): T[] {
+  if (!user || user.is_superuser) return tipos;
+  return tipos.filter((t) => podeAcessarTipoFila(user, t.id, categoria));
+}
+
+const STATUS_NAO_CANCELAVEIS = new Set([
+  "realizado",
+  "coletado",
+  "faturado",
+  "concluido",
+  "concluído",
+  "cancelado",
+]);
+
+/** Verifica se o usuário pode cancelar/remover um pedido na UI (criador pendente ou permissão editar/excluir). */
+export function podeCancelarPedido(
+  user: {
+    is_superuser?: boolean;
+    telas?: string[];
+    acoes?: Record<string, Acao[] | string[]>;
+    nome?: string;
+    username?: string;
+    unidade_saude_id?: number | null;
+    laboratorio_id?: number | null;
+  } | null,
+  item: {
+    status?: string;
+    criado_por?: string;
+    criado_por_nome?: string;
+    agendado_por?: string;
+    unidade_saude_id?: number | null;
+    laboratorio_id?: number | null;
+    faturado?: boolean;
+  },
+  telasGestao: string[],
+  telasCriador: string[] = [],
+  statusPendentesCriador: string[] = ["aguardando", "na_fila", "pendente", ""]
+): boolean {
+  if (!user) return false;
+  const st = (item.status ?? "").trim().toLowerCase();
+  if (item.faturado || STATUS_NAO_CANCELAVEIS.has(st)) return false;
+  if (user.is_superuser) return true;
+
+  if (
+    user.unidade_saude_id &&
+    item.unidade_saude_id &&
+    Number(item.unidade_saude_id) !== Number(user.unidade_saude_id)
+  ) {
+    return false;
+  }
+  if (
+    user.laboratorio_id &&
+    item.laboratorio_id &&
+    Number(item.laboratorio_id) !== Number(user.laboratorio_id)
+  ) {
+    return false;
+  }
+
+  const telas = user.telas ?? [];
+  const acoes = (user.acoes ?? {}) as Record<string, Acao[]>;
+  const temGestao = telasGestao.some((t) => {
+    if (!concedida(telas, t)) return false;
+    const ef = acoesEfetivas(acoes, t);
+    return ef.includes("editar") || ef.includes("excluir");
+  });
+  if (temGestao) return true;
+
+  const temAcesso = [...telasGestao, ...telasCriador].some((t) => concedida(telas, t));
+  if (!temAcesso) return false;
+
+  const alvo = (item.criado_por || item.criado_por_nome || item.agendado_por || "")
+    .trim()
+    .toLowerCase();
+  if (!alvo) return false;
+  const candidatos = [user.nome, user.username]
+    .map((v) => (v ?? "").trim().toLowerCase())
+    .filter(Boolean);
+  if (!candidatos.includes(alvo)) return false;
+
+  return statusPendentesCriador.includes(st);
 }

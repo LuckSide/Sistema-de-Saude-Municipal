@@ -99,7 +99,7 @@ from app.services.geradores import (
 router = APIRouter()
 
 
-from app.services.permissoes import need_any_perm, need_perm, tem_tela
+from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
 
 
 JUSTIFICATIVA_MIN = 12
@@ -168,17 +168,25 @@ def valida_justificativa(texto: str | None) -> str:
 
 
 def exige_ator_prioridade(db: Session, user: User, exame: ExameFila) -> Medico | None:
-    """Só o perfil Médico — e apenas o médico envolvido — altera prioridade/justificativa."""
+    """Permite alteração de prioridade/justificativa para:
+    - superuser;
+    - perfil Médico Regulador (`tfd_medico` com ação `editar`);
+    - médico vinculado ativo (`user.medico_id`) quando envolvido no pedido (`exame.medico_id == med.id`).
+    """
     if bool(getattr(user, "is_superuser", False)):
         return medico_do_usuario(db, user)
-    if not tem_tela(user, "tfd_medico"):
-        raise HTTPException(403, "Somente o perfil Médico pode alterar prioridade.")
     med = medico_do_usuario(db, user)
-    if not med or not med.ativo:
+    if tem_tela(user, "tfd_medico"):
+        if not tem_acao(user, "tfd_medico", "editar"):
+            raise HTTPException(403, "Sem permissão para alterar prioridade na Regulação Médica.")
+        return med
+    if med and med.ativo:
+        if (exame.medico_id or None) != med.id:
+            raise HTTPException(403, "Somente o médico envolvido na solicitação/atendimento pode alterar a prioridade.")
+        return med
+    if getattr(user, "medico_id", None):
         raise HTTPException(403, "Conta sem médico vinculado ativo.")
-    if (exame.medico_id or None) != med.id:
-        raise HTTPException(403, "Somente o médico envolvido na solicitação/atendimento pode alterar a prioridade.")
-    return med
+    raise HTTPException(403, "Somente o perfil Médico ou médico envolvido pode alterar prioridade.")
 
 
 def preencher_snapshot(obj: ExameFila, med: Medico, uni: UnidadeSaude) -> None:
@@ -3216,7 +3224,9 @@ def listar_exames(
     prioridade: str | None = None,
     especialidade: str = Query(default="", max_length=80),
     tipo_fila: str = Query(default="", max_length=80),
+    tipo_servico: str = Query(default="", max_length=80),
     fila_id: int | None = Query(default=None),
+    tipo_servico_id: int | None = Query(default=None),
     procedimento: str = Query(default="", max_length=150),
     codigo_especialidade: str = Query(default="", max_length=10),
     justificativa: str = Query(default="", max_length=150),
@@ -3247,13 +3257,13 @@ def listar_exames(
     p_status = status_ if isinstance(status_, str) else None
     p_q = q if isinstance(q, str) else ""
     p_esp = especialidade if isinstance(especialidade, str) else ""
-    p_tf = tipo_fila if isinstance(tipo_fila, str) else ""
+    p_tf = tipo_fila if isinstance(tipo_fila, str) and tipo_fila.strip() else (tipo_servico if isinstance(tipo_servico, str) else "")
     p_proc = procedimento if isinstance(procedimento, str) else ""
     p_cbo = codigo_especialidade if isinstance(codigo_especialidade, str) else ""
     p_just = justificativa if isinstance(justificativa, str) else ""
     p_dest = destino if isinstance(destino, str) else ""
     p_uid = unidade_id if isinstance(unidade_id, int) else None
-    p_fid = fila_id if isinstance(fila_id, int) else None
+    p_fid = fila_id if isinstance(fila_id, int) else (tipo_servico_id if isinstance(tipo_servico_id, int) else None)
     p_unome = unidade if isinstance(unidade, str) else ""
     p_de = data_de if isinstance(data_de, str) else None
     p_ate = data_ate if isinstance(data_ate, str) else None
@@ -3326,7 +3336,24 @@ def _filtrar_exames_lista(
     fila_id: int | None = None,
 ) -> list:
     """Filtros da fila compartilhados entre listagem e exportação XLSX."""
+    from app.services.users import (
+        condicao_filtro_tipos_fila,
+        tipos_fila_lab_autorizados_usuario,
+        tipos_fila_tfd_autorizados_usuario,
+    )
+
     filtros = [ExameFila.ativo == True]  # noqa: E712
+
+    autorizados_fila = (
+        tipos_fila_lab_autorizados_usuario(db, ator)
+        if apenas_laboratorio
+        else tipos_fila_tfd_autorizados_usuario(db, ator)
+    )
+    cond_rbac_fila = condicao_filtro_tipos_fila(
+        db, autorizados_fila, ExameFila.fila_id, ExameFila.tipo_fila
+    )
+    if cond_rbac_fila is not None:
+        filtros.append(cond_rbac_fila)
 
     if fila_id is not None:
         tf_match = db.get(TipoFila, fila_id)
@@ -3703,7 +3730,9 @@ def exportar_fila(
     prioridade: str | None = None,
     especialidade: str = Query(default="", max_length=80),
     tipo_fila: str = Query(default="", max_length=80),
+    tipo_servico: str = Query(default="", max_length=80),
     fila_id: int | None = Query(default=None),
+    tipo_servico_id: int | None = Query(default=None),
     procedimento: str = Query(default="", max_length=150),
     codigo_especialidade: str = Query(default="", max_length=10),
     justificativa: str = Query(default="", max_length=150),
@@ -3737,7 +3766,7 @@ def exportar_fila(
     q_val = q if isinstance(q, str) else ""
     prio_val = prioridade if isinstance(prioridade, str) else None
     esp_val = especialidade if isinstance(especialidade, str) else ""
-    tipo_val = tipo_fila if isinstance(tipo_fila, str) else ""
+    tipo_val = tipo_fila if isinstance(tipo_fila, str) and tipo_fila.strip() else (tipo_servico if isinstance(tipo_servico, str) else "")
     proc_val = procedimento if isinstance(procedimento, str) else ""
     cod_esp_val = codigo_especialidade if isinstance(codigo_especialidade, str) else ""
     just_val = justificativa if isinstance(justificativa, str) else ""
@@ -3752,7 +3781,7 @@ def exportar_fila(
     meus_val = meus if isinstance(meus, bool) else False
     ordem_val = ordenacao if isinstance(ordenacao, str) else "prioridade"
     cols_val = colunas if isinstance(colunas, str) else None
-    fila_id_val = fila_id if isinstance(fila_id, int) else None
+    fila_id_val = fila_id if isinstance(fila_id, int) else (tipo_servico_id if isinstance(tipo_servico_id, int) else None)
     excluir_lab_val = excluir_laboratorio if isinstance(excluir_laboratorio, bool) else False
     apenas_lab_val = apenas_laboratorio if isinstance(apenas_laboratorio, bool) else False
 
@@ -3931,7 +3960,7 @@ def filtros_opcoes(
     tipo_fila: str | None = Query(default=None),
     cbo: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("tfd_exames", "tfd_fila_lancamento", "tfd_medico")),
+    ator: User = Depends(need_any_perm("tfd_exames", "tfd_fila_lancamento", "tfd_medico")),
 ):
     """Agrega Tipo de Fila / Procedimento / Especialidade-CBO com totais.
 
@@ -3941,10 +3970,19 @@ def filtros_opcoes(
     from sqlalchemy import func as sa_func
     from app.models.lab_exames import SigtapCbo
     from app.services.cbo_normalizacao import especialidade_pertence_ao_cbo, limpar_codigo_cbo
+    from app.services.users import condicao_filtro_tipos_fila, tipos_fila_tfd_autorizados_usuario
 
     p_status = status_ if (isinstance(status_, str) or status_ is None) else "aguardando"
     cbo_alvo = limpar_codigo_cbo(cbo) if isinstance(cbo, str) else ""
     base_f = [ExameFila.ativo == True]  # noqa: E712
+    cond_rbac = condicao_filtro_tipos_fila(
+        db,
+        tipos_fila_tfd_autorizados_usuario(db, ator),
+        ExameFila.fila_id,
+        ExameFila.tipo_fila,
+    )
+    if cond_rbac is not None:
+        base_f.append(cond_rbac)
     if p_status:
         base_f.append(ExameFila.status == p_status)
 
@@ -4196,6 +4234,14 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         raise HTTPException(404, "Paciente não encontrado")
     exige_sem_retroativo(ator, data.data_pedido, True)
     exige_sem_retroativo(ator, data.data_agendada, data.data_agendada is not None)
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(
+        db,
+        ator,
+        fila_id=getattr(data, "fila_id", None),
+        tipo_fila_nome=getattr(data, "tipo_fila", None),
+    )
     payload = data.model_dump()
 
     # Regra 2: Restrições de Lançamento por Perfil (PSF vs. TFD)
@@ -4353,6 +4399,16 @@ def criar_exames_lote(
     """
     if not data.itens:
         raise HTTPException(400, "Nenhum paciente informado no lote.")
+
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    for item in data.itens:
+        validar_acesso_tipo_fila_tfd(
+            db,
+            ator,
+            fila_id=getattr(item, "fila_id", None) or getattr(data, "fila_id", None),
+            tipo_fila_nome=getattr(item, "tipo_fila", None) or getattr(data, "tipo_fila", None),
+        )
 
     exige_sem_retroativo(ator, data.data_pedido, data.data_pedido is not None)
     is_central = eh_tfd_central(ator)
@@ -4545,6 +4601,17 @@ def atualizar_exames_lote(
     """Atualiza vários pedidos de uma vez — só campos enviados são aplicados."""
     ids = sorted(set(data.ids))
     objs = {o.id: o for o in db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all()}  # noqa: E712
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    for obj_chk in objs.values():
+        validar_acesso_tipo_fila_tfd(
+            db,
+            ator,
+            fila_id=obj_chk.fila_id,
+            tipo_fila_nome=obj_chk.tipo_fila,
+        )
+    if getattr(data, "tipo_fila", None):
+        validar_acesso_tipo_fila_tfd(db, ator, tipo_fila_nome=data.tipo_fila)
     faltando = [i for i in ids if i not in objs]
     agendando = data.data_agendada is not None
     if agendando:
@@ -4567,15 +4634,10 @@ def atualizar_exames_lote(
     justificativa = ""
     if mudando_prio:
         justificativa = valida_justificativa(data.justificativa_prioridade)
-        if not ator.is_superuser:
-            if not tem_tela(ator, "tfd_medico"):
-                raise HTTPException(403, "Somente o perfil Médico pode alterar prioridade.")
-            med_ator = medico_do_usuario(db, ator)
-            if not med_ator or not med_ator.ativo:
-                raise HTTPException(403, "Conta sem médico vinculado ativo.")
-            fora = [i for i in ids if i in objs and (objs[i].medico_id or None) != med_ator.id]
-            if fora:
-                raise HTTPException(403, "Somente o médico envolvido pode alterar a prioridade (itens sem vínculo).")
+        for i in ids:
+            obj_prio = objs.get(i)
+            if obj_prio:
+                exige_ator_prioridade(db, ator, obj_prio)
     n = 0
     from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo
 
@@ -5268,12 +5330,20 @@ def obter_exame(
 def alterar_prioridade(
     eid: int, data: PrioridadeIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
 ):
-    """Alteração de prioridade pelo médico envolvido (Painel Médico)."""
-    if not (bool(getattr(ator, "is_superuser", False)) or tem_tela(ator, "tfd_exames") or tem_tela(ator, "tfd_medico")):
+    """Alteração de prioridade pelo médico regulador ou médico envolvido (Painel Médico / Fila)."""
+    if not (
+        bool(getattr(ator, "is_superuser", False))
+        or tem_tela(ator, "tfd_exames")
+        or tem_tela(ator, "tfd_medico")
+        or (tem_tela(ator, "tfd_fila_lancamento") and bool(getattr(ator, "medico_id", None)))
+    ):
         raise HTTPException(403, "Sem acesso à fila de exames")
     obj = db.get(ExameFila, eid)
     if not obj or not obj.ativo:
         raise HTTPException(404, "Exame não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     exige_ator_prioridade(db, ator, obj)
     obj.prioridade = data.prioridade
     obj.justificativa_prioridade = valida_justificativa(data.justificativa)
@@ -5290,6 +5360,16 @@ def atualizar_exame(
     obj = db.get(ExameFila, eid)
     if not obj or not obj.ativo:
         raise HTTPException(404, "Exame não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    if getattr(data, "fila_id", None) is not None or (getattr(data, "tipo_fila", None) or "").strip():
+        validar_acesso_tipo_fila_tfd(
+            db,
+            ator,
+            fila_id=getattr(data, "fila_id", None),
+            tipo_fila_nome=getattr(data, "tipo_fila", None),
+        )
     token_atual = obj.public_token
     data_antiga = obj.data_agendada
     exige_sem_retroativo(ator, data.data_pedido, data.data_pedido != obj.data_pedido)
@@ -5411,6 +5491,9 @@ def recepcionar_exame(
     obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
     if not obj or not obj.ativo:
         raise HTTPException(404, "Agendamento não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if (obj.status or "") != "agendado":
         raise HTTPException(400, f"Só agendados podem ser recepcionados (atual: {obj.status or '—'}).")
 
@@ -5439,12 +5522,15 @@ def recepcionar_exame(
 
 @router.post("/exames/{eid}/estornar-recepcao", response_model=ExameOut)
 def estornar_recepcao_exame(
-    eid: int, db: Session = Depends(get_db), _=Depends(need_perm("tfd_agenda", "editar"))
+    eid: int, db: Session = Depends(get_db), ator: User = Depends(need_perm("tfd_agenda", "editar"))
 ):
     """Reverte recepção lançada por engano: recepcionado -> status anterior."""
     obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
     if not obj or not obj.ativo:
         raise HTTPException(404, "Agendamento não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if (obj.status or "") != "recepcionado":
         raise HTTPException(400, f"Só recepcionados podem ser estornados (atual: {obj.status or '—'}).")
     obj.status = (obj.status_anterior or "agendado").strip() or "agendado"
@@ -5465,7 +5551,7 @@ class AtendimentoStatusIn(BaseModel):
 @router.post("/exames/{eid}/atendimento-status", response_model=ExameOut)
 def definir_status_atendimento(
     eid: int, data: AtendimentoStatusIn, db: Session = Depends(get_db),
-    _=Depends(need_perm("tfd_agenda", "editar")),
+    ator: User = Depends(need_perm("tfd_agenda", "editar")),
 ):
     """Gestão do atendimento: faltou | realizado (+resultado) | cancelado | desistiu.
 
@@ -5480,6 +5566,9 @@ def definir_status_atendimento(
     obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
     if not obj or not obj.ativo:
         raise HTTPException(404, "Agendamento não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if (obj.status or "") not in ("agendado", "recepcionado"):
         raise HTTPException(400, f"Só agendados/recepcionados mudam de status (atual: {obj.status or '—'}).")
     if alvo == "realizado":
@@ -5854,11 +5943,13 @@ def excluir_exame(
     eid: int,
     motivo: str = Query(default="", max_length=500),
     db: Session = Depends(get_db),
-    ator: User = Depends(need_perm("tfd_exames", "excluir")),
+    ator: User = Depends(get_current_user),
 ):
-    """Remoção da fila com soft delete: preserva o registro + timeline do paciente.
+    """Remoção/cancelamento da fila com soft delete: preserva o registro + timeline do paciente.
 
-    Exige motivo/justificativa e registra evento com ator, perfil e timestamp.
+    Permite cancelamento pelo próprio criador (enquanto pendente na fila) ou por
+    usuário com permissão `editar`/`excluir` em `tfd_exames`/`tfd_agenda`, bloqueando
+    pedidos já realizados/faturados e exigindo motivo.
     """
     from datetime import datetime
 
@@ -5869,6 +5960,16 @@ def excluir_exame(
     obj = db.get(ExameFila, eid)
     if not obj or not obj.ativo:
         raise HTTPException(404, "Exame não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    pode_cancelar_pedido(
+        ator,
+        obj,
+        telas_gestao=("tfd_exames", "tfd_agenda"),
+        telas_criador=("tfd_fila_lancamento",),
+        status_pendentes_criador=frozenset({"aguardando", "pendente", "na_fila", ""}),
+    )
     motivo_limpo = (motivo or "").strip()
     if not motivo_limpo:
         raise HTTPException(400, "Informe o motivo da remoção da fila.")
@@ -5877,6 +5978,8 @@ def excluir_exame(
         "Superuser" if bool(getattr(ator, "is_superuser", False))
         else ("Médico" if tem_tela(ator, "tfd_medico") else "Operador")
     )
+    obj.status_anterior = obj.status or ""
+    obj.status = "cancelado"
     obj.ativo = False
     obj.motivo_remocao = motivo_limpo[:500]
     obj.removido_em = agora
@@ -6826,8 +6929,13 @@ def listar_tipos(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm(*_PERMS_PACIENTES_LEITURA)),
+    ator: User = Depends(need_any_perm(*_PERMS_PACIENTES_LEITURA)),
 ):
+    from app.services.users import (
+        tipos_fila_lab_autorizados_usuario,
+        tipos_fila_tfd_autorizados_usuario,
+    )
+
     p_page = page if isinstance(page, int) and page > 0 else 1
     p_limit = limit if isinstance(limit, int) and limit > 0 else 100
     q_str = (q if isinstance(q, str) else "").strip()
@@ -6841,6 +6949,23 @@ def listar_tipos(
         filtros.append(TipoFila.tipo_fila == tf_str.upper())
     if isinstance(ativos, bool):
         filtros.append(TipoFila.ativo == ativos)
+    if not getattr(ator, "is_superuser", False) and not tem_tela(ator, "usuarios") and not tem_tela(ator, "cfg_filas"):
+        aut_tfd = tipos_fila_tfd_autorizados_usuario(db, ator)
+        aut_lab = tipos_fila_lab_autorizados_usuario(db, ator)
+        if aut_tfd is not None:
+            filtros.append(
+                or_(
+                    TipoFila.tipo_fila == "EXAME_LABORATORIAL",
+                    TipoFila.id.in_(aut_tfd) if aut_tfd else False,
+                )
+            )
+        if aut_lab is not None:
+            filtros.append(
+                or_(
+                    TipoFila.tipo_fila != "EXAME_LABORATORIAL",
+                    TipoFila.id.in_(aut_lab) if aut_lab else False,
+                )
+            )
     if filtros:
         base = select(TipoFila).where(*filtros).order_by(TipoFila.nome)
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0

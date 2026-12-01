@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { fetchMe, login as apiLogin, type Usuario } from "../services/api";
-import { concedida } from "../permissoes";
+import { acoesEfetivas, concedida, type Acao } from "../permissoes";
 
 type AuthCtx = {
   user: Usuario | null;
@@ -84,7 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const precisaTrocarSenha = !!user?.must_change_password;
 
-  const isMedico = !!user && (user.is_superuser || concedida(user.telas, "tfd_medico"));
+  const isMedico = !!user && (user.is_superuser || concedida(user.telas, "tfd_medico") || !!user.medico_id);
 
   const temTfdExames = !!user && concedida(user.telas, "tfd_exames");
 
@@ -107,7 +107,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (medicoIdDoPedido?: number | null) => {
       if (!user) return false;
       if (user.is_superuser) return true;
-      if (!concedida(user.telas, "tfd_medico")) return false;
+      if (concedida(user.telas, "tfd_medico")) {
+        const acoes = acoesEfetivas((user.acoes ?? {}) as Record<string, Acao[]>, "tfd_medico");
+        return acoes.includes("editar");
+      }
       if (!user.medico_id) return false;
       return (medicoIdDoPedido ?? null) === user.medico_id;
     },

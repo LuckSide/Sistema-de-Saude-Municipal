@@ -16,6 +16,7 @@ from app.api.v1.integracoes import router as integracoes_router
 from app.api.v1.lab import router as lab_router
 from app.api.v1.lab_fase6 import router as lab_fase6_router
 from app.api.v1.oxigenio import router as oxigenio_router
+from app.api.v1.paciente_documentos import router as paciente_documentos_router
 from app.api.v1.farmacia import router as farmacia_router
 from app.api.v1.faturamento_bpa import router as faturamento_bpa_router
 from app.api.v1.producao_ambulatorial import router as producao_ambulatorial_router
@@ -224,6 +225,8 @@ app.include_router(faturamento_bpa_router, prefix="/api/v1/bpa", tags=["faturame
 app.include_router(faturamento_bpa_router, prefix="/api/bpa", tags=["faturamento_bpa"])
 app.include_router(producao_ambulatorial_router, prefix="/api/v1/producoes-ambulatoriais", tags=["producao_ambulatorial"])
 app.include_router(producao_ambulatorial_router, prefix="/api/producoes-ambulatoriais", tags=["producao_ambulatorial"])
+app.include_router(paciente_documentos_router, prefix="/api/v1/paciente-documentos", tags=["paciente_documentos"])
+app.include_router(paciente_documentos_router, prefix="/api/paciente-documentos", tags=["paciente_documentos"])
 
 
 # Compatibilidade de rotas legadas/diretas p/ fila de procedimentos e pacientes

@@ -4,11 +4,16 @@ import { useAuth } from "../hooks/useAuth";
 import {
   tfdAlterarPrioridade,
   tfdExames,
+  tfdFiltrosOpcoes,
+  tfdTipos,
   pagData,
   pagMeta,
   type Exame,
+  type OpcaoFiltro,
+  type TipoFila,
 } from "../services/api";
 import { Button, Card, Input, Label, Select } from "../components/ui/primitives";
+import { Combobox, type ComboOption } from "../components/ui/combobox";
 import Paginacao from "../components/Paginacao";
 import { rotuloPrioridade } from "../utils/rotulos";
 import ExportarExcel from "../components/ExportarExcel";
@@ -30,6 +35,9 @@ export default function PainelMedico() {
   const [q, setQ] = useState("");
   const [soMeus, setSoMeus] = useState(true);
   const [statusFiltro, setStatusFiltro] = useState("aguardando");
+  const [tipoServico, setTipoServico] = useState("");
+  const [tiposCadastrados, setTiposCadastrados] = useState<TipoFila[]>([]);
+  const [opTipos, setOpTipos] = useState<OpcaoFiltro[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -41,9 +49,16 @@ export default function PainelMedico() {
   const [salvando, setSalvando] = useState(false);
   const [erroModal, setErroModal] = useState("");
 
-  async function carregar(p = 1, meus = soMeus, termo = q, st = statusFiltro) {
+  async function carregar(p = 1, meus = soMeus, termo = q, st = statusFiltro, ts = tipoServico) {
     try {
-      const r = await tfdExames({ status: st || undefined, q: termo.trim() || undefined, meus, page: p, limit: 50 });
+      const r = await tfdExames({
+        status: st || undefined,
+        q: termo.trim() || undefined,
+        meus,
+        tipo_servico: ts || undefined,
+        page: p,
+        limit: 50,
+      });
       setLista(pagData<Exame>(r));
       const m = pagMeta(r);
       setTotal(m.total);
@@ -55,9 +70,47 @@ export default function PainelMedico() {
   }
 
   useEffect(() => {
-    carregar(1, true, "").catch(() => setErro("Falha ao carregar encaminhamentos."));
+    carregar(1, true, "", statusFiltro, "").catch(() => setErro("Falha ao carregar encaminhamentos."));
+    tfdTipos({ ativos: true, limit: 500 })
+      .then((r) => setTiposCadastrados(pagData<TipoFila>(r)))
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    tfdFiltrosOpcoes(statusFiltro || undefined)
+      .then((r) => setOpTipos(r.tipos ?? []))
+      .catch(() => {});
+  }, [statusFiltro]);
+
+  const opcoesTipoServico = useMemo<ComboOption[]>(() => {
+    const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toUpperCase();
+    const mapa = new Map<string, ComboOption>();
+    const contagens = new Map<string, OpcaoFiltro>();
+    for (const o of opTipos) {
+      const k = norm(o.value || "");
+      if (k) contagens.set(k, o);
+    }
+    for (const tf of tiposCadastrados) {
+      if (!tf.ativo) continue;
+      const nome = (tf.nome || "").trim();
+      if (!nome) continue;
+      const k = norm(nome);
+      const c = contagens.get(k);
+      mapa.set(k, {
+        value: c?.value || nome,
+        label: c?.label || (tf.codigo ? `${tf.codigo} · ${nome}` : nome),
+        keywords: `${tf.codigo || ""} ${nome} ${tf.sinonimos || ""}`.trim(),
+      });
+    }
+    for (const o of opTipos) {
+      const k = norm(o.value || "");
+      if (k && !mapa.has(k)) {
+        mapa.set(k, { value: o.value, label: o.label, keywords: `${o.value} ${o.label}` });
+      }
+    }
+    return Array.from(mapa.values());
+  }, [opTipos, tiposCadastrados]);
 
   const vinculados = useMemo(() => lista.filter((e) => podeAlterarPrioridade(e.medico_id)), [lista, podeAlterarPrioridade]);
 
@@ -96,10 +149,10 @@ export default function PainelMedico() {
         <span className="rounded-full bg-teal/10 px-2.5 py-0.5 text-xs font-semibold text-teal">
           {user?.is_superuser ? "Superuser" : "Perfil Médico"} · {total} em acompanhamento
         </span>
-        <span className="ml-auto"><ExportarExcel url="/api/tfd/exames/exportar" arquivo="painel_medico" params={{ status: statusFiltro || undefined, q: q.trim() || undefined, meus: soMeus || undefined }} /></span>
+        <span className="ml-auto"><ExportarExcel url="/api/tfd/exames/exportar" arquivo="painel_medico" params={{ status: statusFiltro || undefined, q: q.trim() || undefined, meus: soMeus || undefined, tipo_servico: tipoServico || undefined }} /></span>
       </div>
       <p className="mb-4 mt-1 text-sm text-ink/55">
-        Somente o médico envolvido na solicitação/atendimento altera prioridade, sempre com justificativa técnica (mín. 12 caracteres).
+        Regulação Médica: altere a prioridade clínica dos pedidos, sempre com justificativa técnica (mín. 12 caracteres).
       </p>
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm text-teal">{ok}</p>}
@@ -107,15 +160,39 @@ export default function PainelMedico() {
       <Card className="mb-4 p-4">
         <form
           className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => { e.preventDefault(); carregar(1, soMeus, q).catch(() => {}); }}
+          onSubmit={(e) => { e.preventDefault(); carregar(1, soMeus, q, statusFiltro, tipoServico).catch(() => {}); }}
         >
           <div className="min-w-52 flex-1">
             <Label>Buscar (paciente, procedimento, código)</Label>
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ex: nome, CNS, procedimento…" />
           </div>
+          <div className="min-w-56">
+            <Label>Tipo de Serviço</Label>
+            <Combobox
+              value={tipoServico}
+              onChange={(v) => {
+                setTipoServico(v);
+                setPage(1);
+                carregar(1, soMeus, q, statusFiltro, v).catch(() => {});
+              }}
+              options={opcoesTipoServico}
+              placeholder="Todos os tipos de serviço"
+              emptyText="Nenhum tipo encontrado"
+              searchPlaceholder="Buscar tipo de serviço…"
+            />
+          </div>
           <div>
             <Label>Status</Label>
-            <Select value={statusFiltro} onChange={(e) => setStatusFiltro(e.target.value)} className="w-auto min-w-[130px]">
+            <Select
+              value={statusFiltro}
+              onChange={(e) => {
+                const st = e.target.value;
+                setStatusFiltro(st);
+                setPage(1);
+                carregar(1, soMeus, q, st, tipoServico).catch(() => {});
+              }}
+              className="w-auto min-w-[130px]"
+            >
               <option value="">Todos</option>
               <option value="aguardando">Aguardando</option>
               <option value="agendado">Marcado</option>
@@ -124,14 +201,14 @@ export default function PainelMedico() {
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => { setSoMeus(true); setPage(1); carregar(1, true, q).catch(() => {}); }}
+              onClick={() => { setSoMeus(true); setPage(1); carregar(1, true, q, statusFiltro, tipoServico).catch(() => {}); }}
               className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-bold ${soMeus ? "bg-teal text-white" : "bg-sus-900/10 text-sus-900 hover:bg-sus-900/15"}`}
             >
               Meus encaminhamentos
             </button>
             <button
               type="button"
-              onClick={() => { setSoMeus(false); setPage(1); carregar(1, false, q).catch(() => {}); }}
+              onClick={() => { setSoMeus(false); setPage(1); carregar(1, false, q, statusFiltro, tipoServico).catch(() => {}); }}
               className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-bold ${!soMeus ? "bg-teal text-white" : "bg-sus-900/10 text-sus-900 hover:bg-sus-900/15"}`}
             >
               Todos

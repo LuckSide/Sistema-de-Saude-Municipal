@@ -108,6 +108,7 @@ const MODULOS_NAV: ModuloNav[] = [
     icon: BookOpenText,
     itens: [
       { to: "/tfd/pacientes", label: "Pacientes", icon: Users, tela: "tfd_pacientes" },
+      { to: "/documentos-pacientes", label: "Documentos (PDF)", icon: FileText, tela: "documentos_pacientes" },
       { to: "/prestadores", label: "Prestadores de Serviços", icon: Building2, tela: "cfg_laboratorios" },
       { to: "/tfd/catalogo", label: "Catálogo de Procedimentos", icon: ListOrdered, tela: "tfd_catalogo", ou: ["lab_sigtap"] },
       { to: "/tfd/destinos", label: "Destinos", icon: MapPin, tela: "tfd_destinos" },

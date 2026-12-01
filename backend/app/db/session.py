@@ -706,6 +706,16 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_tipos_marcacao_direta BOOLEAN DEFAULT FALSE NOT NULL"))
             except Exception:
                 pass
+        if "restringir_tipos_fila_tfd" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_tipos_fila_tfd BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
+        if "restringir_tipos_fila_lab" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_tipos_fila_lab BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
         try:
             conn.execute(text(
                 "CREATE TABLE IF NOT EXISTS usuarios_medicos ("
@@ -728,6 +738,18 @@ def _init_db_impl() -> None:
             ))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_md_usuario_id ON usuarios_tipos_marcacao_direta (usuario_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_md_tipo_id ON usuarios_tipos_marcacao_direta (tipo_marcacao_id)"))
+        except Exception:
+            pass
+        try:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS usuarios_tipos_fila ("
+                "id SERIAL PRIMARY KEY, "
+                "usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, "
+                "tipo_fila_id INTEGER NOT NULL REFERENCES tfd_tipos_fila(id) ON DELETE CASCADE, "
+                "CONSTRAINT uq_usuario_tipo_fila UNIQUE (usuario_id, tipo_fila_id))"
+            ))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_fila_usuario_id ON usuarios_tipos_fila (usuario_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_fila_tipo_id ON usuarios_tipos_fila (tipo_fila_id)"))
         except Exception:
             pass
         try:

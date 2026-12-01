@@ -10,7 +10,7 @@ from app.core.security import (
     validar_forca_senha,
     verify_password,
 )
-from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta
+from app.models.user import User, UsuarioMedico, UsuarioTipoFila, UsuarioTipoMarcacaoDireta
 from app.schemas import UserCreate, UserUpdate
 from app.services.permissoes import TODAS_TELAS, acoes_map, validar_acoes
 
@@ -151,6 +151,231 @@ def _sincronizar_tipos_marcacao_usuario(
                 usuario_id=int(usuario_id), tipo_marcacao_id=tipo_id
             )
         )
+
+
+def _is_tipo_fila_lab(tf) -> bool:
+    return str(getattr(tf, "tipo_fila", "") or "").strip().upper() == "EXAME_LABORATORIAL"
+
+
+def ids_tipos_fila_usuario(
+    db: Session, usuario_id: int | None, categoria: str | None = None
+) -> list[int]:
+    """IDs dos tipos de fila (TFD ou Lab) autorizados para a conta (N:N).
+
+    `categoria`: 'tfd' (não laboratoriais), 'lab' (EXAME_LABORATORIAL) ou None (todos).
+    """
+    if not usuario_id:
+        return []
+    try:
+        from app.models.tfd import TipoFila
+
+        vinculos = db.exec(
+            select(UsuarioTipoFila).where(
+                UsuarioTipoFila.usuario_id == int(usuario_id)
+            )
+        ).all()
+        ids_brutos = sorted({int(v.tipo_fila_id) for v in vinculos if v.tipo_fila_id})
+        if not ids_brutos or categoria is None:
+            return ids_brutos
+        tipos = db.exec(select(TipoFila).where(TipoFila.id.in_(ids_brutos))).all()
+        if categoria == "lab":
+            return sorted({int(t.id) for t in tipos if t.id and _is_tipo_fila_lab(t)})
+        if categoria == "tfd":
+            return sorted({int(t.id) for t in tipos if t.id and not _is_tipo_fila_lab(t)})
+        return ids_brutos
+    except Exception:
+        return []
+
+
+def tipos_fila_tfd_autorizados_usuario(
+    db: Session, user: User | None
+) -> set[int] | None:
+    """Retorna IDs de TipoFila (TFD/procedimentos) permitidos ou None quando irrestrito."""
+    if not user or getattr(user, "is_superuser", False):
+        return None
+    if not getattr(user, "restringir_tipos_fila_tfd", False):
+        return None
+    return set(ids_tipos_fila_usuario(db, getattr(user, "id", None), "tfd"))
+
+
+def tipos_fila_lab_autorizados_usuario(
+    db: Session, user: User | None
+) -> set[int] | None:
+    """Retorna IDs de TipoFila (Exames de sangue/Lab) permitidos ou None quando irrestrito."""
+    if not user or getattr(user, "is_superuser", False):
+        return None
+    if not getattr(user, "restringir_tipos_fila_lab", False):
+        return None
+    return set(ids_tipos_fila_usuario(db, getattr(user, "id", None), "lab"))
+
+
+def _resolver_tipo_fila_id(
+    db: Session, fila_id: int | None = None, tipo_fila_nome: str | None = None
+) -> int | None:
+    from app.models.tfd import TipoFila
+
+    if fila_id is not None:
+        tf = db.get(TipoFila, int(fila_id))
+        if tf and tf.id is not None:
+            return int(tf.id)
+    nome = (tipo_fila_nome or "").strip()
+    if nome:
+        tf = db.exec(
+            select(TipoFila).where(TipoFila.nome == nome.upper())
+        ).first()
+        if not tf:
+            for cand in db.exec(select(TipoFila)).all():
+                if (cand.nome or "").strip().upper() == nome.upper():
+                    tf = cand
+                    break
+        if tf and tf.id is not None:
+            return int(tf.id)
+    return None
+
+
+def validar_acesso_tipo_fila_tfd(
+    db: Session,
+    user: User | None,
+    *,
+    fila_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> None:
+    """Garante que o usuário possa operar/liberar o tipo de fila TFD; senão 403."""
+    autorizados = tipos_fila_tfd_autorizados_usuario(db, user)
+    if autorizados is None:
+        return
+    from fastapi import HTTPException
+
+    tf_id = _resolver_tipo_fila_id(db, fila_id=fila_id, tipo_fila_nome=tipo_fila_nome)
+    if tf_id is not None and tf_id in autorizados:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Usuário sem permissão para visualizar ou liberar este tipo de fila de procedimentos.",
+    )
+
+
+def validar_acesso_tipo_fila_lab(
+    db: Session,
+    user: User | None,
+    *,
+    fila_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> None:
+    """Garante que o usuário possa operar/liberar o tipo de fila Lab; senão 403."""
+    autorizados = tipos_fila_lab_autorizados_usuario(db, user)
+    if autorizados is None:
+        return
+    from fastapi import HTTPException
+
+    tf_id = _resolver_tipo_fila_id(db, fila_id=fila_id, tipo_fila_nome=tipo_fila_nome)
+    if tf_id is not None and tf_id in autorizados:
+        return
+    raise HTTPException(
+        status_code=403,
+        detail="Usuário sem permissão para visualizar ou liberar este tipo de fila de laboratório.",
+    )
+
+
+def condicao_filtro_tipos_fila(
+    db: Session,
+    autorizados_ids: set[int] | None,
+    col_fila_id,
+    col_tipo_fila,
+):
+    """Retorna condição SQLAlchemy para restringir uma query aos TipoFila autorizados."""
+    if autorizados_ids is None:
+        return None
+    from sqlalchemy import false as sa_false, func as sa_func, or_
+
+    if not autorizados_ids:
+        return sa_false()
+    from app.models.tfd import TipoFila
+
+    tipos = db.exec(select(TipoFila).where(TipoFila.id.in_(autorizados_ids))).all()
+    conds = [col_fila_id.in_(autorizados_ids)]
+    for tf in tipos:
+        nome = (getattr(tf, "nome", "") or "").strip().upper()
+        if nome:
+            conds.append(sa_func.upper(sa_func.trim(col_tipo_fila)) == nome)
+    return or_(*conds)
+
+
+def _validar_tipos_fila_ids(
+    db: Session, ids: list[int] | None, *, categoria: str
+) -> list[int]:
+    if not ids:
+        return []
+    from app.models.tfd import TipoFila
+
+    limpos = sorted({int(i) for i in ids if i is not None})
+    if not limpos:
+        return []
+    encontrados = db.exec(select(TipoFila).where(TipoFila.id.in_(limpos))).all()
+    existentes = {int(t.id): t for t in encontrados if t.id is not None}
+    faltantes = [i for i in limpos if i not in existentes]
+    if faltantes:
+        raise ValueError("tipo de fila autorizado não encontrado")
+    if categoria == "lab":
+        invalidos = [i for i in limpos if not _is_tipo_fila_lab(existentes[i])]
+        if invalidos:
+            raise ValueError("tipo de fila selecionado não pertence a exames de laboratório")
+    elif categoria == "tfd":
+        invalidos = [i for i in limpos if _is_tipo_fila_lab(existentes[i])]
+        if invalidos:
+            raise ValueError("tipo de fila selecionado pertence a laboratório e não a procedimentos/TFD")
+    return limpos
+
+
+def _sincronizar_tipos_fila_usuario(
+    db: Session,
+    usuario_id: int,
+    *,
+    tfd_ids: list[int] | None = None,
+    lab_ids: list[int] | None = None,
+) -> None:
+    from app.models.tfd import TipoFila
+
+    atuais = db.exec(
+        select(UsuarioTipoFila).where(UsuarioTipoFila.usuario_id == int(usuario_id))
+    ).all()
+    atuais_ids = [int(v.tipo_fila_id) for v in atuais if v.tipo_fila_id]
+    tipos_map = (
+        {
+            int(t.id): t
+            for t in db.exec(select(TipoFila).where(TipoFila.id.in_(atuais_ids))).all()
+            if t.id is not None
+        }
+        if atuais_ids
+        else {}
+    )
+    finais_tfd = (
+        sorted({int(i) for i in tfd_ids})
+        if tfd_ids is not None
+        else sorted(
+            {
+                int(v.tipo_fila_id)
+                for v in atuais
+                if v.tipo_fila_id in tipos_map and not _is_tipo_fila_lab(tipos_map[v.tipo_fila_id])
+            }
+        )
+    )
+    finais_lab = (
+        sorted({int(i) for i in lab_ids})
+        if lab_ids is not None
+        else sorted(
+            {
+                int(v.tipo_fila_id)
+                for v in atuais
+                if v.tipo_fila_id in tipos_map and _is_tipo_fila_lab(tipos_map[v.tipo_fila_id])
+            }
+        )
+    )
+    for vinculo in atuais:
+        db.delete(vinculo)
+    db.flush()
+    for tf_id in sorted(set(finais_tfd) | set(finais_lab)):
+        db.add(UsuarioTipoFila(usuario_id=int(usuario_id), tipo_fila_id=tf_id))
 
 
 def validar_trava_psf_usuario(
@@ -294,6 +519,10 @@ def _montar_user_out(
     medicos_especificos_nomes: list[str] | None = None,
     tipos_marcacao_direta_ids: list[int] | None = None,
     tipos_marcacao_direta_nomes: list[str] | None = None,
+    tipos_fila_tfd_ids: list[int] | None = None,
+    tipos_fila_tfd_nomes: list[str] | None = None,
+    tipos_fila_lab_ids: list[int] | None = None,
+    tipos_fila_lab_nomes: list[str] | None = None,
 ) -> dict:
     pid = getattr(user, "paciente_id", None)
     p_nasc = getattr(paciente, "nascimento", None) if paciente else None
@@ -323,6 +552,16 @@ def _montar_user_out(
         ),
         "tipos_marcacao_direta_ids": list(tipos_marcacao_direta_ids or []),
         "tipos_marcacao_direta_nomes": list(tipos_marcacao_direta_nomes or []),
+        "restringir_tipos_fila_tfd": bool(
+            getattr(user, "restringir_tipos_fila_tfd", False)
+        ),
+        "tipos_fila_tfd_ids": list(tipos_fila_tfd_ids or []),
+        "tipos_fila_tfd_nomes": list(tipos_fila_tfd_nomes or []),
+        "restringir_tipos_fila_lab": bool(
+            getattr(user, "restringir_tipos_fila_lab", False)
+        ),
+        "tipos_fila_lab_ids": list(tipos_fila_lab_ids or []),
+        "tipos_fila_lab_nomes": list(tipos_fila_lab_nomes or []),
         "laboratorio_id": getattr(user, "laboratorio_id", None),
         "laboratorio_nome": lab_nome,
         "paciente_id": pid,
@@ -417,6 +656,25 @@ def to_out(user: User, db: Session | None = None) -> dict:
             tipos_nomes = [tipos_map[i] for i in tipos_ids if i in tipos_map]
         except Exception:
             tipos_nomes = []
+    fila_tfd_ids = ids_tipos_fila_usuario(db, getattr(user, "id", None), "tfd") if db else []
+    fila_lab_ids = ids_tipos_fila_usuario(db, getattr(user, "id", None), "lab") if db else []
+    fila_tfd_nomes: list[str] = []
+    fila_lab_nomes: list[str] = []
+    if (fila_tfd_ids or fila_lab_ids) and db:
+        try:
+            from app.models.tfd import TipoFila
+
+            all_f_ids = sorted(set(fila_tfd_ids) | set(fila_lab_ids))
+            f_map = {
+                int(t.id): t.nome
+                for t in db.exec(select(TipoFila).where(TipoFila.id.in_(all_f_ids))).all()
+                if t.id is not None
+            }
+            fila_tfd_nomes = [f_map[i] for i in fila_tfd_ids if i in f_map]
+            fila_lab_nomes = [f_map[i] for i in fila_lab_ids if i in f_map]
+        except Exception:
+            fila_tfd_nomes = []
+            fila_lab_nomes = []
     return _montar_user_out(
         user,
         unidade_nome=unidade_nome,
@@ -429,6 +687,10 @@ def to_out(user: User, db: Session | None = None) -> dict:
         medicos_especificos_nomes=medicos_nomes,
         tipos_marcacao_direta_ids=tipos_ids,
         tipos_marcacao_direta_nomes=tipos_nomes,
+        tipos_fila_tfd_ids=fila_tfd_ids,
+        tipos_fila_tfd_nomes=fila_tfd_nomes,
+        tipos_fila_lab_ids=fila_lab_ids,
+        tipos_fila_lab_nomes=fila_lab_nomes,
     )
 
 
@@ -541,12 +803,41 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
             ).all()
         }
 
+    # Tipos de fila (TFD e Lab) autorizados (N:N), resolvidos em lote.
+    vinculos_filas = (
+        list(
+            db.exec(
+                select(UsuarioTipoFila).where(
+                    UsuarioTipoFila.usuario_id.in_(usuarios_ids)
+                )
+            ).all()
+        )
+        if usuarios_ids
+        else []
+    )
+    filas_raw_por_usuario: dict[int, list[int]] = {}
+    for v in vinculos_filas:
+        filas_raw_por_usuario.setdefault(int(v.usuario_id), []).append(int(v.tipo_fila_id))
+    all_fila_ids = {fid for ids in filas_raw_por_usuario.values() for fid in ids}
+    filas_obj_map: dict[int, object] = {}
+    if all_fila_ids:
+        from app.models.tfd import TipoFila
+
+        filas_obj_map = {
+            int(t.id): t
+            for t in db.exec(select(TipoFila).where(TipoFila.id.in_(all_fila_ids))).all()
+            if t.id is not None
+        }
+
     out_list = []
     for u in users:
         u_obj = unidades_objs.get(getattr(u, "unidade_saude_id", None))
         u_med_id = getattr(u_obj, "medico_id", None) if u_obj else None
         ids_esp = med_esp_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         ids_tipos = tipos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        raw_filas = filas_raw_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        ids_fila_tfd = sorted({fid for fid in raw_filas if fid in filas_obj_map and not _is_tipo_fila_lab(filas_obj_map[fid])})
+        ids_fila_lab = sorted({fid for fid in raw_filas if fid in filas_obj_map and _is_tipo_fila_lab(filas_obj_map[fid])})
         out_list.append(
             _montar_user_out(
                 u,
@@ -562,6 +853,14 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
                 tipos_marcacao_direta_ids=ids_tipos,
                 tipos_marcacao_direta_nomes=[
                     tipos_nomes_map[i] for i in ids_tipos if i in tipos_nomes_map
+                ],
+                tipos_fila_tfd_ids=ids_fila_tfd,
+                tipos_fila_tfd_nomes=[
+                    getattr(filas_obj_map[i], "nome", "") for i in ids_fila_tfd if i in filas_obj_map
+                ],
+                tipos_fila_lab_ids=ids_fila_lab,
+                tipos_fila_lab_nomes=[
+                    getattr(filas_obj_map[i], "nome", "") for i in ids_fila_lab if i in filas_obj_map
                 ],
             )
         )
@@ -701,6 +1000,22 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         raise ValueError(
             "Selecione ao menos um tipo de marcação direta autorizado para a restrição."
         )
+    restringir_fila_tfd = bool(getattr(data, "restringir_tipos_fila_tfd", False))
+    tipos_fila_tfd = _validar_tipos_fila_ids(
+        db, getattr(data, "tipos_fila_tfd_ids", None), categoria="tfd"
+    )
+    if restringir_fila_tfd and not tipos_fila_tfd:
+        raise ValueError(
+            "Selecione ao menos um tipo de fila de procedimentos/TFD autorizado para a restrição."
+        )
+    restringir_fila_lab = bool(getattr(data, "restringir_tipos_fila_lab", False))
+    tipos_fila_lab = _validar_tipos_fila_ids(
+        db, getattr(data, "tipos_fila_lab_ids", None), categoria="lab"
+    )
+    if restringir_fila_lab and not tipos_fila_lab:
+        raise ValueError(
+            "Selecione ao menos um tipo de fila de laboratório autorizado para a restrição."
+        )
     nome_final = (data.nome or "").strip() or (pac_vinculado.nome if pac_vinculado else "")
     user = User(
         username=username,
@@ -714,6 +1029,8 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         restringir_psf_unidade_medico=restringir_psf,
         restringir_medicos_especificos=restringir_medicos,
         restringir_tipos_marcacao_direta=restringir_tipos,
+        restringir_tipos_fila_tfd=restringir_fila_tfd,
+        restringir_tipos_fila_lab=restringir_fila_lab,
         laboratorio_id=_validar_laboratorio_id(db, data.laboratorio_id),
         paciente_id=pid,
         permite_retroativo=data.permite_retroativo,
@@ -728,6 +1045,13 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos)
         if tipos_marcacao:
             _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao)
+        if tipos_fila_tfd or tipos_fila_lab:
+            _sincronizar_tipos_fila_usuario(
+                db,
+                int(user.id),
+                tfd_ids=tipos_fila_tfd,
+                lab_ids=tipos_fila_lab,
+            )
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -779,6 +1103,28 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
         user.restringir_tipos_marcacao_direta = bool(
             patch.pop("restringir_tipos_marcacao_direta")
         )
+    tipos_fila_tfd_providos = "tipos_fila_tfd_ids" in patch
+    tipos_fila_tfd = (
+        _validar_tipos_fila_ids(db, patch.pop("tipos_fila_tfd_ids"), categoria="tfd")
+        if tipos_fila_tfd_providos
+        else None
+    )
+    if (
+        "restringir_tipos_fila_tfd" in patch
+        and patch["restringir_tipos_fila_tfd"] is not None
+    ):
+        user.restringir_tipos_fila_tfd = bool(patch.pop("restringir_tipos_fila_tfd"))
+    tipos_fila_lab_providos = "tipos_fila_lab_ids" in patch
+    tipos_fila_lab = (
+        _validar_tipos_fila_ids(db, patch.pop("tipos_fila_lab_ids"), categoria="lab")
+        if tipos_fila_lab_providos
+        else None
+    )
+    if (
+        "restringir_tipos_fila_lab" in patch
+        and patch["restringir_tipos_fila_lab"] is not None
+    ):
+        user.restringir_tipos_fila_lab = bool(patch.pop("restringir_tipos_fila_lab"))
     if "laboratorio_id" in patch:
         user.laboratorio_id = _validar_laboratorio_id(db, patch.pop("laboratorio_id"))
     pac_vinculado = None
@@ -816,6 +1162,26 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
             "Selecione ao menos um tipo de marcação direta autorizado para a restrição."
         )
 
+    fila_tfd_finais = (
+        tipos_fila_tfd
+        if tipos_fila_tfd_providos
+        else ids_tipos_fila_usuario(db, getattr(user, "id", None), "tfd")
+    )
+    if bool(getattr(user, "restringir_tipos_fila_tfd", False)) and not fila_tfd_finais:
+        raise ValueError(
+            "Selecione ao menos um tipo de fila de procedimentos/TFD autorizado para a restrição."
+        )
+
+    fila_lab_finais = (
+        tipos_fila_lab
+        if tipos_fila_lab_providos
+        else ids_tipos_fila_usuario(db, getattr(user, "id", None), "lab")
+    )
+    if bool(getattr(user, "restringir_tipos_fila_lab", False)) and not fila_lab_finais:
+        raise ValueError(
+            "Selecione ao menos um tipo de fila de laboratório autorizado para a restrição."
+        )
+
     db.add(user)
     try:
         db.flush()
@@ -823,6 +1189,13 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos or [])
         if tipos_marcacao_providos:
             _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao or [])
+        if tipos_fila_tfd_providos or tipos_fila_lab_providos:
+            _sincronizar_tipos_fila_usuario(
+                db,
+                int(user.id),
+                tfd_ids=tipos_fila_tfd if tipos_fila_tfd_providos else None,
+                lab_ids=tipos_fila_lab if tipos_fila_lab_providos else None,
+            )
         db.commit()
     except IntegrityError:
         db.rollback()

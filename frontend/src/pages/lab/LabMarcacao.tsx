@@ -52,6 +52,7 @@ import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplet
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
+import { podeCancelarPedido } from "../../permissoes";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import {
@@ -564,13 +565,13 @@ export default function LabMarcacao() {
     });
     if (!ok) return;
     try {
-      await labCancelarSolicitacao(id);
+      await labCancelarSolicitacao(id, "Cancelado pelo usuário na marcação");
       setOk(`Pedido #${id} cancelado com sucesso.`);
       setPedidosEncontrados((atual) =>
         atual.map((p) => (p.id === id ? { ...p, status: "cancelado" } : p))
       );
-    } catch {
-      setErro("Falha ao cancelar agendamento.");
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Falha ao cancelar agendamento.");
     }
   }
 
@@ -887,7 +888,16 @@ export default function LabMarcacao() {
                         </Button>
                       )}
 
-                      {m.status !== "cancelado" && m.status !== "coletado" && m.status !== "realizado" && (
+                      {m.status !== "cancelado" &&
+                        m.status !== "coletado" &&
+                        m.status !== "realizado" &&
+                        podeCancelarPedido(
+                          user,
+                          m,
+                          ["lab_marcacao", "lab_agenda", "lab_recepcao"],
+                          ["lab_fila"],
+                          ["agendado", "aguardando", "pendente", ""]
+                        ) && (
                         <Button
                           type="button"
                           onClick={() => cancelarPedido(m.id)}

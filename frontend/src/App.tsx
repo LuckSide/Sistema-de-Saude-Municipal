@@ -73,6 +73,7 @@ const Usuarios = lazyWithRetry(() => import("./pages/Usuarios"));
 const TfdLayout = lazyWithRetry(() => import("./pages/tfd/TfdLayout"));
 const TfdViagens = lazyWithRetry(() => import("./pages/tfd/TfdViagens"));
 const TfdPacientes = lazyWithRetry(() => import("./pages/tfd/TfdPacientes"));
+const DocumentosPacientes = lazyWithRetry(() => import("./pages/DocumentosPacientes"));
 const AgendaTfd = lazyWithRetry(() => import("./pages/tfd/AgendaTfd"));
 const Agendamentos = lazyWithRetry(() => import("./pages/tfd/Agendamentos"));
 const QuadroViagens = lazyWithRetry(() => import("./pages/tfd/QuadroViagens"));
@@ -278,6 +279,7 @@ export default function App() {
                   </Route>
 
                   <Route path="/prestadores" element={<Guard tela="cfg_laboratorios"><Prestadores /></Guard>} />
+                  <Route path="/documentos-pacientes" element={<Guard tela="documentos_pacientes"><DocumentosPacientes /></Guard>} />
                   <Route path="/sigtap" element={<Navigate to="/tfd/catalogo?aba=sigtap" replace />} />
                   <Route path="/aps" element={<Guard tela="aps"><ApsPainel /></Guard>} />
                   <Route path="/apac/solicitacoes" element={<Guard tela="apac_solicitacao"><ApacSolicitacao /></Guard>} />

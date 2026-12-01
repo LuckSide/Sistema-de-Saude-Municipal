@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckCircle2, Eye, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { CheckCircle2, Eye, FileText, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import {
   fetchMedicos,
   fetchUnidadesSaude,
@@ -20,6 +20,9 @@ import { Button, Card, Input, Label, Select } from "../../components/ui/primitiv
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import PerfilPaciente from "../../components/PerfilPaciente";
+import PacienteDocumentosLista from "../../components/PacienteDocumentosLista";
+import { useAuth } from "../../hooks/useAuth";
+import { acoesEfetivas, type Acao } from "../../permissoes";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 const vazio = { nome: "", cpf: "", cns: "", nascimento: "", nome_mae: "", nome_pai: "", telefone: "", endereco: "", endereco_numero: "", complemento: "", bairro: "", cep: "", unidade_saude_id: "", equipe_esf: "", acs_nome: "", observacoes: "" };
@@ -32,12 +35,18 @@ function fmtNasc(s?: string | null): string {
 }
 
 export default function TfdPacientes() {
+  const { user, can } = useAuth();
+  const podeExcluirDocs =
+    !!user?.is_superuser ||
+    (can("tfd_pacientes") &&
+      acoesEfetivas((user?.acoes ?? {}) as Record<string, Acao[]>, "tfd_pacientes").includes("excluir"));
   const { confirmar } = useConfirm();
   const [lista, setLista] = useState<Paciente[]>([]);
   const [sp] = useSearchParams();
   const [q, setQ] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [modal, setModal] = useState(false);
+  const [abaModal, setAbaModal] = useState<"dados" | "documentos">("dados");
   const [editId, setEditId] = useState<number | null>(null);
   const [editProntuario, setEditProntuario] = useState<string>("");
   const [form, setForm] = useState(vazio);
@@ -106,7 +115,8 @@ export default function TfdPacientes() {
     if (lista.some((x) => x.id === rid)) abrirModal(rid);
   }, [sp, lista, modal]);
 
-  function abrirModal(id?: number) {
+  function abrirModal(id?: number, abaInicial: "dados" | "documentos" = "dados") {
+    setAbaModal(id ? abaInicial : "dados");
     if (id) {
       const p = lista.find((x) => x.id === id);
       if (p) {
@@ -425,6 +435,13 @@ export default function TfdPacientes() {
                           <Eye className="h-4 w-4" />
                         </button>
                         <button
+                          onClick={() => abrirModal(p.id, "documentos")}
+                          className="rounded-lg p-2 text-indigo-700 hover:bg-indigo-50"
+                          title="Documentos e Laudos PDF"
+                        >
+                          <FileText className="h-4 w-4" />
+                        </button>
+                        <button
                           onClick={() => abrirModal(p.id)}
                           className="rounded-lg p-2 text-sus-800 hover:bg-sus-100"
                           title="Editar cadastro"
@@ -493,10 +510,10 @@ export default function TfdPacientes() {
 
       {modal && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar paciente" : "Novo paciente"}</p>
+                <p className="font-display text-base font-bold text-sus-950">{editId ? "Cadastro do paciente" : "Novo paciente"}</p>
                 {editProntuario && (
                   <span className="rounded-md bg-sus-900/10 px-2 py-0.5 text-xs font-mono font-bold text-sus-900">
                     {editProntuario}
@@ -505,6 +522,35 @@ export default function TfdPacientes() {
               </div>
               <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
+            {editId && (
+              <div className="mb-4 flex gap-2 border-b border-sus-900/10 pb-2">
+                <button
+                  type="button"
+                  onClick={() => setAbaModal("dados")}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    abaModal === "dados" ? "bg-sus-900 text-white" : "text-ink/70 hover:bg-sand"
+                  }`}
+                >
+                  Dados Cadastrais
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAbaModal("documentos")}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    abaModal === "documentos" ? "bg-sus-900 text-white" : "text-ink/70 hover:bg-sand"
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Documentos (PDF &amp; Laboratório)
+                </button>
+              </div>
+            )}
+            {editId && abaModal === "documentos" ? (
+              <PacienteDocumentosLista
+                pacienteId={editId}
+                podeExcluir={podeExcluirDocs}
+              />
+            ) : (
             <div className="space-y-3">
               <div className="grid gap-3 md:grid-cols-4">
                 <div className="md:col-span-2"><Label>Nome *</Label><Input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} /></div>
@@ -581,6 +627,7 @@ export default function TfdPacientes() {
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
               <Button onClick={salvar} className="w-full"><Plus className="h-4 w-4" />{editId ? "Atualizar" : "Cadastrar"}</Button>
             </div>
+            )}
           </div>
         </div>
       )}

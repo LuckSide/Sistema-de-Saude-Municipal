@@ -97,7 +97,7 @@ from app.services.lab_fase6 import (
 router = APIRouter()
 
 
-from app.services.permissoes import need_any_perm, need_perm
+from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
 
 
 # ---------- Laboratórios (leitura p/ agenda) ----------
@@ -1453,8 +1453,12 @@ def listar_fila(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_fila", "lab_agenda")),
+    ator=Depends(need_any_perm("lab_fila", "lab_agenda")),
 ):
+    from app.services.users import (
+        condicao_filtro_tipos_fila,
+        tipos_fila_lab_autorizados_usuario,
+    )
     if not isinstance(status_, str):
         status_ = getattr(status_, "default", None)
     if not isinstance(especialidade, str):
@@ -1480,6 +1484,14 @@ def listar_fila(
         tipo_fila = getattr(tipo_fila, "default", "") or ""
 
     filtros = []
+    cond_rbac_lab = condicao_filtro_tipos_fila(
+        db,
+        tipos_fila_lab_autorizados_usuario(db, ator),
+        FilaPsf.fila_id,
+        FilaPsf.tipo_fila,
+    )
+    if cond_rbac_lab is not None:
+        filtros.append(cond_rbac_lab)
     if fila_id is not None:
         from app.models.tfd import TipoFila
         tf = db.get(TipoFila, fila_id)
@@ -1572,7 +1584,14 @@ def criar_fila(
     if not pac:
         raise HTTPException(404, "Paciente não encontrado")
 
-    from app.services.users import validar_trava_psf_usuario
+    from app.services.users import validar_acesso_tipo_fila_lab, validar_trava_psf_usuario
+
+    validar_acesso_tipo_fila_lab(
+        db,
+        user,
+        fila_id=getattr(data, "fila_id", None),
+        tipo_fila_nome=getattr(data, "tipo_fila", None),
+    )
     uid_psf_eff, _mid_psf_eff, mnome_psf_eff = validar_trava_psf_usuario(
         db,
         user,
@@ -1715,11 +1734,30 @@ def atualizar_status_fila(
     fid: int,
     data: FilaPsfStatusIn,
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_fila", "lab_agenda")),
+    user: User = Depends(get_current_user),
 ):
     obj = db.get(FilaPsf, fid)
     if not obj:
         raise HTTPException(404, "Fila não encontrada")
+    from app.services.users import validar_acesso_tipo_fila_lab
+
+    validar_acesso_tipo_fila_lab(db, user, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    if data.status == "cancelado":
+        pode_cancelar_pedido(
+            user,
+            obj,
+            telas_gestao=("lab_fila", "lab_agenda"),
+            telas_criador=("lab_marcacao",),
+            status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", ""}),
+        )
+    else:
+        from app.services.permissoes import tem_acao, tem_tela
+
+        if not bool(getattr(user, "is_superuser", False)) and not any(
+            tem_tela(user, t) and tem_acao(user, t, "editar")
+            for t in ("lab_fila", "lab_agenda")
+        ):
+            raise HTTPException(403, "Sem acesso")
     if obj.status != "na_fila" and data.status == "na_fila":
         raise HTTPException(400, "Fila já processada não volta p/ espera")
     if data.status == "agendado":
@@ -1733,11 +1771,21 @@ def atualizar_fila(
     fid: int,
     data: FilaPsfUpdateIn,
     db: Session = Depends(get_db),
-    _=Depends(need_perm("lab_fila", "editar")),
+    ator=Depends(need_perm("lab_fila", "editar")),
 ):
     obj = db.get(FilaPsf, fid)
     if not obj:
         raise HTTPException(404, "Fila não encontrada")
+    from app.services.users import validar_acesso_tipo_fila_lab
+
+    validar_acesso_tipo_fila_lab(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    if getattr(data, "fila_id", None) is not None or (getattr(data, "tipo_fila", None) or "").strip():
+        validar_acesso_tipo_fila_lab(
+            db,
+            ator,
+            fila_id=getattr(data, "fila_id", None),
+            tipo_fila_nome=getattr(data, "tipo_fila", None),
+        )
     if getattr(data, "especialidade", None) is not None:
         obj.especialidade = (data.especialidade or "").strip()
     if data.unidade_psf is not None:
@@ -1790,6 +1838,13 @@ def agendar_fila_lote(
     user=Depends(need_any_perm("lab_marcacao", "lab_agenda", acoes=("criar",))),
 ):
     """Marcação mensal em lote dos exames da fila para as vagas dos laboratórios conveniados."""
+    from app.services.users import validar_acesso_tipo_fila_lab
+
+    if data.fila_ids:
+        for f_obj in db.exec(select(FilaPsf).where(FilaPsf.id.in_(data.fila_ids))).all():
+            validar_acesso_tipo_fila_lab(
+                db, user, fila_id=f_obj.fila_id, tipo_fila_nome=f_obj.tipo_fila
+            )
     solicitacoes = agendar_lote_fila(
         db,
         fila_ids=data.fila_ids,
@@ -1993,14 +2048,47 @@ def dar_baixa_pedidos_inelegiveis_psf(
 
 @router.delete("/exames/fila-psf/{fid}", status_code=204)
 def excluir_fila(
-    fid: int, db: Session = Depends(get_db), _=Depends(need_perm("lab_fila", "excluir"))
+    fid: int,
+    motivo: str = Query(default="", max_length=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
+    from datetime import datetime
+    from app.models.audit import AuditLog
+    from app.services.users import validar_acesso_tipo_fila_lab
+
     obj = db.get(FilaPsf, fid)
     if not obj:
         raise HTTPException(404, "Fila não encontrada")
-    if obj.status != "na_fila":
+    validar_acesso_tipo_fila_lab(db, user, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    pode_cancelar_pedido(
+        user,
+        obj,
+        telas_gestao=("lab_fila", "lab_agenda"),
+        telas_criador=("lab_marcacao",),
+        status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", ""}),
+    )
+    if (obj.status or "").strip().lower() not in ("na_fila", "aguardando", "pendente", ""):
         raise HTTPException(400, "Só fila em espera pode ser removida")
-    db.delete(obj)
+    motivo_limpo = (motivo or "").strip() or "Cancelado pelo usuário"
+    usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120]
+    obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
+    obj.observacoes = (f"{obj.observacoes} | {obs_extra}" if obj.observacoes else obs_extra)[:500]
+    obj.status = "cancelado"
+    db.add(obj)
+    db.add(AuditLog(
+        user_id=user.id,
+        user_name=usuario_nome,
+        action="LAB_FILA_CANCEL",
+        entity="LAB_FILA_PSF",
+        entity_id=obj.id,
+        details=json.dumps({
+            "evento": "cancelamento_fila_psf",
+            "motivo": motivo_limpo,
+            "codigo_solicitacao": obj.codigo_solicitacao or "",
+        }, ensure_ascii=False)[:2000],
+        timestamp=datetime.now(),
+    ))
     db.commit()
 
 
@@ -2337,25 +2425,34 @@ def obter_mestre(
 @router.delete("/exames/solicitacoes/{mid}", status_code=204)
 def cancelar_solicitacao(
     mid: int,
+    motivo: str = Query(default="", max_length=500),
     db: Session = Depends(get_db),
-    user=Depends(need_any_perm("lab_marcacao", "usuarios", acoes=("excluir",))),
+    user: User = Depends(get_current_user),
 ):
+    from datetime import datetime
+    from sqlalchemy import text
+    from app.models.audit import AuditLog
+
     m = db.get(SolicitacaoMestre, mid)
     if not m:
         raise HTTPException(404, "Solicitação não encontrada")
-    if m.status in ("coletado", "realizado"):
-        raise HTTPException(400, f"Não é permitido cancelar solicitação com status '{m.status}'.")
-    if not bool(getattr(user, "is_superuser", False)) and getattr(user, "unidade_saude_id", None):
-        if m.unidade_saude_id and m.unidade_saude_id != user.unidade_saude_id:
-            raise HTTPException(403, "Sem permissão para cancelar solicitações originadas em outra unidade de saúde.")
-    from sqlalchemy import text
+    pode_cancelar_pedido(
+        user,
+        m,
+        telas_gestao=("lab_marcacao", "lab_agenda", "lab_recepcao", "usuarios"),
+        telas_criador=("lab_fila",),
+        status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
+    )
+
+    motivo_limpo = (motivo or "").strip() or "Cancelado pelo usuário"
+    usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120]
 
     # Transição atômica de status no banco para evitar race condition / decremento duplo
     res = db.exec(
         text(
             "UPDATE lab_solic_mestre "
             "SET status = 'cancelado' "
-            "WHERE id = :mid AND status NOT IN ('cancelado', 'coletado', 'realizado')"
+            "WHERE id = :mid AND status NOT IN ('cancelado', 'coletado', 'realizado', 'faturado')"
         ).bindparams(mid=mid)
     )
     rowcount = getattr(res, "rowcount", 0)
@@ -2376,6 +2473,34 @@ def cancelar_solicitacao(
                 f"{bucket} > 0"
             ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
         )
+        if m.origem_fila_id:
+            fila = db.get(FilaPsf, m.origem_fila_id)
+            if fila:
+                fila.status = "cancelado"
+                db.add(fila)
+        db.expire(m)
+        m_ref = db.get(SolicitacaoMestre, mid)
+        if m_ref:
+            obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
+            m_ref.observacao_laboratorio = (
+                f"{m_ref.observacao_laboratorio} | {obs_extra}"
+                if m_ref.observacao_laboratorio
+                else obs_extra
+            )[:500]
+            db.add(m_ref)
+        db.add(AuditLog(
+            user_id=user.id,
+            user_name=usuario_nome,
+            action="LAB_SOLIC_CANCEL",
+            entity="LAB_SOLIC_MESTRE",
+            entity_id=mid,
+            details=json.dumps({
+                "evento": "cancelamento_solicitacao_lab",
+                "motivo": motivo_limpo,
+                "codigo_solicitacao": m.codigo_solicitacao or "",
+            }, ensure_ascii=False)[:2000],
+            timestamp=datetime.now(),
+        ))
         db.commit()
     return None
 
@@ -2497,16 +2622,29 @@ def alterar_status_agendamento(
     mid: int,
     data: SolicMestreStatusIn,
     db: Session = Depends(get_db),
-    ator=Depends(need_any_perm("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao", acoes=("editar",))),
+    ator: User = Depends(get_current_user),
 ):
     """Permite desativar, reativar ou cancelar agendamento (ex: falta do paciente, erro de digitação) com estorno seguro de vagas."""
     mestre = db.get(SolicitacaoMestre, mid)
     if not mestre:
         raise HTTPException(404, "Agendamento não encontrado.")
 
-    if getattr(ator, "laboratorio_id", None) and not ator.is_superuser:
-        if mestre.laboratorio_id != ator.laboratorio_id:
-            raise HTTPException(403, "Acesso não autorizado para solicitações de outro laboratório.")
+    if data.status in ("cancelado", "desativado"):
+        pode_cancelar_pedido(
+            ator,
+            mestre,
+            telas_gestao=("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao"),
+            status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
+        )
+    else:
+        if not bool(getattr(ator, "is_superuser", False)) and not any(
+            tem_tela(ator, t) and tem_acao(ator, t, "editar")
+            for t in ("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao")
+        ):
+            raise HTTPException(403, "Sem acesso")
+        if getattr(ator, "laboratorio_id", None) and not ator.is_superuser:
+            if mestre.laboratorio_id != ator.laboratorio_id:
+                raise HTTPException(403, "Acesso não autorizado para solicitações de outro laboratório.")
 
     status_antigo = mestre.status
     if status_antigo == data.status:
@@ -2926,6 +3064,19 @@ def exportar_fila_psf(
 
     ids_set: set[int] = set()
     filtros = []
+    from app.services.users import (
+        condicao_filtro_tipos_fila,
+        tipos_fila_lab_autorizados_usuario,
+    )
+
+    cond_rbac_lab = condicao_filtro_tipos_fila(
+        db,
+        tipos_fila_lab_autorizados_usuario(db, ator),
+        FilaPsf.fila_id,
+        FilaPsf.tipo_fila,
+    )
+    if cond_rbac_lab is not None:
+        filtros.append(cond_rbac_lab)
     st_val = status_ if isinstance(status_, str) else None
     unid_val = unidade.strip() if isinstance(unidade, str) else ""
     prio_val = prioridade.strip().lower() if isinstance(prioridade, str) else ""

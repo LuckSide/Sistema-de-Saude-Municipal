@@ -59,7 +59,7 @@ from app.services.lab import (
 router = APIRouter()
 
 
-from app.services.permissoes import need_any_perm, need_perm
+from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido
 
 
 def _enriquecer(db: Session, obj: LabSolicitacao) -> SolicitacaoOut:
@@ -652,10 +652,22 @@ def atualizar_solicitacao(
 
 
 @router.delete("/solicitacoes/{sid}", status_code=status.HTTP_204_NO_CONTENT)
-def excluir_solicitacao(sid: int, db: Session = Depends(get_db), _=Depends(need_perm("lab_marcacao", "excluir"))):
+def excluir_solicitacao(
+    sid: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
     obj = db.get(LabSolicitacao, sid)
     if not obj:
         raise HTTPException(404, "Solicitação não encontrada")
+    pode_cancelar_pedido(
+        user,
+        obj,
+        telas_gestao=("lab_marcacao",),
+        status_pendentes_criador=frozenset({"solicitado", "agendado", "pendente", ""}),
+        verificar_unidade=False,
+        verificar_laboratorio=False,
+    )
     db.delete(obj)
     db.commit()
 
@@ -1145,7 +1157,17 @@ def api_consolidar_lote(
     ator=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios", acoes=("criar",))),
 ):
     """Executa a liberação atômica com lock pessimista, gerando agendamentos e artefatos."""
+    from app.models.lab_fase6 import FilaPsf
     from app.services.lab_lote_service import consolidar_lote_atomico, obter_lote_detalhe
+    from app.services.users import validar_acesso_tipo_fila_lab
+
+    if getattr(dados, "fila_ids_confirmados", None):
+        for f_obj in db.exec(
+            select(FilaPsf).where(FilaPsf.id.in_(dados.fila_ids_confirmados))
+        ).all():
+            validar_acesso_tipo_fila_lab(
+                db, ator, fila_id=f_obj.fila_id, tipo_fila_nome=f_obj.tipo_fila
+            )
 
     usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador Lab"
     lote = consolidar_lote_atomico(db, dados, usuario_nome=usuario_nome)

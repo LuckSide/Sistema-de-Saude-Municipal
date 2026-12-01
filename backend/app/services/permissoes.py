@@ -22,6 +22,7 @@ PAI_DE: dict[str, str] = {
     "tfd_viagens": "tfd",
     "tfd_viagens_passadas": "tfd",
     "tfd_pacientes": "tfd",
+    "documentos_pacientes": "tfd",
     "tfd_exames": "tfd",
     "tfd_catalogo": "tfd",
     "tfd_destinos": "tfd",
@@ -186,3 +187,103 @@ def need_any_perm(*codigos: str, acoes: tuple[str, ...] = ()):
         raise HTTPException(status_code=403, detail="Sem acesso")
 
     return check
+
+
+STATUS_NAO_CANCELAVEIS = frozenset({
+    "realizado",
+    "coletado",
+    "faturado",
+    "concluido",
+    "concluído",
+})
+
+
+def eh_criador_pedido(user, obj) -> bool:
+    """Verifica se o usuário atual lançou o pedido (por ID ou nome/username)."""
+    uid = getattr(user, "id", None)
+    criado_por_id = getattr(obj, "criado_por_id", None)
+    if uid is not None and criado_por_id is not None:
+        return int(criado_por_id) == int(uid)
+    alvo = (
+        getattr(obj, "criado_por", None)
+        or getattr(obj, "agendado_por", None)
+        or ""
+    ).strip().lower()
+    if not alvo:
+        return False
+    candidatos = {
+        (getattr(user, "nome", "") or "").strip().lower(),
+        (getattr(user, "username", "") or "").strip().lower(),
+    }
+    candidatos.discard("")
+    return alvo in candidatos
+
+
+def pode_cancelar_pedido(
+    user,
+    obj,
+    *,
+    telas_gestao: tuple[str, ...],
+    telas_criador: tuple[str, ...] = (),
+    status_pendentes_criador: frozenset[str] = frozenset({"aguardando", "na_fila", "pendente", ""}),
+    status_nao_cancelaveis: frozenset[str] = STATUS_NAO_CANCELAVEIS,
+    verificar_unidade: bool = True,
+    verificar_laboratorio: bool = True,
+) -> None:
+    """Valida RBAC, escopo (unidade/laboratório) e status para cancelamento de pedido.
+
+    Permite cancelamento quando:
+    - O pedido NÃO está em status concluído/realizado/coletado/faturado (senão 400).
+    - O usuário é superuser ou possui `editar`/`excluir` em alguma das `telas_gestao`
+      (respeitando escopo de unidade/laboratório).
+    - OU o usuário é o criador do pedido (com acesso a `telas_gestao + telas_criador`)
+      e o pedido ainda está em status pendente (`status_pendentes_criador`).
+    """
+    status_atual = (getattr(obj, "status", "") or "").strip().lower()
+    if getattr(obj, "faturado", False) or status_atual in status_nao_cancelaveis:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Não é permitido cancelar pedido com status '{getattr(obj, 'status', '') or 'faturado'}'.",
+        )
+
+    is_super = bool(getattr(user, "is_superuser", False))
+    if not is_super:
+        user_uid = getattr(user, "unidade_saude_id", None)
+        obj_uid = getattr(obj, "unidade_saude_id", None)
+        if verificar_unidade and user_uid and obj_uid and int(obj_uid) != int(user_uid):
+            raise HTTPException(
+                status_code=403,
+                detail="Sem permissão para cancelar solicitações originadas em outra unidade de saúde.",
+            )
+        user_lid = getattr(user, "laboratorio_id", None)
+        obj_lid = getattr(obj, "laboratorio_id", None)
+        if verificar_laboratorio and user_lid and obj_lid and int(obj_lid) != int(user_lid):
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso não autorizado para solicitações de outro laboratório.",
+            )
+
+    if is_super:
+        return
+
+    tem_gestao = any(
+        tem_tela(user, t) and (tem_acao(user, t, "editar") or tem_acao(user, t, "excluir"))
+        for t in telas_gestao
+    )
+    if tem_gestao:
+        return
+
+    telas_acesso = telas_gestao + telas_criador
+    tem_acesso_criador = any(tem_tela(user, t) for t in telas_acesso)
+    if tem_acesso_criador and eh_criador_pedido(user, obj):
+        if status_atual not in status_pendentes_criador:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Somente pedidos pendentes podem ser cancelados pelo solicitante (status atual: '{getattr(obj, 'status', '')}').",
+            )
+        return
+
+    raise HTTPException(
+        status_code=403,
+        detail="Sem permissão para cancelar este pedido.",
+    )

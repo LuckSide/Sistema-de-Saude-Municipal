@@ -26,6 +26,7 @@ import {
   labsListar,
   labTiposMarcacaoPainel,
   resetSenhaUsuario,
+  tfdTipos,
   updateUsuario,
   pagData,
   pagMeta,
@@ -33,6 +34,7 @@ import {
   type LabTipoMarcacaoDireta,
   type Medico,
   type Paciente,
+  type TipoFila,
   type UnidadeSaude,
   type Usuario,
   type UsuariosResumo,
@@ -137,6 +139,10 @@ type Form = {
   medicos_especificos_ids: number[];
   restringir_tipos_marcacao_direta: boolean;
   tipos_marcacao_direta_ids: number[];
+  restringir_tipos_fila_tfd: boolean;
+  tipos_fila_tfd_ids: number[];
+  restringir_tipos_fila_lab: boolean;
+  tipos_fila_lab_ids: number[];
   laboratorio_id: string;
   paciente_id: string;
   permite_retroativo: boolean;
@@ -157,6 +163,10 @@ const vazio: Form = {
   medicos_especificos_ids: [],
   restringir_tipos_marcacao_direta: false,
   tipos_marcacao_direta_ids: [],
+  restringir_tipos_fila_tfd: false,
+  tipos_fila_tfd_ids: [],
+  restringir_tipos_fila_lab: false,
+  tipos_fila_lab_ids: [],
   laboratorio_id: "",
   paciente_id: "",
   permite_retroativo: true,
@@ -203,6 +213,7 @@ export default function Usuarios() {
   const [pacienteVinculado, setPacienteVinculado] = useState<Paciente | null>(null);
   const [usernameEditadoManual, setUsernameEditadoManual] = useState(false);
   const [modal, setModal] = useState(false);
+  const [abaModal, setAbaModal] = useState<"dados" | "modulos" | "restricoes">("dados");
   const [salvando, setSalvando] = useState(false);
 
   const modalDirty = useMemo(
@@ -239,6 +250,7 @@ export default function Usuarios() {
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
+  const [tiposFila, setTiposFila] = useState<TipoFila[]>([]);
 
   async function carregar(
     p = page,
@@ -278,6 +290,9 @@ export default function Usuarios() {
     labTiposMarcacaoPainel()
       .then((r) => setTiposMarcacao(r.tipos))
       .catch(() => setTiposMarcacao([]));
+    tfdTipos({ limit: 500 })
+      .then((r) => setTiposFila(pagData<TipoFila>(r)))
+      .catch(() => setTiposFila([]));
   }, []);
 
   // Debounce na busca e filtros server-side
@@ -344,6 +359,17 @@ export default function Usuarios() {
     }
     if (form.restringir_tipos_marcacao_direta && form.tipos_marcacao_direta_ids.length === 0) {
       setErroModal("Selecione ao menos um tipo de marcação direta autorizado para ativar a restrição.");
+      setAbaModal("restricoes");
+      return;
+    }
+    if (form.restringir_tipos_fila_tfd && form.tipos_fila_tfd_ids.length === 0) {
+      setErroModal("Selecione ao menos um tipo de fila de procedimentos/TFD autorizado para ativar a restrição.");
+      setAbaModal("restricoes");
+      return;
+    }
+    if (form.restringir_tipos_fila_lab && form.tipos_fila_lab_ids.length === 0) {
+      setErroModal("Selecione ao menos um tipo de fila de laboratório autorizado para ativar a restrição.");
+      setAbaModal("restricoes");
       return;
     }
     if (form.restringir_psf_unidade_medico) {
@@ -382,6 +408,10 @@ export default function Usuarios() {
           medicos_especificos_ids: medicosEspecificosFinal,
           restringir_tipos_marcacao_direta: form.restringir_tipos_marcacao_direta,
           tipos_marcacao_direta_ids: form.tipos_marcacao_direta_ids,
+          restringir_tipos_fila_tfd: form.restringir_tipos_fila_tfd,
+          tipos_fila_tfd_ids: form.tipos_fila_tfd_ids,
+          restringir_tipos_fila_lab: form.restringir_tipos_fila_lab,
+          tipos_fila_lab_ids: form.tipos_fila_lab_ids,
           laboratorio_id: form.laboratorio_id ? Number(form.laboratorio_id) : null,
           paciente_id: form.paciente_id ? Number(form.paciente_id) : null,
           permite_retroativo: form.permite_retroativo,
@@ -442,6 +472,10 @@ export default function Usuarios() {
         medicos_especificos_ids: u.medicos_especificos_ids ?? [],
         restringir_tipos_marcacao_direta: Boolean(u.restringir_tipos_marcacao_direta),
         tipos_marcacao_direta_ids: u.tipos_marcacao_direta_ids ?? [],
+        restringir_tipos_fila_tfd: Boolean(u.restringir_tipos_fila_tfd),
+        tipos_fila_tfd_ids: u.tipos_fila_tfd_ids ?? [],
+        restringir_tipos_fila_lab: Boolean(u.restringir_tipos_fila_lab),
+        tipos_fila_lab_ids: u.tipos_fila_lab_ids ?? [],
         laboratorio_id: u.laboratorio_id ? String(u.laboratorio_id) : "",
         paciente_id: u.paciente_id ? String(u.paciente_id) : "",
         permite_retroativo: u.permite_retroativo !== false,
@@ -456,6 +490,7 @@ export default function Usuarios() {
     }
     setForm(proximoForm);
     setFormSnapshot(proximoForm);
+    setAbaModal("dados");
     setModal(true);
   }
 
@@ -565,6 +600,64 @@ export default function Usuarios() {
       }),
     [tiposMarcacaoOptions, tiposMarcacao]
   );
+
+  const tiposFilaTfd = useMemo(
+    () => tiposFila.filter((t) => (t.tipo_fila || "").toUpperCase() !== "EXAME_LABORATORIAL"),
+    [tiposFila]
+  );
+  const tiposFilaLab = useMemo(
+    () => tiposFila.filter((t) => (t.tipo_fila || "").toUpperCase() === "EXAME_LABORATORIAL"),
+    [tiposFila]
+  );
+  const tiposFilaTfdOptions = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      tiposFilaTfd.map((t) => ({
+        id: t.id,
+        titulo: t.nome,
+        subtitulo: [t.codigo ? `Cód. ${t.codigo}` : "", t.tipo_fila, t.ativo ? "" : "inativo"]
+          .filter(Boolean)
+          .join(" · "),
+        subtituloChip: t.codigo || undefined,
+        busca: [t.codigo, t.tipo_fila, t.sinonimos].filter(Boolean).join(" "),
+      })),
+    [tiposFilaTfd]
+  );
+  const tiposFilaTfdAtivos = useMemo(
+    () =>
+      tiposFilaTfdOptions.filter((opcao) => {
+        const orig = tiposFilaTfd.find((t) => t.id === opcao.id);
+        return orig?.ativo !== false;
+      }),
+    [tiposFilaTfdOptions, tiposFilaTfd]
+  );
+  const tiposFilaLabOptions = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      tiposFilaLab.map((t) => ({
+        id: t.id,
+        titulo: t.nome,
+        subtitulo: [t.codigo ? `Cód. ${t.codigo}` : "", t.ativo ? "" : "inativo"]
+          .filter(Boolean)
+          .join(" · "),
+        subtituloChip: t.codigo || undefined,
+        busca: [t.codigo, t.sinonimos].filter(Boolean).join(" "),
+      })),
+    [tiposFilaLab]
+  );
+  const tiposFilaLabAtivos = useMemo(
+    () =>
+      tiposFilaLabOptions.filter((opcao) => {
+        const orig = tiposFilaLab.find((t) => t.id === opcao.id);
+        return orig?.ativo !== false;
+      }),
+    [tiposFilaLabOptions, tiposFilaLab]
+  );
+
+  const qtdRestricoesAtivas =
+    (form.restringir_psf_unidade_medico ? 1 : 0) +
+    (form.restringir_medicos_especificos ? 1 : 0) +
+    (form.restringir_tipos_marcacao_direta ? 1 : 0) +
+    (form.restringir_tipos_fila_tfd ? 1 : 0) +
+    (form.restringir_tipos_fila_lab ? 1 : 0);
 
   // Telas de lançamento que usam tipo de marcação direta.
   const usaMarcacaoDireta = useMemo(
@@ -976,6 +1069,24 @@ export default function Usuarios() {
                             {tiposEspNomes.length} tipo(s) de marcação autorizado(s)
                           </span>
                         )}
+                        {u.restringir_tipos_fila_tfd && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            title={(u.tipos_fila_tfd_nomes ?? []).join(", ") || "Filas TFD autorizadas"}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {(u.tipos_fila_tfd_ids ?? []).length} fila(s) TFD
+                          </span>
+                        )}
+                        {u.restringir_tipos_fila_lab && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800"
+                            title={(u.tipos_fila_lab_nomes ?? []).join(", ") || "Filas Lab autorizadas"}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {(u.tipos_fila_lab_ids ?? []).length} fila(s) Lab
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -1126,350 +1237,266 @@ export default function Usuarios() {
               </button>
             </div>
 
-            {/* Corpo rolável em 2 colunas largas */}
+            {/* Barra de abas do modal */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-sus-900/10 bg-white px-6 py-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAbaModal("dados")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  abaModal === "dados"
+                    ? "bg-sus-900 text-white shadow-xs"
+                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                )}
+              >
+                <UserCheck className="h-4 w-4" />
+                Dados & Lotação
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbaModal("modulos")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  abaModal === "modulos"
+                    ? "bg-sus-900 text-white shadow-xs"
+                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                )}
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Módulos & Ações
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px]",
+                    abaModal === "modulos"
+                      ? "bg-white/20 text-white"
+                      : "bg-sus-900/10 text-sus-900"
+                  )}
+                >
+                  {form.is_superuser ? "Total" : form.telas.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAbaModal("restricoes")}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  abaModal === "restricoes"
+                    ? "bg-sus-900 text-white shadow-xs"
+                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                )}
+              >
+                <Lock className="h-4 w-4" />
+                Restrições & Filas
+                {qtdRestricoesAtivas > 0 && (
+                  <span
+                    className={cn(
+                      "rounded-full px-1.5 py-0.5 text-[10px]",
+                      abaModal === "restricoes"
+                        ? "bg-amber-400 text-sus-950"
+                        : "bg-amber-100 text-amber-900"
+                    )}
+                  >
+                    {qtdRestricoesAtivas} ativa(s)
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Corpo rolável organizado por abas */}
             <div className="flex-1 overflow-y-auto p-6">
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-                {/* Coluna Esquerda: Pessoa do Município + Dados da Conta + Lotação */}
-                <div className="space-y-4 lg:col-span-5">
-                  {/* Bloco Pessoa do Município */}
-                  <div className="rounded-2xl border border-teal/25 bg-teal/5 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
-                        Pessoa do Município (Cadastro Municipal)
-                      </span>
-                      {!editId ? (
-                        <Badge>Obrigatório</Badge>
-                      ) : !form.paciente_id ? (
-                        <Badge variant="warning">Sem vínculo</Badge>
-                      ) : (
-                        <Badge variant="success">Vinculada</Badge>
-                      )}
-                    </div>
-
-                    {editId && !form.paciente_id && (
-                      <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                        <span>
-                          Esta conta foi cadastrada sem vínculo com uma pessoa da lista de pacientes. Busque abaixo para adicionar os dados cadastrais.
+              {abaModal === "dados" && (
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                  {/* Coluna Esquerda: Pessoa do Município + Credenciais */}
+                  <div className="space-y-4 lg:col-span-6">
+                    <div className="rounded-2xl border border-teal/25 bg-teal/5 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
+                          Pessoa do Município (Cadastro Municipal)
                         </span>
+                        {!editId ? (
+                          <Badge>Obrigatório</Badge>
+                        ) : !form.paciente_id ? (
+                          <Badge variant="warning">Sem vínculo</Badge>
+                        ) : (
+                          <Badge variant="success">Vinculada</Badge>
+                        )}
                       </div>
-                    )}
 
-                    <BuscaPacienteAutocomplete
-                      pacienteId={form.paciente_id}
-                      pacienteInicial={pacienteVinculado}
-                      onSelect={selecionarPessoa}
-                      label="Buscar pessoa cadastrada (nome, CPF ou CNS)"
-                      obrigatorio={!editId}
-                      placeholder="Digite nome, CPF, CNS ou prontuário…"
-                    />
-
-                    {pacienteVinculado && form.nome.trim() !== pacienteVinculado.nome.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => setForm((f) => ({ ...f, nome: pacienteVinculado.nome }))}
-                        className="text-xs font-semibold text-teal hover:underline"
-                      >
-                        Sincronizar nome da conta com "{pacienteVinculado.nome}"
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Dados de acesso */}
-                  <div className="rounded-2xl border border-sus-900/10 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
-                      Credenciais e Identificação
-                    </p>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <Label>Usuário (login) *</Label>
-                        <Input
-                          value={form.username}
-                          disabled={editId !== null}
-                          onChange={(e) => {
-                            setUsernameEditadoManual(true);
-                            setForm({ ...form, username: e.target.value });
-                          }}
-                          placeholder="ex: maria.silva"
-                        />
-                      </div>
-                      <div>
-                        <Label>Área</Label>
-                        <Select
-                          value={form.area}
-                          onChange={(e) => setForm({ ...form, area: e.target.value })}
-                        >
-                          <option value="painel">painel</option>
-                          <option value="ferramentas">ferramentas</option>
-                        </Select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <Label>Nome de exibição na conta</Label>
-                      <Input
-                        value={form.nome}
-                        onChange={(e) => setForm({ ...form, nome: e.target.value })}
-                        placeholder="Preenchido pelo cadastro da pessoa selecionada"
-                      />
-                    </div>
-
-                    {!editId && (
-                      <p className="rounded-xl bg-sand/70 px-3 py-2 text-xs text-ink/65">
-                        Uma senha temporária forte (bcrypt) será gerada automaticamente e exibida 1 vez após criar. No 1º acesso, o usuário deverá definir uma senha pessoal forte (mín. 8 caracteres com letras e números/símbolos, sem sequências ou senhas comuns).
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Lotações e vínculos operacionais */}
-                  <div className="rounded-2xl border border-sus-900/10 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
-                      Lotação e Vínculos Operacionais
-                    </p>
-
-                    <div>
-                      <Label>Unidade de Saúde / PSF</Label>
-                      <Combobox
-                        value={form.unidade_saude_id}
-                        disabled={form.restringir_psf_unidade_medico}
-                        onChange={(novaUid) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            unidade_saude_id: novaUid,
-                            restringir_psf_unidade_medico: novaUid ? prev.restringir_psf_unidade_medico : false,
-                          }))
-                        }
-                        options={unidadeOptions}
-                        placeholder="Nenhuma / Secretaria Central"
-                        allLabel="Nenhuma / Secretaria Central"
-                        searchPlaceholder="Buscar unidade por nome, CNES ou município…"
-                        emptyText="Nenhuma unidade encontrada"
-                      />
-                      {form.restringir_psf_unidade_medico && (
-                        <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-900">
-                          <Lock className="h-3 w-3" /> Unidade travada: o usuário lança somente nesta unidade.
-                        </p>
-                      )}
-
-                      {form.unidade_saude_id && (() => {
-                        const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
-                        const midUni = uniSel?.medico_id ? Number(uniSel.medico_id) : null;
-                        return (
-                          <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-1">
-                            <label
-                              className={`flex items-start gap-2 text-xs font-semibold text-amber-950 ${
-                                midUni ? "cursor-pointer" : "cursor-not-allowed opacity-70"
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={form.restringir_psf_unidade_medico}
-                                disabled={!midUni}
-                                onChange={(e) => {
-                                  const marcado = e.target.checked;
-                                  setForm((prev) => {
-                                    const semMedicoUnidade = prev.medicos_especificos_ids.filter(
-                                      (id) => id !== midUni
-                                    );
-                                    return {
-                                      ...prev,
-                                      restringir_psf_unidade_medico: marcado,
-                                      restringir_medicos_especificos: marcado
-                                        ? true
-                                        : semMedicoUnidade.length > 0
-                                          ? prev.restringir_medicos_especificos
-                                          : false,
-                                      medicos_especificos_ids:
-                                        marcado && midUni
-                                          ? [...semMedicoUnidade, midUni]
-                                          : semMedicoUnidade,
-                                    };
-                                  });
-                                }}
-                                className="mt-0.5 h-4 w-4 accent-teal shrink-0"
-                              />
-                              <span>
-                                Bloquear para lançar somente nesta Unidade e com o Médico da Unidade
-                              </span>
-                            </label>
-                            <p className="pl-6 text-[11px] text-amber-900/80">
-                              {uniSel?.medico_nome
-                                ? `Médico da unidade vinculado: ${uniSel.medico_nome}`
-                                : "Nenhum médico vinculado no cadastro desta unidade (defina em Configurações → Unidades)."}
-                            </p>
-                            {form.restringir_psf_unidade_medico && midUni && (
-                              <p className="pl-6 text-[11px] text-amber-900/80">
-                                Marcado abaixo como médico fixo. Você pode liberar outros médicos para este usuário no painel de médicos autorizados.
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
-                      <label
-                        className={`flex items-start gap-2 text-xs font-semibold text-indigo-950 ${
-                          form.restringir_psf_unidade_medico ? "cursor-not-allowed" : "cursor-pointer"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={form.restringir_medicos_especificos}
-                          disabled={form.restringir_psf_unidade_medico}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              restringir_medicos_especificos: e.target.checked,
-                              medicos_especificos_ids: e.target.checked
-                                ? prev.medicos_especificos_ids
-                                : [],
-                            }))
-                          }
-                          className="mt-0.5 h-4 w-4 accent-teal shrink-0"
-                        />
-                        <span>
-                          Restringir lançamentos somente aos médicos específicos selecionados
-                        </span>
-                      </label>
-                      <p className="pl-6 text-[11px] text-indigo-900/80">
-                        O usuário só poderá lançar pedidos com os médicos marcados abaixo. Os seletores de médico das telas de lançamento exibem apenas os autorizados.
-                      </p>
-                      {form.restringir_psf_unidade_medico && (
-                        <p className="pl-6 text-[11px] font-semibold text-indigo-900">
-                          O médico da unidade está fixado pela trava de unidade. Acrescente quantos outros médicos precisar.
-                        </p>
-                      )}
-                      {form.restringir_medicos_especificos && (
-                        <div className="pt-1">
-                          <BuscaMultiplaMedicos
-                            medicos={medicos}
-                            selecionados={form.medicos_especificos_ids}
-                            fixos={
-                              form.restringir_psf_unidade_medico && medicoUnidadeId
-                                ? [medicoUnidadeId]
-                                : []
-                            }
-                            onChange={(ids) =>
-                              setForm((prev) => ({ ...prev, medicos_especificos_ids: ids }))
-                            }
-                          />
+                      {editId && !form.paciente_id && (
+                        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                          <span>
+                            Esta conta foi cadastrada sem vínculo com uma pessoa da lista de pacientes. Busque abaixo para adicionar os dados cadastrais.
+                          </span>
                         </div>
                       )}
+
+                      <BuscaPacienteAutocomplete
+                        pacienteId={form.paciente_id}
+                        pacienteInicial={pacienteVinculado}
+                        onSelect={selecionarPessoa}
+                        label="Buscar pessoa cadastrada (nome, CPF ou CNS)"
+                        obrigatorio={!editId}
+                        placeholder="Digite nome, CPF, CNS ou prontuário…"
+                      />
+
+                      {pacienteVinculado && form.nome.trim() !== pacienteVinculado.nome.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setForm((f) => ({ ...f, nome: pacienteVinculado.nome }))}
+                          className="text-xs font-semibold text-teal hover:underline"
+                        >
+                          Sincronizar nome da conta com "{pacienteVinculado.nome}"
+                        </button>
+                      )}
                     </div>
 
-                    {mostraRestricaoTipos && (
-                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
-                        <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-emerald-950">
+                    <div className="rounded-2xl border border-sus-900/10 p-4 space-y-3">
+                      <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                        Credenciais e Identificação
+                      </p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <Label>Usuário (login) *</Label>
+                          <Input
+                            value={form.username}
+                            disabled={editId !== null}
+                            onChange={(e) => {
+                              setUsernameEditadoManual(true);
+                              setForm({ ...form, username: e.target.value });
+                            }}
+                            placeholder="ex: maria.silva"
+                          />
+                        </div>
+                        <div>
+                          <Label>Área</Label>
+                          <Select
+                            value={form.area}
+                            onChange={(e) => setForm({ ...form, area: e.target.value })}
+                          >
+                            <option value="painel">painel</option>
+                            <option value="ferramentas">ferramentas</option>
+                          </Select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <Label>Nome de exibição na conta</Label>
+                        <Input
+                          value={form.nome}
+                          onChange={(e) => setForm({ ...form, nome: e.target.value })}
+                          placeholder="Preenchido pelo cadastro da pessoa selecionada"
+                        />
+                      </div>
+
+                      {!editId && (
+                        <p className="rounded-xl bg-sand/70 px-3 py-2 text-xs text-ink/65">
+                          Uma senha temporária forte (bcrypt) será gerada automaticamente e exibida 1 vez após criar. No 1º acesso, o usuário deverá definir uma senha pessoal forte (mín. 8 caracteres com letras e números/símbolos, sem sequências ou senhas comuns).
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Coluna Direita: Lotação e Status da Conta */}
+                  <div className="space-y-4 lg:col-span-6">
+                    <div className="rounded-2xl border border-sus-900/10 p-4 space-y-3">
+                      <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                        Lotação e Vínculos Operacionais
+                      </p>
+
+                      <div>
+                        <Label>Unidade de Saúde / PSF</Label>
+                        <Combobox
+                          value={form.unidade_saude_id}
+                          disabled={form.restringir_psf_unidade_medico}
+                          onChange={(novaUid) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              unidade_saude_id: novaUid,
+                              restringir_psf_unidade_medico: novaUid ? prev.restringir_psf_unidade_medico : false,
+                            }))
+                          }
+                          options={unidadeOptions}
+                          placeholder="Nenhuma / Secretaria Central"
+                          allLabel="Nenhuma / Secretaria Central"
+                          searchPlaceholder="Buscar unidade por nome, CNES ou município…"
+                          emptyText="Nenhuma unidade encontrada"
+                        />
+                        {form.restringir_psf_unidade_medico && (
+                          <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-900">
+                            <Lock className="h-3 w-3" /> Unidade travada pela aba Restrições & Filas.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <Label>Médico vinculado</Label>
+                          <Combobox
+                            value={form.medico_id}
+                            onChange={(v) => setForm({ ...form, medico_id: v })}
+                            options={medicoOptions}
+                            placeholder="Nenhum"
+                            allLabel="Nenhum"
+                            searchPlaceholder="Buscar médico por nome, CRM ou especialidade…"
+                            emptyText="Nenhum médico encontrado"
+                          />
+                        </div>
+                        <div>
+                          <Label>Laboratório conveniado</Label>
+                          <Combobox
+                            value={form.laboratorio_id}
+                            onChange={(v) => setForm({ ...form, laboratorio_id: v })}
+                            options={labOptions}
+                            placeholder="Nenhum"
+                            allLabel="Nenhum"
+                            searchPlaceholder="Buscar laboratório por nome ou CNPJ…"
+                            emptyText="Nenhum laboratório encontrado"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                      <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                        Configurações da Conta
+                      </p>
+                      <div className="flex flex-wrap items-center gap-4">
+                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
                           <input
                             type="checkbox"
-                            checked={form.restringir_tipos_marcacao_direta}
-                            onChange={(e) =>
-                              setForm((prev) => ({
-                                ...prev,
-                                restringir_tipos_marcacao_direta: e.target.checked,
-                                tipos_marcacao_direta_ids: e.target.checked
-                                  ? prev.tipos_marcacao_direta_ids
-                                  : [],
-                              }))
-                            }
-                            className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                            checked={form.permite_retroativo}
+                            onChange={(e) => setForm({ ...form, permite_retroativo: e.target.checked })}
+                            className="h-4 w-4 accent-teal"
                           />
-                          <span>
-                            Restringir marcação direta somente aos tipos selecionados
-                          </span>
+                          Lançamentos retroativos
                         </label>
-                        <p className="pl-6 text-[11px] text-emerald-900/80">
-                          O usuário só poderá lançar pedidos nos tipos de marcação direta marcados abaixo. O seletor{" "}
-                          <b>Tipo de Marcação Direta</b> das telas de marcação e agendamento exibe apenas os autorizados.
-                        </p>
-                        {tiposMarcacao.length === 0 ? (
-                          <p className="pl-6 text-[11px] font-semibold text-amber-800">
-                            Nenhum tipo de marcação direta cadastrado. Configure em Prestadores → Tipos de Marcação Direta.
-                          </p>
-                        ) : form.restringir_tipos_marcacao_direta ? (
-                          <div className="pt-1">
-                            <BuscaMultipla
-                              itens={tiposMarcacaoOptions}
-                              disponiveis={tiposMarcacaoAtivos}
-                              selecionados={form.tipos_marcacao_direta_ids}
-                              onChange={(ids) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  tipos_marcacao_direta_ids: ids,
-                                }))
-                              }
-                              placeholder="Buscar tipo de marcação por nome, código ou unidade…"
-                              contagemLabel="tipo(s) de marcação autorizado(s)"
-                              vazioTexto="Nenhum tipo de marcação encontrado"
-                              dicaBusca="A busca considera nome, código e unidade."
-                            />
-                          </div>
-                        ) : null}
+                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                          <input
+                            type="checkbox"
+                            checked={form.is_superuser}
+                            onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })}
+                            className="h-4 w-4 accent-sus-900"
+                          />
+                          Superuser
+                        </label>
+                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                          <input
+                            type="checkbox"
+                            checked={form.is_active}
+                            onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
+                            className="h-4 w-4 accent-teal"
+                          />
+                          Conta ativa
+                        </label>
                       </div>
-                    )}
-
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <Label>Médico vinculado</Label>
-                        <Combobox
-                          value={form.medico_id}
-                          onChange={(v) => setForm({ ...form, medico_id: v })}
-                          options={medicoOptions}
-                          placeholder="Nenhum"
-                          allLabel="Nenhum"
-                          searchPlaceholder="Buscar médico por nome, CRM ou especialidade…"
-                          emptyText="Nenhum médico encontrado"
-                        />
-                      </div>
-                      <div>
-                        <Label>Laboratório conveniado</Label>
-                        <Combobox
-                          value={form.laboratorio_id}
-                          onChange={(v) => setForm({ ...form, laboratorio_id: v })}
-                          options={labOptions}
-                          placeholder="Nenhum"
-                          allLabel="Nenhum"
-                          searchPlaceholder="Buscar laboratório por nome ou CNPJ…"
-                          emptyText="Nenhum laboratório encontrado"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-4 pt-1">
-                      <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                        <input
-                          type="checkbox"
-                          checked={form.permite_retroativo}
-                          onChange={(e) => setForm({ ...form, permite_retroativo: e.target.checked })}
-                          className="h-4 w-4 accent-teal"
-                        />
-                        Lançamentos retroativos
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                        <input
-                          type="checkbox"
-                          checked={form.is_superuser}
-                          onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })}
-                          className="h-4 w-4 accent-sus-900"
-                        />
-                        Superuser
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                        <input
-                          type="checkbox"
-                          checked={form.is_active}
-                          onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-                          className="h-4 w-4 accent-teal"
-                        />
-                        Conta ativa
-                      </label>
                     </div>
                   </div>
                 </div>
+              )}
 
-                {/* Coluna Direita: Permissões Granulares */}
-                <div className="flex flex-col space-y-3 lg:col-span-7">
+              {abaModal === "modulos" && (
+                <div className="flex flex-col space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <Label className="mb-0">Permissões — módulos, telas e ações *</Label>
@@ -1508,7 +1535,241 @@ export default function Usuarios() {
                     />
                   </div>
                 </div>
-              </div>
+              )}
+
+              {abaModal === "restricoes" && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Card 1: Unidade/PSF e Médicos Específicos */}
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-indigo-950">
+                      Unidade / PSF & Médicos Autorizados
+                    </p>
+
+                    {form.unidade_saude_id ? (() => {
+                      const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
+                      const midUni = uniSel?.medico_id ? Number(uniSel.medico_id) : null;
+                      return (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1">
+                          <label
+                            className={`flex items-start gap-2 text-xs font-semibold text-amber-950 ${
+                              midUni ? "cursor-pointer" : "cursor-not-allowed opacity-70"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={form.restringir_psf_unidade_medico}
+                              disabled={!midUni}
+                              onChange={(e) => {
+                                const marcado = e.target.checked;
+                                setForm((prev) => {
+                                  const semMedicoUnidade = prev.medicos_especificos_ids.filter(
+                                    (id) => id !== midUni
+                                  );
+                                  return {
+                                    ...prev,
+                                    restringir_psf_unidade_medico: marcado,
+                                    restringir_medicos_especificos: marcado
+                                      ? true
+                                      : semMedicoUnidade.length > 0
+                                        ? prev.restringir_medicos_especificos
+                                        : false,
+                                    medicos_especificos_ids:
+                                      marcado && midUni
+                                        ? [...semMedicoUnidade, midUni]
+                                        : semMedicoUnidade,
+                                  };
+                                });
+                              }}
+                              className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                            />
+                            <span>Bloquear para lançar somente na Unidade ({uniSel?.nome}) e com o Médico da Unidade</span>
+                          </label>
+                          <p className="pl-6 text-[11px] text-amber-900/80">
+                            {uniSel?.medico_nome
+                              ? `Médico da unidade vinculado: ${uniSel.medico_nome}`
+                              : "Nenhum médico vinculado no cadastro desta unidade."}
+                          </p>
+                        </div>
+                      );
+                    })() : (
+                      <p className="rounded-xl border border-sus-900/10 bg-white/70 px-3 py-2 text-[11px] text-ink/60">
+                        Selecione uma Unidade de Saúde / PSF na aba <b>Dados & Lotação</b> para habilitar a trava por unidade.
+                      </p>
+                    )}
+
+                    <div className="space-y-2 pt-1">
+                      <label
+                        className={`flex items-start gap-2 text-xs font-semibold text-indigo-950 ${
+                          form.restringir_psf_unidade_medico ? "cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={form.restringir_medicos_especificos}
+                          disabled={form.restringir_psf_unidade_medico}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              restringir_medicos_especificos: e.target.checked,
+                              medicos_especificos_ids: e.target.checked
+                                ? prev.medicos_especificos_ids
+                                : [],
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                        />
+                        <span>Restringir lançamentos somente aos médicos específicos selecionados</span>
+                      </label>
+                      {form.restringir_medicos_especificos && (
+                        <BuscaMultiplaMedicos
+                          medicos={medicos}
+                          selecionados={form.medicos_especificos_ids}
+                          fixos={
+                            form.restringir_psf_unidade_medico && medicoUnidadeId
+                              ? [medicoUnidadeId]
+                              : []
+                          }
+                          onChange={(ids) =>
+                            setForm((prev) => ({ ...prev, medicos_especificos_ids: ids }))
+                          }
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 2: Tipos de Marcação Direta */}
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-emerald-950">
+                      Tipos de Marcação Direta (Laboratório)
+                    </p>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-emerald-950">
+                      <input
+                        type="checkbox"
+                        checked={form.restringir_tipos_marcacao_direta}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            restringir_tipos_marcacao_direta: e.target.checked,
+                            tipos_marcacao_direta_ids: e.target.checked
+                              ? prev.tipos_marcacao_direta_ids
+                              : [],
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                      />
+                      <span>Restringir marcação direta somente aos tipos selecionados</span>
+                    </label>
+                    <p className="pl-6 text-[11px] text-emerald-900/80">
+                      Quando desmarcado, todos os tipos de marcação direta permanecem liberados.
+                      {!mostraRestricaoTipos && " (Sem telas de marcação direta selecionadas no momento.)"}
+                    </p>
+                    {tiposMarcacao.length === 0 ? (
+                      <p className="pl-6 text-[11px] font-semibold text-amber-800">
+                        Nenhum tipo de marcação direta cadastrado.
+                      </p>
+                    ) : form.restringir_tipos_marcacao_direta ? (
+                      <BuscaMultipla
+                        itens={tiposMarcacaoOptions}
+                        disponiveis={tiposMarcacaoAtivos}
+                        selecionados={form.tipos_marcacao_direta_ids}
+                        onChange={(ids) =>
+                          setForm((prev) => ({ ...prev, tipos_marcacao_direta_ids: ids }))
+                        }
+                        placeholder="Buscar tipo de marcação por nome, código ou unidade…"
+                        contagemLabel="tipo(s) de marcação autorizado(s)"
+                        vazioTexto="Nenhum tipo de marcação encontrado"
+                        dicaBusca="A busca considera nome, código e unidade."
+                      />
+                    ) : null}
+                  </div>
+
+                  {/* Card 3: Filas de Procedimentos / TFD */}
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-amber-950">
+                      Filas de Procedimentos / TFD
+                    </p>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                      <input
+                        type="checkbox"
+                        checked={form.restringir_tipos_fila_tfd}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            restringir_tipos_fila_tfd: e.target.checked,
+                            tipos_fila_tfd_ids: e.target.checked ? prev.tipos_fila_tfd_ids : [],
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                      />
+                      <span>Restringir filas de procedimentos/TFD somente às selecionadas</span>
+                    </label>
+                    <p className="pl-6 text-[11px] text-amber-900/80">
+                      Limita visualização, agendamento e liberação apenas às filas escolhidas (ex: Mamografia, Ultrassonografia). Vazio = acesso irrestrito.
+                    </p>
+                    {tiposFilaTfd.length === 0 ? (
+                      <p className="pl-6 text-[11px] font-semibold text-amber-800">
+                        Nenhuma fila de procedimentos/TFD cadastrada.
+                      </p>
+                    ) : form.restringir_tipos_fila_tfd ? (
+                      <BuscaMultipla
+                        itens={tiposFilaTfdOptions}
+                        disponiveis={tiposFilaTfdAtivos}
+                        selecionados={form.tipos_fila_tfd_ids}
+                        onChange={(ids) =>
+                          setForm((prev) => ({ ...prev, tipos_fila_tfd_ids: ids }))
+                        }
+                        placeholder="Buscar fila de procedimento por nome ou código…"
+                        contagemLabel="fila(s) TFD autorizada(s)"
+                        vazioTexto="Nenhuma fila de procedimento encontrada"
+                        dicaBusca="A busca considera nome, código e sinônimos."
+                      />
+                    ) : null}
+                  </div>
+
+                  {/* Card 4: Filas de Exames de Sangue / Laboratório */}
+                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-cyan-950">
+                      Filas de Exames de Sangue / Laboratório
+                    </p>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-cyan-950">
+                      <input
+                        type="checkbox"
+                        checked={form.restringir_tipos_fila_lab}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            restringir_tipos_fila_lab: e.target.checked,
+                            tipos_fila_lab_ids: e.target.checked ? prev.tipos_fila_lab_ids : [],
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                      />
+                      <span>Restringir filas de exames de sangue/lab somente às selecionadas</span>
+                    </label>
+                    <p className="pl-6 text-[11px] text-cyan-900/80">
+                      Limita visualização, agendamento e liberação em lote apenas às filas laboratoriais escolhidas. Vazio = acesso irrestrito.
+                    </p>
+                    {tiposFilaLab.length === 0 ? (
+                      <p className="pl-6 text-[11px] font-semibold text-amber-800">
+                        Nenhuma fila de laboratório cadastrada.
+                      </p>
+                    ) : form.restringir_tipos_fila_lab ? (
+                      <BuscaMultipla
+                        itens={tiposFilaLabOptions}
+                        disponiveis={tiposFilaLabAtivos}
+                        selecionados={form.tipos_fila_lab_ids}
+                        onChange={(ids) =>
+                          setForm((prev) => ({ ...prev, tipos_fila_lab_ids: ids }))
+                        }
+                        placeholder="Buscar fila de laboratório por nome ou código…"
+                        contagemLabel="fila(s) de laboratório autorizada(s)"
+                        vazioTexto="Nenhuma fila de laboratório encontrada"
+                        dicaBusca="A busca considera nome, código e sinônimos."
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Rodapé fixo do modal */}

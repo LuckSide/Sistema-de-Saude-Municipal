@@ -43,6 +43,7 @@ import Medicos from "./Medicos";
 import UnidadesSaude from "./UnidadesSaude";
 import GestaoFilas from "./GestaoFilas";
 import GerenciamentoDados from "./GerenciamentoDados";
+import ImportacaoMassaDocumentos from "../components/ImportacaoMassaDocumentos";
 import {
   exportarBackup,
   fetchExamesPermitidos,
@@ -612,7 +613,7 @@ function AbaGeral() {
 // ---------- Importar dados (filas + viagens de carro) ----------
 function AbaFilas() {
   const { confirmar } = useConfirm();
-  const [modo, setModo] = useState<"filas" | "viagens_carro">("filas");
+  const [modo, setModo] = useState<"filas" | "viagens_carro" | "documentos_pdf">("filas");
   const [arq, setArq] = useState<File | null>(null);
   const [simular, setSimular] = useState(true);
   const [criarPacientesNovos, setCriarPacientesNovos] = useState(true);
@@ -623,7 +624,7 @@ function AbaFilas() {
   const [resViagens, setResViagens] = useState<ImportViagensCarroOut | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  function trocarModo(novo: "filas" | "viagens_carro") {
+  function trocarModo(novo: "filas" | "viagens_carro" | "documentos_pdf") {
     setModo(novo);
     setArq(null);
     setErro("");
@@ -719,7 +720,7 @@ function AbaFilas() {
       <p className="mb-3 text-xs text-ink/55">
         Central única para carga de filas/exames (Vivver / e-SUS) e histórico/lote de viagens de carro TFD.
       </p>
-      <div className="mb-4 grid grid-cols-2 gap-2">
+      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => trocarModo("filas")}
@@ -748,7 +749,25 @@ function AbaFilas() {
             CSV convertido ou JSON (.doc extraído)
           </span>
         </button>
+        <button
+          type="button"
+          onClick={() => trocarModo("documentos_pdf")}
+          className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+            modo === "documentos_pdf"
+              ? "border-indigo-700 bg-indigo-700 text-white font-bold"
+              : "border-sus-900/15 bg-sand/50 text-sus-950 hover:bg-sand font-semibold"
+          }`}
+        >
+          <span className="block">Documentos de Pacientes (PDF)</span>
+          <span className={`block text-[10px] font-normal ${modo === "documentos_pdf" ? "text-white/80" : "text-ink/55"}`}>
+            ZIP com PDFs + manifesto CSV/XLSX
+          </span>
+        </button>
       </div>
+      {modo === "documentos_pdf" ? (
+        <ImportacaoMassaDocumentos />
+      ) : (
+      <>
       {modo === "filas" ? (
         <p className="mb-4 text-xs text-ink/55">
           O importador busca e vincula prioritariamente os pacientes já sincronizados do <strong>e-SUS PEC</strong> no banco local (por CPF, CNS, nome/nascimento e nome compatível).
@@ -936,6 +955,8 @@ function AbaFilas() {
             </>
           ) : null}
         </div>
+      )}
+      </>
       )}
     </Card>
   );

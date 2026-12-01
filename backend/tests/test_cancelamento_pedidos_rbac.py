@@ -1,0 +1,335 @@
+from datetime import date
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.core.deps import get_current_user_senha_ok, get_db
+from app.main import app
+from app.models.audit import AuditLog
+from app.models.cadastros_saude import UnidadeSaude
+from app.models.lab_exames import LabSolicitacao, SigtapProcedimento
+from app.models.lab_fase6 import FilaPsf, Laboratorio, SolicitacaoMestre, VagaLab
+from app.models.tfd import ExameFila, Paciente
+from app.models.user import User
+
+
+@pytest.fixture(name="session")
+def session_fixture():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        u1 = UnidadeSaude(id=1, nome="PSF CENTRO", cnes="2145678", ativo=True)
+        u2 = UnidadeSaude(id=2, nome="PSF PONTAL", cnes="2145699", ativo=True)
+        pac = Paciente(
+            id=1,
+            nome="PACIENTE TESTE CANCELAMENTO",
+            cpf="11122233344",
+            cns="700000000000001",
+            codigo_prontuario="PR-90001",
+            nascimento=date(1985, 5, 10),
+            unidade_saude_id=1,
+        )
+        lab = Laboratorio(id=1, nome="LAB CENTRAL", ativo=True)
+        vaga = VagaLab(
+            id=1,
+            laboratorio_id=1,
+            data=date(2026, 12, 10),
+            vagas_totais=10,
+            vagas_ocupadas=2,
+            vagas_fila_ocupadas=1,
+            vagas_diretas_ocupadas=1,
+        )
+        sigtap = SigtapProcedimento(
+            id=1,
+            codigo="0202010295",
+            descricao="HEMOGRAMA COMPLETO",
+            valor_sus=4.11,
+            ativo=True,
+        )
+        db.add_all([u1, u2, pac, lab, vaga, sigtap])
+        db.commit()
+        yield db
+
+
+def _make_client(db: Session, user: User) -> TestClient:
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user_senha_ok] = lambda: user
+    return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def clear_overrides():
+    yield
+    app.dependency_overrides.clear()
+
+
+def _user(
+    uid: int,
+    username: str,
+    nome: str,
+    telas: str,
+    acoes: str = "{}",
+    unidade_saude_id: int | None = 1,
+    is_superuser: bool = False,
+) -> User:
+    return User(
+        id=uid,
+        username=username,
+        nome=nome,
+        password_hash="x",
+        telas=telas,
+        acoes=acoes,
+        unidade_saude_id=unidade_saude_id,
+        is_superuser=is_superuser,
+        ativo=True,
+    )
+
+
+def test_usuario_comum_cancela_proprio_pedido_pendente_tfd_e_sangue(session: Session):
+    comum_tfd = _user(
+        10,
+        "psf_joao",
+        "Joao Silva",
+        "tfd_fila_lancamento",
+        '{"tfd_fila_lancamento": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    comum_lab = _user(
+        11,
+        "psf_maria",
+        "Maria Souza",
+        "lab_fila,lab_marcacao",
+        '{"lab_fila": ["ver", "criar"], "lab_marcacao": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    session.add_all([comum_tfd, comum_lab])
+
+    ex_tfd = ExameFila(
+        id=100,
+        paciente_id=1,
+        exame="ULTRASSOM ABDOMINAL",
+        status="aguardando",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=1,
+        criado_por="Joao Silva",
+        ativo=True,
+    )
+    fila_sangue = FilaPsf(
+        id=200,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="na_fila",
+        unidade_saude_id=1,
+        criado_por="Maria Souza",
+    )
+    solic_direta = SolicitacaoMestre(
+        id=300,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="agendado",
+        agendado_por="psf_maria",
+        unidade_saude_id=1,
+    )
+    session.add_all([ex_tfd, fila_sangue, solic_direta])
+    session.commit()
+
+    # 1. TFD: criador sem permissao 'excluir' cancela proprio pedido pendente
+    c_tfd = _make_client(session, comum_tfd)
+    r1 = c_tfd.delete("/api/tfd/exames/100", params={"motivo": "Pedido duplicado"})
+    assert r1.status_code == 204, r1.text
+    session.refresh(ex_tfd)
+    assert ex_tfd.ativo is False
+    assert ex_tfd.status == "cancelado"
+    assert ex_tfd.motivo_remocao == "Pedido duplicado"
+    logs_tfd = session.exec(select(AuditLog).where(AuditLog.entity_id == 100)).all()
+    assert any(l.action == "EXAM_REMOVE" for l in logs_tfd)
+
+    # 2. Lab Fila PSF: criador sem 'excluir' cancela proprio pedido pendente
+    c_lab = _make_client(session, comum_lab)
+    r2 = c_lab.delete("/api/exames/fila-psf/200", params={"motivo": "Paciente desistiu"})
+    assert r2.status_code == 204, r2.text
+    session.refresh(fila_sangue)
+    assert fila_sangue.status == "cancelado"
+    assert "Paciente desistiu" in fila_sangue.observacoes
+
+    # 3. Lab Marcacao Direta: criador sem 'excluir' cancela proprio agendamento
+    r3 = c_lab.delete("/api/exames/solicitacoes/300", params={"motivo": "Erro na solicitacao"})
+    assert r3.status_code == 204, r3.text
+    session.refresh(solic_direta)
+    assert solic_direta.status == "cancelado"
+    vaga = session.get(VagaLab, 1)
+    assert vaga is not None
+    assert vaga.vagas_ocupadas == 1
+    assert vaga.vagas_diretas_ocupadas == 0
+
+
+def test_usuario_comum_nao_cancela_pedido_de_terceiro_sem_permissao(session: Session):
+    intruso = _user(
+        20,
+        "intruso",
+        "Intruso",
+        "tfd_exames,lab_fila,lab_marcacao",
+        '{"tfd_exames": ["ver", "criar"], "lab_fila": ["ver", "criar"], "lab_marcacao": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    session.add(intruso)
+
+    ex_tfd = ExameFila(
+        id=101,
+        paciente_id=1,
+        exame="TOMOGRAFIA",
+        status="aguardando",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=1,
+        criado_por="Outro Operador",
+        ativo=True,
+    )
+    fila_sangue = FilaPsf(
+        id=201,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="na_fila",
+        unidade_saude_id=1,
+        criado_por="Outro Operador",
+    )
+    solic_direta = SolicitacaoMestre(
+        id=301,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="agendado",
+        agendado_por="outro_user",
+        unidade_saude_id=1,
+    )
+    session.add_all([ex_tfd, fila_sangue, solic_direta])
+    session.commit()
+
+    client = _make_client(session, intruso)
+    assert client.delete("/api/tfd/exames/101", params={"motivo": "Teste"}).status_code == 403
+    assert client.delete("/api/exames/fila-psf/201", params={"motivo": "Teste"}).status_code == 403
+    assert client.patch("/api/exames/fila-psf/201", json={"status": "cancelado"}).status_code == 403
+    assert client.delete("/api/exames/solicitacoes/301", params={"motivo": "Teste"}).status_code == 403
+
+
+def test_bloqueia_cancelamento_de_pedido_realizado_concluido_ou_faturado(session: Session):
+    admin = _user(1, "admin", "Admin", "tfd,lab", "{}", unidade_saude_id=None, is_superuser=True)
+    session.add(admin)
+
+    ex_realizado = ExameFila(
+        id=102,
+        paciente_id=1,
+        exame="RAIO X",
+        status="realizado",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=1,
+        criado_por="Admin",
+        ativo=True,
+    )
+    fila_coletada = FilaPsf(
+        id=202,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="realizado",
+        unidade_saude_id=1,
+        criado_por="Admin",
+    )
+    solic_coletada = SolicitacaoMestre(
+        id=302,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="coletado",
+        agendado_por="admin",
+        unidade_saude_id=1,
+    )
+    lab_faturada = LabSolicitacao(
+        id=402,
+        paciente_id=1,
+        sigtap_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="Realizado",
+        faturado=True,
+    )
+    session.add_all([ex_realizado, fila_coletada, solic_coletada, lab_faturada])
+    session.commit()
+
+    client = _make_client(session, admin)
+    assert client.delete("/api/tfd/exames/102", params={"motivo": "Tentativa"}).status_code == 400
+    assert client.delete("/api/exames/fila-psf/202", params={"motivo": "Tentativa"}).status_code == 400
+    assert client.patch("/api/exames/fila-psf/202", json={"status": "cancelado"}).status_code == 400
+    assert client.delete("/api/exames/solicitacoes/302", params={"motivo": "Tentativa"}).status_code == 400
+    assert (
+        client.patch(
+            "/api/exames/solicitacoes/302/status",
+            json={"status": "cancelado", "motivo": "Tentativa"},
+        ).status_code
+        == 400
+    )
+    assert client.delete("/api/lab/solicitacoes/402").status_code == 400
+
+
+def test_usuario_com_permissao_explicita_cancela_no_escopo_e_bloqueia_outra_unidade(session: Session):
+    gestor_u1 = _user(
+        30,
+        "gestor_u1",
+        "Gestor Unidade 1",
+        "tfd_exames,lab_fila,lab_marcacao",
+        '{"tfd_exames": ["ver", "editar"], "lab_fila": ["ver", "editar"], "lab_marcacao": ["ver", "editar"]}',
+        unidade_saude_id=1,
+    )
+    session.add(gestor_u1)
+
+    ex_u1 = ExameFila(
+        id=103,
+        paciente_id=1,
+        exame="ECOCARDIOGRAMA",
+        status="aguardando",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=1,
+        criado_por="Outro",
+        ativo=True,
+    )
+    ex_u2 = ExameFila(
+        id=104,
+        paciente_id=1,
+        exame="ECOCARDIOGRAMA",
+        status="aguardando",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=2,
+        criado_por="Outro",
+        ativo=True,
+    )
+    fila_u1 = FilaPsf(
+        id=203,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="na_fila",
+        unidade_saude_id=1,
+        criado_por="Outro",
+    )
+    fila_u2 = FilaPsf(
+        id=204,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="na_fila",
+        unidade_saude_id=2,
+        criado_por="Outro",
+    )
+    session.add_all([ex_u1, ex_u2, fila_u1, fila_u2])
+    session.commit()
+
+    client = _make_client(session, gestor_u1)
+    # Dentro do escopo (unidade 1) -> permitido
+    assert client.delete("/api/tfd/exames/103", params={"motivo": "Ajuste de regulacao"}).status_code == 204
+    assert client.delete("/api/exames/fila-psf/203", params={"motivo": "Ajuste de fila"}).status_code == 204
+
+    # Fora do escopo (unidade 2) -> 403 Forbidden
+    assert client.delete("/api/tfd/exames/104", params={"motivo": "Tentativa"}).status_code == 403
+    assert client.delete("/api/exames/fila-psf/204", params={"motivo": "Tentativa"}).status_code == 403

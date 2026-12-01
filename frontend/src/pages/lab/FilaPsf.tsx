@@ -60,7 +60,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { useConfirm } from "../../components/ConfirmDialog";
 import ModalPedidosInelegiveis from "../../components/ModalPedidosInelegiveis";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
-import { acoesEfetivas, type Acao } from "../../permissoes";
+import { acoesEfetivas, filtrarTiposFilaPermitidos, podeCancelarPedido, type Acao } from "../../permissoes";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import {
   formatarSubMedico,
@@ -366,8 +366,8 @@ export default function FilaPsf() {
     // Busca dinâmica de filas registradas como exame de laboratório/sangue
     tfdTipos({ tipo_fila: "EXAME_LABORATORIAL", ativos: true, limit: 100 })
       .then((r) => {
-        const data = pagData<TipoFila>(r);
-        if (data.length > 0) {
+        const data = filtrarTiposFilaPermitidos(user, pagData<TipoFila>(r), "lab");
+        if (data.length > 0 || user?.restringir_tipos_fila_lab) {
           setFilasLab(data);
         } else {
           tfdTipos({ ativos: true, limit: 100 })
@@ -378,7 +378,8 @@ export default function FilaPsf() {
                   x.tipo_fila === "EXAME_LABORATORIAL" ||
                   /lab|sangue|bioquim|rotina|hiperdia|gineco|pediat|caps|pré-natal/i.test(x.nome)
               );
-              setFilasLab(labOnly.length > 0 ? labOnly : all);
+              const base = labOnly.length > 0 ? labOnly : all;
+              setFilasLab(filtrarTiposFilaPermitidos(user, base, "lab"));
             })
             .catch(() => {});
         }
@@ -717,7 +718,7 @@ export default function FilaPsf() {
     });
     if (!ok) return;
     try {
-      await filaPsfExcluir(id);
+      await filaPsfExcluir(id, "Cancelado pelo usuário na fila de exames");
       setOk("Pedido removido da fila.");
       setSelecionados((s) => {
         const n = new Set(s);
@@ -725,8 +726,8 @@ export default function FilaPsf() {
         return n;
       });
       await carregar();
-    } catch {
-      setErro("Erro ao remover pedido.");
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Erro ao remover pedido.");
     }
   }
 
@@ -1331,7 +1332,15 @@ export default function FilaPsf() {
                             <Edit2 className="h-4 w-4" />
                           </button>
                         )}
-                        {podeExcluir && (
+                        {(podeExcluir ||
+                          podeCancelarPedido(
+                            user,
+                            f,
+                            ["lab_fila", "lab_agenda"],
+                            ["lab_marcacao"],
+                            ["na_fila", "aguardando", "pendente", ""]
+                          )) &&
+                          f.status === "na_fila" && (
                           <button
                             type="button"
                             onClick={() => excluir(f.id)}

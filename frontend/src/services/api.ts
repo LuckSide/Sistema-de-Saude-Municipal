@@ -112,6 +112,12 @@ export type Usuario = {
   restringir_tipos_marcacao_direta?: boolean;
   tipos_marcacao_direta_ids?: number[];
   tipos_marcacao_direta_nomes?: string[];
+  restringir_tipos_fila_tfd?: boolean;
+  tipos_fila_tfd_ids?: number[];
+  tipos_fila_tfd_nomes?: string[];
+  restringir_tipos_fila_lab?: boolean;
+  tipos_fila_lab_ids?: number[];
+  tipos_fila_lab_nomes?: string[];
   laboratorio_id?: number | null;
   laboratorio_nome?: string | null;
   paciente_id?: number | null;
@@ -1538,6 +1544,8 @@ export type FilaExamesParams = {
   prioridade?: string;
   especialidade?: string;
   tipo_fila?: string;
+  tipo_servico?: string;
+  tipo_servico_id?: number;
   excluir_laboratorio?: boolean;
   apenas_laboratorio?: boolean;
   procedimento?: string;
@@ -2556,8 +2564,8 @@ export const filaPsfAgendarLote = (p: {
   instrucoes_transporte?: string;
 }) => api.post("/api/exames/fila-psf/agendar-lote", p).then((r) => r.data);
 
-export const filaPsfExcluir = (id: number) =>
-  api.delete(`/api/exames/fila-psf/${id}`);
+export const filaPsfExcluir = (id: number, motivo?: string) =>
+  api.delete(`/api/exames/fila-psf/${id}`, { params: motivo ? { motivo } : undefined });
 
 export const filaPsfCancelar = (id: number) =>
   api.patch(`/api/exames/fila-psf/${id}`, { status: "cancelado" }).then((r) => mapFila(r.data));
@@ -3294,8 +3302,10 @@ export const labObterComprovante = (mid: number): Promise<ComprovanteExame> =>
 export const labObterComprovanteFilaPsf = (fid: number): Promise<ComprovanteExame> =>
   api.get(`/api/exames/fila-psf/${fid}/comprovante`).then((r) => r.data as ComprovanteExame);
 
-export const labCancelarSolicitacao = (mid: number): Promise<void> =>
-  api.delete(`/api/exames/solicitacoes/${mid}`).then(() => undefined);
+export const labCancelarSolicitacao = (mid: number, motivo?: string): Promise<void> =>
+  api
+    .delete(`/api/exames/solicitacoes/${mid}`, { params: motivo ? { motivo } : undefined })
+    .then(() => undefined);
 
 export const labSolicitacaoTransferir = (
   mid: number,
@@ -6192,3 +6202,104 @@ export const alterarStatusAgendamentoProfissional = (id: number, status: string,
     `/api/v1/producoes-ambulatoriais/agendamentos-profissionais/${id}/status`,
     { status, motivo: motivo || "" }
   ).then((r) => r.data);
+
+// ==================== DOCUMENTOS DE PACIENTES (PDF + UNIFICADO LAB) ====================
+
+export interface TipoDocumentoItem {
+  codigo: string;
+  rotulo: string;
+}
+
+export const TIPOS_DOCUMENTO_PACIENTE: TipoDocumentoItem[] = [
+  { codigo: "MAMOGRAFIA", rotulo: "Mamografia" },
+  { codigo: "PEDIDO_RAIO_X", rotulo: "Pedido de Raio-X" },
+  { codigo: "RESULTADO_RAIO_X", rotulo: "Resultado de Raio-X" },
+  { codigo: "RESULTADO_EXAME", rotulo: "Resultado de Exame" },
+  { codigo: "OUTROS", rotulo: "Outros" },
+];
+
+export interface PacienteDocumentoItem {
+  id: string;
+  id_registro: number;
+  fonte: "documento" | "laboratorio";
+  paciente_id: number;
+  tipo_documento: string;
+  tipo_documento_label: string;
+  titulo: string;
+  descricao: string;
+  nome_arquivo: string;
+  tamanho_bytes: number;
+  data_documento: string | null;
+  criado_em: string | null;
+  criado_por_nome: string;
+  origem: string;
+  download_url: string;
+  solicitacao_id: number | null;
+}
+
+export interface PacienteDocumentosOut {
+  paciente_id: number;
+  paciente_nome: string;
+  total: number;
+  itens: PacienteDocumentoItem[];
+}
+
+export interface ImportMassaDocumentoItem {
+  arquivo: string;
+  status: "ok" | "duplicado" | "erro";
+  motivo: string;
+  paciente_id: number | null;
+  paciente_nome: string | null;
+  paciente_cpf: string | null;
+  tipo_documento: string;
+}
+
+export interface ImportMassaDocumentosOut {
+  simulacao: boolean;
+  usou_manifesto: boolean;
+  total_pdfs_zip: number;
+  total_processados: number;
+  importados: number;
+  duplicados: number;
+  pendentes_ou_erros: number;
+  itens: ImportMassaDocumentoItem[];
+}
+
+export const listarDocumentosPaciente = (pacienteId: number, tipoDocumento?: string) =>
+  api
+    .get<PacienteDocumentosOut>(`/api/paciente-documentos/paciente/${pacienteId}`, {
+      params: tipoDocumento ? { tipo_documento: tipoDocumento } : undefined,
+    })
+    .then((r) => r.data);
+
+export const uploadDocumentoPaciente = (formData: FormData) =>
+  api
+    .post<PacienteDocumentoItem>("/api/paciente-documentos/upload", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    })
+    .then((r) => r.data);
+
+export const excluirDocumentoPaciente = (docId: number) =>
+  api.delete<{ ok: boolean; id: number }>(`/api/paciente-documentos/${docId}`).then((r) => r.data);
+
+export const importarDocumentosEmMassa = (formData: FormData) =>
+  api
+    .post<ImportMassaDocumentosOut>("/api/paciente-documentos/importar-massa", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    })
+    .then((r) => r.data);
+
+export async function abrirDocumentoPacienteAutenticado(downloadUrl: string, nomeArquivo?: string) {
+  const resp = await api.get(downloadUrl, { responseType: "blob" });
+  const blob = new Blob([resp.data], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const win = window.open(url, "_blank", "noopener,noreferrer");
+  if (!win) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = nomeArquivo || "documento.pdf";
+    a.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+

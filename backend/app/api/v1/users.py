@@ -6,7 +6,7 @@ from sqlmodel import Session, func, select
 from app.core.deps import get_current_user, get_db, require_superuser
 from app.core.pagination import Pagina, paginar
 from app.models.tfd import Paciente
-from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta
+from app.models.user import User, UsuarioMedico, UsuarioTipoFila, UsuarioTipoMarcacaoDireta
 from app.schemas import PrimeiraTrocaIn, ResetSenhaOut, TrocarSenhaIn, UserCreate, UserOut, UserUpdate
 from app.services.users import (
     create_user,
@@ -255,6 +255,10 @@ def excluir(
             select(UsuarioTipoMarcacaoDireta).where(
                 UsuarioTipoMarcacaoDireta.usuario_id == user.id
             )
+        ).all():
+            db.delete(vinculo)
+        for vinculo in db.exec(
+            select(UsuarioTipoFila).where(UsuarioTipoFila.usuario_id == user.id)
         ).all():
             db.delete(vinculo)
     except Exception:

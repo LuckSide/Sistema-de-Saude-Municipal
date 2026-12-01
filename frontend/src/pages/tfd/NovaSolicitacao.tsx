@@ -172,11 +172,11 @@ const MEDICO_GENERICO = "Médico da Unidade / Responsável Técnico";
 
 export default function NovaSolicitacao() {
   const navigate = useNavigate();
-  const { user, can, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, retroativoBloqueado } = useAuth();
+  const { user, can, isMedico, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, retroativoBloqueado } = useAuth();
   const podeDataRetroativa = isTfdCentral && !retroativoBloqueado;
   /** Apenas médicos (ou superuser) podem classificar prioridade urgente na tela de lançamento. */
   const podeDefinirPrioridade = Boolean(
-    user?.is_superuser || (user?.medico_id && !isLancamentoRestrito),
+    user?.is_superuser || (isMedico && !isLancamentoRestrito),
   );
   /** Agendamento direto exige permissão RBAC de Agenda TFD (tfd_agenda:criar). */
   const podeAgendarDireto = useMemo(() => {
