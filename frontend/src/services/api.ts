@@ -72,7 +72,11 @@ api.interceptors.response.use(
         const amigavel = msgErro(err);
         (err as { friendlyMessage?: string }).friendlyMessage = amigavel;
         const det = err.response?.data?.detail;
-        if (err.response?.data && (typeof det !== "string" || GENERICOS_EN.has(det.trim()))) {
+        if (
+          err.response?.data &&
+          !(err.response.data instanceof Blob) &&
+          (typeof det !== "string" || GENERICOS_EN.has(det.trim()))
+        ) {
           err.response.data = { ...(err.response.data as object), detail: amigavel };
         }
       } catch {

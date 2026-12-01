@@ -92,6 +92,7 @@ from app.models.oxigenio import (  # noqa: F401
     LicitacaoContratoOxigenio,
     TrocaCilindroHistorico,
 )
+from app.models.paciente_documento import PacienteDocumento
 from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.settings import SystemSettings
 from app.models.suporte import TicketSuporte
@@ -113,7 +114,14 @@ from app.models.tfd import (
     ViagemRecorrente,
     ViagemRecorrentePaciente,
 )
-from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta
+from app.models.user import (
+    PerfilUsuarioTemplate,
+    User,
+    UsuarioCboBloqueado,
+    UsuarioMedico,
+    UsuarioTipoFila,
+    UsuarioTipoMarcacaoDireta,
+)
 
 logger = logging.getLogger("backup")
 
@@ -169,7 +177,11 @@ TABELAS_LEGADAS: frozenset[str] = frozenset(m.__tablename__ for m in MODELOS_LEG
 TODOS_MODELOS: list[type[SQLModel]] = [
     *MODELOS_LEGADOS,
     UsuarioMedico,
+    UsuarioCboBloqueado,
     UsuarioTipoMarcacaoDireta,
+    UsuarioTipoFila,
+    PerfilUsuarioTemplate,
+    PacienteDocumento,
     LabPedidoAjuste,
     FaixaNumeracaoAPAC,
     SolicitacaoAPAC,
