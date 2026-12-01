@@ -74,6 +74,7 @@ from app.schemas.tfd import (
     ViagemIn,
     ViagemOut,
     ViagemFilaIn,
+    ViagemFilaLoteIn,
     ViagemFilaOut,
     ViagemPacienteIn,
     ViagemPacienteOut,
@@ -4223,7 +4224,7 @@ def verificar_duplicidade_exame(
             "data_agendada": p.data_agendada.strftime("%d/%m/%Y") if p.data_agendada else None,
             "hora_agendada": p.hora_agendada or None,
             "destino": p.destino or None,
-            "link_visualizacao": f"/tfd/exames?id={p.id}&q={codigo_curto_final}",
+            "link_visualizacao": f"/fila-exames?status=todos&id={p.id}&q={codigo_curto_final}",
         }
     }
 
@@ -7923,6 +7924,47 @@ def criar_fila_viagem(
     db.commit()
     db.refresh(obj)
     return _fila_out(db, obj)
+
+
+@router.post("/viagens-fila/lote")
+def atualizar_fila_viagem_lote(
+    data: ViagemFilaLoteIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_perm("tfd_viagens", "editar")),
+):
+    """Edita vários registros da fila de viagens em uma única transação.
+
+    Só os campos enviados são alterados (campos ausentes/nulos são ignorados).
+    """
+    ids = sorted(set(data.ids))
+    campos = data.model_dump(exclude_unset=True, exclude={"ids"})
+    campos = {k: v for k, v in campos.items() if v is not None}
+    if not campos:
+        raise HTTPException(400, "Informe ao menos um campo para atualizar em lote.")
+    if campos.get("status") == "alocado":
+        raise HTTPException(
+            400,
+            "Alocar em lote não é permitido por aqui: use o quadro de viagens para "
+            "vincular os pacientes a uma viagem.",
+        )
+    if "destino" in campos:
+        campos["destino"] = (campos["destino"] or "").strip().upper()
+        if len(campos["destino"]) < 2:
+            raise HTTPException(400, "Informe um destino válido.")
+
+    objs = list(
+        db.exec(select(ViagemFila).where(ViagemFila.id.in_(ids)).with_for_update()).all()
+    )
+    encontrados = {o.id for o in objs}
+    for obj in objs:
+        for campo, valor in campos.items():
+            setattr(obj, campo, valor)
+        db.add(obj)
+    db.commit()
+    return {
+        "atualizados": len(objs),
+        "nao_encontrados": [i for i in ids if i not in encontrados],
+    }
 
 
 @router.put("/viagens-fila/{fid}", response_model=ViagemFilaOut)

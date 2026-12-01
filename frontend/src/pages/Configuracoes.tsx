@@ -2711,7 +2711,13 @@ function AbaExamesPermitidos() {
   const [salvando, setSalvando] = useState(false);
   const [procedimentos, setProcedimentos] = useState<ExamePermitidoItem[]>([]);
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
-  const [tiposFila, setTiposFila] = useState<{ id: string; nome: string; codigo?: string }[]>([]);
+  const [tiposFila, setTiposFila] = useState<{
+    id: string;
+    nome: string;
+    codigo?: string;
+    categoria?: "LABORATORIO" | "MARCACAO_DIRETA";
+    tipo_fila?: string;
+  }[]>([]);
   const [tipoFilaAtiva, setTipoFilaAtiva] = useState<string>("");
   const [examesPorFila, setExamesPorFila] = useState<Record<string, Set<string>>>({});
   const [valoresCombinados, setValoresCombinados] = useState<Record<string, string>>({});
@@ -2891,7 +2897,7 @@ function AbaExamesPermitidos() {
       });
     } else {
       setExamesPorFila((prev) => {
-        const currentSet = new Set(prev[tipoFilaAtiva] || (tipoFilaAtiva === "EX. LAB. PSF ROTINA" ? [] : selecionados));
+        const currentSet = new Set(prev[tipoFilaAtiva] || []);
         if (currentSet.has(codigo)) currentSet.delete(codigo);
         else currentSet.add(codigo);
         return {
@@ -2965,7 +2971,12 @@ function AbaExamesPermitidos() {
     const codsRotina = new Set(
       procedimentos.filter((p) => EXAMES_ROTINA_PADRAO.includes(p.codigo)).map((p) => p.codigo)
     );
-    const alvo = tipoFilaAtiva || "EX. LAB. PSF ROTINA";
+    const primeiroLaboratorio = tiposFila.find((tf) => tf.categoria === "LABORATORIO");
+    const alvo = tipoFilaAtiva || primeiroLaboratorio?.id || "";
+    if (!alvo) {
+      setErro("Nenhum tipo de fila laboratorial configurado para receber o pacote básico de rotina.");
+      return;
+    }
     setExamesPorFila((prev) => ({
       ...prev,
       [alvo]: codsRotina,
@@ -3051,6 +3062,12 @@ function AbaExamesPermitidos() {
 
   const totalAtuais = setAtual.size;
   const padraoTodosLiberados = !tipoFilaAtiva && totalAtuais === 0;
+  const tipoFilaAtivaInfo = tiposFila.find((tf) => tf.id === tipoFilaAtiva);
+  const categoriaAtiva: "LABORATORIO" | "MARCACAO_DIRETA" | undefined = tipoFilaAtiva
+    ? tipoFilaAtivaInfo?.categoria ||
+      (tipoFilaAtivaInfo?.tipo_fila === "MARCACAO_DIRETA" ? "MARCACAO_DIRETA" : "LABORATORIO")
+    : undefined;
+  const podeCarregarRotina = !tipoFilaAtiva || categoriaAtiva === "LABORATORIO";
 
   return (
     <div className="space-y-4">
@@ -3105,7 +3122,16 @@ function AbaExamesPermitidos() {
           <div className="flex items-center gap-2">
             <span className="font-bold text-sus-950">Contexto selecionado:</span>
             {tipoFilaAtiva ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2.5 py-0.5 font-bold text-purple-800">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-purple-100 px-2.5 py-0.5 font-bold text-purple-800">
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    categoriaAtiva === "MARCACAO_DIRETA"
+                      ? "bg-sky-200 text-sky-900"
+                      : "bg-emerald-200 text-emerald-900"
+                  }`}
+                >
+                  {categoriaAtiva === "MARCACAO_DIRETA" ? "Marcação Direta" : "Laboratório"}
+                </span>
                 {tipoFilaAtiva} ({totalAtuais} liberados)
               </span>
             ) : padraoTodosLiberados ? (
@@ -3139,16 +3165,20 @@ function AbaExamesPermitidos() {
               className="rounded-lg border border-sus-900/20 bg-white px-3 py-1.5 text-xs font-semibold text-sus-900 focus:border-teal focus:outline-none"
             >
               <option value="">🌐 Regra Geral / Todas as Unidades PSF</option>
-              {tiposFila.map((tf) => (
-                <option key={tf.id} value={tf.id}>
-                  🩸 {tf.nome}
-                </option>
-              ))}
+              {tiposFila.map((tf) => {
+                const categoria =
+                  tf.categoria || (tf.tipo_fila === "MARCACAO_DIRETA" ? "MARCACAO_DIRETA" : "LABORATORIO");
+                return (
+                  <option key={tf.id} value={tf.id}>
+                    {categoria === "MARCACAO_DIRETA" ? "📌 [Marcação Direta]" : "🩸 [Laboratório]"} {tf.nome}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(tipoFilaAtiva === "EX. LAB. PSF ROTINA" || !tipoFilaAtiva) && (
+            {podeCarregarRotina && (
               <Button
                 type="button"
                 variant="outline"

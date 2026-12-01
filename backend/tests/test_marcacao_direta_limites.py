@@ -358,18 +358,13 @@ def test_unidade_com_multiplos_medicos_e_trava_psf(db: Session):
         unidade_saude_id=unidade.id,
         restringir_psf_unidade_medico=True,
     )
-    # Qualquer médico vinculado N:N é aceito.
-    for medico in (m1, m2):
+    # PSF-only trava apenas a unidade: qualquer médico é aceito, inclusive fora dela.
+    for medico in (m1, m2, m3):
         uid, mid, _ = validar_trava_psf_usuario(db, ator, unidade.id, medico.id, "")
         assert uid == unidade.id
         assert mid == medico.id
 
-    # Médico fora da unidade continua bloqueado.
-    with pytest.raises(HTTPException) as exc:
-        validar_trava_psf_usuario(db, ator, unidade.id, m3.id, "")
-    assert exc.value.status_code == 403
-
-    # Unidade diferente da do usuário também é bloqueada.
+    # Unidade diferente da do usuário continua bloqueada.
     with pytest.raises(HTTPException):
         validar_trava_psf_usuario(db, ator, unidade.id + 999, m1.id, "")
 

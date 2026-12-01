@@ -109,6 +109,8 @@ export type Usuario = {
   restringir_medicos_especificos?: boolean;
   medicos_especificos_ids?: number[];
   medicos_especificos_nomes?: string[];
+  restringir_cbos?: boolean;
+  cbos_bloqueados?: string[];
   restringir_tipos_marcacao_direta?: boolean;
   tipos_marcacao_direta_ids?: number[];
   tipos_marcacao_direta_nomes?: string[];
@@ -1036,6 +1038,21 @@ export const tfdCriarFilaViagem = (p: Record<string, unknown>) =>
   api.post<ViagemFila>("/api/tfd/viagens-fila", p).then((r) => r.data);
 export const tfdAtualizarFilaViagem = (id: number, p: Record<string, unknown>) =>
   api.put<ViagemFila>(`/api/tfd/viagens-fila/${id}`, p).then((r) => r.data);
+export type ViagemFilaLoteIn = {
+  ids: number[];
+  destino?: string;
+  unidade?: string;
+  data_consulta?: string;
+  status?: string;
+  prioridade?: string;
+  tratamento?: string;
+  observacoes?: string;
+};
+export const tfdAtualizarFilaViagemLote = (p: ViagemFilaLoteIn) =>
+  api.post<{ atualizados: number; nao_encontrados: number[] }>(
+    "/api/tfd/viagens-fila/lote",
+    p,
+  ).then((r) => r.data);
 export const tfdExcluirFilaViagem = (id: number) =>
   api.delete(`/api/tfd/viagens-fila/${id}`);
 export const tfdPuxarAgendados = (data?: string, ids?: number[]) =>
@@ -1833,6 +1850,7 @@ export interface ValidarCboResult {
   exige_cbo_estrito: boolean;
   cbo_profissional: string;
   compativel: boolean;
+  bloqueia_lancamento?: boolean;
   motivo: string;
   alerta: string | null;
   permite_responsavel_tecnico: boolean;
@@ -1880,7 +1898,13 @@ export type ExamesPermitidosData = {
   codigos_habilitados: string[];
   total_habilitados: number;
   procedimentos_sigtap: ExamePermitidoItem[];
-  tipos_fila?: { id: string; nome: string; codigo?: string }[];
+  tipos_fila?: {
+    id: string;
+    nome: string;
+    codigo?: string;
+    categoria?: "LABORATORIO" | "MARCACAO_DIRETA";
+    tipo_fila?: string;
+  }[];
   exames_por_tipo_fila?: Record<string, string[]>;
   valores_combinados?: Record<string, number>;
 };
@@ -2401,6 +2425,8 @@ export type FilaPsfItem = {
   unidade_psf: string;
   medico_solicitante: string;
   medico: string;
+  medico_cbo_codigo?: string;
+  medico_cbo_descricao?: string;
   data_solicitacao: string;
   data_pedido?: string;
   justificativa?: string;
@@ -2446,6 +2472,8 @@ export function mapFila(o: any): FilaPsfItem {
     unidade_psf: o.unidade_psf ?? "",
     medico_solicitante: o.medico_solicitante ?? o.medico ?? "",
     medico: o.medico ?? o.medico_solicitante ?? "",
+    medico_cbo_codigo: o.medico_cbo_codigo ?? "",
+    medico_cbo_descricao: o.medico_cbo_descricao ?? "",
     data_solicitacao: o.data_solicitacao ?? "",
     data_pedido: o.data_pedido ?? o.data_solicitacao ?? "",
     justificativa: o.justificativa ?? "",
@@ -2532,6 +2560,8 @@ export const filaPsfCriar = (p: Record<string, unknown>) =>
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
       medico_id: (p as any).medico_id ?? undefined,
+      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? "",
+      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? "",
     })
     .then((r) => mapFila(r.data));
 
@@ -2551,6 +2581,8 @@ export const filaPsfAtualizar = (id: number, p: Record<string, unknown>) =>
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
       medico_id: (p as any).medico_id ?? undefined,
+      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? "",
+      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? "",
     })
     .then((r) => mapFila(r.data));
 
@@ -6215,8 +6247,16 @@ export const TIPOS_DOCUMENTO_PACIENTE: TipoDocumentoItem[] = [
   { codigo: "PEDIDO_RAIO_X", rotulo: "Pedido de Raio-X" },
   { codigo: "RESULTADO_RAIO_X", rotulo: "Resultado de Raio-X" },
   { codigo: "RESULTADO_EXAME", rotulo: "Resultado de Exame" },
+  { codigo: "TOMOGRAFIA", rotulo: "Tomografia" },
+  { codigo: "RESSONANCIA", rotulo: "Ressonância" },
+  { codigo: "ULTRASSOM", rotulo: "Ultrassom" },
   { codigo: "OUTROS", rotulo: "Outros" },
 ];
+
+export const listarTiposDocumentoPaciente = () =>
+  api
+    .get<TipoDocumentoItem[]>("/api/paciente-documentos/tipos-documento")
+    .then((r) => r.data);
 
 export interface PacienteDocumentoItem {
   id: string;

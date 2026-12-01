@@ -170,6 +170,8 @@ class FilaPsfIn(BaseModel):
     especialidade: str = Field(min_length=2, max_length=120, description="Especialidade requisitante obrigatória")
     unidade_psf: str = Field(min_length=1, max_length=120)
     medico_solicitante: str = Field(min_length=1, max_length=120)
+    medico_cbo_codigo: str = Field(default="", max_length=10)
+    medico_cbo_descricao: str = Field(default="", max_length=120)
     data_solicitacao: date | None = None
     data_pedido: date | None = Field(default_factory=date.today, description="Data do pedido oficial na fila")
     prioridade: str = Field(default="rotina", pattern="^(urgente|alta|rotina)$")
@@ -196,6 +198,8 @@ class FilaPsfOut(FilaPsfIn):
     id: int
     codigo_solicitacao: str = ""
     numero_pedido: str = ""
+    medico_cbo_codigo: str = ""
+    medico_cbo_descricao: str = ""
     especialidade: str = ""
     status: str = "na_fila"
     prioridade: str = "rotina"
@@ -256,6 +260,9 @@ class FilaPsfUpdateIn(BaseModel):
     especialidade: str | None = None
     unidade_psf: str | None = None
     medico_solicitante: str | None = None
+    medico_id: int | None = None
+    medico_cbo_codigo: str | None = Field(default=None, max_length=10)
+    medico_cbo_descricao: str | None = Field(default=None, max_length=120)
     data_solicitacao: date | None = None
     data_pedido: date | None = None
     prioridade: str | None = Field(default=None, pattern="^(urgente|alta|rotina)$")
@@ -310,6 +317,8 @@ class SolicMestreIn(BaseModel):
     origem_fila_id: int | None = None
     medico_id: int | None = None
     medico_solicitante: str = Field(default="", max_length=150)
+    medico_cbo_codigo: str = Field(default="", max_length=10)
+    medico_cbo_descricao: str = Field(default="", max_length=120)
     unidade_saude_id: int | None = None
     unidade_psf: str = Field(default="", max_length=150)
     justificativa: str = Field(default="", max_length=500)
@@ -406,6 +415,8 @@ class SolicMestreOut(BaseModel):
     observacao_laboratorio: str = ""
     medico_id: int | None = None
     medico_solicitante: str = ""
+    medico_cbo_codigo: str = ""
+    medico_cbo_descricao: str = ""
     unidade_saude_id: int | None = None
     unidade_psf: str = ""
     justificativa: str = ""

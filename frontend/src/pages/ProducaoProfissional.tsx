@@ -87,7 +87,7 @@ function formatarCompetenciaVisual(comp: string): string {
 }
 
 export default function ProducaoProfissional() {
-  const { user, isBloqueadoPsfUnidadeMedico } = useAuth();
+  const { user } = useAuth();
 
   // Competência selecionada (AAAAMM)
   const [competencia, setCompetencia] = useState<string>(getCompetenciaAtual());
@@ -214,15 +214,9 @@ export default function ProducaoProfissional() {
     }
   }, [formMedicoId, medicos]);
 
-  // Usuário restrito a uma unidade: o formulário só oferece os médicos dela (N:N).
-  const medicosFormulario = useMemo(() => {
-    if (!isBloqueadoPsfUnidadeMedico || !user?.unidade_saude_id) return medicos;
-    const unidade = unidades.find((u) => u.id === user.unidade_saude_id);
-    const idsNn = new Set<number>(unidade?.medicos_ids ?? []);
-    if (user.unidade_saude_medico_id) idsNn.add(user.unidade_saude_medico_id);
-    if (idsNn.size === 0) return medicos;
-    return medicos.filter((m) => idsNn.has(m.id));
-  }, [medicos, unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id, user?.unidade_saude_medico_id]);
+  // A API /medicos já aplica a restrição por médicos específicos da conta.
+  // A trava apenas de unidade/PSF não limita os médicos disponíveis.
+  const medicosFormulario = medicos;
 
   // Se a unidade do formulário mudar, carrega equipes daquela unidade se necessário
   const equipesDisponiveisForm = useMemo(() => {

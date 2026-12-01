@@ -217,7 +217,6 @@ export default function FilaExames() {
     podeAlterarPrioridade,
     retroativoBloqueado,
     isLancamentoRestrito,
-    isBloqueadoPsfUnidadeMedico,
   } = useAuth();
   const { notificarUndo } = useUndo();
   const RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com datas retroativas.";
@@ -386,7 +385,10 @@ export default function FilaExames() {
 
   const medicosFiltrados = useMemo(() => {
     const ativos = medicos.filter((m) => m.ativo);
-    const apenasUnidade = Boolean(isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id);
+    // A trava de unidade/PSF não restringe médicos: todos os médicos liberados
+    // para a conta permanecem selecionáveis. A restrição por médicos
+    // específicos já é aplicada pela API /medicos.
+    const apenasUnidade = false;
     if (!form.unidade_saude_id) {
       return { daUnidade: ativos, outros: [], temFiltro: false, apenasUnidade };
     }
@@ -400,7 +402,7 @@ export default function FilaExames() {
     const daUnidade = ativos.filter(vincularPorUnidade);
     const outros = ativos.filter((m) => !vincularPorUnidade(m));
     return { daUnidade, outros, temFiltro: true, apenasUnidade };
-  }, [medicos, form.unidade_saude_id, unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
+  }, [medicos, form.unidade_saude_id, unidades]);
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
     return unidades.filter((u) => u.ativo).map((u) => ({
@@ -2650,58 +2652,6 @@ export default function FilaExames() {
                         </option>
                       ))}
                     </datalist>
-                  </div>
-                  <div className="md:col-span-3">
-                    <Label className="flex items-center gap-1.5">
-                      <ClipboardList className="h-3.5 w-3.5 text-teal" /> Diagnóstico / CID-10 (opcional)
-                    </Label>
-                    {form.cid_codigo ? (
-                      <div className="mt-1 flex items-center justify-between rounded-xl border border-teal/40 bg-teal/10 px-3 py-2 text-xs">
-                        <div>
-                          <span className="font-mono font-bold text-teal">{form.cid_codigo}</span>
-                          <span className="ml-2 font-medium text-sus-950">{form.cid_descricao}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setForm({ ...form, cid_codigo: "", cid_descricao: "" })}
-                          className="rounded p-1 text-ink/40 hover:text-red-600"
-                          title="Remover CID"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="relative mt-1">
-                        <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
-                        <Input
-                          value={buscaCidModal}
-                          onChange={(e) => setBuscaCidModal(e.target.value)}
-                          placeholder="Pesquise por código ou nome do CID-10 (ex: J06, cefaleia, diabetes)…"
-                          className="pl-9 text-xs"
-                        />
-                        {cidsModal.length > 0 && (
-                          <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-sus-900/15 bg-white shadow-lg">
-                            {cidsModal.map((c) => (
-                              <button
-                                key={c.codigo}
-                                type="button"
-                                onClick={() => {
-                                  setForm({ ...form, cid_codigo: c.codigo, cid_descricao: c.descricao });
-                                  setBuscaCidModal("");
-                                  setCidsModal([]);
-                                }}
-                                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-teal/10 transition"
-                              >
-                                <span className="rounded bg-teal/15 px-1.5 py-0.5 font-mono font-bold text-teal">
-                                  {c.codigo}
-                                </span>
-                                <span className="truncate text-ink/80">{c.descricao}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </div>
               </section>

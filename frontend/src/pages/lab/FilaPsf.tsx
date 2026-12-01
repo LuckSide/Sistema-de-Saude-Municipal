@@ -6,7 +6,9 @@ import {
   Bus,
   Calendar,
   CalendarDays,
+  Check,
   CheckCircle2,
+  Copy,
   Edit2,
   Eye,
   Filter,
@@ -62,6 +64,7 @@ import ModalPedidosInelegiveis from "../../components/ModalPedidosInelegiveis";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import { acoesEfetivas, filtrarTiposFilaPermitidos, podeCancelarPedido, type Acao } from "../../permissoes";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
+import { copiarTextoClipboard } from "../../utils/clipboard";
 import {
   formatarSubMedico,
   isMedicoGenericoNome,
@@ -132,7 +135,7 @@ function formatarEnderecoPaciente(p?: {
 export default function FilaPsf() {
   const { confirmar } = useConfirm();
   const auth = useAuth();
-  const { user, can, isBloqueadoPsfUnidadeMedico } = auth;
+  const { user, can, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos } = auth;
   const canAction = (tela: string, acao: "ver" | "criar" | "editar" | "excluir"): boolean => {
     if (typeof (auth as any).canAction === "function") {
       return Boolean((auth as any).canAction(tela, acao));
@@ -161,6 +164,7 @@ export default function FilaPsf() {
   const [itemEditando, setItemEditando] = useState<FilaPsfItem | null>(null);
   const [detalheItem, setDetalheItem] = useState<FilaPsfItem | null>(null);
   const [pedidoCriado, setPedidoCriado] = useState<FilaPsfItem | null>(null);
+  const [pedidoCopiado, setPedidoCopiado] = useState(false);
   const [comprovanteFilaId, setComprovanteFilaId] = useState<number | null>(null);
 
   const [modalLote, setModalLote] = useState(false);
@@ -434,7 +438,7 @@ export default function FilaPsf() {
   }, [unidades, user]);
 
   const medicoPadraoUnidade = useMemo(() => {
-    if (!isBloqueadoPsfUnidadeMedico || !user?.unidade_saude_id) return "";
+    if (!isRestritoMedicosEspecificos || !user?.unidade_saude_id) return "";
     const u = unidades.find((x) => x.id === user.unidade_saude_id);
     if (user.unidade_saude_medico_id) {
       const m = medicos.find((x) => x.id === user.unidade_saude_medico_id);
@@ -444,8 +448,13 @@ export default function FilaPsf() {
       const m = medicos.find((x) => x.id === u.medico_id);
       if (m) return m.nome;
     }
-    return user.unidade_saude_medico_nome || u?.medico_nome || "";
-  }, [isBloqueadoPsfUnidadeMedico, user, unidades, medicos]);
+    return (
+      user.unidade_saude_medico_nome ||
+      u?.medico_nome ||
+      medicos.find((x) => x.ativo && !isMedicoGenericoNome(x.nome))?.nome ||
+      ""
+    );
+  }, [isRestritoMedicosEspecificos, user, unidades, medicos]);
 
   function abrirModalNovo() {
     setItemEditando(null);
@@ -462,7 +471,7 @@ export default function FilaPsf() {
       especialidade: "",
       unidade_psf: unidInitNome,
       unidade_saude_id: unidInitObj ? String(unidInitObj.id) : (user?.unidade_saude_id ? String(user.unidade_saude_id) : ""),
-      medico: isBloqueadoPsfUnidadeMedico ? (medicoPadraoUnidade || MEDICO_GENERICO) : MEDICO_GENERICO,
+      medico: isRestritoMedicosEspecificos ? (medicoPadraoUnidade || MEDICO_GENERICO) : MEDICO_GENERICO,
       prioridade: "rotina",
       data_solicitacao: new Date().toISOString().slice(0, 10),
       data_pedido: new Date().toISOString().slice(0, 10),
@@ -667,7 +676,10 @@ export default function FilaPsf() {
           especialidade: form.especialidade.trim(),
           unidade_psf: form.unidade_psf.trim(),
           unidade_saude_id: unidIdNum,
+          medico_id: medMatch?.id,
           medico: form.medico.trim(),
+          medico_cbo_codigo: medMatch?.cbo_codigo || "",
+          medico_cbo_descricao: medMatch?.cbo_descricao || "",
           prioridade: "rotina",
           data_solicitacao: form.data_solicitacao,
           data_pedido: form.data_pedido || form.data_solicitacao,
@@ -688,6 +700,8 @@ export default function FilaPsf() {
           unidade_saude_id: unidIdNum,
           medico_id: medMatch?.id,
           medico: form.medico.trim(),
+          medico_cbo_codigo: medMatch?.cbo_codigo || "",
+          medico_cbo_descricao: medMatch?.cbo_descricao || "",
           prioridade: "rotina",
           data_solicitacao: form.data_solicitacao,
           data_pedido: form.data_pedido || form.data_solicitacao,
@@ -700,6 +714,7 @@ export default function FilaPsf() {
         setOk(`Pedido ${criado.codigo_solicitacao || `#${criado.id}`} incluído na fila de exames com sucesso.`);
         fecharModal();
         await carregar();
+        setPedidoCopiado(false);
         setPedidoCriado(criado);
       }
     } catch (e: any) {
@@ -1522,7 +1537,7 @@ export default function FilaPsf() {
                                 nextUnidadeId = primeiraUnid ? String(primeiraUnid.id) : "";
                               }
                               let nextMedico = prev.medico;
-                              if (!isBloqueadoPsfUnidadeMedico && mPerm.length > 0) {
+                              if (mPerm.length > 0) {
                                 const medAtual = medicos.find((m) => m.nome === nextMedico);
                                 if (!medAtual || !mPerm.includes(medAtual.id)) {
                                   const primeiroMed = medicos.find((m) => mPerm.includes(m.id));
@@ -1629,7 +1644,6 @@ export default function FilaPsf() {
                         <Combobox
                           value={form.medico}
                           onChange={(v) => {
-                            if (isBloqueadoPsfUnidadeMedico) return;
                             const medObj = medicos.find((m) => m.nome === v);
                             const espMed = (medObj?.especialidade || (medObj?.especialidades ? medObj.especialidades.split(",")[0].trim() : "") || "").trim();
                             setForm((prev) => ({
@@ -1643,11 +1657,10 @@ export default function FilaPsf() {
                           searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
                           emptyText="Nenhum médico encontrado"
                           showAll={false}
-                          disabled={isBloqueadoPsfUnidadeMedico}
                         />
                         <p className="mt-1 text-[11px] text-ink/50">
-                          {isBloqueadoPsfUnidadeMedico
-                            ? "Bloqueado para o médico vinculado à sua unidade."
+                          {isRestritoMedicosEspecificos
+                            ? "Liberado apenas para os médicos autorizados na sua conta."
                             : "Médico(a) solicitante."}
                         </p>
                       </div>
@@ -2088,6 +2101,14 @@ export default function FilaPsf() {
                   <span className="font-semibold">{detalheItem.medico || "—"}</span>
                 </div>
                 <div>
+                  <span className="text-ink/45 block">CBO do Requisitante</span>
+                  <span className="font-semibold">
+                    {detalheItem.medico_cbo_codigo
+                      ? `${detalheItem.medico_cbo_codigo}${detalheItem.medico_cbo_descricao ? ` — ${detalheItem.medico_cbo_descricao}` : ""}`
+                      : "—"}
+                  </span>
+                </div>
+                <div>
                   <span className="text-ink/45 block">Inserido na Fila por</span>
                   <span className="font-semibold text-sus-950">{detalheItem.criado_por_nome || detalheItem.criado_por || "Sistema / Automático"}</span>
                 </div>
@@ -2223,13 +2244,27 @@ export default function FilaPsf() {
               </button>
             </div>
 
-            <div className="rounded-2xl border border-teal/25 bg-teal/5 p-4 text-center">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-teal block">
+            <div className="rounded-2xl border-2 border-teal/40 bg-teal/5 p-4 text-center">
+              <span className="block text-[11px] font-bold uppercase tracking-widest text-teal">
                 Número do Pedido Gerado
               </span>
-              <p className="mt-1 font-mono text-2xl font-black text-sus-950 tracking-wide">
+              <p className="mt-1 break-all font-mono text-2xl sm:text-3xl font-black tracking-wider text-sus-950">
                 {pedidoCriado.codigo_solicitacao || pedidoCriado.numero_pedido || `#${pedidoCriado.id}`}
               </p>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={async () => {
+                  const ok = await copiarTextoClipboard(
+                    pedidoCriado.codigo_solicitacao || pedidoCriado.numero_pedido || `#${pedidoCriado.id}`,
+                  );
+                  if (ok) setPedidoCopiado(true);
+                }}
+                className="mt-2 border-teal text-teal hover:bg-teal/10 text-xs font-bold flex items-center gap-1.5 mx-auto"
+              >
+                {pedidoCopiado ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                {pedidoCopiado ? "Copiado!" : "Copiar identificador"}
+              </Button>
             </div>
 
             <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5 text-xs space-y-2">
@@ -2252,6 +2287,16 @@ export default function FilaPsf() {
                   <span className="text-ink/55 block text-[11px]">Fila / Especialidade</span>
                   <strong className="text-teal">
                     {pedidoCriado.tipo_fila || pedidoCriado.especialidade || "Geral"}
+                  </strong>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-ink/55 block text-[11px]">Médico(a) Requisitante / CBO</span>
+                  <strong className="text-sus-950">
+                    {pedidoCriado.medico || pedidoCriado.medico_solicitante || "—"}
+                    {" · "}
+                    {pedidoCriado.medico_cbo_codigo
+                      ? `${pedidoCriado.medico_cbo_codigo}${pedidoCriado.medico_cbo_descricao ? ` — ${pedidoCriado.medico_cbo_descricao}` : ""}`
+                      : "—"}
                   </strong>
                 </div>
               </div>

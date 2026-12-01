@@ -33,6 +33,7 @@ import {
   tfdAddPassageiro,
   tfdAtualizarConfirmacaoPassageiro,
   tfdAtualizarFilaViagem,
+  tfdAtualizarFilaViagemLote,
   tfdAtualizarViagem,
   tfdCriarFilaViagem,
   tfdCriarViagem,
@@ -236,6 +237,16 @@ export default function QuadroViagens() {
   const [selCand, setSelCand] = useState<Set<number>>(new Set());
   const [candLoading, setCandLoading] = useState(false);
   const [selFila, setSelFila] = useState<number | null>(null);
+  const [selecionadasFila, setSelecionadasFila] = useState<Set<number>>(new Set());
+  const [modalLoteFila, setModalLoteFila] = useState(false);
+  const [formLoteFila, setFormLoteFila] = useState({
+    destino: "",
+    unidade: "",
+    data_consulta: "",
+    status: "",
+    prioridade: "",
+  });
+  const [salvandoLoteFila, setSalvandoLoteFila] = useState(false);
   const [alocandoEm, setAlocandoEm] = useState<string | null>(null);
   const [novoVeiculo, setNovoVeiculo] = useState({ veiculo_id: "", motorista: "", motorista_id: "", hora: "", retorno: "" });
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
@@ -656,17 +667,46 @@ export default function QuadroViagens() {
   async function alterarStatusPresenca(vid: number, passId: number, novoStatus: string) {
     setErro("");
     try {
-      await tfdAtualizarConfirmacaoPassageiro(vid, passId, novoStatus);
-      await recarregar();
-      setOk(`Status de presença atualizado para "${novoStatus}".`);
-      if (menuPassageiro && menuPassageiro.pid === passId) {
-        setMenuPassageiro((prev) => (prev ? {
+      const atualizado = await tfdAtualizarConfirmacaoPassageiro(vid, passId, novoStatus);
+      const statusFinal = atualizado?.status_confirmacao || novoStatus;
+      const confirmadoEm = atualizado?.confirmado_em ?? (statusFinal === "confirmado" ? new Date().toISOString() : null);
+
+      setEditViagem((prev) => {
+        if (!prev || prev.id !== vid) return prev;
+        const passageiros = prev.passageiros.map((p) =>
+          p.id === passId
+            ? { ...p, status_confirmacao: statusFinal, confirmado_em: confirmadoEm }
+            : p
+        );
+        return {
           ...prev,
-          p: { ...prev.p, status_confirmacao: novoStatus },
-        } : null));
+          passageiros,
+          confirmados: passageiros.filter((p) => p.status_confirmacao === "confirmado").length,
+          pendentes: passageiros.filter((p) => !p.status_confirmacao || p.status_confirmacao === "pendente").length,
+          desistencias: passageiros.filter(
+            (p) => p.status_confirmacao && p.status_confirmacao !== "confirmado" && p.status_confirmacao !== "pendente"
+          ).length,
+        };
+      });
+
+      if (menuPassageiro && menuPassageiro.pid === passId) {
+        setMenuPassageiro((prev) =>
+          prev
+            ? {
+                ...prev,
+                p: { ...prev.p, status_confirmacao: statusFinal, confirmado_em: confirmadoEm },
+              }
+            : null
+        );
       }
-    } catch {
-      setErro("Falha ao atualizar status de presença.");
+
+      await recarregar();
+      setOk(`Status de presença atualizado para "${statusFinal}".`);
+    } catch (e: unknown) {
+      const msg =
+        (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
+        "Falha ao atualizar status de presença.";
+      setErro(msg);
     }
   }
 
@@ -1255,6 +1295,62 @@ export default function QuadroViagens() {
       await recarregar();
     } catch {
       setErro("Falha ao puxar agendados.");
+    }
+  }
+
+  function toggleSelecionadaFila(id: number) {
+    setSelecionadasFila((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function selecionarTodasFila() {
+    setSelecionadasFila(new Set(filaFiltrada.map((f) => f.id)));
+  }
+
+  async function salvarLoteFila() {
+    const ids = [...selecionadasFila];
+    if (ids.length === 0) return;
+    const payload: {
+      ids: number[];
+      destino?: string;
+      unidade?: string;
+      data_consulta?: string;
+      status?: string;
+      prioridade?: string;
+    } = { ids };
+    if (formLoteFila.destino.trim()) payload.destino = formLoteFila.destino.trim().toUpperCase();
+    if (formLoteFila.unidade.trim()) payload.unidade = formLoteFila.unidade.trim();
+    if (formLoteFila.data_consulta) payload.data_consulta = formLoteFila.data_consulta;
+    if (formLoteFila.status) payload.status = formLoteFila.status;
+    if (formLoteFila.prioridade) payload.prioridade = formLoteFila.prioridade;
+    if (Object.keys(payload).length === 1) {
+      setErro("Preencha ao menos um campo para editar em lote.");
+      return;
+    }
+    setSalvandoLoteFila(true);
+    setErro("");
+    try {
+      const r = await tfdAtualizarFilaViagemLote(payload);
+      setOk(`${r.atualizados} registro(s) da fila atualizado(s) em lote.`);
+      if (r.nao_encontrados.length > 0) {
+        setErro(`${r.nao_encontrados.length} registro(s) não encontrado(s): ${r.nao_encontrados.join(", ")}.`);
+      }
+      setModalLoteFila(false);
+      setSelecionadasFila(new Set());
+      setFormLoteFila({ destino: "", unidade: "", data_consulta: "", status: "", prioridade: "" });
+      await recarregar();
+    } catch (e) {
+      const msg =
+        e && typeof e === "object" && "response" in e
+          ? (e as { response?: { data?: { detail?: string } } }).response?.data?.detail
+          : undefined;
+      setErro(msg || "Falha ao editar os registros da fila em lote.");
+    } finally {
+      setSalvandoLoteFila(false);
     }
   }
 
@@ -2155,6 +2251,31 @@ export default function QuadroViagens() {
         >
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <p className="font-display text-sm font-bold text-sus-950">Fila de espera ({filaFiltrada.length})</p>
+            {podeEditar && (
+              <>
+                <span className="rounded-lg bg-teal/10 px-2 py-1 text-[11px] font-bold text-teal">
+                  {selecionadasFila.size} selecionado(s)
+                </span>
+                <button
+                  type="button"
+                  onClick={selecionarTodasFila}
+                  disabled={filaFiltrada.length === 0}
+                  className="rounded-lg border border-sus-900/15 px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sand disabled:opacity-40"
+                  title="Selecionar todos os pacientes visíveis nos filtros atuais"
+                >
+                  Selecionar todos
+                </button>
+                {selecionadasFila.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelecionadasFila(new Set())}
+                    className="rounded-lg px-2 py-1 text-[11px] font-bold text-ink/60 hover:bg-sand"
+                  >
+                    Limpar seleção
+                  </button>
+                )}
+              </>
+            )}
             <Input
               type="date"
               value={filtroDia}
@@ -2199,6 +2320,27 @@ export default function QuadroViagens() {
               Fila filtrada{filtroDia ? ` · dia ${fmtDia(filtroDia)}` : ""}{buscaDestino.trim() ? ` · cidade “${buscaDestino.trim()}”` : ""}{buscaPsf.trim() ? ` · PSF “${buscaPsf.trim()}”` : ""} — salva no seu perfil.
             </p>
           )}
+          {podeEditar && selecionadasFila.size > 0 && (
+            <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center gap-2 rounded-xl border-2 border-teal bg-teal/10 px-3 py-2 shadow-sm">
+              <span className="text-xs font-bold text-sus-950">
+                {selecionadasFila.size} paciente(s) selecionado(s)
+              </span>
+              <Button
+                type="button"
+                onClick={() => { setErro(""); setModalLoteFila(true); }}
+                className="ml-auto bg-teal text-white text-xs font-bold flex items-center gap-1.5 !h-8"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Editar selecionados
+              </Button>
+              <button
+                type="button"
+                onClick={() => setSelecionadasFila(new Set())}
+                className="rounded-lg border border-sus-900/15 bg-white px-2.5 py-1.5 text-xs font-bold text-ink/70 hover:bg-sand"
+              >
+                Limpar
+              </button>
+            </div>
+          )}
           <div className="max-h-[42vh] space-y-3 overflow-y-auto pr-1">
             {gruposFila.map((g) => (
               <div key={g.chave}>
@@ -2219,6 +2361,17 @@ export default function QuadroViagens() {
                         className={`min-w-0 cursor-pointer rounded-lg border p-1.5 text-[11px] leading-tight ${selFila === f.id ? "border-teal bg-teal/5 ring-1 ring-teal" : "border-sus-900/10 bg-sand/50 hover:border-teal/40"}`}
                       >
                         <div className="flex items-center gap-1 min-w-0">
+                          {podeEditar && (
+                            <input
+                              type="checkbox"
+                              checked={selecionadasFila.has(f.id)}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelecionadaFila(f.id)}
+                              className="h-3.5 w-3.5 shrink-0 accent-teal cursor-pointer"
+                              title="Selecionar para edição em lote"
+                              aria-label={`Selecionar ${f.paciente_nome} para edição em lote`}
+                            />
+                          )}
                           <span className="truncate font-bold text-sus-950">{f.paciente_nome}</span>
                           <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${f.prioridade === "urgente" ? "bg-red-100 text-red-700" : "bg-sus-900/10 text-sus-900"}`}>
                             {rotuloPrioridade(f.prioridade)}
@@ -2600,6 +2753,94 @@ export default function QuadroViagens() {
         </div>
       )}
 
+      {modalLoteFila && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={() => setModalLoteFila(false)}>
+          <div className="max-h-[90vh] w-full max-w-xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-1 flex items-center justify-between">
+              <p className="font-display text-base font-bold text-sus-950">Editar selecionados</p>
+              <button onClick={() => setModalLoteFila(false)} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
+            </div>
+            <p className="mb-4 text-xs text-ink/60">
+              {selecionadasFila.size} registro(s) selecionado(s). Preencha apenas os campos que deseja alterar; os demais permanecem como estão.
+            </p>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="md:col-span-2">
+                <Label>Cidade de destino</Label>
+                <Input
+                  value={formLoteFila.destino}
+                  onChange={(e) => setFormLoteFila({ ...formLoteFila, destino: e.target.value.toUpperCase() })}
+                  placeholder="Deixe em branco para manter"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <Label>Unidade / hospital</Label>
+                <Input
+                  list="lista-historico-unidades-fila-lote"
+                  value={formLoteFila.unidade}
+                  onChange={(e) => setFormLoteFila({ ...formLoteFila, unidade: e.target.value })}
+                  placeholder="Deixe em branco para manter"
+                />
+                <datalist id="lista-historico-unidades-fila-lote">
+                  {historicoUnidades.map((h) => (
+                    <option key={h} value={h} />
+                  ))}
+                </datalist>
+              </div>
+              <div>
+                <Label>Data da consulta</Label>
+                <Input
+                  type="date"
+                  value={formLoteFila.data_consulta}
+                  onChange={(e) => setFormLoteFila({ ...formLoteFila, data_consulta: e.target.value })}
+                />
+              </div>
+              <div>
+                <Label>Prioridade</Label>
+                <Select
+                  value={formLoteFila.prioridade}
+                  onChange={(e) => setFormLoteFila({ ...formLoteFila, prioridade: e.target.value })}
+                >
+                  <option value="">Manter atual</option>
+                  {PRIOS.map((p) => <option key={p.value} value={p.value}>{p.rotulo}</option>)}
+                </Select>
+              </div>
+              <div className="md:col-span-2">
+                <Label>Status</Label>
+                <Select
+                  value={formLoteFila.status}
+                  onChange={(e) => setFormLoteFila({ ...formLoteFila, status: e.target.value })}
+                >
+                  <option value="">Manter atual</option>
+                  <option value="aguardando">Aguardando</option>
+                  <option value="cancelado">Cancelado</option>
+                </Select>
+                <p className="mt-1 text-[11px] text-ink/55">
+                  A alocação em viagem é feita no quadro, arrastando o paciente para a viagem.
+                </p>
+              </div>
+            </div>
+            {erro && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => { setSelecionadasFila(new Set()); setModalLoteFila(false); }}
+                className="rounded-xl border border-sus-900/15 px-3 py-2 text-xs font-bold text-ink/70 hover:bg-sand"
+              >
+                Limpar seleção
+              </button>
+              <Button
+                type="button"
+                onClick={salvarLoteFila}
+                disabled={salvandoLoteFila}
+                className="bg-teal text-white text-xs font-bold"
+              >
+                {salvandoLoteFila ? "Salvando…" : `Aplicar a ${selecionadasFila.size} selecionado(s)`}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {editViagem && (
         <div
           className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-sus-950/50 p-3 sm:p-4 md:p-6"
@@ -2628,6 +2869,12 @@ export default function QuadroViagens() {
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            {erro && (
+              <div className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-800">
+                {erro}
+              </div>
+            )}
 
             <div className="grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
               {/* Coluna esquerda: dados e edição da viagem */}

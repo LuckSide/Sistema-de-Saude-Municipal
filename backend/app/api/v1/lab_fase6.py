@@ -532,13 +532,10 @@ def desativar_tipo_marcacao_direta(
     db: Session = Depends(get_db),
     _=Depends(need_any_perm("lab_orcamento", "cfg_laboratorios", acoes=("excluir",))),
 ):
-    """Desativação lógica: preserva histórico de lançamentos e alertas."""
-    from app.services.marcacao_direta_service import obter_tipo
+    """Desativação lógica: preserva histórico e desativa o TipoFila espelho."""
+    from app.services.marcacao_direta_service import excluir_tipo
 
-    tipo = obter_tipo(db, tipo_id, para_atualizar=True)
-    tipo.ativo = False
-    db.add(tipo)
-    db.commit()
+    excluir_tipo(db, tipo_id)
     return None
 
 
@@ -1336,6 +1333,29 @@ def _extrair_sigtap_ids_fila(o: FilaPsf) -> list[int]:
     return []
 
 
+def _resolver_cbo_medico_fila(
+    db: Session,
+    medico_id: int | None,
+    codigo_informado: str | None = None,
+    descricao_informada: str | None = None,
+) -> tuple[str, str]:
+    """Snapshot do CBO do médico requisitante.
+
+    Se o payload trouxer o CBO, ele prevalece. Caso contrário, resolve pelo
+    cadastro do médico informado. Nunca falha por CBO ausente.
+    """
+    codigo = (codigo_informado or "").strip()
+    descricao = (descricao_informada or "").strip()
+    if (not codigo or not descricao) and medico_id:
+        from app.models.cadastros_saude import Medico
+
+        med = db.get(Medico, medico_id)
+        if med is not None:
+            codigo = codigo or (getattr(med, "cbo_codigo", "") or "").strip()
+            descricao = descricao or (getattr(med, "cbo_descricao", "") or "").strip()
+    return codigo[:10], descricao[:120]
+
+
 def _formatar_fila_out(
     o: FilaPsf,
     pac: Paciente | None,
@@ -1383,6 +1403,8 @@ def _formatar_fila_out(
         especialidade=getattr(o, "especialidade", "") or "",
         unidade_psf=o.unidade_psf or "PSF",
         medico_solicitante=o.medico_solicitante or "Médico Solicitante",
+        medico_cbo_codigo=getattr(o, "medico_cbo_codigo", "") or "",
+        medico_cbo_descricao=getattr(o, "medico_cbo_descricao", "") or "",
         data_solicitacao=o.data_solicitacao,
         data_pedido=o.data_pedido or o.data_solicitacao,
         justificativa=o.justificativa,
@@ -1606,6 +1628,13 @@ def criar_fila(
         if u_obj_psf:
             unidade_psf_eff = u_obj_psf.nome
     medico_sol_eff = mnome_psf_eff or data.medico_solicitante
+    medico_id_eff = data.medico_id or _mid_psf_eff
+    cbo_codigo_eff, cbo_descricao_eff = _resolver_cbo_medico_fila(
+        db,
+        medico_id_eff,
+        getattr(data, "medico_cbo_codigo", ""),
+        getattr(data, "medico_cbo_descricao", ""),
+    )
 
     # Validação de unidades e médicos liberados por tipo de fila de exame de sangue
     fila_cfg = None
@@ -1668,6 +1697,8 @@ def criar_fila(
         especialidade=data.especialidade.strip(),
         unidade_psf=unidade_psf_eff,
         medico_solicitante=medico_sol_eff,
+        medico_cbo_codigo=cbo_codigo_eff,
+        medico_cbo_descricao=cbo_descricao_eff,
         data_solicitacao=d_solic,
         data_pedido=d_ped,
         prioridade=data.prioridade,
@@ -1792,6 +1823,19 @@ def atualizar_fila(
         obj.unidade_psf = data.unidade_psf.strip()
     if data.medico_solicitante is not None:
         obj.medico_solicitante = data.medico_solicitante.strip()
+    if (
+        data.medico_id is not None
+        or data.medico_cbo_codigo is not None
+        or data.medico_cbo_descricao is not None
+    ):
+        cbo_cod, cbo_desc = _resolver_cbo_medico_fila(
+            db,
+            data.medico_id,
+            data.medico_cbo_codigo,
+            data.medico_cbo_descricao,
+        )
+        obj.medico_cbo_codigo = cbo_cod
+        obj.medico_cbo_descricao = cbo_desc
     if data.data_solicitacao is not None:
         obj.data_solicitacao = data.data_solicitacao
     if data.data_pedido is not None:
@@ -2243,7 +2287,9 @@ def verificar_duplicidade_lab(
                 "profissional": m.medico_solicitante or "Médico da Unidade",
                 "unidade": m.unidade_psf or "Unidade de Saúde",
                 "laboratorio": lab.nome if lab else "Laboratório Municipal",
-                "link_visualizacao": f"/lab/marcacao?id={m.id}",
+                # A Recepção lista as solicitações mestras (agendadas/coletadas) e
+                # lê ?q=; /lab resolve para a recepção para perfis lab_fila também.
+                "link_visualizacao": f"/lab?q={m.id}",
             }
         }
 
@@ -2300,7 +2346,7 @@ def verificar_duplicidade_lab(
                     "profissional": f.medico_solicitante or "Médico da Unidade",
                     "unidade": f.unidade_psf or "Unidade PSF",
                     "laboratorio": "Laboratório Municipal",
-                    "link_visualizacao": f"/lab/fila?q={f.id}",
+                    "link_visualizacao": f"/lab/fila?status=todos&q={f.id}",
                 }
             }
 
@@ -2362,6 +2408,8 @@ def criar_mestre(
         itens=totais,
         medico_id=mid_mestre_eff,
         medico_solicitante=mnome_mestre_eff or data.medico_solicitante,
+        medico_cbo_codigo=getattr(data, "medico_cbo_codigo", "") or "",
+        medico_cbo_descricao=getattr(data, "medico_cbo_descricao", "") or "",
         unidade_saude_id=uid_mestre_eff,
         unidade_psf=unidade_psf_mestre,
         justificativa=data.justificativa,

@@ -217,6 +217,8 @@ def criar_solicitacao_mestre(
     itens: dict[int, int] | list[dict] | None = None,
     medico_id: int | None = None,
     medico_solicitante: str = "",
+    medico_cbo_codigo: str = "",
+    medico_cbo_descricao: str = "",
     unidade_saude_id: int | None = None,
     unidade_psf: str = "",
     justificativa: str = "",
@@ -308,6 +310,12 @@ def criar_solicitacao_mestre(
         if not pub_tok:
             pub_tok = _secrets.token_urlsafe(24)
         lab_obj = get_lab_or_404(db, laboratorio_id)
+        # Propaga o CBO snapshot da fila de origem quando não informado pelo chamador.
+        cbo_cod_mestre = (medico_cbo_codigo or "").strip()
+        cbo_desc_mestre = (medico_cbo_descricao or "").strip()
+        if fila is not None:
+            cbo_cod_mestre = cbo_cod_mestre or (getattr(fila, "medico_cbo_codigo", "") or "")
+            cbo_desc_mestre = cbo_desc_mestre or (getattr(fila, "medico_cbo_descricao", "") or "")
         mestre = SolicitacaoMestre(
             codigo_solicitacao=cod_solic,
             public_token=pub_tok,
@@ -328,6 +336,8 @@ def criar_solicitacao_mestre(
             status_auditoria="pendente_conferencia",
             medico_id=medico_id,
             medico_solicitante=medico_solicitante,
+            medico_cbo_codigo=cbo_cod_mestre[:10],
+            medico_cbo_descricao=cbo_desc_mestre[:120],
             unidade_saude_id=unidade_saude_id,
             unidade_psf=unidade_psf,
             justificativa=justificativa,
@@ -449,6 +459,8 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "observacao_laboratorio": m.observacao_laboratorio,
         "medico_id": getattr(m, "medico_id", None),
         "medico_solicitante": getattr(m, "medico_solicitante", ""),
+        "medico_cbo_codigo": getattr(m, "medico_cbo_codigo", "") or "",
+        "medico_cbo_descricao": getattr(m, "medico_cbo_descricao", "") or "",
         "unidade_saude_id": getattr(m, "unidade_saude_id", None),
         "unidade_psf": getattr(m, "unidade_psf", ""),
         "justificativa": getattr(m, "justificativa", ""),
@@ -545,6 +557,8 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "observacao_laboratorio": m.observacao_laboratorio,
             "medico_id": getattr(m, "medico_id", None),
             "medico_solicitante": getattr(m, "medico_solicitante", ""),
+            "medico_cbo_codigo": getattr(m, "medico_cbo_codigo", "") or "",
+            "medico_cbo_descricao": getattr(m, "medico_cbo_descricao", "") or "",
             "unidade_saude_id": getattr(m, "unidade_saude_id", None),
             "unidade_psf": getattr(m, "unidade_psf", ""),
             "justificativa": getattr(m, "justificativa", ""),

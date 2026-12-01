@@ -344,10 +344,11 @@ def _ler_manifesto(nome: str, raw: bytes) -> list[dict[str, str]]:
 
 
 @router.get("/tipos")
+@router.get("/tipos-documento")
 def listar_tipos_documento(
     _user: User = Depends(need_any_perm(*TELAS_LEITURA_DOCS, acoes=("ver",))),
 ):
-    """Lista os tipos de documentos disponíveis para classificação."""
+    """Lista os tipos de documentos disponíveis para classificação (fonte única: TIPOS_DOCUMENTO_VALIDOS)."""
     return [{"codigo": k, "rotulo": v} for k, v in TIPOS_DOCUMENTO_VALIDOS.items()]
 
 

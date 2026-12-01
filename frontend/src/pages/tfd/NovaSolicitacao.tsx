@@ -9,6 +9,7 @@ import {
   Check,
   CheckCheck,
   CheckCircle2,
+  Copy,
   ChevronRight,
   ClipboardList,
   Clock,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
+import { copiarTextoClipboard } from "../../utils/clipboard";
 import { acoesEfetivas, type Acao } from "../../permissoes";
 import {
   fetchMedicos,
@@ -172,7 +174,7 @@ const MEDICO_GENERICO = "Médico da Unidade / Responsável Técnico";
 
 export default function NovaSolicitacao() {
   const navigate = useNavigate();
-  const { user, can, isMedico, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, retroativoBloqueado } = useAuth();
+  const { user, can, isMedico, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado } = useAuth();
   const podeDataRetroativa = isTfdCentral && !retroativoBloqueado;
   /** Apenas médicos (ou superuser) podem classificar prioridade urgente na tela de lançamento. */
   const podeDefinirPrioridade = Boolean(
@@ -265,6 +267,7 @@ export default function NovaSolicitacao() {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [criado, setCriado] = useState<Exame | null>(null);
+  const [idCopiado, setIdCopiado] = useState(false);
   const [abrirComprovante, setAbrirComprovante] = useState(false);
   const [modalConfirmacao, setModalConfirmacao] = useState(false);
   const [procedimentosAdicionados, setProcedimentosAdicionados] = useState<{
@@ -555,23 +558,7 @@ export default function NovaSolicitacao() {
       setErro("Selecione o(a) Médico(a) Requisitante / Profissional Responsável.");
       return;
     }
-    if (tipoFilaAtivo?.exigir_cbo_estrito && cbosLiberadosServico.length > 0) {
-      const medObj = medicos.find((m) => String(m.id) === String(medicoId));
-      const isGenerico =
-        medObj?.nome.includes("Responsável Técnico") ||
-        medObj?.nome.includes("Responsavel Tecnico") ||
-        medObj?.nome.includes("Médico da Unidade") ||
-        medObj?.nome.includes("Medico da Unidade");
-      if (!isGenerico && medObj) {
-        const atende = cbosLiberadosServico.some((c) => medicoAtendeCbo(medObj, c.cbo, c.nome));
-        if (!atende) {
-          setErro(
-            `O Tipo de Serviço "${tipoServico}" possui regra de CBO estrita. O profissional selecionado (${medObj.nome}) possui CBO "${medObj.cbo_codigo || "não cadastrado"}", incompatível com as regras deste serviço.`,
-          );
-          return;
-        }
-      }
-    }
+    // CBO do executante é apenas informativo: NUNCA impede a requisição.
     if (isTfdCentral && retroativoBloqueado && dataPedido < hojeISO()) {
       setErro("Seu perfil não possui permissão para realizar lançamentos com datas retroativas.");
       return;
@@ -686,12 +673,16 @@ export default function NovaSolicitacao() {
         setUnidadeId(String(resUnis[0].id));
       }
 
-      // Médico padrão: Médico vinculado à Unidade (se usuário PSF travado) ou Médico da Unidade genérico
+      // Médico padrão: quando há trava por médicos específicos, assume um médico autorizado.
+      // Na trava apenas de unidade/PSF, todos os médicos permanecem disponíveis para escolha.
       const uidUsuario = user?.unidade_saude_id ? Number(user.unidade_saude_id) : null;
       const unidUsuarioObj = uidUsuario ? resUnis.find((u) => u.id === uidUsuario) : undefined;
       const medUnidadeId = user?.unidade_saude_medico_id || unidUsuarioObj?.medico_id || null;
-      if (isBloqueadoPsfUnidadeMedico && medUnidadeId) {
-        setMedicoId(String(medUnidadeId));
+      if (isRestritoMedicosEspecificos) {
+        const medAutorizado =
+          (medUnidadeId ? resMeds.find((m) => m.id === medUnidadeId) : null) ||
+          resMeds.find((m) => m.ativo);
+        if (medAutorizado) setMedicoId(String(medAutorizado.id));
       } else {
         const medGen = resMeds.find(
           (m) => m.nome.includes("Responsável Técnico") || m.nome.includes("Médico da Unidade"),
@@ -720,15 +711,18 @@ export default function NovaSolicitacao() {
       if (user?.unidade_saude_id) {
         setUnidadeId(String(user.unidade_saude_id));
       }
-      if (isBloqueadoPsfUnidadeMedico) {
+      if (isRestritoMedicosEspecificos) {
         const unidObj = unidades.find((u) => u.id === user?.unidade_saude_id);
         const medUniId = user?.unidade_saude_medico_id || unidObj?.medico_id || null;
-        if (medUniId) {
-          setMedicoId(String(medUniId));
+        const autorizado =
+          (medUniId ? medicos.find((m) => m.id === medUniId) : null) ||
+          medicos.find((m) => m.ativo);
+        if (autorizado) {
+          setMedicoId(String(autorizado.id));
         }
       }
     }
-  }, [isTfdCentral, isBloqueadoPsfUnidadeMedico, user, unidades]);
+  }, [isTfdCentral, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, user, unidades, medicos]);
 
   // Travas RBAC: garante rotina para não-médicos e desativa agendamento direto sem permissão
   useEffect(() => {
@@ -1209,6 +1203,7 @@ export default function NovaSolicitacao() {
     setPrioridade("rotina");
     setProcedimentosAdicionados([]);
     setCriado(null);
+    setIdCopiado(false);
     setErro("");
     setAbrirComprovante(false);
     if (!isTfdCentral) {
@@ -1238,6 +1233,7 @@ export default function NovaSolicitacao() {
     e.preventDefault();
     setErro("");
     setCriado(null);
+    setIdCopiado(false);
 
     if (!pacienteSelecionado?.id) {
       setErro("Selecione um paciente para a solicitação.");
@@ -1274,23 +1270,7 @@ export default function NovaSolicitacao() {
       return;
     }
 
-    if (tipoFilaAtivo?.exigir_cbo_estrito && cbosLiberadosServico.length > 0) {
-      const medObj = medicos.find((m) => String(m.id) === String(medicoId));
-      const isGenerico =
-        medObj?.nome.includes("Responsável Técnico") ||
-        medObj?.nome.includes("Responsavel Tecnico") ||
-        medObj?.nome.includes("Médico da Unidade") ||
-        medObj?.nome.includes("Medico da Unidade");
-      if (!isGenerico && medObj) {
-        const atende = cbosLiberadosServico.some((c) => medicoAtendeCbo(medObj, c.cbo, c.nome));
-        if (!atende) {
-          setErro(
-            `O Tipo de Serviço "${tipoServico}" possui regra de CBO estrita. O profissional selecionado (${medObj.nome}) possui CBO "${medObj.cbo_codigo || "não cadastrado"}", que não está entre os CBOs liberados para este serviço (${cbosLiberadosServico.map((c) => c.cbo + (c.nome ? ` - ${c.nome}` : "")).join(", ")}).`,
-          );
-          return;
-        }
-      }
-    }
+    // CBO do executante é apenas informativo: NUNCA impede a requisição.
 
     if (!justificativa.trim() || justificativa.trim().length < JUST_MIN) {
       setErro(`A Justificativa Clínica é obrigatória e deve conter no mínimo ${JUST_MIN} caracteres.`);
@@ -1354,6 +1334,7 @@ export default function NovaSolicitacao() {
 
       setModalConfirmacao(false);
       setCriado(primeiroCriado);
+      setIdCopiado(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err: unknown) {
       const msg =
@@ -1732,14 +1713,16 @@ export default function NovaSolicitacao() {
 
     if (valCbo && !valCbo.compativel) {
       return (
-        <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 flex items-start gap-2">
-          <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900 flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold">Incompatibilidade com as regras de {tipoServico}</p>
+            <p className="font-bold">CBO do executor (informativo) — não impede a solicitação</p>
             <p className="mt-0.5 text-[11px]">
               {valCbo.alerta ||
                 valCbo.motivo ||
-                "O profissional selecionado não possui CBO autorizado para este tipo de serviço."}
+                "O CBO do profissional selecionado difere do CBO executante do SIGTAP."}{" "}
+              O médico requisitante pode solicitar normalmente; a compatibilidade de CBO vale para quem
+              executa o procedimento.
             </p>
           </div>
         </div>
@@ -1764,9 +1747,10 @@ export default function NovaSolicitacao() {
         <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800 flex items-start gap-2">
           <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
           <div>
-            <p className="font-bold">Serviço com Regra Estrita de CBO</p>
+            <p className="font-bold">CBO do executor (informativo)</p>
             <p className="mt-0.5 text-[11px]">
-              O serviço &quot;{tipoServico}&quot; foi configurado para exigir médico especialista com CBO autorizado.
+              O serviço &quot;{tipoServico}&quot; tem especialistas executantes recomendados. O médico requisitante
+              pode solicitar normalmente; esta regra não bloqueia a requisição.
             </p>
           </div>
         </div>
@@ -1886,7 +1870,7 @@ export default function NovaSolicitacao() {
           {/* Banner de Sucesso pós-criação */}
           {criado && (
             <Card className="border-2 border-emerald-500 bg-emerald-50/60 p-5 shadow-sm">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex flex-col gap-4">
                 <div className="flex items-start gap-3">
                   <CheckCircle2 className="h-7 w-7 text-emerald-600 shrink-0 mt-0.5" />
                   <div>
@@ -1894,14 +1878,7 @@ export default function NovaSolicitacao() {
                       Solicitação cadastrada com sucesso!
                     </p>
                     <p className="text-xs text-emerald-800 mt-0.5">
-                      Identificador do pedido:{" "}
-                      <strong className="font-mono bg-emerald-200/70 px-1.5 py-0.5 rounded text-emerald-950">
-                        {criado.codigo_curto || `EX-${criado.id}`}
-                      </strong>{" "}
-                      · Paciente: <strong>{criado.paciente_nome}</strong>
-                    </p>
-                    <p className="text-xs text-emerald-700 mt-1">
-                      Status atual:{" "}
+                      Paciente: <strong>{criado.paciente_nome}</strong> · Status:{" "}
                       <span className="font-bold uppercase tracking-wider text-[11px] bg-white px-2 py-0.5 rounded border border-emerald-300">
                         {criado.status === "agendado" ? "📅 Agendado Direto" : "⏳ Na Fila de Espera"}
                       </span>
@@ -1909,7 +1886,37 @@ export default function NovaSolicitacao() {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <div className="rounded-2xl border-2 border-emerald-500 bg-white p-4 sm:p-5 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700">
+                        Identificador do pedido
+                      </p>
+                      <p className="mt-1 break-all font-mono text-2xl sm:text-3xl font-black tracking-wider text-emerald-950">
+                        {criado.codigo_curto || `EX-${criado.id}`}
+                      </p>
+                      {criado.numero_pedido && (
+                        <p className="mt-1 text-xs text-emerald-700">
+                          Nº do pedido: <span className="font-mono font-semibold">{criado.numero_pedido}</span>
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={async () => {
+                        const ok = await copiarTextoClipboard(criado.codigo_curto || `EX-${criado.id}`);
+                        if (ok) setIdCopiado(true);
+                      }}
+                      className="border-emerald-600 text-emerald-800 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1.5 shrink-0"
+                    >
+                      {idCopiado ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                      {idCopiado ? "Copiado!" : "Copiar"}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   <BotaoWhatsApp
                     exameId={criado.id}
                     exame={criado}
@@ -2142,10 +2149,13 @@ export default function NovaSolicitacao() {
                         3. Origem e Profissional Solicitante
                       </h2>
                     </div>
-                    {(!isTfdCentral || isBloqueadoPsfUnidadeMedico) && (
+                    {(!isTfdCentral || isBloqueadoPsfUnidadeMedico || isRestritoMedicosEspecificos) && (
                       <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                         <AlertTriangle className="h-3 w-3" />{" "}
-                        {isBloqueadoPsfUnidadeMedico ? "Bloqueado para Unidade e Médico do PSF" : "Restrito à Unidade do Operador"}
+                        {[
+                          isBloqueadoPsfUnidadeMedico ? "Restrito à Unidade do Operador" : "",
+                          isRestritoMedicosEspecificos ? "Médicos autorizados" : "",
+                        ].filter(Boolean).join(" · ") || "Restrito à Unidade do Operador"}
                       </span>
                     )}
                   </div>
@@ -2204,11 +2214,10 @@ export default function NovaSolicitacao() {
                         searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
                         emptyText="Nenhum médico encontrado"
                         showAll={false}
-                        disabled={isBloqueadoPsfUnidadeMedico}
                       />
-                      {isBloqueadoPsfUnidadeMedico && (
+                      {isRestritoMedicosEspecificos && (
                         <p className="mt-1 text-[11px] text-amber-800">
-                          Bloqueado automaticamente para o médico vinculado à sua unidade.
+                          Lançamentos liberados apenas para os médicos autorizados na sua conta.
                         </p>
                       )}
                       {renderAlertaCboMedico()}
@@ -2260,85 +2269,6 @@ export default function NovaSolicitacao() {
                         </div>
                       </div>
                     )}
-
-                    {/* Campo CID-10 com busca inteligente */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <Label className="!mb-0 text-xs font-bold text-sus-950 flex items-center gap-1.5">
-                          <ClipboardList className="h-3.5 w-3.5 text-teal" /> Diagnóstico / CID-10 (opcional)
-                        </Label>
-                        {cidCodigo && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCidCodigo("");
-                              setCidDescricao("");
-                              setBuscaCid("");
-                            }}
-                            className="text-[11px] font-bold text-red-600 hover:underline"
-                          >
-                            Remover CID
-                          </button>
-                        )}
-                      </div>
-                      {cidCodigo ? (
-                        <div className="flex items-center justify-between rounded-xl border border-teal/40 bg-teal/10 px-3 py-2 text-xs">
-                          <div>
-                            <span className="font-mono font-bold text-teal">{cidCodigo}</span>
-                            <span className="ml-2 font-medium text-sus-950">{cidDescricao}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCidCodigo("");
-                              setCidDescricao("");
-                              setBuscaCid("");
-                            }}
-                            className="rounded p-1 text-ink/40 hover:text-red-600"
-                            title="Remover CID"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="relative">
-                          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
-                          <Input
-                            value={buscaCid}
-                            onChange={(e) => setBuscaCid(e.target.value)}
-                            placeholder="Pesquise por código ou nome do CID-10 (ex: J06, cefaleia, diabetes)…"
-                            className="pl-9 text-xs"
-                          />
-                          {buscandoCid && (
-                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-ink/45">
-                              Buscando…
-                            </span>
-                          )}
-                          {cidsSugeridos.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-xl border border-sus-900/15 bg-white shadow-lg">
-                              {cidsSugeridos.map((c) => (
-                                <button
-                                  key={c.codigo}
-                                  type="button"
-                                  onClick={() => {
-                                    setCidCodigo(c.codigo);
-                                    setCidDescricao(c.descricao);
-                                    setBuscaCid("");
-                                    setCidsSugeridos([]);
-                                  }}
-                                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-teal/10 transition"
-                                >
-                                  <span className="rounded bg-teal/15 px-1.5 py-0.5 font-mono font-bold text-teal">
-                                    {c.codigo}
-                                  </span>
-                                  <span className="truncate text-ink/80">{c.descricao}</span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
 
                     {/* Justificativa Clínica Obrigatória */}
                     <div>
@@ -3064,8 +2994,10 @@ export default function NovaSolicitacao() {
                     <tbody className="divide-y divide-emerald-100">
                       {loteProcessado.itens.map((item) => (
                         <tr key={item.id} className="hover:bg-emerald-50/40">
-                          <td className="py-2.5 px-3 font-mono font-bold text-sus-950">
-                            {item.codigo_curto || item.numero_pedido || `EX-${item.id}`}
+                          <td className="py-2.5 px-3">
+                            <span className="inline-flex rounded-lg border border-emerald-300 bg-emerald-100 px-2 py-1 font-mono text-sm font-black tracking-wide text-emerald-950">
+                              {item.codigo_curto || item.numero_pedido || `EX-${item.id}`}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <p className="font-bold text-sus-950">{item.paciente_nome}</p>
@@ -3384,12 +3316,11 @@ export default function NovaSolicitacao() {
                       searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
                       emptyText="Nenhum médico encontrado"
                       showAll={false}
-                      disabled={isBloqueadoPsfUnidadeMedico}
                     />
                   </div>
-                  {isBloqueadoPsfUnidadeMedico && (
+                  {isRestritoMedicosEspecificos && (
                     <p className="mt-1 text-[11px] text-amber-800">
-                      Bloqueado para o médico vinculado à sua unidade.
+                      Lançamentos liberados apenas para os médicos autorizados na sua conta.
                     </p>
                   )}
                   {renderAlertaCboMedico()}
@@ -3447,7 +3378,7 @@ export default function NovaSolicitacao() {
                 <div className="flex items-center gap-2">
                   <ClipboardList className="h-4 w-4 text-teal" />
                   <h2 className="font-display text-sm font-bold text-sus-950">
-                    2. Justificativa Clínica e CID Padrão do Lote
+                    2. Justificativa Clínica Padrão do Lote
                   </h2>
                 </div>
                 <span className="text-[11px] font-semibold text-ink/60 bg-sand/80 px-2.5 py-0.5 rounded-full">
@@ -3458,7 +3389,7 @@ export default function NovaSolicitacao() {
               <div className="rounded-xl border border-teal/20 bg-teal/5 p-3 text-xs text-teal-900 mb-4 flex items-start gap-2.5">
                 <Sparkles className="h-4 w-4 text-teal shrink-0 mt-0.5" />
                 <p>
-                  A justificativa e o CID configurados aqui serão herdados automaticamente por todos os pacientes adicionados no lote. Caso algum paciente possua particularidade clínica, você poderá sobrescrever na tabela abaixo.
+                  A justificativa configurada aqui será herdada automaticamente por todos os pacientes adicionados no lote. Caso algum paciente possua particularidade clínica, você poderá sobrescrever na tabela abaixo.
                 </p>
               </div>
 
@@ -3489,69 +3420,8 @@ export default function NovaSolicitacao() {
                   />
                 </div>
 
-                {/* CID Padrão e Observações */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Busca CID */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <Label className="text-xs font-bold text-sus-950">
-                        Diagnóstico / CID-10 Padrão (Opcional)
-                      </Label>
-                      {cidCodigoLotePadrao && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCidCodigoLotePadrao("");
-                            setCidDescricaoLotePadrao("");
-                            setBuscaCidLote("");
-                          }}
-                          className="text-[10px] text-red-600 hover:underline font-semibold"
-                        >
-                          Limpar CID
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <Input
-                        placeholder="Buscar por código CID ou patologia (ex: I10, diabetes)…"
-                        value={buscaCidLote}
-                        onChange={(e) => setBuscaCidLote(e.target.value)}
-                        className="text-xs"
-                      />
-                      {buscandoCidLote && (
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-ink/40">
-                          Buscando…
-                        </span>
-                      )}
-                      {cidsSugeridosLote.length > 0 && (
-                        <div className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded-xl border border-sus-900/15 bg-white shadow-lg p-1">
-                          {cidsSugeridosLote.map((c) => (
-                            <button
-                              key={c.codigo}
-                              type="button"
-                              onClick={() => {
-                                setCidCodigoLotePadrao(c.codigo);
-                                setCidDescricaoLotePadrao(c.descricao);
-                                setBuscaCidLote(`${c.codigo} · ${c.descricao}`);
-                                setCidsSugeridosLote([]);
-                              }}
-                              className="w-full text-left px-2.5 py-1.5 text-xs hover:bg-teal/10 rounded flex justify-between gap-2"
-                            >
-                              <span className="font-bold font-mono text-teal">{c.codigo}</span>
-                              <span className="truncate text-ink/80 flex-1">{c.descricao}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    {cidCodigoLotePadrao && (
-                      <p className="mt-1 text-[11px] text-emerald-800 font-medium">
-                        CID selecionado: <strong>{cidCodigoLotePadrao}</strong> — {cidDescricaoLotePadrao}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Observações Gerais */}
+                {/* Observações Gerais */}
+                <div className="grid grid-cols-1 gap-4">
                   <div>
                     <Label className="text-xs font-bold text-sus-950">
                       Observações / Preparo Geral (Opcional)
@@ -3705,12 +3575,6 @@ export default function NovaSolicitacao() {
                               deixe em branco p/ usar a padrão
                             </span>
                           </th>
-                          <th className="py-2.5 px-3 min-w-[130px]">
-                            CID Específico
-                            <span className="block text-[9px] font-normal lowercase text-ink/50">
-                              opcional
-                            </span>
-                          </th>
                           <th className="py-2.5 px-3 min-w-[150px]">Observações</th>
                           <th className="py-2.5 px-3 w-12 text-center">Ações</th>
                         </tr>
@@ -3798,20 +3662,6 @@ export default function NovaSolicitacao() {
                                     )}
                                   </div>
                                 </div>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <Input
-                                  value={item.cid_codigo || ""}
-                                  onChange={(e) =>
-                                    atualizarItemLote(item.uid, "cid_codigo", e.target.value.toUpperCase())
-                                  }
-                                  placeholder={
-                                    cidCodigoLotePadrao
-                                      ? `Padrão: ${cidCodigoLotePadrao}`
-                                      : "CID (ex: I10)"
-                                  }
-                                  className="text-xs uppercase h-8"
-                                />
                               </td>
                               <td className="py-2.5 px-3">
                                 <Input

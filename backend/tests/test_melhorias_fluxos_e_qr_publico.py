@@ -633,8 +633,8 @@ def test_unificar_cbos_uniformiza_variacoes_caixa_em_procedimentos(db_session):
     assert db_session.get(ProcedimentoCatalogo, p3.id).nome_especialidade == "CIRURGIA CARDIOVASCULAR"
 
 
-def test_trava_psf_unidade_e_medico_da_unidade(db_session: Session):
-    """Testa seleção de médico da unidade no cadastro de UBS/PSF e trava do operador PSF."""
+def test_trava_psf_somente_unidade_nao_restringe_medico(db_session: Session):
+    """PSF trava apenas a unidade; qualquer médico pode lançar dentro dela."""
     from app.services.users import to_out
 
     med1 = db_session.exec(select(Medico).where(Medico.nome == "Dr. Carlos Eduardo")).first()
@@ -708,7 +708,7 @@ def test_trava_psf_unidade_e_medico_da_unidade(db_session: Session):
         )
         assert res_outra_u.status_code == 403
 
-        # Tentar lançar com outro médico -> 403
+        # Outro médico é aceito: a trava de PSF não restringe o médico.
         res_outro_med = client.post(
             "/api/tfd/exames",
             json={
@@ -723,9 +723,11 @@ def test_trava_psf_unidade_e_medico_da_unidade(db_session: Session):
                 "justificativa": "Avaliação cardiológica clínica detalhada para paciente.",
             },
         )
-        assert res_outro_med.status_code == 403
+        assert res_outro_med.status_code == 201, res_outro_med.text
+        assert res_outro_med.json()["unidade_saude_id"] == u1.id
+        assert res_outro_med.json()["medico_id"] == med2.id
 
-        # Lançamento válido fixa automaticamente unidade e médico da unidade
+        # Lançamento válido fixa a unidade, sem forçar o médico da unidade.
         res_ok = client.post(
             "/api/tfd/exames",
             json={
@@ -741,9 +743,9 @@ def test_trava_psf_unidade_e_medico_da_unidade(db_session: Session):
         assert res_ok.status_code == 201, res_ok.text
         criado = res_ok.json()
         assert criado["unidade_saude_id"] == u1.id
-        assert criado["medico_id"] == med1.id
+        assert criado["medico_id"] is None
 
-        # Fila PSF (Exame de sangue): tentar outro médico -> 403
+        # Fila PSF (Exame de sangue): outro médico também é aceito.
         res_lab_med = client.post(
             "/api/exames/fila-psf",
             json={
@@ -757,7 +759,9 @@ def test_trava_psf_unidade_e_medico_da_unidade(db_session: Session):
                 "sigtap_ids": [sig.id],
             },
         )
-        assert res_lab_med.status_code == 403
+        assert res_lab_med.status_code == 201, res_lab_med.text
+        assert res_lab_med.json()["unidade_saude_id"] == u1.id
+        assert res_lab_med.json()["medico_solicitante"] == med2.nome
 
         # Fila PSF válida com médico da unidade -> 201
         res_lab_ok = client.post(

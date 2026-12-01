@@ -10,6 +10,9 @@ TIPOS_DOCUMENTO_VALIDOS: dict[str, str] = {
     "PEDIDO_RAIO_X": "Pedido de Raio-X",
     "RESULTADO_RAIO_X": "Resultado de Raio-X",
     "RESULTADO_EXAME": "Resultado de Exame",
+    "TOMOGRAFIA": "Tomografia",
+    "RESSONANCIA": "Ressonância",
+    "ULTRASSOM": "Ultrassom",
     "OUTROS": "Outros",
 }
 
@@ -22,7 +25,8 @@ class PacienteDocumento(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     paciente_id: int = Field(foreign_key="tfd_pacientes.id", index=True)
 
-    # MAMOGRAFIA | PEDIDO_RAIO_X | RESULTADO_RAIO_X | RESULTADO_EXAME | OUTROS
+    # MAMOGRAFIA | PEDIDO_RAIO_X | RESULTADO_RAIO_X | RESULTADO_EXAME
+    # TOMOGRAFIA | RESSONANCIA | ULTRASSOM | OUTROS
     tipo_documento: str = Field(default="OUTROS", max_length=40, index=True)
     titulo: str = Field(default="", max_length=200)
     descricao: str = Field(default="", max_length=500)

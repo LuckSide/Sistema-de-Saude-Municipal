@@ -3,8 +3,8 @@
 Cobre:
 - bloqueio de médicos não autorizados no serviço central de travas;
 - aceitação de médico por ID ou por nome livre;
-- preservação integral do modo PSF (unidade + médicos da unidade);
-- interseção PSF + médicos específicos;
+- PSF-only travando apenas a unidade (qualquer médico é aceito);
+- combinação PSF + médicos específicos (lista governa os médicos);
 - filtro da listagem /api/medicos para o usuário restrito;
 - persistência/edição dos vínculos no cadastro de usuário.
 """
@@ -128,7 +128,8 @@ def test_bloqueia_medico_nao_autorizado_e_aceita_id_ou_nome(db: Session):
     assert mid_admin == m3.id
 
 
-def test_preserva_modo_psf_e_intersecao_com_medicos_especificos(db: Session):
+def test_psf_only_trava_unidade_e_aceita_qualquer_medico(db: Session):
+    """PSF-only trava somente a unidade; o médico não é restringido."""
     m1, m2, m3 = _medico(db, "MG-1001"), _medico(db, "MG-1002"), _medico(db, "MG-1003")
     unidade = _unidade(db)
     unidade.medico_id = m1.id
@@ -146,32 +147,66 @@ def test_preserva_modo_psf_e_intersecao_com_medicos_especificos(db: Session):
     db.commit()
     db.refresh(psf)
 
-    # Modo PSF continua aceitando qualquer médico vinculado à unidade.
-    for medico in (m1, m2):
-        uid, mid, _ = validar_trava_psf_usuario(db, psf, unidade.id, medico.id, None)
+    # PSF-only aceita qualquer médico, inclusive fora da unidade.
+    for medico in (m1, m2, m3):
+        uid, mid, nome = validar_trava_psf_usuario(db, psf, unidade.id, medico.id, None)
         assert uid == unidade.id
         assert mid == medico.id
+        assert nome == medico.nome
 
-    with pytest.raises(HTTPException) as exc:
-        validar_trava_psf_usuario(db, psf, unidade.id, m3.id, None)
-    assert exc.value.status_code == 403
-
+    # Unidade diferente da do usuário continua bloqueada.
     with pytest.raises(HTTPException):
         validar_trava_psf_usuario(db, psf, unidade.id + 999, m1.id, None)
 
-    # PSF + médicos específicos: interseção restringe ainda mais.
-    psf.restringir_medicos_especificos = True
+    # Nome livre também é resolvido para o médico informado, sem travar na unidade.
+    _, mid_nome, nome_nome = validar_trava_psf_usuario(db, psf, unidade.id, None, m3.nome)
+    assert mid_nome == m3.id
+    assert nome_nome == m3.nome
+
+
+def test_psf_com_lista_restringe_aos_autorizados_mesmo_da_unidade(db: Session):
+    """PSF + médicos específicos: listagem governa, aceitando extras liberados."""
+    m1, m2, m3 = _medico(db, "MG-1001"), _medico(db, "MG-1002"), _medico(db, "MG-1003")
+    unidade = _unidade(db)
+    unidade.medico_id = m1.id
+    db.add(unidade)
+    db.commit()
+
+    psf = User(
+        username="psf.lista",
+        password_hash="hash",
+        unidade_saude_id=unidade.id,
+        restringir_psf_unidade_medico=True,
+        restringir_medicos_especificos=True,
+    )
     db.add(psf)
+    db.commit()
+    db.refresh(psf)
+    # Apenas m2 (extra, fora da unidade) está autorizado.
     db.add(UsuarioMedico(usuario_id=psf.id, medico_id=m2.id))
     db.commit()
 
-    _, mid_ok, _ = validar_trava_psf_usuario(db, psf, unidade.id, m2.id, None)
-    assert mid_ok == m2.id
+    # Médico extra autorizado é aceito, com a unidade travada.
+    uid_extra, mid_extra, _ = validar_trava_psf_usuario(db, psf, unidade.id, m2.id, None)
+    assert (uid_extra, mid_extra) == (unidade.id, m2.id)
 
+    # Médico da unidade fora da lista é rejeitado.
     with pytest.raises(HTTPException) as exc:
         validar_trava_psf_usuario(db, psf, unidade.id, m1.id, None)
     assert exc.value.status_code == 403
     assert "médicos autorizados" in exc.value.detail
+
+    # Médico totalmente fora da lista também é rejeitado.
+    with pytest.raises(HTTPException):
+        validar_trava_psf_usuario(db, psf, unidade.id, m3.id, None)
+
+    # Sem médico informado, assume o primeiro autorizado (m2).
+    _, mid_padrao, _ = validar_trava_psf_usuario(db, psf, unidade.id, None, None)
+    assert mid_padrao == m2.id
+
+    # Unidade segue travada mesmo com lista ativa.
+    with pytest.raises(HTTPException):
+        validar_trava_psf_usuario(db, psf, unidade.id + 999, m2.id, None)
 
 
 def test_psf_com_medico_fixo_permite_adicionar_outros_medicos(db: Session):

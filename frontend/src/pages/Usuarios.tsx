@@ -26,10 +26,12 @@ import {
   labsListar,
   labTiposMarcacaoPainel,
   resetSenhaUsuario,
+  tfdEspecialidades,
   tfdTipos,
   updateUsuario,
   pagData,
   pagMeta,
+  type EspecialidadeCat,
   type Laboratorio,
   type LabTipoMarcacaoDireta,
   type Medico,
@@ -61,6 +63,10 @@ function sanitizarAcoes(raw: unknown): Record<string, Acao[]> {
     out[k] = v.filter((a): a is Acao => typeof a === "string" && ACAO_SET.has(a as Acao));
   }
   return out;
+}
+
+function apenasDigitos(valor: string): string {
+  return (valor || "").replace(/\D/g, "");
 }
 
 function sugerirUsername(nome: string): string {
@@ -137,6 +143,8 @@ type Form = {
   restringir_psf_unidade_medico: boolean;
   restringir_medicos_especificos: boolean;
   medicos_especificos_ids: number[];
+  restringir_cbos: boolean;
+  cbos_bloqueados: string[];
   restringir_tipos_marcacao_direta: boolean;
   tipos_marcacao_direta_ids: number[];
   restringir_tipos_fila_tfd: boolean;
@@ -161,6 +169,8 @@ const vazio: Form = {
   restringir_psf_unidade_medico: false,
   restringir_medicos_especificos: false,
   medicos_especificos_ids: [],
+  restringir_cbos: false,
+  cbos_bloqueados: [],
   restringir_tipos_marcacao_direta: false,
   tipos_marcacao_direta_ids: [],
   restringir_tipos_fila_tfd: false,
@@ -251,6 +261,7 @@ export default function Usuarios() {
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tiposFila, setTiposFila] = useState<TipoFila[]>([]);
+  const [especialidadesCbo, setEspecialidadesCbo] = useState<EspecialidadeCat[]>([]);
 
   async function carregar(
     p = page,
@@ -293,6 +304,9 @@ export default function Usuarios() {
     tfdTipos({ limit: 500 })
       .then((r) => setTiposFila(pagData<TipoFila>(r)))
       .catch(() => setTiposFila([]));
+    tfdEspecialidades({ limit: 1000, ativos: true })
+      .then((r) => setEspecialidadesCbo(pagData<EspecialidadeCat>(r)))
+      .catch(() => setEspecialidadesCbo([]));
   }, []);
 
   // Debounce na busca e filtros server-side
@@ -355,6 +369,12 @@ export default function Usuarios() {
     }
     if (form.restringir_medicos_especificos && form.medicos_especificos_ids.length === 0) {
       setErroModal("Selecione ao menos um médico autorizado para ativar a restrição por médicos específicos.");
+      setAbaModal("restricoes");
+      return;
+    }
+    if (form.restringir_cbos && form.cbos_bloqueados.length === 0) {
+      setErroModal("Selecione ao menos um CBO bloqueado para ativar a trava por CBO.");
+      setAbaModal("restricoes");
       return;
     }
     if (form.restringir_tipos_marcacao_direta && form.tipos_marcacao_direta_ids.length === 0) {
@@ -372,26 +392,15 @@ export default function Usuarios() {
       setAbaModal("restricoes");
       return;
     }
-    if (form.restringir_psf_unidade_medico) {
-      if (!form.unidade_saude_id) {
-        setErroModal("Selecione a unidade de saúde antes de ativar o bloqueio por unidade.");
-        return;
-      }
-      if (!medicoUnidadeId) {
-        setErroModal(
-          "A unidade selecionada não possui médico vinculado. Defina o médico padrão em Configurações → Unidades."
-        );
-        return;
-      }
+    if (form.restringir_psf_unidade_medico && !form.unidade_saude_id) {
+      setErroModal("Selecione a unidade de saúde antes de ativar o bloqueio por unidade.");
+      setAbaModal("restricoes");
+      return;
     }
 
-    // Garante que o médico da unidade permaneça autorizado junto aos adicionais.
-    const medicosEspecificosFinal =
-      form.restringir_psf_unidade_medico && medicoUnidadeId
-        ? Array.from(new Set([...form.medicos_especificos_ids, medicoUnidadeId]))
-        : form.medicos_especificos_ids;
-    const restringirEspecificosFinal =
-      form.restringir_medicos_especificos || medicosEspecificosFinal.length > 0;
+    const cbosBloqueadosFinal = Array.from(
+      new Set(form.cbos_bloqueados.map(apenasDigitos).filter(Boolean))
+    );
 
     setSalvando(true);
     try {
@@ -404,8 +413,10 @@ export default function Usuarios() {
           medico_id: form.medico_id ? Number(form.medico_id) : null,
           unidade_saude_id: form.unidade_saude_id ? Number(form.unidade_saude_id) : null,
           restringir_psf_unidade_medico: Boolean(form.unidade_saude_id && form.restringir_psf_unidade_medico),
-          restringir_medicos_especificos: restringirEspecificosFinal,
-          medicos_especificos_ids: medicosEspecificosFinal,
+          restringir_medicos_especificos: form.restringir_medicos_especificos,
+          medicos_especificos_ids: form.medicos_especificos_ids,
+          restringir_cbos: form.restringir_cbos,
+          cbos_bloqueados: cbosBloqueadosFinal,
           restringir_tipos_marcacao_direta: form.restringir_tipos_marcacao_direta,
           tipos_marcacao_direta_ids: form.tipos_marcacao_direta_ids,
           restringir_tipos_fila_tfd: form.restringir_tipos_fila_tfd,
@@ -424,8 +435,8 @@ export default function Usuarios() {
         const { medico_id, unidade_saude_id, laboratorio_id, paciente_id, ...resto } = form;
         const r = await createUsuario({
           ...resto,
-          restringir_medicos_especificos: restringirEspecificosFinal,
-          medicos_especificos_ids: medicosEspecificosFinal,
+          restringir_cbos: form.restringir_cbos,
+          cbos_bloqueados: cbosBloqueadosFinal,
           medico_id: medico_id ? Number(medico_id) : null,
           unidade_saude_id: unidade_saude_id ? Number(unidade_saude_id) : null,
           restringir_psf_unidade_medico: Boolean(unidade_saude_id && resto.restringir_psf_unidade_medico),
@@ -470,6 +481,8 @@ export default function Usuarios() {
         restringir_psf_unidade_medico: Boolean(u.restringir_psf_unidade_medico),
         restringir_medicos_especificos: Boolean(u.restringir_medicos_especificos),
         medicos_especificos_ids: u.medicos_especificos_ids ?? [],
+        restringir_cbos: Boolean(u.restringir_cbos),
+        cbos_bloqueados: u.cbos_bloqueados ?? [],
         restringir_tipos_marcacao_direta: Boolean(u.restringir_tipos_marcacao_direta),
         tipos_marcacao_direta_ids: u.tipos_marcacao_direta_ids ?? [],
         restringir_tipos_fila_tfd: Boolean(u.restringir_tipos_fila_tfd),
@@ -652,9 +665,51 @@ export default function Usuarios() {
     [tiposFilaLabOptions, tiposFilaLab]
   );
 
+  // Catálogo de CBOs para seleção (códigos de 6 dígitos, sem duplicatas).
+  const cbosCatalogo = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const esp of especialidadesCbo) {
+      const codigo = apenasDigitos(esp.codigo_cbo);
+      if (!codigo) continue;
+      if (!mapa.has(codigo)) mapa.set(codigo, esp.nome || "");
+    }
+    for (const bruto of form.cbos_bloqueados) {
+      const codigo = apenasDigitos(bruto);
+      if (codigo && !mapa.has(codigo)) mapa.set(codigo, "CBO bloqueado");
+    }
+    return Array.from(mapa.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [especialidadesCbo, form.cbos_bloqueados]);
+
+  const cbosOptions = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      cbosCatalogo.map(([codigo, nome], idx) => ({
+        id: idx + 1,
+        titulo: codigo,
+        subtitulo: nome,
+        subtituloChip: codigo,
+        busca: nome,
+      })),
+    [cbosCatalogo]
+  );
+
+  const cboCodigoPorId = useMemo(
+    () => new Map(cbosCatalogo.map(([codigo], idx) => [idx + 1, codigo])),
+    [cbosCatalogo]
+  );
+
+  const cbosSelecionadosIds = useMemo(() => {
+    const idsPorCodigo = new Map(
+      Array.from(cboCodigoPorId.entries()).map(([id, codigo]) => [codigo, id])
+    );
+    return form.cbos_bloqueados
+      .map((codigo) => idsPorCodigo.get(apenasDigitos(codigo)))
+      .filter((id): id is number => typeof id === "number");
+  }, [form.cbos_bloqueados, cboCodigoPorId]);
+
   const qtdRestricoesAtivas =
     (form.restringir_psf_unidade_medico ? 1 : 0) +
     (form.restringir_medicos_especificos ? 1 : 0) +
+    (form.restringir_cbos ? 1 : 0) +
     (form.restringir_tipos_marcacao_direta ? 1 : 0) +
     (form.restringir_tipos_fila_tfd ? 1 : 0) +
     (form.restringir_tipos_fila_lab ? 1 : 0);
@@ -671,36 +726,6 @@ export default function Usuarios() {
     usaMarcacaoDireta ||
     form.restringir_tipos_marcacao_direta ||
     form.tipos_marcacao_direta_ids.length > 0;
-
-  // Médico padrão da unidade selecionada (trava "somente nesta unidade").
-  const medicoUnidadeId = useMemo(() => {
-    const uni = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
-    return uni?.medico_id ? Number(uni.medico_id) : null;
-  }, [unidades, form.unidade_saude_id]);
-
-  // Trava "somente nesta unidade e com o médico da unidade": fixa o médico da
-  // unidade na lista de médicos autorizados. Outros médicos podem ser somados.
-  useEffect(() => {
-    if (!modal || !form.restringir_psf_unidade_medico || !medicoUnidadeId) return;
-    if (
-      form.restringir_medicos_especificos &&
-      form.medicos_especificos_ids.includes(medicoUnidadeId)
-    )
-      return;
-    setForm((prev) => ({
-      ...prev,
-      restringir_medicos_especificos: true,
-      medicos_especificos_ids: prev.medicos_especificos_ids.includes(medicoUnidadeId)
-        ? prev.medicos_especificos_ids
-        : [...prev.medicos_especificos_ids, medicoUnidadeId],
-    }));
-  }, [
-    modal,
-    form.restringir_psf_unidade_medico,
-    form.restringir_medicos_especificos,
-    form.medicos_especificos_ids,
-    medicoUnidadeId,
-  ]);
 
   const medicoOptions = useMemo<ComboOption[]>(
     () =>
@@ -1060,6 +1085,15 @@ export default function Usuarios() {
                             {medicosEspNomes.length} médico(s) autorizado(s)
                           </span>
                         )}
+                        {u.restringir_cbos && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+                            title={(u.cbos_bloqueados ?? []).join(", ") || "CBOs bloqueados"}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {(u.cbos_bloqueados ?? []).length} CBO(s) bloqueado(s)
+                          </span>
+                        )}
                         {u.restringir_tipos_marcacao_direta && (
                           <span
                             className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
@@ -1122,10 +1156,13 @@ export default function Usuarios() {
                         {u.is_superuser && <Badge variant="outline">★ Super</Badge>}
                         {u.must_change_password && <Badge variant="warning">Troca pendente</Badge>}
                         {u.restringir_psf_unidade_medico && (
-                          <Badge variant="outline">Bloq. PSF/Médico</Badge>
+                          <Badge variant="outline">Bloq. Unidade/PSF</Badge>
                         )}
                         {u.restringir_medicos_especificos && (
                           <Badge variant="outline">Restr. médicos</Badge>
+                        )}
+                        {u.restringir_cbos && (
+                          <Badge variant="outline">Restr. CBO</Badge>
                         )}
                         {u.permite_retroativo === false && <Badge variant="outline">Sem retroativo</Badge>}
                       </div>
@@ -1539,7 +1576,7 @@ export default function Usuarios() {
 
               {abaModal === "restricoes" && (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  {/* Card 1: Unidade/PSF e Médicos Específicos */}
+                  {/* Card 1: Unidade/PSF e Médicos Específicos (controles independentes) */}
                   <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
                     <p className="font-display text-xs font-bold uppercase tracking-wide text-indigo-950">
                       Unidade / PSF & Médicos Autorizados
@@ -1547,47 +1584,24 @@ export default function Usuarios() {
 
                     {form.unidade_saude_id ? (() => {
                       const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
-                      const midUni = uniSel?.medico_id ? Number(uniSel.medico_id) : null;
                       return (
                         <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1">
-                          <label
-                            className={`flex items-start gap-2 text-xs font-semibold text-amber-950 ${
-                              midUni ? "cursor-pointer" : "cursor-not-allowed opacity-70"
-                            }`}
-                          >
+                          <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
                             <input
                               type="checkbox"
                               checked={form.restringir_psf_unidade_medico}
-                              disabled={!midUni}
-                              onChange={(e) => {
-                                const marcado = e.target.checked;
-                                setForm((prev) => {
-                                  const semMedicoUnidade = prev.medicos_especificos_ids.filter(
-                                    (id) => id !== midUni
-                                  );
-                                  return {
-                                    ...prev,
-                                    restringir_psf_unidade_medico: marcado,
-                                    restringir_medicos_especificos: marcado
-                                      ? true
-                                      : semMedicoUnidade.length > 0
-                                        ? prev.restringir_medicos_especificos
-                                        : false,
-                                    medicos_especificos_ids:
-                                      marcado && midUni
-                                        ? [...semMedicoUnidade, midUni]
-                                        : semMedicoUnidade,
-                                  };
-                                });
-                              }}
+                              onChange={(e) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  restringir_psf_unidade_medico: e.target.checked,
+                                }))
+                              }
                               className="mt-0.5 h-4 w-4 accent-teal shrink-0"
                             />
-                            <span>Bloquear para lançar somente na Unidade ({uniSel?.nome}) e com o Médico da Unidade</span>
+                            <span>Bloquear lançamento somente na Unidade/PSF ({uniSel?.nome})</span>
                           </label>
                           <p className="pl-6 text-[11px] text-amber-900/80">
-                            {uniSel?.medico_nome
-                              ? `Médico da unidade vinculado: ${uniSel.medico_nome}`
-                              : "Nenhum médico vinculado no cadastro desta unidade."}
+                            Trava apenas a unidade de saúde; não restringe o médico.
                           </p>
                         </div>
                       );
@@ -1598,15 +1612,10 @@ export default function Usuarios() {
                     )}
 
                     <div className="space-y-2 pt-1">
-                      <label
-                        className={`flex items-start gap-2 text-xs font-semibold text-indigo-950 ${
-                          form.restringir_psf_unidade_medico ? "cursor-not-allowed" : "cursor-pointer"
-                        }`}
-                      >
+                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">
                         <input
                           type="checkbox"
                           checked={form.restringir_medicos_especificos}
-                          disabled={form.restringir_psf_unidade_medico}
                           onChange={(e) =>
                             setForm((prev) => ({
                               ...prev,
@@ -1618,17 +1627,16 @@ export default function Usuarios() {
                           }
                           className="mt-0.5 h-4 w-4 accent-teal shrink-0"
                         />
-                        <span>Restringir lançamentos somente aos médicos específicos selecionados</span>
+                        <span>Restringir lançamentos aos médicos selecionados</span>
                       </label>
+                      <p className="pl-6 text-[11px] text-indigo-900/80">
+                        Quando ativo, apenas os médicos abaixo podem lançar (inclusive médicos
+                        de outras unidades). Pode ser combinado com a trava de unidade.
+                      </p>
                       {form.restringir_medicos_especificos && (
                         <BuscaMultiplaMedicos
                           medicos={medicos}
                           selecionados={form.medicos_especificos_ids}
-                          fixos={
-                            form.restringir_psf_unidade_medico && medicoUnidadeId
-                              ? [medicoUnidadeId]
-                              : []
-                          }
                           onChange={(ids) =>
                             setForm((prev) => ({ ...prev, medicos_especificos_ids: ids }))
                           }
@@ -1637,7 +1645,61 @@ export default function Usuarios() {
                     </div>
                   </div>
 
-                  {/* Card 2: Tipos de Marcação Direta */}
+                  {/* Card 2: Bloqueio por CBO */}
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-rose-950">
+                      Bloqueio por CBO
+                    </p>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-rose-950">
+                      <input
+                        type="checkbox"
+                        checked={form.restringir_cbos}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            restringir_cbos: e.target.checked,
+                            cbos_bloqueados: e.target.checked
+                              ? prev.cbos_bloqueados
+                              : [],
+                          }))
+                        }
+                        className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                      />
+                      <span>Bloquear lançamentos com CBOs específicos</span>
+                    </label>
+                    <p className="pl-6 text-[11px] text-rose-900/80">
+                      Médicos com os CBOs selecionados ficam impedidos de lançar TFD, fila de
+                      sangue e marcação direta. Não afeta superusuários.
+                    </p>
+                    {form.restringir_cbos && (
+                      <>
+                        {cbosCatalogo.length === 0 && (
+                          <p className="pl-6 text-[11px] font-semibold text-amber-800">
+                            Nenhum CBO cadastrado. Digite um código de 6 dígitos no cadastro de
+                            especialidades.
+                          </p>
+                        )}
+                        <BuscaMultipla
+                          itens={cbosOptions}
+                          selecionados={cbosSelecionadosIds}
+                          onChange={(ids) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              cbos_bloqueados: ids
+                                .map((id) => cboCodigoPorId.get(id))
+                                .filter((codigo): codigo is string => Boolean(codigo)),
+                            }))
+                          }
+                          placeholder="Buscar CBO por código ou descrição…"
+                          contagemLabel="CBO(s) bloqueado(s)"
+                          vazioTexto="Nenhum CBO encontrado"
+                          dicaBusca="A busca considera código e descrição do CBO."
+                        />
+                      </>
+                    )}
+                  </div>
+
+                  {/* Card 3: Tipos de Marcação Direta */}
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
                     <p className="font-display text-xs font-bold uppercase tracking-wide text-emerald-950">
                       Tipos de Marcação Direta (Laboratório)
@@ -1683,7 +1745,7 @@ export default function Usuarios() {
                     ) : null}
                   </div>
 
-                  {/* Card 3: Filas de Procedimentos / TFD */}
+                  {/* Card 4: Filas de Procedimentos / TFD */}
                   <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
                     <p className="font-display text-xs font-bold uppercase tracking-wide text-amber-950">
                       Filas de Procedimentos / TFD
@@ -1726,7 +1788,7 @@ export default function Usuarios() {
                     ) : null}
                   </div>
 
-                  {/* Card 4: Filas de Exames de Sangue / Laboratório */}
+                  {/* Card 5: Filas de Exames de Sangue / Laboratório */}
                   <div className="rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 space-y-3">
                     <p className="font-display text-xs font-bold uppercase tracking-wide text-cyan-950">
                       Filas de Exames de Sangue / Laboratório

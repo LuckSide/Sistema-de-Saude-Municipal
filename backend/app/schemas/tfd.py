@@ -445,6 +445,19 @@ class ViagemFilaOut(ViagemFilaIn):
     paciente_nascimento: date | None = None
 
 
+class ViagemFilaLoteIn(BaseModel):
+    """Edição em lote da fila de viagens: só campos enviados são aplicados."""
+
+    ids: list[int] = Field(min_length=1, max_length=200)
+    destino: str | None = Field(default=None, min_length=2, max_length=120)
+    unidade: str | None = Field(default=None, max_length=150)
+    data_consulta: date | None = None
+    status: str | None = Field(default=None, pattern="^(aguardando|alocado|cancelado)$")
+    prioridade: str | None = Field(default=None, pattern="^(rotina|urgente)$")
+    tratamento: str | None = Field(default=None, max_length=150)
+    observacoes: str | None = Field(default=None, max_length=500)
+
+
 # ---------- Fila de exames / procedimentos ----------
 class ExameBase(BaseModel):
     paciente_id: int
@@ -785,6 +798,8 @@ class ValidarCboOut(BaseModel):
     exige_cbo_estrito: bool = False
     cbo_profissional: str = ""
     compativel: bool = True
+    # Análise do CBO executante é informativa: nunca bloqueia a requisição médica.
+    bloqueia_lancamento: bool = False
     motivo: str = ""
     alerta: str | None = None
     permite_responsavel_tecnico: bool = True

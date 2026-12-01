@@ -294,7 +294,12 @@ def _init_db_impl() -> None:
         ViagemRecorrente,
         ViagemRecorrentePaciente,
     )
-    from app.models.user import User, UsuarioMedico, UsuarioTipoMarcacaoDireta  # noqa: F401
+    from app.models.user import (  # noqa: F401
+        User,
+        UsuarioCboBloqueado,
+        UsuarioMedico,
+        UsuarioTipoMarcacaoDireta,
+    )
     from app.models.settings import SystemSettings  # noqa: F401
     from app.models.integracoes import (  # noqa: F401
         IntegrationSettings,
@@ -701,6 +706,12 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_medicos_especificos BOOLEAN DEFAULT FALSE NOT NULL"))
             except Exception:
                 pass
+        # Subagente 2: trava por CBO específico nas permissões do usuário
+        if "restringir_cbos" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_cbos BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
         if "restringir_tipos_marcacao_direta" not in cols_u3b:
             try:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_tipos_marcacao_direta BOOLEAN DEFAULT FALSE NOT NULL"))
@@ -750,6 +761,19 @@ def _init_db_impl() -> None:
             ))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_fila_usuario_id ON usuarios_tipos_fila (usuario_id)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_tipos_fila_tipo_id ON usuarios_tipos_fila (tipo_fila_id)"))
+        except Exception:
+            pass
+        # Subagente 2: CBOs bloqueados por conta (aditivo e idempotente)
+        try:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS usuarios_cbos_bloqueados ("
+                "id SERIAL PRIMARY KEY, "
+                "usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, "
+                "cbo_codigo VARCHAR(10) NOT NULL, "
+                "CONSTRAINT uq_usuario_cbo_bloqueado UNIQUE (usuario_id, cbo_codigo))"
+            ))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_cbos_bloqueados_usuario_id ON usuarios_cbos_bloqueados (usuario_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_cbos_bloqueados_cbo_codigo ON usuarios_cbos_bloqueados (cbo_codigo)"))
         except Exception:
             pass
         try:
@@ -1887,6 +1911,11 @@ def _init_db_impl() -> None:
             "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS descricao_regras VARCHAR(1000) DEFAULT '' NOT NULL",
             "UPDATE tfd_tipos_fila SET tipo_fila = 'EXAME_LABORATORIAL' WHERE (nome ILIKE '%SANGUE%' OR nome ILIKE '%LABORAT%' OR nome ILIKE '%BIOQUIM%') AND (tipo_fila IS NULL OR tipo_fila = '' OR tipo_fila = 'REGULACAO_GERAL')",
             "UPDATE tfd_tipos_fila SET tipo_fila = 'ALTA_COMPLEXIDADE' WHERE (nome ILIKE '%APAC%' OR nome ILIKE '%ALTA COMPLEX%') AND (tipo_fila IS NULL OR tipo_fila = '' OR tipo_fila = 'REGULACAO_GERAL')",
+            # Migrações Subagente 1: snapshot do CBO do médico requisitante na fila/mestre de exames
+            "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS medico_cbo_codigo VARCHAR(10) DEFAULT '' NOT NULL",
+            "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS medico_cbo_descricao VARCHAR(120) DEFAULT '' NOT NULL",
+            "ALTER TABLE lab_solic_mestre ADD COLUMN IF NOT EXISTS medico_cbo_codigo VARCHAR(10) DEFAULT '' NOT NULL",
+            "ALTER TABLE lab_solic_mestre ADD COLUMN IF NOT EXISTS medico_cbo_descricao VARCHAR(120) DEFAULT '' NOT NULL",
             # Migrações Subagente 2: Composição de Equipamentos de Oxigênio
             "ALTER TABLE oxigenio_equipamentos ADD COLUMN IF NOT EXISTS cilindro_incluso_tipo VARCHAR(30)",
             "ALTER TABLE oxigenio_equipamentos ADD COLUMN IF NOT EXISTS cilindro_incluso_qtd INTEGER DEFAULT 0 NOT NULL",
@@ -2138,3 +2167,18 @@ def _init_db_impl() -> None:
                     )
         except Exception as exc_tok_lab:
             _session_log.warning("Aviso no backfill de public_token lab: %s", exc_tok_lab)
+
+    # Subagente 1: unifica tipos de marcação direta em tfd_tipos_fila (idempotente).
+    try:
+        from sqlmodel import Session as _SessionSync
+
+        from app.services.marcacao_direta_service import (
+            sincronizar_tipos_marcacao_direta_tfd,
+        )
+
+        with _SessionSync(engine) as _db_sync:
+            sincronizar_tipos_marcacao_direta_tfd(_db_sync)
+    except Exception as exc_sync_md:
+        _session_log.warning(
+            "Aviso na sincronização de tipos de marcação direta: %s", exc_sync_md
+        )

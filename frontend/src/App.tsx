@@ -47,6 +47,12 @@ function PageContentLoader() {
   );
 }
 
+// Redireciona preservando a query string (links de duplicidade usam ?id=&q=).
+function RedirecionarPreservandoBusca({ para }: { para: string }) {
+  const loc = useLocation();
+  return <Navigate to={{ pathname: para, search: loc.search }} replace />;
+}
+
 // Layout Persistente da Aplicação
 // O Shell e a Sidebar nunca são desmontados ao navegar entre rotas internas.
 function AppShellLayout() {
@@ -253,7 +259,7 @@ export default function App() {
                     <Route path="pacientes" element={<Guard tela="tfd_pacientes"><TfdPacientes /></Guard>} />
                     <Route path="agenda" element={<Guard tela="tfd_agenda"><AgendaTfd /></Guard>} />
                     <Route path="agendamentos" element={<Guard tela="tfd_agenda"><Agendamentos /></Guard>} />
-                    <Route path="exames" element={<Navigate to="/fila-exames" replace />} />
+                    <Route path="exames" element={<RedirecionarPreservandoBusca para="/fila-exames" />} />
                     <Route path="catalogo" element={<GuardQualquer telas={["tfd_catalogo", "lab_sigtap"]}><CatalogoExames /></GuardQualquer>} />
                     <Route path="destinos" element={<Guard tela="tfd_destinos"><TfdDestinos /></Guard>} />
                     <Route path="frota" element={<GuardQualquer telas={["tfd_frota", "tfd_frota_gestao"]}><TfdFrota /></GuardQualquer>} />

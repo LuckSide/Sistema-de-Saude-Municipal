@@ -25,8 +25,10 @@ type AuthCtx = {
   isTfdCentral: boolean;
   /** Perfil PSF (restrito à sua unidade e data de hoje). */
   isPsf: boolean;
-  /** Usuário PSF com trava explícita para lançar somente na própria unidade e com o médico da unidade. */
+  /** Usuário PSF com trava explícita para lançar somente na própria unidade (sem restringir médicos). */
   isBloqueadoPsfUnidadeMedico: boolean;
+  /** Usuário com trava explícita para lançar somente com médicos autorizados na conta. */
+  isRestritoMedicosEspecificos: boolean;
   /** Trava de lançamentos retroativos (data < hoje), salvo flag ou superuser. */
   retroativoBloqueado: boolean;
   /** Permissão para alterar viagens em datas passadas. */
@@ -99,6 +101,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isBloqueadoPsfUnidadeMedico = !!user && !user.is_superuser && !!user.restringir_psf_unidade_medico && !!user.unidade_saude_id;
 
+  const isRestritoMedicosEspecificos = !!user && !user.is_superuser && !!user.restringir_medicos_especificos;
+
   const retroativoBloqueado = !!user && !user.is_superuser && user.permite_retroativo === false;
 
   const podeEditarPassadas = !!user && (user.is_superuser || (user.permite_retroativo !== false && (concedida(user.telas, "tfd_viagens_passadas") || concedida(user.telas, "usuarios"))));
@@ -118,8 +122,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
-    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha]
+    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
+    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

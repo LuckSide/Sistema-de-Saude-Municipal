@@ -34,7 +34,7 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
 )
 from app.models.suporte import TicketSuporte
-from app.models.tfd import Paciente
+from app.models.tfd import Paciente, TipoFila
 from app.models.user import User
 
 
@@ -1128,6 +1128,100 @@ def definir_limite_competencia(
     return ajuste
 
 
+# ---------------------------------------------------------------------------
+# Unificação dos tipos de marcação direta em tfd_tipos_fila
+# ---------------------------------------------------------------------------
+TIPO_FILA_MARCACAO_DIRETA = "MARCACAO_DIRETA"
+
+
+def _localizar_tipo_fila_marcacao(
+    db: Session, *, nome: str = "", codigo: str = ""
+) -> TipoFila | None:
+    """Localiza o TipoFila espelho de um tipo de marcação direta.
+
+    Prioriza a categoria MARCACAO_DIRETA, mas aceita um registro homônimo
+    (mesmo nome/código) para adotá-lo e evitar violação de unicidade do nome.
+    """
+    nome_limpo = (nome or "").strip()
+    codigo_limpo = (codigo or "").strip()[:10]
+    conds = []
+    if nome_limpo:
+        conds.append(func.lower(TipoFila.nome) == nome_limpo.lower())
+    if codigo_limpo:
+        conds.append(func.lower(TipoFila.codigo) == codigo_limpo.lower())
+    if not conds:
+        return None
+
+    marcacao = db.exec(
+        select(TipoFila).where(
+            TipoFila.tipo_fila == TIPO_FILA_MARCACAO_DIRETA, or_(*conds)
+        )
+    ).first()
+    if marcacao is not None:
+        return marcacao
+    return db.exec(select(TipoFila).where(or_(*conds))).first()
+
+
+def _sincronizar_tipo_fila_marcacao(
+    db: Session,
+    tipo: LabTipoMarcacaoDireta,
+    *,
+    nome_anterior: str = "",
+    commit: bool = True,
+) -> TipoFila:
+    """Cria/atualiza o TipoFila (tfd_tipos_fila) correspondente ao tipo direto."""
+    nome_novo = (tipo.nome or "").strip()[:80]
+    codigo_novo = (tipo.codigo or "").strip()[:10]
+
+    alvo = None
+    if nome_anterior:
+        alvo = _localizar_tipo_fila_marcacao(db, nome=nome_anterior)
+    if alvo is None:
+        alvo = _localizar_tipo_fila_marcacao(db, nome=nome_novo, codigo=codigo_novo)
+
+    if alvo is None:
+        alvo = TipoFila(
+            codigo=codigo_novo,
+            nome=nome_novo,
+            tipo_fila=TIPO_FILA_MARCACAO_DIRETA,
+            ativo=bool(tipo.ativo),
+        )
+    else:
+        alvo.codigo = codigo_novo
+        alvo.nome = nome_novo
+        alvo.tipo_fila = TIPO_FILA_MARCACAO_DIRETA
+        alvo.ativo = bool(tipo.ativo)
+
+    db.add(alvo)
+    if commit:
+        db.commit()
+        db.refresh(alvo)
+    return alvo
+
+
+def sincronizar_tipos_marcacao_direta_tfd(db: Session) -> dict[str, int]:
+    """Backfill idempotente de todos os tipos de marcação direta em tfd_tipos_fila.
+
+    Retorna contadores de criação/atualização para log e testes. Não remove
+    registros; apenas garante o espelho com ``tipo_fila=MARCACAO_DIRETA``.
+    """
+    criados = 0
+    atualizados = 0
+    tipos = list(db.exec(select(LabTipoMarcacaoDireta)).all())
+    for tipo in tipos:
+        antes = _localizar_tipo_fila_marcacao(
+            db, nome=(tipo.nome or "").strip(), codigo=(tipo.codigo or "").strip()
+        )
+        _sincronizar_tipo_fila_marcacao(db, tipo, commit=False)
+        if antes is None:
+            criados += 1
+        else:
+            atualizados += 1
+    if criados or atualizados:
+        db.commit()
+    return {"criados": criados, "atualizados": atualizados, "total": len(tipos)}
+
+
 def criar_tipo(db: Session, dados: Any) -> LabTipoMarcacaoDireta:
     codigo = (dados.codigo or "").strip().upper().replace(" ", "_")
     if not codigo:
@@ -1159,11 +1253,14 @@ def criar_tipo(db: Session, dados: Any) -> LabTipoMarcacaoDireta:
     db.add(tipo)
     db.commit()
     db.refresh(tipo)
+    # Espelha em tfd_tipos_fila (categoria MARCACAO_DIRETA) de forma idempotente.
+    _sincronizar_tipo_fila_marcacao(db, tipo)
     return tipo
 
 
 def atualizar_tipo(db: Session, tipo_id: int, dados: Any) -> LabTipoMarcacaoDireta:
     tipo = obter_tipo(db, tipo_id, para_atualizar=True)
+    nome_anterior = (tipo.nome or "").strip()
     codigo = (dados.codigo or "").strip().upper().replace(" ", "_")
     duplicado = db.exec(
         select(LabTipoMarcacaoDireta).where(
@@ -1194,4 +1291,26 @@ def atualizar_tipo(db: Session, tipo_id: int, dados: Any) -> LabTipoMarcacaoDire
     db.add(tipo)
     db.commit()
     db.refresh(tipo)
+    # Mantém o TipoFila espelho sincronizado, inclusive em renomeações.
+    _sincronizar_tipo_fila_marcacao(db, tipo, nome_anterior=nome_anterior)
+    return tipo
+
+
+def excluir_tipo(db: Session, tipo_id: int) -> LabTipoMarcacaoDireta:
+    """Desativação lógica do tipo de marcação direta e do TipoFila espelho.
+
+    Preserva lançamentos/alertas históricos; nunca apaga registros com uso.
+    """
+    tipo = obter_tipo(db, tipo_id, para_atualizar=True)
+    tipo.ativo = False
+    db.add(tipo)
+    db.commit()
+    db.refresh(tipo)
+    espelho = _localizar_tipo_fila_marcacao(
+        db, nome=(tipo.nome or "").strip(), codigo=(tipo.codigo or "").strip()
+    )
+    if espelho is not None:
+        espelho.ativo = False
+        db.add(espelho)
+        db.commit()
     return tipo

@@ -69,6 +69,13 @@ const TIPOS_FILA_CONFIG: {
     descricao: "Procedimentos de alta complexidade, cirurgias eletivas e regulação estadual/regional.",
     corBadge: "bg-amber-50 text-amber-800 border-amber-200",
   },
+  {
+    id: "MARCACAO_DIRETA",
+    rotulo: "Marcação Direta",
+    descricao:
+      "Tipos de marcação direta (CAPS, Secretaria, Pré-Natal etc.) com verba mensal própria, unificados aqui.",
+    corBadge: "bg-sky-50 text-sky-800 border-sky-200",
+  },
 ];
 
 const ESPECIALIDADES_SUGERIDAS = [
@@ -565,6 +572,7 @@ export default function GestaoFilas() {
         {tipo === "EXAME_LABORATORIAL" && <FlaskConical className="h-3 w-3" />}
         {tipo === "REGULACAO_GERAL" && <Layers className="h-3 w-3" />}
         {tipo === "ALTA_COMPLEXIDADE" && <Activity className="h-3 w-3" />}
+        {tipo === "MARCACAO_DIRETA" && <Tag className="h-3 w-3" />}
         {conf.rotulo}
       </span>
     );
@@ -692,6 +700,7 @@ export default function GestaoFilas() {
               <option value="todos">Todas as Categorias</option>
               <option value="REGULACAO_GERAL">Regulação Geral / TFD</option>
               <option value="EXAME_LABORATORIAL">Exames Laboratoriais</option>
+              <option value="MARCACAO_DIRETA">Marcação Direta (CAPS, Secretaria, Pré-Natal…)</option>
               <option value="ALTA_COMPLEXIDADE">Alta Complexidade / Cirurgias</option>
             </Select>
           </div>
@@ -999,6 +1008,7 @@ export default function GestaoFilas() {
                     >
                       <option value="REGULACAO_GERAL">Regulação Geral (Consultas, Imagens e Fila Municipal)</option>
                       <option value="EXAME_LABORATORIAL">Exame Laboratorial (Módulo de Sangue / Laboratórios)</option>
+                      <option value="MARCACAO_DIRETA">Marcação Direta (CAPS, Secretaria, Pré-Natal…)</option>
                       <option value="ALTA_COMPLEXIDADE">Alta Complexidade (Cirurgias Eletivas / Regulação Regional)</option>
                     </Select>
                   </div>

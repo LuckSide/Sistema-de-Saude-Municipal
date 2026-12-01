@@ -242,31 +242,51 @@ def obter_exames_permitidos(
     except Exception:
         valores_combinados = {}
 
-    # Busca tipos de filas laboratoriais/sangue do município
+    # Tipos de fila/serviço que pertencem ao fluxo laboratorial ou à marcação direta.
+    # Não há mais lista fixa hardcoded: a fonte é o catálogo tfd_tipos_fila.
     filas_db = db.exec(
         select(TipoFila).where(TipoFila.ativo == True).order_by(TipoFila.nome)
     ).all()
 
-    tipos_fila_nomes = set()
-    tipos_fila_list = []
+    tipos_fila_nomes: set[str] = set()
+    tipos_fila_list: list[dict] = []
 
-    filas_padrao = [
-        {"id": "EX. LAB. PSF ROTINA", "nome": "EX. LAB. PSF ROTINA (Rotina PSF)", "codigo": "ROTINA"},
-        {"id": "EX. LAB. PSF PRIORIDADE", "nome": "EX. LAB. PSF PRIORIDADE (Urgência / Prioritário)", "codigo": "PRIORIDADE"},
-        {"id": "EX. LAB. GESTANTE / PRE-NATAL", "nome": "EX. LAB. GESTANTE / PRE-NATAL (Pré-Natal)", "codigo": "PRE_NATAL"},
-        {"id": "EX. LAB. PEDIATRIA", "nome": "EX. LAB. PEDIATRIA (Infantil / Pediatria)", "codigo": "PEDIATRIA"},
-        {"id": "EX. LAB. SECRETARIA", "nome": "EX. LAB. SECRETARIA (Secretaria de Saúde)", "codigo": "SECRETARIA"},
-    ]
-    for fp in filas_padrao:
-        tipos_fila_nomes.add(fp["id"])
-        tipos_fila_list.append(fp)
-
-    for f in filas_db:
+    def _anexar_tipo_fila(f: TipoFila, categoria: str) -> None:
         nome_f = (f.nome or "").strip()
-        if nome_f and nome_f not in tipos_fila_nomes:
-            if f.tipo_fila == "EXAME_LABORATORIAL" or any(k in nome_f.upper() for k in ("LAB", "SANGUE", "EXAME", "ROTINA")):
-                tipos_fila_nomes.add(nome_f)
-                tipos_fila_list.append({"id": nome_f, "nome": nome_f, "codigo": f.codigo or ""})
+        if not nome_f or nome_f in tipos_fila_nomes:
+            return
+        tipos_fila_nomes.add(nome_f)
+        tipos_fila_list.append(
+            {
+                "id": nome_f,
+                "nome": nome_f,
+                "codigo": f.codigo or "",
+                "categoria": categoria,
+                "tipo_fila": f.tipo_fila or "",
+            }
+        )
+
+    tipados = [
+        f
+        for f in filas_db
+        if (f.tipo_fila or "").strip().upper()
+        in ("EXAME_LABORATORIAL", "MARCACAO_DIRETA")
+    ]
+    for f in tipados:
+        categoria = (
+            "MARCACAO_DIRETA"
+            if (f.tipo_fila or "").strip().upper() == "MARCACAO_DIRETA"
+            else "LABORATORIO"
+        )
+        _anexar_tipo_fila(f, categoria)
+
+    if not tipados:
+        # Compatibilidade apenas com bases antigas ainda sem tipagem.
+        # Nunca reintroduz a lista fixa: usa somente o que existe no catálogo.
+        for f in filas_db:
+            nome_upper = (f.nome or "").strip().upper()
+            if any(k in nome_upper for k in ("LAB", "SANGUE", "ROTINA")):
+                _anexar_tipo_fila(f, "LABORATORIO")
 
     # Procedimentos laboratoriais da tabela SIGTAP (Grupo 02, Subgrupo 02 - Diagnóstico Laboratorial Clínico / Sangue)
     procs = db.exec(

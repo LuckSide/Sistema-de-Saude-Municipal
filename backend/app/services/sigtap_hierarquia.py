@@ -1003,8 +1003,13 @@ def validar_cbo_procedimento(
     tipo_fila: str | None = None,
 ) -> dict:
     """
-    Analisa se o procedimento exige CBO restrito conforme o SIGTAP e as regras dinâmicas
-    do Tipo de Serviço configuradas no banco de dados, e se o profissional informado possui o CBO compatível.
+    Análise INFORMATIVA de compatibilidade entre o CBO do profissional e o procedimento.
+
+    O CBO exigido pelo SIGTAP é o do EXECUTANTE (quem realiza o exame/procedimento), não
+    o do médico REQUISITANTE. Um clínico geral pode solicitar uma tomografia; o radiologista
+    é quem executa. Por isso esta função NUNCA trava a requisição: divergências são
+    devolvidas como alerta/motivo e todos os retornos trazem ``bloqueia_lancamento: False``.
+    Os valores de ``compativel`` são mantidos para fins de exibição/relatório.
     """
     cod_limpo = "".join(c for c in (codigo_procedimento or "") if c.isdigit())
     cbo_limpo = "".join(c for c in (cbo_profissional or "") if c.isdigit() or c.isalpha()).upper()
@@ -1027,6 +1032,7 @@ def validar_cbo_procedimento(
     if info_sigtap["eh_laboratorial"] or (tipo_fila and "LAB" in tipo_fila.upper()):
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": False,
@@ -1042,6 +1048,7 @@ def validar_cbo_procedimento(
     if info_sigtap["grupo_codigo"] == "01" or cod_limpo.startswith("0301010064"):
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": False,
@@ -1071,6 +1078,7 @@ def validar_cbo_procedimento(
         if cbo_limpo and cbo_limpo in cbos_tf:
             return {
                 "codigo_procedimento": cod_limpo,
+                "bloqueia_lancamento": False,
                 "nome_procedimento": nome_proc,
                 "hierarquia": info_sigtap,
                 "exige_cbo_estrito": exigir_estrito_tf,
@@ -1088,6 +1096,7 @@ def validar_cbo_procedimento(
         if familia_prof and familia_prof in familias_permitidas_tf and not exigir_estrito_tf:
             return {
                 "codigo_procedimento": cod_limpo,
+                "bloqueia_lancamento": False,
                 "nome_procedimento": nome_proc,
                 "hierarquia": info_sigtap,
                 "exige_cbo_estrito": False,
@@ -1103,6 +1112,7 @@ def validar_cbo_procedimento(
         if eh_resp_tecnico and not exigir_estrito_tf:
             return {
                 "codigo_procedimento": cod_limpo,
+                "bloqueia_lancamento": False,
                 "nome_procedimento": nome_proc,
                 "hierarquia": info_sigtap,
                 "exige_cbo_estrito": False,
@@ -1122,6 +1132,7 @@ def validar_cbo_procedimento(
         )
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": exigir_estrito_tf,
@@ -1141,6 +1152,7 @@ def validar_cbo_procedimento(
     if not cbos_permitidos:
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": False,
@@ -1159,6 +1171,7 @@ def validar_cbo_procedimento(
     if cbo_limpo and cbo_limpo in cbos_permitidos:
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": True,
@@ -1176,6 +1189,7 @@ def validar_cbo_procedimento(
     if familia_prof and familia_prof in familias_permitidas:
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": True,
@@ -1191,6 +1205,7 @@ def validar_cbo_procedimento(
     if eh_resp_tecnico:
         return {
             "codigo_procedimento": cod_limpo,
+            "bloqueia_lancamento": False,
             "nome_procedimento": nome_proc,
             "hierarquia": info_sigtap,
             "exige_cbo_estrito": True,
@@ -1211,6 +1226,7 @@ def validar_cbo_procedimento(
     )
     return {
         "codigo_procedimento": cod_limpo,
+        "bloqueia_lancamento": False,
         "nome_procedimento": nome_proc,
         "hierarquia": info_sigtap,
         "exige_cbo_estrito": True,

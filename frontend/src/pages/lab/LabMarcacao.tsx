@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Building2,
@@ -66,7 +65,7 @@ type ItemLote = { sigtap: SigtapProc; quantidade: number };
 
 export default function LabMarcacao() {
   const { confirmar } = useConfirm();
-  const { user, isBloqueadoPsfUnidadeMedico } = useAuth();
+  const { user, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos } = useAuth();
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
@@ -309,7 +308,9 @@ export default function LabMarcacao() {
 
   const medicosFiltrados = useMemo(() => {
     const ativos = medicos.filter((m) => m.ativo);
-    const apenasUnidade = Boolean(isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id);
+    // Trava apenas de unidade/PSF não restringe médicos; a restrição por
+    // médicos específicos já vem aplicada pela API /medicos.
+    const apenasUnidade = false;
     if (!unidadeId) return { daUnidade: ativos, outros: [], temFiltro: false, apenasUnidade };
     const uid = Number(unidadeId);
     const unidade = unidades.find((u) => u.id === uid);
@@ -321,9 +322,7 @@ export default function LabMarcacao() {
     const daUnidade = ativos.filter(vincularPorUnidade);
     const outros = ativos.filter((m) => !vincularPorUnidade(m));
     return { daUnidade, outros, temFiltro: true, apenasUnidade };
-  }, [medicos, unidadeId, unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
-
-  const isOperadorPsf = Boolean(user?.unidade_saude_id && !user?.is_superuser);
+  }, [medicos, unidadeId, unidades]);
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
     return unidades.map((u) => ({
@@ -383,7 +382,11 @@ export default function LabMarcacao() {
       setUnidadeId(String(user.unidade_saude_id));
       const uObj = unidades.find((u) => u.id === user.unidade_saude_id);
       const medUniId = user.unidade_saude_medico_id || uObj?.medico_id || null;
-      setMedicoId(medUniId ? String(medUniId) : "GENERICO_UNIDADE");
+      setMedicoId(
+        isRestritoMedicosEspecificos && medUniId
+          ? String(medUniId)
+          : "GENERICO_UNIDADE"
+      );
     } else {
       // Padrão de unidade na marcação direta: Secretaria de Saúde
       const sec = unidades.find(
@@ -965,29 +968,6 @@ export default function LabMarcacao() {
               </button>
             </div>
 
-            {/* Aviso Contextual para Operadores de PSF */}
-            {isOperadorPsf && (
-              <div className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 flex items-start gap-3 shadow-xs">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-                <div className="flex-1">
-                  <p className="font-bold text-amber-950">
-                    Aviso ao Operador do PSF ({user?.unidade_saude_nome || "Posto de Saúde"}):
-                  </p>
-                  <p className="mt-0.5 text-amber-800">
-                    O fluxo padrão da sua unidade é o lançamento de pedidos na <strong>Fila de exames</strong>. A Marcação Direta realiza o agendamento imediato de cotas laboratoriais geridas pela regulação/Secretaria de Saúde.
-                  </p>
-                  <div className="mt-2">
-                    <Link
-                      to="/lab/fila"
-                      className="inline-flex items-center gap-1 font-bold text-sus-900 underline hover:text-sus-700"
-                    >
-                      Acessar Fila de exames da unidade →
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Layout em 2 Colunas */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
               {/* Coluna da Esquerda: Formulário do Pedido */}
@@ -1108,11 +1088,10 @@ export default function LabMarcacao() {
                         searchPlaceholder="Digite o nome do médico, CRM, CBO ou especialidade…"
                         emptyText="Nenhum médico encontrado"
                         showAll={false}
-                        disabled={isBloqueadoPsfUnidadeMedico}
                       />
                       <p className="mt-1.5 text-[11px] text-ink/50">
-                        {isBloqueadoPsfUnidadeMedico
-                          ? "Bloqueado para o médico vinculado à sua unidade."
+                        {isRestritoMedicosEspecificos
+                          ? "Liberado apenas para os médicos autorizados na sua conta."
                           : "Padrão: Médico da Unidade / Resp. Técnico."}
                       </p>
                     </div>

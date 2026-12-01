@@ -16,8 +16,9 @@ class User(SQLModel, table=True):
     acoes: str = Field(default="{}", sa_column=Column(Text, nullable=False, default="{}"))  # json {tela:[ver,criar,editar,excluir]}; ausente = tudo
     medico_id: int | None = Field(default=None, index=True)  # vínculo conta <-> cadastro de médico (perfil Médico)
     unidade_saude_id: int | None = Field(default=None, index=True)  # vínculo conta <-> unidade de saúde / PSF
-    restringir_psf_unidade_medico: bool = Field(default=False)  # trava lançamentos somente para unidade_saude_id e médico da unidade
+    restringir_psf_unidade_medico: bool = Field(default=False)  # trava lançamentos somente para unidade_saude_id (Unidade/PSF)
     restringir_medicos_especificos: bool = Field(default=False)  # trava lançamentos somente para os médicos de UsuarioMedico
+    restringir_cbos: bool = Field(default=False)  # trava lançamentos para médicos com CBO fora de UsuarioCboBloqueado
     restringir_tipos_marcacao_direta: bool = Field(default=False)  # trava marcação direta somente para os tipos de UsuarioTipoMarcacaoDireta
     restringir_tipos_fila_tfd: bool = Field(default=False)  # trava filas TFD/procedimentos somente para os tipos de UsuarioTipoFila
     restringir_tipos_fila_lab: bool = Field(default=False)  # trava filas de exames de sangue/lab somente para os tipos de UsuarioTipoFila
@@ -45,6 +46,19 @@ class UsuarioMedico(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     usuario_id: int = Field(foreign_key="usuarios.id", index=True)
     medico_id: int = Field(foreign_key="medicos.id", index=True)
+
+
+class UsuarioCboBloqueado(SQLModel, table=True):
+    """Vínculo N:N entre contas de usuário e CBOs bloqueados para lançamento."""
+
+    __tablename__ = "usuarios_cbos_bloqueados"
+    __table_args__ = (
+        UniqueConstraint("usuario_id", "cbo_codigo", name="uq_usuario_cbo_bloqueado"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    usuario_id: int = Field(foreign_key="usuarios.id", index=True)
+    cbo_codigo: str = Field(max_length=10, index=True)
 
 
 class UsuarioTipoMarcacaoDireta(SQLModel, table=True):

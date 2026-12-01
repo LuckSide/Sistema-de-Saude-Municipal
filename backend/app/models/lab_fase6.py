@@ -71,6 +71,9 @@ class FilaPsf(SQLModel, table=True):
     especialidade: str = Field(default="", max_length=120, index=True)
     unidade_psf: str = Field(default="", max_length=120, index=True)
     medico_solicitante: str = Field(default="", max_length=120)
+    # Snapshot do CBO do médico requisitante no momento do lançamento (aditivo).
+    medico_cbo_codigo: str = Field(default="", max_length=10)
+    medico_cbo_descricao: str = Field(default="", max_length=120)
     data_solicitacao: date = Field(sa_column=Column(Date, index=True))
     data_pedido: date | None = Field(default=None, sa_column=Column(Date, index=True))
     status: str = Field(default="na_fila", max_length=20, index=True)
@@ -108,6 +111,9 @@ class SolicitacaoMestre(SQLModel, table=True):
     observacao_laboratorio: str = Field(default="", max_length=500)
     medico_id: int | None = Field(default=None, index=True)
     medico_solicitante: str = Field(default="", max_length=150)
+    # Snapshot do CBO do médico requisitante no momento do pedido (aditivo).
+    medico_cbo_codigo: str = Field(default="", max_length=10)
+    medico_cbo_descricao: str = Field(default="", max_length=120)
     unidade_saude_id: int | None = Field(default=None, index=True)
     unidade_psf: str = Field(default="", max_length=150)
     justificativa: str = Field(default="", max_length=500)

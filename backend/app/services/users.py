@@ -10,7 +10,13 @@ from app.core.security import (
     validar_forca_senha,
     verify_password,
 )
-from app.models.user import User, UsuarioMedico, UsuarioTipoFila, UsuarioTipoMarcacaoDireta
+from app.models.user import (
+    User,
+    UsuarioCboBloqueado,
+    UsuarioMedico,
+    UsuarioTipoFila,
+    UsuarioTipoMarcacaoDireta,
+)
 from app.schemas import UserCreate, UserUpdate
 from app.services.permissoes import TODAS_TELAS, acoes_map, validar_acoes
 
@@ -44,16 +50,122 @@ def ids_medicos_especificos_usuario(db: Session, usuario_id: int | None) -> list
     return sorted({int(v.medico_id) for v in vinculos if v.medico_id})
 
 
-def medicos_autorizados_usuario(db: Session, user: User | None) -> set[int] | None:
-    """Retorna o conjunto de médicos permitidos ou None quando não há restrição.
+def _normalizar_cbo(codigo: str | None) -> str:
+    """Normaliza um CBO para apenas dígitos (ex.: '2251-25' -> '225125')."""
+    return "".join(c for c in str(codigo or "") if c.isdigit())
 
-    Superusuários e contas sem a trava continuam vendo todos os médicos.
+
+def ids_cbos_bloqueados_usuario(db: Session, usuario_id: int | None) -> list[str]:
+    """Códigos de CBO bloqueados explicitamente para a conta (N:N)."""
+    if not usuario_id:
+        return []
+    try:
+        vinculos = db.exec(
+            select(UsuarioCboBloqueado).where(
+                UsuarioCboBloqueado.usuario_id == int(usuario_id)
+            )
+        ).all()
+    except Exception:
+        return []
+    return sorted({_normalizar_cbo(v.cbo_codigo) for v in vinculos if v.cbo_codigo})
+
+
+def cbos_bloqueados_usuario(db: Session, user: User | None) -> set[str] | None:
+    """CBOs bloqueados para a conta ou None quando a trava de CBO está inativa.
+
+    Superusuários são irrestritos. Contas sem a trava continuam sem bloqueio.
     """
     if not user or getattr(user, "is_superuser", False):
         return None
-    if not getattr(user, "restringir_medicos_especificos", False):
+    if not getattr(user, "restringir_cbos", False):
         return None
-    return set(ids_medicos_especificos_usuario(db, getattr(user, "id", None)))
+    return set(ids_cbos_bloqueados_usuario(db, getattr(user, "id", None)))
+
+
+def _validar_cbos_bloqueados(db: Session, cbos: list[str] | None) -> list[str]:
+    """Normaliza e valida a lista de CBOs bloqueados.
+
+    Aceita CBOs conhecidos no cadastro (Especialidade/Médicos) ou qualquer
+    código de 6 dígitos.
+    """
+    from app.models.cadastros_saude import Medico
+    from app.models.tfd import Especialidade
+
+    limpos = sorted({_normalizar_cbo(c) for c in (cbos or []) if _normalizar_cbo(c)})
+    if not limpos:
+        return []
+    conhecidos = {
+        _normalizar_cbo(c)
+        for c in db.exec(select(Especialidade.codigo_cbo)).all()
+        if c
+    }
+    conhecidos |= {
+        _normalizar_cbo(c)
+        for c in db.exec(select(Medico.cbo_codigo)).all()
+        if c
+    }
+    invalidos = [
+        c for c in limpos if c not in conhecidos and not (len(c) == 6 and c.isdigit())
+    ]
+    if invalidos:
+        raise ValueError(
+            "CBO bloqueado inválido: " + ", ".join(invalidos)
+        )
+    return limpos
+
+
+def _sincronizar_cbos_bloqueados_usuario(
+    db: Session, usuario_id: int, cbos: list[str]
+) -> None:
+    atuais = db.exec(
+        select(UsuarioCboBloqueado).where(
+            UsuarioCboBloqueado.usuario_id == int(usuario_id)
+        )
+    ).all()
+    for vinculo in atuais:
+        db.delete(vinculo)
+    db.flush()
+    for codigo in sorted({_normalizar_cbo(c) for c in cbos if _normalizar_cbo(c)}):
+        db.add(
+            UsuarioCboBloqueado(usuario_id=int(usuario_id), cbo_codigo=codigo)
+        )
+
+
+def medicos_autorizados_usuario(db: Session, user: User | None) -> set[int] | None:
+    """Retorna o conjunto de médicos permitidos ou None quando não há restrição.
+
+    Combina a trava por médicos específicos com a trava por CBO: quando só a
+    lista de médicos está ativa, governa essa lista; quando só o bloqueio por
+    CBO está ativo, todos os médicos são permitidos exceto os de CBO bloqueado.
+    Superusuários e contas sem qualquer trava continuam vendo todos os médicos.
+    """
+    if not user or getattr(user, "is_superuser", False):
+        return None
+    restringe_medicos = bool(
+        getattr(user, "restringir_medicos_especificos", False)
+    )
+    bloqueados = cbos_bloqueados_usuario(db, user)
+    if not restringe_medicos and bloqueados is None:
+        return None
+
+    from app.models.cadastros_saude import Medico
+
+    def _cbo_permitido(m: Medico) -> bool:
+        return not bloqueados or _normalizar_cbo(m.cbo_codigo) not in bloqueados
+
+    if not restringe_medicos:
+        # Só a trava de CBO: todos os médicos, exceto os de CBO bloqueado.
+        return {
+            int(m.id)
+            for m in db.exec(select(Medico)).all()
+            if m.id is not None and _cbo_permitido(m)
+        }
+
+    permitidos = set(ids_medicos_especificos_usuario(db, getattr(user, "id", None)))
+    if bloqueados:
+        meds = db.exec(select(Medico).where(Medico.id.in_(permitidos))).all() if permitidos else []
+        permitidos = {int(m.id) for m in meds if m.id is not None and _cbo_permitido(m)}
+    return permitidos
 
 
 def _validar_medicos_especificos_ids(db: Session, ids: list[int] | None) -> list[int]:
@@ -387,11 +499,11 @@ def validar_trava_psf_usuario(
 ) -> tuple[int | None, int | None, str | None]:
     """Enforça as travas de lançamento do usuário.
 
-    - PSF: somente a própria unidade (e, sem restrição específica, apenas os
-      médicos vinculados à unidade).
-    - Médicos específicos: somente os médicos autorizados no cadastro da conta;
-      quando ativa, é essa lista que governa os médicos, permitindo liberar
-      médicos adicionais além dos vinculados à unidade.
+    - Unidade/PSF: somente a própria unidade do usuário; não limita o médico.
+    - Médicos específicos: somente os médicos autorizados no cadastro da conta,
+      podendo ser combinada com a trava de unidade.
+    - CBO bloqueado: se o médico efetivo tiver CBO na lista bloqueada, rejeita
+      o lançamento (vale para TFD, fila de sangue e marcação direta).
 
     Retorna (unidade_id_efetivo, medico_id_efetivo, medico_nome_efetivo).
     Lança HTTPException(403) se o usuário tentar lançar com unidade/médico não autorizado.
@@ -400,13 +512,13 @@ def validar_trava_psf_usuario(
         return unidade_id_req, medico_id_req, medico_nome_req
 
     from fastapi import HTTPException
-    from app.models.cadastros_saude import Medico, UnidadeMedico, UnidadeSaude
+    from app.models.cadastros_saude import Medico
 
     uid_eff = unidade_id_req
     mid_eff = medico_id_req
     nome_eff = medico_nome_req
 
-    # Trava PSF: unidade do usuário + médicos vinculados à unidade.
+    # Trava Unidade/PSF: apenas a unidade do usuário (não restringe o médico).
     if getattr(ator, "restringir_psf_unidade_medico", False) and getattr(
         ator, "unidade_saude_id", None
     ):
@@ -417,55 +529,24 @@ def validar_trava_psf_usuario(
                 "Usuário bloqueado para lançar solicitações somente na sua unidade de saúde.",
             )
         uid_eff = uid_ator
-
-        # Com restrição explícita por médicos específicos, a lista autorizada da
-        # conta governa quais médicos podem ser usados. Assim é possível liberar
-        # médicos adicionais além dos vinculados à unidade, mantendo a unidade
-        # travada. Sem essa lista, vale a regra clássica do PSF (médicos da unidade).
-        if getattr(ator, "restringir_medicos_especificos", False):
-            if mid_eff is not None:
-                med = db.get(Medico, int(mid_eff))
-                if med and med.nome:
-                    nome_eff = med.nome
-        else:
-            uni = db.get(UnidadeSaude, uid_ator)
-            # Médicos vinculados: campo principal legado + vínculos N:N da unidade.
-            ids_vinculados: list[int] = []
-            if uni and getattr(uni, "medico_id", None):
-                ids_vinculados.append(int(uni.medico_id))
-            try:
-                for vinculo in db.exec(
-                    select(UnidadeMedico).where(
-                        UnidadeMedico.unidade_saude_id == uid_ator,
-                        UnidadeMedico.ativo == True,  # noqa: E712
-                    )
-                ).all():
-                    if vinculo.medico_id not in ids_vinculados:
-                        ids_vinculados.append(int(vinculo.medico_id))
-            except Exception:
-                pass
-
-            if ids_vinculados:
-                med_id_uni = ids_vinculados[0]
-                if mid_eff is not None and int(mid_eff) not in ids_vinculados:
-                    raise HTTPException(
-                        403,
-                        "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
-                    )
-                if mid_eff is None:
-                    med_uni = db.get(Medico, med_id_uni)
-                    nome_uni = med_uni.nome if med_uni else ""
-                    if nome_eff and nome_uni and nome_eff.strip().lower() != nome_uni.strip().lower():
-                        raise HTTPException(
-                            403,
-                            "Usuário bloqueado para lançar solicitações somente com médico vinculado à unidade.",
-                        )
-                    mid_eff = med_id_uni
-                    nome_eff = nome_uni or nome_eff
-                else:
-                    med_uni = db.get(Medico, int(mid_eff))
-                    if med_uni and med_uni.nome:
-                        nome_eff = med_uni.nome
+        if mid_eff is not None:
+            med = db.get(Medico, int(mid_eff))
+            if med and med.nome:
+                nome_eff = med.nome
+        elif nome_eff and nome_eff.strip():
+            # Resolve nome livre para o ID canônico, sem impor o médico da unidade.
+            alvo = nome_eff.strip().lower()
+            med = next(
+                (
+                    m
+                    for m in db.exec(select(Medico)).all()
+                    if (m.nome or "").strip().lower() == alvo
+                ),
+                None,
+            )
+            if med and med.id is not None:
+                mid_eff = int(med.id)
+                nome_eff = med.nome or nome_eff
 
     # Trava por médicos específicos autorizados na conta.
     if getattr(ator, "restringir_medicos_especificos", False):
@@ -504,6 +585,28 @@ def validar_trava_psf_usuario(
                 mid_eff = int(med.id)
                 nome_eff = med.nome or nome_eff
 
+    # Trava por CBO bloqueado: só valida quando o médico efetivo é conhecido.
+    bloqueados_cbo = cbos_bloqueados_usuario(db, ator)
+    if bloqueados_cbo and mid_eff is not None:
+        med = db.get(Medico, int(mid_eff))
+        cbo = _normalizar_cbo(getattr(med, "cbo_codigo", ""))
+        if cbo and cbo in bloqueados_cbo:
+            descricao = (getattr(med, "cbo_descricao", "") or "").strip()
+            if not descricao:
+                from app.models.tfd import Especialidade
+
+                esp = db.exec(
+                    select(Especialidade).where(
+                        Especialidade.codigo_cbo == cbo
+                    )
+                ).first()
+                descricao = (getattr(esp, "nome", "") or "").strip()
+            complemento = f" ({descricao})" if descricao else ""
+            raise HTTPException(
+                403,
+                f"Usuário bloqueado para lançar com o CBO {cbo}{complemento}.",
+            )
+
     return uid_eff, mid_eff, nome_eff
 
 
@@ -517,6 +620,7 @@ def _montar_user_out(
     perfil_profissional: dict | None = None,
     medicos_especificos_ids: list[int] | None = None,
     medicos_especificos_nomes: list[str] | None = None,
+    cbos_bloqueados: list[str] | None = None,
     tipos_marcacao_direta_ids: list[int] | None = None,
     tipos_marcacao_direta_nomes: list[str] | None = None,
     tipos_fila_tfd_ids: list[int] | None = None,
@@ -547,6 +651,8 @@ def _montar_user_out(
         "restringir_medicos_especificos": bool(getattr(user, "restringir_medicos_especificos", False)),
         "medicos_especificos_ids": list(medicos_especificos_ids or []),
         "medicos_especificos_nomes": list(medicos_especificos_nomes or []),
+        "restringir_cbos": bool(getattr(user, "restringir_cbos", False)),
+        "cbos_bloqueados": list(cbos_bloqueados or []),
         "restringir_tipos_marcacao_direta": bool(
             getattr(user, "restringir_tipos_marcacao_direta", False)
         ),
@@ -639,6 +745,7 @@ def to_out(user: User, db: Session | None = None) -> dict:
             medicos_nomes = [nomes_map[i] for i in medicos_ids if i in nomes_map]
         except Exception:
             medicos_nomes = []
+    cbos_ids = ids_cbos_bloqueados_usuario(db, getattr(user, "id", None)) if db else []
     tipos_ids = ids_tipos_marcacao_usuario(db, getattr(user, "id", None)) if db else []
     tipos_nomes: list[str] = []
     if tipos_ids and db:
@@ -685,6 +792,7 @@ def to_out(user: User, db: Session | None = None) -> dict:
         perfil_profissional=perfil_profissional,
         medicos_especificos_ids=medicos_ids,
         medicos_especificos_nomes=medicos_nomes,
+        cbos_bloqueados=cbos_ids,
         tipos_marcacao_direta_ids=tipos_ids,
         tipos_marcacao_direta_nomes=tipos_nomes,
         tipos_fila_tfd_ids=fila_tfd_ids,
@@ -770,6 +878,26 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
         else {}
     )
 
+    # CBOs bloqueados (N:N), resolvidos em lote.
+    vinculos_cbos = (
+        list(
+            db.exec(
+                select(UsuarioCboBloqueado).where(
+                    UsuarioCboBloqueado.usuario_id.in_(usuarios_ids)
+                )
+            ).all()
+        )
+        if usuarios_ids
+        else []
+    )
+    cbos_por_usuario: dict[int, list[str]] = {}
+    for v in vinculos_cbos:
+        codigo = _normalizar_cbo(v.cbo_codigo)
+        if codigo:
+            cbos_por_usuario.setdefault(int(v.usuario_id), []).append(codigo)
+    for codigos in cbos_por_usuario.values():
+        codigos.sort()
+
     # Tipos de marcação direta autorizados (N:N), resolvidos em lote.
     vinculos_tipos = (
         list(
@@ -834,6 +962,7 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
         u_obj = unidades_objs.get(getattr(u, "unidade_saude_id", None))
         u_med_id = getattr(u_obj, "medico_id", None) if u_obj else None
         ids_esp = med_esp_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        ids_cbos = cbos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         ids_tipos = tipos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         raw_filas = filas_raw_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         ids_fila_tfd = sorted({fid for fid in raw_filas if fid in filas_obj_map and not _is_tipo_fila_lab(filas_obj_map[fid])})
@@ -850,6 +979,7 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
                 medicos_especificos_nomes=[
                     med_esp_nomes_map[i] for i in ids_esp if i in med_esp_nomes_map
                 ],
+                cbos_bloqueados=ids_cbos,
                 tipos_marcacao_direta_ids=ids_tipos,
                 tipos_marcacao_direta_nomes=[
                     tipos_nomes_map[i] for i in ids_tipos if i in tipos_nomes_map
@@ -985,13 +1115,21 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
     uid_val = _validar_unidade_id(db, data.unidade_saude_id)
     restringir_psf = bool(getattr(data, "restringir_psf_unidade_medico", False))
     if restringir_psf and not uid_val:
-        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade e médico.")
+        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
     restringir_medicos = bool(getattr(data, "restringir_medicos_especificos", False))
     medicos_especificos = _validar_medicos_especificos_ids(
         db, getattr(data, "medicos_especificos_ids", None)
     )
     if restringir_medicos and not medicos_especificos:
         raise ValueError("Selecione ao menos um médico autorizado para a restrição por médicos específicos.")
+    restringir_cbos = bool(getattr(data, "restringir_cbos", False))
+    cbos_bloqueados = _validar_cbos_bloqueados(
+        db, getattr(data, "cbos_bloqueados", None)
+    )
+    if restringir_cbos and not cbos_bloqueados:
+        raise ValueError(
+            "Selecione ao menos um CBO bloqueado para a restrição por CBO."
+        )
     restringir_tipos = bool(getattr(data, "restringir_tipos_marcacao_direta", False))
     tipos_marcacao = _validar_tipos_marcacao_ids(
         db, getattr(data, "tipos_marcacao_direta_ids", None)
@@ -1028,6 +1166,7 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         unidade_saude_id=uid_val,
         restringir_psf_unidade_medico=restringir_psf,
         restringir_medicos_especificos=restringir_medicos,
+        restringir_cbos=restringir_cbos,
         restringir_tipos_marcacao_direta=restringir_tipos,
         restringir_tipos_fila_tfd=restringir_fila_tfd,
         restringir_tipos_fila_lab=restringir_fila_lab,
@@ -1043,6 +1182,8 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         db.flush()
         if medicos_especificos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos)
+        if cbos_bloqueados:
+            _sincronizar_cbos_bloqueados_usuario(db, int(user.id), cbos_bloqueados)
         if tipos_marcacao:
             _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao)
         if tipos_fila_tfd or tipos_fila_lab:
@@ -1081,7 +1222,7 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     if "restringir_psf_unidade_medico" in patch and patch["restringir_psf_unidade_medico"] is not None:
         user.restringir_psf_unidade_medico = bool(patch.pop("restringir_psf_unidade_medico"))
     if bool(getattr(user, "restringir_psf_unidade_medico", False)) and not user.unidade_saude_id:
-        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade e médico.")
+        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
     medicos_especificos_providos = "medicos_especificos_ids" in patch
     medicos_especificos = (
         _validar_medicos_especificos_ids(db, patch.pop("medicos_especificos_ids"))
@@ -1090,6 +1231,14 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     )
     if "restringir_medicos_especificos" in patch and patch["restringir_medicos_especificos"] is not None:
         user.restringir_medicos_especificos = bool(patch.pop("restringir_medicos_especificos"))
+    cbos_providos = "cbos_bloqueados" in patch
+    cbos_bloqueados = (
+        _validar_cbos_bloqueados(db, patch.pop("cbos_bloqueados"))
+        if cbos_providos
+        else None
+    )
+    if "restringir_cbos" in patch and patch["restringir_cbos"] is not None:
+        user.restringir_cbos = bool(patch.pop("restringir_cbos"))
     tipos_marcacao_providos = "tipos_marcacao_direta_ids" in patch
     tipos_marcacao = (
         _validar_tipos_marcacao_ids(db, patch.pop("tipos_marcacao_direta_ids"))
@@ -1152,6 +1301,16 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     if bool(getattr(user, "restringir_medicos_especificos", False)) and not ids_finais:
         raise ValueError("Selecione ao menos um médico autorizado para a restrição por médicos específicos.")
 
+    cbos_finais = (
+        cbos_bloqueados
+        if cbos_providos
+        else ids_cbos_bloqueados_usuario(db, getattr(user, "id", None))
+    )
+    if bool(getattr(user, "restringir_cbos", False)) and not cbos_finais:
+        raise ValueError(
+            "Selecione ao menos um CBO bloqueado para a restrição por CBO."
+        )
+
     tipos_finais = (
         tipos_marcacao
         if tipos_marcacao_providos
@@ -1187,6 +1346,8 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
         db.flush()
         if medicos_especificos_providos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos or [])
+        if cbos_providos:
+            _sincronizar_cbos_bloqueados_usuario(db, int(user.id), cbos_bloqueados or [])
         if tipos_marcacao_providos:
             _sincronizar_tipos_marcacao_usuario(db, int(user.id), tipos_marcacao or [])
         if tipos_fila_tfd_providos or tipos_fila_lab_providos:
