@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -73,7 +74,25 @@ def _fmt_data(val: Any) -> str:
     return s
 
 
-def gerar_texto_entrada_fila(paciente: Paciente, exame: Any, lista_exames: list[Any] | None = None) -> str:
+def _montar_link_acompanhar(exame: Any, base_url: str = "") -> str:
+    """Monta o mesmo link público do QR Code (/acompanhar/{public_token}) para o paciente acompanhar o pedido."""
+    token = (getattr(exame, "public_token", "") or "").strip()
+    if not token:
+        return ""
+    origin = (
+        (base_url or "").strip().rstrip("/")
+        or os.getenv("APP_URL", "").strip().rstrip("/")
+        or "https://sigsm.duckdns.org"
+    )
+    return f"{origin}/acompanhar/{urllib.parse.quote(token)}"
+
+
+def gerar_texto_entrada_fila(
+    paciente: Paciente,
+    exame: Any,
+    lista_exames: list[Any] | None = None,
+    base_url: str = "",
+) -> str:
     """Gera texto amigável para o paciente quando o pedido entra na fila de espera."""
     nome = (paciente.nome or "Paciente").strip().title()
     prontuario = getattr(paciente, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(None, getattr(paciente, "id", None)) if getattr(paciente, "id", None) else "—")
@@ -110,13 +129,22 @@ def gerar_texto_entrada_fila(paciente: Paciente, exame: Any, lista_exames: list[
         f"• *Data do Pedido:* {data_ped}",
         f"• *Origem / Unidade:* {unidade}",
         "• *Status:* Na Fila de Espera Regulada",
+    ]
+    link_acompanhar = _montar_link_acompanhar(exame, base_url=base_url)
+    if link_acompanhar:
+        linhas.extend([
+            "",
+            "🔗 *Acompanhar seu pedido online:*",
+            link_acompanhar,
+        ])
+    linhas.extend([
         "",
         "ℹ️ *O que acontece agora?*",
         "Seu pedido será regulado e agendado conforme a ordem cronológica e a classificação clínica de risco. Assim que as vagas forem disponibilizadas, você receberá uma nova notificação com a *data, horário e local de atendimento*.",
         "",
         "Em caso de dúvidas ou alteração de contato, procure seu PSF de referência.",
         "_Secretaria Municipal de Saúde de Guapé - MG_",
-    ]
+    ])
     return "\n".join(linhas)
 
 
@@ -204,6 +232,7 @@ def gerar_texto_agendamento(
     lista_exames: list[Any] | None = None,
     instrucoes_adicionais: str = "",
     transporte_info: dict | None = None,
+    base_url: str = "",
 ) -> str:
     """Gera texto completo de agendamento confirmado contendo data, horário, local e preparo clínico."""
     nome = (paciente.nome or "Paciente").strip().title()
@@ -313,6 +342,15 @@ def gerar_texto_agendamento(
         "1. Chegue com *15 minutos de antecedência* ao local ou ponto de saída.",
         "2. Apresente obrigatoriamente: *Documento com foto (RG/CNH)* e *Cartão Nacional de Saúde (SUS)*.",
         "3. Em caso de imprevisto ou impossibilidade de comparecimento, avise imediatamente a Secretaria de Saúde para que a vaga seja concedida a outro cidadão.",
+    ])
+    link_acompanhar = _montar_link_acompanhar(exame, base_url=base_url)
+    if link_acompanhar:
+        linhas.extend([
+            "",
+            "🔗 *Acompanhar seu exame/agendamento online:*",
+            link_acompanhar,
+        ])
+    linhas.extend([
         "",
         "_Secretaria Municipal de Saúde de Guapé - MG_",
     ])
@@ -327,6 +365,7 @@ def gerar_texto_lembrete(
     lista_exames: list[Any] | None = None,
     instrucoes_adicionais: str = "",
     transporte_info: dict | None = None,
+    base_url: str = "",
 ) -> str:
     """Gera texto de lembrete na véspera (dia anterior) do exame/procedimento agendado."""
     nome = (paciente.nome or "Paciente").strip().title()
@@ -427,6 +466,15 @@ def gerar_texto_lembrete(
         "1. Chegue com antecedência ao local ou ponto de saída.",
         "2. Apresente Documento com foto (RG/CNH) e Cartão SUS.",
         "3. Em caso de imprevisto, avise a Secretaria de Saúde com antecedência.",
+    ])
+    link_acompanhar = _montar_link_acompanhar(exame, base_url=base_url)
+    if link_acompanhar:
+        linhas.extend([
+            "",
+            "🔗 *Acompanhar seu pedido online:*",
+            link_acompanhar,
+        ])
+    linhas.extend([
         "",
         "_Secretaria Municipal de Saúde de Guapé - MG_",
     ])

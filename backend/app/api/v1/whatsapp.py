@@ -1,5 +1,7 @@
+import os
+import secrets
 from typing import Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select, desc
 
@@ -70,8 +72,10 @@ class WhatsAppConfigOut(BaseModel):
 
 @router.get("/preview", response_model=WhatsAppPreviewOut)
 def obter_preview_whatsapp(
+    request: Request,
     exame_id: int = Query(...),
     tipo: str = Query(default="auto", pattern="^(auto|entrada_fila|agendamento)$"),
+    base_url: str = Query(default="", max_length=255),
     db: Session = Depends(get_db),
     ator: User = Depends(get_current_user),
 ):
@@ -129,10 +133,24 @@ def obter_preview_whatsapp(
             )
         ).all()
 
+    if not (exame.public_token or "").strip():
+        exame.public_token = secrets.token_urlsafe(12)
+        db.add(exame)
+        db.commit()
+        db.refresh(exame)
+
+    origin = (
+        (base_url or "").strip().rstrip("/")
+        or os.getenv("APP_URL", "").strip().rstrip("/")
+        or str(request.base_url).rstrip("/")
+    )
+    if origin.startswith("http://testserver"):
+        origin = os.getenv("APP_URL", "").strip().rstrip("/") or "https://sigsm.duckdns.org"
+
     if tipo_efetivo == "agendamento":
-        texto = gerar_texto_agendamento(paciente, exame, lista_exames=irmaos)
+        texto = gerar_texto_agendamento(paciente, exame, lista_exames=irmaos, base_url=origin)
     else:
-        texto = gerar_texto_entrada_fila(paciente, exame, lista_exames=irmaos)
+        texto = gerar_texto_entrada_fila(paciente, exame, lista_exames=irmaos, base_url=origin)
 
     tel_raw = paciente.telefone or ""
     tel_norm = normalizar_telefone_whatsapp(tel_raw, ddd_padrao=ddd_padrao)
@@ -159,6 +177,7 @@ def obter_preview_whatsapp(
 
 @router.post("/enviar")
 def enviar_mensagem_whatsapp(
+    request: Request,
     data: WhatsAppEnviarIn,
     db: Session = Depends(get_db),
     ator: User = Depends(get_current_user),
@@ -198,12 +217,22 @@ def enviar_mensagem_whatsapp(
         eh_agendado = bool(exame.data_agendada or (exame.status or "").lower() == "agendado")
         tipo_efetivo = "agendamento" if eh_agendado else "entrada_fila"
 
+    if not (exame.public_token or "").strip():
+        exame.public_token = secrets.token_urlsafe(12)
+        db.add(exame)
+        db.commit()
+        db.refresh(exame)
+
+    origin = os.getenv("APP_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
+    if origin.startswith("http://testserver"):
+        origin = "https://sigsm.duckdns.org"
+
     if data.mensagem_customizada:
         texto = data.mensagem_customizada
     elif tipo_efetivo == "agendamento":
-        texto = gerar_texto_agendamento(paciente, exame)
+        texto = gerar_texto_agendamento(paciente, exame, base_url=origin)
     else:
-        texto = gerar_texto_entrada_fila(paciente, exame)
+        texto = gerar_texto_entrada_fila(paciente, exame, base_url=origin)
 
     tel = data.telefone_customizado if data.telefone_customizado else paciente.telefone
 

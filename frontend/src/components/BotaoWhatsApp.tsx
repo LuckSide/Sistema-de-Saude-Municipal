@@ -69,12 +69,32 @@ export default function BotaoWhatsApp({
     whatsapp_configurado: boolean;
   } | null>(null);
 
+  function baseAcompanhar(): string {
+    const env = (import.meta as any).env?.VITE_PUBLIC_URL as string | undefined;
+    if (env) return env.replace(/\/$/, "");
+    return typeof window !== "undefined" ? window.location.origin : "";
+  }
+
+  function linkAcompanharLocal(): string {
+    const tok = (exame?.public_token || "").trim();
+    if (!tok) return "";
+    return `${baseAcompanhar()}/acompanhar/${encodeURIComponent(tok)}`;
+  }
+
+  function garantirLinkNaMensagem(texto: string): string {
+    const link = linkAcompanharLocal();
+    if (!link || texto.includes("/acompanhar/")) return texto;
+    return `${texto.trimEnd()}\n\n🔗 *Acompanhar seu pedido online:*\n${link}`;
+  }
+
   // Gera texto de fallback local caso precise abrir instantaneamente
   function gerarTextoLocal(): string {
     const nome = (exame?.paciente_nome || "Paciente").trim();
     const pront = exame?.prontuario || (exame?.paciente_id ? `PR-${String(exame.paciente_id).padStart(5, "0")}` : "");
     const proc = exame?.exame || "Procedimento Solicitado";
     const ehAgendado = tipo === "agendamento" || Boolean(exame?.data_agendada);
+    const link = linkAcompanharLocal();
+    const blocoLink = link ? `\n\n🔗 *Acompanhar seu pedido online:*\n${link}` : "";
 
     if (ehAgendado) {
       const data = exame?.data_agendada ? exame.data_agendada.slice(0, 10).split("-").reverse().join("/") : "";
@@ -89,7 +109,8 @@ export default function BotaoWhatsApp({
         `• *Data:* *${data}*\n` +
         `• *Horário:* *${hora}*\n` +
         `• *Local:* ${local}\n\n` +
-        `⚠️ *Orientações:* Apresente documento com foto e Cartão SUS. Chegue com 15 min de antecedência.\n` +
+        `⚠️ *Orientações:* Apresente documento com foto e Cartão SUS. Chegue com 15 min de antecedência.` +
+        `${blocoLink}\n\n` +
         `_Secretaria Municipal de Saúde de Guapé_`
       );
     }
@@ -100,7 +121,8 @@ export default function BotaoWhatsApp({
       `📋 *Detalhes da Solicitação:*\n` +
       `• *Paciente:* ${nome} (Prontuário: ${pront})\n` +
       `• *Procedimento:* ${proc}\n` +
-      `• *Status:* Na Fila de Espera Regulada\n\n` +
+      `• *Status:* Na Fila de Espera Regulada` +
+      `${blocoLink}\n\n` +
       `Assim que for agendado, você receberá uma nova notificação com a data, horário e instruções de preparo.\n` +
       `_Secretaria Municipal de Saúde de Guapé_`
     );
@@ -110,8 +132,15 @@ export default function BotaoWhatsApp({
     setCarregando(true);
     setStatusEnvio("");
     try {
-      const res = await whatsappPreview(exameId, tipo);
-      setPreview(res);
+      const res = await whatsappPreview(exameId, tipo, baseAcompanhar());
+      const msg = garantirLinkNaMensagem(res.mensagem);
+      setPreview({
+        ...res,
+        mensagem: msg,
+        link_whatsapp: res.telefone_whatsapp
+          ? `https://wa.me/${res.telefone_whatsapp}?text=${encodeURIComponent(msg)}`
+          : `https://wa.me/?text=${encodeURIComponent(msg)}`,
+      });
     } catch {
       // Fallback local se backend demorar ou falhar
       const fallbackTexto = gerarTextoLocal();
@@ -144,8 +173,8 @@ export default function BotaoWhatsApp({
     let texto = preview?.mensagem;
     if (!texto) {
       try {
-        const res = await whatsappPreview(exameId, tipo);
-        texto = res.mensagem;
+        const res = await whatsappPreview(exameId, tipo, baseAcompanhar());
+        texto = garantirLinkNaMensagem(res.mensagem);
       } catch {
         texto = gerarTextoLocal();
       }

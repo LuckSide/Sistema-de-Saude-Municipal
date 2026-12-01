@@ -598,8 +598,8 @@ export type WhatsAppLogItem = {
   erro?: string;
 };
 
-export const whatsappPreview = (exameId: number, tipo: string = "auto") =>
-  api.get<WhatsAppPreview>("/api/whatsapp/preview", { params: { exame_id: exameId, tipo } }).then((r) => r.data);
+export const whatsappPreview = (exameId: number, tipo: string = "auto", baseUrl?: string) =>
+  api.get<WhatsAppPreview>("/api/whatsapp/preview", { params: { exame_id: exameId, tipo, ...(baseUrl ? { base_url: baseUrl } : {}) } }).then((r) => r.data);
 
 export const whatsappEnviar = (payload: { exame_id: number; tipo?: string; telefone_customizado?: string; mensagem_customizada?: string }) =>
   api.post<{ sucesso: boolean; telefone?: string; status: string; erro?: string; mensagem?: string }>("/api/whatsapp/enviar", payload).then((r) => r.data);
