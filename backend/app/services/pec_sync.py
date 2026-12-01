@@ -842,13 +842,24 @@ def _coletar_ids_com_vinculo(
 def _registros_compatíveis_para_mescla(p1: Paciente, p2: Paciente) -> bool:
     """Confirma que dois cadastros locais podem ser da mesma pessoa sem conflito rígido."""
     cpf1, cpf2 = limpar_cpf(p1.cpf), limpar_cpf(p2.cpf)
-    if cpf1 and cpf2 and cpf1 != cpf2:
-        return False
     cns1, cns2 = limpar_cns(p1.cns), limpar_cns(p2.cns)
+    mesmo_cns_forte = bool(
+        cns1
+        and cns2
+        and cns1 == cns2
+        and p1.nascimento
+        and p2.nascimento
+        and abs((p1.nascimento - p2.nascimento).days) <= 2
+        and nomes_sao_compativeis(p1.nome, p2.nome)
+        and comparar_nomes_mae(p1.nome_mae, p2.nome_mae)
+    )
+    if cpf1 and cpf2 and cpf1 != cpf2 and not mesmo_cns_forte:
+        return False
     if cns1 and cns2 and cns1 != cns2 and not (cpf1 and cpf1 == cpf2):
         return False
     if p1.nascimento and p2.nascimento and p1.nascimento != p2.nascimento:
-        if not (cpf1 and cpf1 == cpf2):
+        diff_dias = abs((p1.nascimento - p2.nascimento).days)
+        if not (cpf1 and cpf1 == cpf2) and not (cns1 and cns1 == cns2 and diff_dias <= 2 and nomes_sao_compativeis(p1.nome, p2.nome)):
             return False
     if not comparar_nomes_mae(p1.nome_mae, p2.nome_mae):
         if not (cpf1 and cpf1 == cpf2):
@@ -1147,6 +1158,17 @@ def consolidar_pacientes_duplicados(
         if cns:
             por_cns.setdefault(cns, []).append(pid)
     for grupo in por_cns.values():
+        if len(grupo) > 1:
+            _mesclar_grupo_mem(grupo)
+
+    # 2b. Agrupa por co_seq_cidadao_pec idêntico
+    por_pec_id: dict[int, list[int]] = {}
+    for pid, p in por_id.items():
+        if pid in removidos_ids:
+            continue
+        if p.co_seq_cidadao_pec is not None:
+            por_pec_id.setdefault(int(p.co_seq_cidadao_pec), []).append(pid)
+    for grupo in por_pec_id.values():
         if len(grupo) > 1:
             _mesclar_grupo_mem(grupo)
 
@@ -1554,7 +1576,13 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                         candidatos_ids: list[int] = []
                         for cid in cpf_map.get(cpf, []) if cpf else []:
                             cand = pacientes_cache.get(cid)
-                            if cand and (not cand.nascimento or not dt_nasc or cand.nascimento == dt_nasc):
+                            if cand and (
+                                not cand.nascimento
+                                or not dt_nasc
+                                or cand.nascimento == dt_nasc
+                                or abs((cand.nascimento - dt_nasc).days) <= 2
+                                or nomes_sao_compativeis(cand.nome, nome)
+                            ):
                                 if cid not in candidatos_ids:
                                     candidatos_ids.append(cid)
 
@@ -1563,10 +1591,13 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             if not cand:
                                 continue
                             cpf_c = limpar_cpf(cand.cpf)
+                            mesmo_nome_e_mae = nomes_sao_compativeis(cand.nome, nome) and comparar_nomes_mae(cand.nome_mae, nome_mae_raw)
                             if cpf and cpf_c and cpf != cpf_c:
-                                continue
+                                if not (dt_nasc and cand.nascimento and abs((cand.nascimento - dt_nasc).days) <= 2 and mesmo_nome_e_mae):
+                                    continue
                             if dt_nasc and cand.nascimento and dt_nasc != cand.nascimento:
-                                continue
+                                if not (abs((cand.nascimento - dt_nasc).days) <= 2 and nomes_sao_compativeis(cand.nome, nome)):
+                                    continue
                             if cid not in candidatos_ids:
                                 candidatos_ids.append(cid)
 

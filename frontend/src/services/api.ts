@@ -1143,6 +1143,11 @@ export const tfdPuxarAgendados = (data?: string, ids?: number[]) =>
     ids !== undefined ? { ids } : {},
     { params: { data } },
   ).then((r) => r.data);
+export const tfdIgnorarAgendados = (ids: number[]) =>
+  api.post<{ ignorados: number }>(
+    "/api/tfd/viagens-fila/ignorar-agendados",
+    { ids },
+  ).then((r) => r.data);
 export type CandidatoPuxar = {
   exame_fila_id: number;
   paciente_id: number;

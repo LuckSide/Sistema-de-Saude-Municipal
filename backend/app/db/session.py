@@ -853,6 +853,7 @@ def _init_db_impl() -> None:
             "unidade_municipio": "VARCHAR(100) DEFAULT '' NOT NULL",
             "unidade_cep": "VARCHAR(10) DEFAULT '' NOT NULL",
             "ativo": "BOOLEAN DEFAULT TRUE NOT NULL",
+            "ignorar_fila_viagem": "BOOLEAN DEFAULT FALSE NOT NULL",
             "motivo_remocao": "VARCHAR(500) DEFAULT '' NOT NULL",
             "removido_em": "TIMESTAMP",
             "removido_por": "VARCHAR(120) DEFAULT '' NOT NULL",

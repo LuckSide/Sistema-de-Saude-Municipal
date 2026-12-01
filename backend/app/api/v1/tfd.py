@@ -7054,6 +7054,15 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
     obj = db.get(TipoFila, tid)
     if not obj:
         raise HTTPException(404, "Tipo não encontrado")
+    from app.models.lab_fase6 import FilaPsf
+
+    em_uso_tfd = db.exec(select(ExameFila.id).where(ExameFila.fila_id == tid).limit(1)).first()
+    em_uso_lab = db.exec(select(FilaPsf.id).where(FilaPsf.fila_id == tid).limit(1)).first()
+    if em_uso_tfd is not None or em_uso_lab is not None:
+        raise HTTPException(
+            409,
+            "Não é possível excluir este tipo de fila porque existem pedidos/registros vinculados a ele. Desative-o em vez de excluir.",
+        )
     db.delete(obj)
     db.commit()
 
@@ -8002,13 +8011,18 @@ def excluir_fila_viagem(fid: int, db: Session = Depends(get_db), _=Depends(need_
 
 def _candidatos_puxar(db: Session, data: str | None) -> list:
     """Agendados ainda fora da fila de transporte (prévia do puxar)."""
-    base = select(ExameFila).where(ExameFila.ativo == True, ExameFila.status == "agendado")  # noqa: E712
+    base = select(ExameFila).where(
+        ExameFila.ativo == True,  # noqa: E712
+        ExameFila.status == "agendado",
+        ExameFila.ignorar_fila_viagem == False,  # noqa: E712
+    )
     if data:
         try:
             dt_cand = date.fromisoformat(data)
             base = select(ExameFila).where(
                 ExameFila.ativo == True,  # noqa: E712
                 ExameFila.status == "agendado",
+                ExameFila.ignorar_fila_viagem == False,  # noqa: E712
                 ExameFila.data_agendada == dt_cand,
             )
         except ValueError:
@@ -8092,6 +8106,31 @@ def puxar_agendados(
             ignorados += 1
     db.commit()
     return {"criados": criados, "ignorados": ignorados}
+
+
+@router.post("/viagens-fila/ignorar-agendados", response_model=dict)
+def ignorar_agendados_fila(
+    corpo: dict = Body(...),
+    db: Session = Depends(get_db),
+    _=Depends(need_perm("tfd_viagens", "editar")),
+):
+    """Marca exames agendados para que não apareçam mais na lista de puxar para a fila de viagens."""
+    raw_ids = corpo.get("ids") if isinstance(corpo, dict) else None
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(400, "Informe ao menos um pedido para ignorar.")
+    try:
+        ids = [int(i) for i in raw_ids]
+    except (TypeError, ValueError):
+        raise HTTPException(400, "IDs inválidos.")
+    itens = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids))).all())
+    atualizados = 0
+    for ex in itens:
+        if not ex.ignorar_fila_viagem:
+            ex.ignorar_fila_viagem = True
+            db.add(ex)
+            atualizados += 1
+    db.commit()
+    return {"ignorados": atualizados}
 
 
 # ---------- Quadro semanal: dia por destino + frota ----------

@@ -660,19 +660,22 @@ def diagnosticar_laboratorio(db: Session) -> Tuple[List[Dict[str, Any]], List[Di
     if "lab_solic_itens" in tabs:
         all_itens = list(db.exec(select(ItemSolic)).all())
         mestre_ids = {sm.id for sm in solicitacoes_ativas if sm.id}
+        todos_mestre_ids = {
+            mid for mid in db.exec(select(SolicitacaoMestre.id)).all() if mid is not None
+        }
 
         grupo_itens: Dict[Tuple[int, int], List[int]] = {}
         for it in all_itens:
-            if it.solicitacao_id not in mestre_ids:
+            if it.solicitacao_id not in todos_mestre_ids:
                 inconsistencias.append({
                     "tipo": "item_lab_orfao",
                     "dominio": "laboratorio",
                     "item_id": it.id,
                     "solicitacao_id": it.solicitacao_id,
                     "sigtap_id": it.sigtap_id,
-                    "descricao": f"Item laboratorial ID {it.id} faz referência a uma solicitação inexistente ou cancelada ({it.solicitacao_id}).",
+                    "descricao": f"Item laboratorial ID {it.id} faz referência a uma solicitação inexistente ({it.solicitacao_id}).",
                 })
-            else:
+            elif it.solicitacao_id in mestre_ids:
                 grupo_itens.setdefault((it.solicitacao_id, it.sigtap_id), []).append(it.id)
 
         for (solic_id, sigtap_id), item_ids in grupo_itens.items():
@@ -703,8 +706,21 @@ def diagnosticar_laboratorio(db: Session) -> Tuple[List[Dict[str, Any]], List[Di
                 })
 
         agendados_psf = {sm.origem_fila_id for sm in solicitacoes_ativas if sm.origem_fila_id}
+        pares_paciente_data_ativos = {
+            (sm.paciente_id, sm.data_agendada)
+            for sm in solicitacoes_ativas
+            if sm.origem_fila_id and sm.data_agendada
+        }
+        pacientes_com_fila_agendada_ativa = {
+            sm.paciente_id for sm in solicitacoes_ativas if sm.origem_fila_id
+        }
         for f in filas_psf:
-            if f.status == "agendado" and f.id not in agendados_psf:
+            coberto_por_lote = (
+                (f.paciente_id, f.data_agendada) in pares_paciente_data_ativos
+                if f.data_agendada is not None
+                else f.paciente_id in pacientes_com_fila_agendada_ativa
+            )
+            if f.status == "agendado" and f.id not in agendados_psf and not coberto_por_lote:
                 inconsistencias.append({
                     "tipo": "fila_psf_agendada_sem_mestre",
                     "dominio": "laboratorio",

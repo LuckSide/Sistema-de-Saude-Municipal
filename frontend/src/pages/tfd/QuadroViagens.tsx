@@ -48,6 +48,7 @@ import {
   tfdPacientes,
   tfdCandidatosPuxar,
   tfdDisponibilidade,
+  tfdIgnorarAgendados,
   tfdPuxarAgendados,
   tfdRemoverPassageiro,
   tfdSugestao,
@@ -236,6 +237,8 @@ export default function QuadroViagens() {
   const [candidatos, setCandidatos] = useState<CandidatoPuxar[]>([]);
   const [selCand, setSelCand] = useState<Set<number>>(new Set());
   const [candLoading, setCandLoading] = useState(false);
+  const [ignorandoPuxar, setIgnorandoPuxar] = useState(false);
+  const [buscaFilaAddPax, setBuscaFilaAddPax] = useState("");
   const [selFila, setSelFila] = useState<number | null>(null);
   const [selecionadasFila, setSelecionadasFila] = useState<Set<number>>(new Set());
   const [modalLoteFila, setModalLoteFila] = useState(false);
@@ -1032,6 +1035,7 @@ export default function QuadroViagens() {
 
   function abrirModalAddPassageiro(v: DiaViagem) {
     setErro("");
+    setBuscaFilaAddPax("");
     setAddPaxViagem(v);
     setAddPaxForm({
       paciente_id: "",
@@ -1295,6 +1299,24 @@ export default function QuadroViagens() {
       await recarregar();
     } catch {
       setErro("Falha ao puxar agendados.");
+    }
+  }
+
+  async function ignorarSelecionadosPuxar() {
+    const ids = [...selCand];
+    if (ids.length === 0) return;
+    setErro("");
+    setIgnorandoPuxar(true);
+    try {
+      const r = await tfdIgnorarAgendados(ids);
+      const removidos = new Set(ids);
+      setCandidatos((prev) => prev.filter((c) => !removidos.has(c.exame_fila_id)));
+      setSelCand(new Set());
+      setOk(`${r.ignorados} pedido(s) ignorado(s) e removidos da lista de puxar.`);
+    } catch {
+      setErro("Falha ao ignorar pedidos selecionados.");
+    } finally {
+      setIgnorandoPuxar(false);
     }
   }
 
@@ -2462,48 +2484,99 @@ export default function QuadroViagens() {
               </button>
               <span className="ml-auto self-center text-xs font-semibold text-teal">{selCand.size} selecionado(s)</span>
             </div>
-            <div className="flex-1 space-y-2 overflow-y-auto px-6 py-2">
-              {candidatos.map((c) => {
-                const marcado = selCand.has(c.exame_fila_id);
-                return (
-                  <label
-                    key={c.exame_fila_id}
-                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs transition ${marcado ? "border-teal bg-teal/5" : "border-sus-900/10 bg-sand/40 opacity-70"}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={marcado}
-                      onChange={() => setSelCand((s) => {
-                        const n = new Set(s);
-                        if (n.has(c.exame_fila_id)) n.delete(c.exame_fila_id);
-                        else n.add(c.exame_fila_id);
-                        return n;
-                      })}
-                      className="mt-0.5 h-4 w-4 accent-teal"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="truncate font-bold text-sus-950">{c.paciente_nome}</span>
-                        <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${c.prioridade === "urgente" ? "bg-red-100 text-red-700" : "bg-sus-900/10 text-sus-900"}`}>
-                          {rotuloPrioridade(c.prioridade)}
+            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-2">
+              {(() => {
+                const grupos = new Map<string, CandidatoPuxar[]>();
+                for (const c of candidatos) {
+                  const chave = c.data_agendada || "sem-data";
+                  const arr = grupos.get(chave);
+                  if (arr) arr.push(c);
+                  else grupos.set(chave, [c]);
+                }
+                const diasOrdenados = [...grupos.keys()].sort((a, b) => {
+                  if (a === "sem-data") return 1;
+                  if (b === "sem-data") return -1;
+                  return a.localeCompare(b);
+                });
+                return diasOrdenados.map((diaKey) => {
+                  const itensDia = grupos.get(diaKey) || [];
+                  const todosDiaMarcados = itensDia.every((c) => selCand.has(c.exame_fila_id));
+                  return (
+                    <div key={diaKey} className="space-y-2">
+                      <div className="sticky top-0 z-10 flex items-center justify-between rounded-xl bg-sand px-3 py-1.5 text-xs border border-sus-900/10">
+                        <span className="font-display font-bold text-sus-950">
+                          {diaKey === "sem-data" ? "Sem data agendada" : fmtDia(diaKey)} ({itensDia.length})
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelCand((s) => {
+                            const n = new Set(s);
+                            if (todosDiaMarcados) {
+                              for (const c of itensDia) n.delete(c.exame_fila_id);
+                            } else {
+                              for (const c of itensDia) n.add(c.exame_fila_id);
+                            }
+                            return n;
+                          })}
+                          className="font-bold text-teal hover:underline"
+                        >
+                          {todosDiaMarcados ? "Desmarcar dia" : "Marcar dia"}
+                        </button>
                       </div>
-                      <p className="truncate text-ink/70">{c.exame}</p>
-                      <p className="mt-0.5 text-ink/55">
-                        {c.destino}{c.data_agendada ? ` · ${fmtDia(c.data_agendada)}` : ""}{c.hora_agendada ? ` ${c.hora_agendada}` : ""}
-                      </p>
+                      {itensDia.map((c) => {
+                        const marcado = selCand.has(c.exame_fila_id);
+                        return (
+                          <label
+                            key={c.exame_fila_id}
+                            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 text-xs transition ${marcado ? "border-teal bg-teal/5" : "border-sus-900/10 bg-sand/40 opacity-70"}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={marcado}
+                              onChange={() => setSelCand((s) => {
+                                const n = new Set(s);
+                                if (n.has(c.exame_fila_id)) n.delete(c.exame_fila_id);
+                                else n.add(c.exame_fila_id);
+                                return n;
+                              })}
+                              className="mt-0.5 h-4 w-4 accent-teal"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="truncate font-bold text-sus-950">{c.paciente_nome}</span>
+                                <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold leading-none ${c.prioridade === "urgente" ? "bg-red-100 text-red-700" : "bg-sus-900/10 text-sus-900"}`}>
+                                  {rotuloPrioridade(c.prioridade)}
+                                </span>
+                              </div>
+                              <p className="truncate text-ink/70">{c.exame}</p>
+                              <p className="mt-0.5 text-ink/55">
+                                {c.destino}{c.hora_agendada ? ` · ${c.hora_agendada}` : ""}
+                              </p>
+                            </div>
+                          </label>
+                        );
+                      })}
                     </div>
-                  </label>
-                );
-              })}
+                  );
+                });
+              })()}
               {candidatos.length === 0 && (
                 <p className="py-8 text-center text-xs text-ink/45">Nenhum agendado fora da fila. Nada a puxar.</p>
               )}
             </div>
-            <div className="flex gap-2 border-t border-sus-900/10 p-4">
-              <Button onClick={confirmarPuxar} disabled={candidatos.length === 0} className="flex-1">
+            <div className="flex flex-wrap gap-2 border-t border-sus-900/10 p-4">
+              <Button onClick={confirmarPuxar} disabled={candidatos.length === 0 || selCand.size === 0 || ignorandoPuxar} className="flex-1">
                 <Plus className="h-4 w-4" /> Adicionar {selCand.size} à fila
               </Button>
+              <button
+                type="button"
+                onClick={ignorarSelecionadosPuxar}
+                disabled={candidatos.length === 0 || selCand.size === 0 || ignorandoPuxar}
+                className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                title="Remove permanentemente os pedidos selecionados desta lista"
+              >
+                {ignorandoPuxar ? "Ignorando…" : `Ignorar selecionados (${selCand.size})`}
+              </button>
               <button onClick={() => setPuxarAberto(false)} className="rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-bold text-sus-900 hover:bg-sand">
                 Cancelar
               </button>
@@ -3825,13 +3898,32 @@ export default function QuadroViagens() {
                   </p>
                 )}
 
-                {filaCompativel.length > 0 && (
+                {filaCompativel.length > 0 && (() => {
+                  const termoFila = buscaFilaAddPax.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                  const filaFiltradaModal = termoFila
+                    ? filaCompativel.filter((f) => {
+                        const alvo = `${f.paciente_nome || ""} ${f.tratamento || ""} ${f.unidade || ""} ${f.destino || ""} ${f.data_consulta || ""}`
+                          .toLowerCase()
+                          .normalize("NFD")
+                          .replace(/[\u0300-\u036f]/g, "");
+                        return alvo.includes(termoFila);
+                      })
+                    : filaCompativel;
+                  return (
                   <div>
-                    <p className="mb-2 font-display text-sm font-bold text-sus-950">
-                      Da fila de espera para {addPaxViagem.destino} ({filaCompativel.length})
-                    </p>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-display text-sm font-bold text-sus-950">
+                        Da fila de espera para {addPaxViagem.destino} ({filaFiltradaModal.length}{termoFila ? ` de ${filaCompativel.length}` : ""})
+                      </p>
+                      <Input
+                        value={buscaFilaAddPax}
+                        onChange={(e) => setBuscaFilaAddPax(e.target.value)}
+                        placeholder="Pesquisar paciente na fila…"
+                        className="h-8 w-full sm:w-64 text-xs"
+                      />
+                    </div>
                     <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                      {filaCompativel.map((f) => {
+                      {filaFiltradaModal.map((f) => {
                         const mesmoDia = (f.data_consulta || "").slice(0, 10) === addPaxViagem.data_viagem;
                         return (
                           <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sus-900/10 bg-sand/40 p-2.5">
@@ -3867,9 +3959,13 @@ export default function QuadroViagens() {
                           </div>
                         );
                       })}
+                      {filaFiltradaModal.length === 0 && (
+                        <p className="py-4 text-center text-xs text-ink/45">Nenhum paciente na fila corresponde à pesquisa.</p>
+                      )}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 <div className="border-t border-sus-900/10 pt-4">
                   <p className="mb-2 font-display text-sm font-bold text-sus-950">

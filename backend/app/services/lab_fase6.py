@@ -366,6 +366,8 @@ def criar_solicitacao_mestre(
         ocupar_vaga(db, vaga.id, origem=origem_vaga)
         if fila:
             fila.status = "agendado"
+            if hasattr(fila, "solicitacao_mestre_id"):
+                fila.solicitacao_mestre_id = mestre.id
             db.add(fila)
         db.commit()
     except HTTPException:

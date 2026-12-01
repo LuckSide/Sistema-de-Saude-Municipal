@@ -316,6 +316,7 @@ class ExameFila(SQLModel, table=True):
     unidade_cep: str = Field(default="", max_length=10)
     # Soft delete: remoção da fila preserva histórico + timeline
     ativo: bool = Field(default=True, index=True)
+    ignorar_fila_viagem: bool = Field(default=False, index=True)
     motivo_remocao: str = Field(default="", max_length=500)
     removido_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
     removido_por: str = Field(default="", max_length=120)
