@@ -573,3 +573,158 @@ def test_rbac_apenas_administradores_sincronizam_e_importam_cnes(monkeypatch):
             assert st["codigo_ibge"] == "312810"
         finally:
             app.dependency_overrides.clear()
+
+
+def test_demas_servicos_especializados_paginacao_offset_e_xml_serv_espec(monkeypatch):
+    """Garante captura de serviços especializados na API DEMAS (1 item/offset + co_ibge + nu_comp) e no XML."""
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        _seed_usuarios_e_settings(db, codigo_ibge="312810")
+
+        servicos_demas = [
+            {
+                "nu_comp": 202607,
+                "co_ibge": 312810,
+                "co_cnes": "0435058",
+                "co_servico": "145",
+                "ds_servico": "145 - SERVICO DE DIAGNOSTICO DE LABORATORIO CLINICO",
+                "co_classificacao": "001",
+                "ds_classificacao": "001 - EXAMES BIOQUIMICOS",
+                "tp_servico": "TERCEIRIZADO",
+                "tp_caracteristica": "2",
+            },
+            {
+                "nu_comp": 202607,
+                "co_ibge": 312810,
+                "co_cnes": "2146479",
+                "co_servico": "106",
+                "ds_servico": "106 - SERVICO DE ATENCAO A SAUDE BUCAL",
+                "co_classificacao": "001",
+                "ds_classificacao": "001 - ATENDIMENTO BASICO",
+                "tp_servico": "PROPRIO",
+                "tp_caracteristica": "1",
+            },
+            # Registro de outro município não deve entrar mesmo se retornado pela API
+            {
+                "nu_comp": 202607,
+                "co_ibge": 420900,
+                "co_cnes": "9999999",
+                "co_servico": "116",
+                "ds_servico": "116 - CARDIOLOGIA",
+                "co_classificacao": "005",
+                "ds_classificacao": "005 - HEMODINAMICA",
+                "tp_servico": "PROPRIO",
+            },
+        ]
+
+        def fake_http_get(url: str, params: dict, timeout: float):
+            off = int(params.get("offset") or 0)
+            if "/cnes/estabelecimentos" in url:
+                return {
+                    "estabelecimentos": [
+                        {
+                            "codigo_cnes": 435058,
+                            "nome_fantasia": "PRO ANALISES LABORATORIO",
+                            "codigo_tipo_unidade": 39,
+                            "codigo_municipio": 312810,
+                        },
+                        {
+                            "codigo_cnes": 2146479,
+                            "nome_fantasia": "SANTA CASA DE GUAPE",
+                            "codigo_tipo_unidade": 5,
+                            "codigo_municipio": 312810,
+                        },
+                    ]
+                }
+            if "/assistencia-a-saude/cnes-estabelecimentos" in url:
+                return {"cnes_estabelecimentos": []}
+            if "/assistencia-a-saude/cnes-servicos-especializados" in url:
+                assert str(params.get("co_ibge")) == "312810"
+                # Simula API DEMAS real retornando apenas 1 registro por offset
+                if off < len(servicos_demas):
+                    return {"cnes_servicos_especializados": [servicos_demas[off]]}
+                return {"cnes_servicos_especializados": []}
+            if "/assistencia-a-saude/cnes-profissionais" in url:
+                if off == 0:
+                    return {
+                        "cnes_profissionais": [
+                            {
+                                "nu_comp": 202607,
+                                "co_ibge": 312810,
+                                "co_cnes": "2146479",
+                                "no_profissional": "DRA CLARA DEMAS",
+                                "ds_cbo": "225120 - MEDICO CARDIOLOGISTA",
+                                "nu_carga_horaria_ambul": 20,
+                                "nu_carga_hor_hosp_sus": 10,
+                                "nu_carga_horaria_total": 30,
+                                "co_ine": "0000245410",
+                                "tp_equipe": "70 - ESF",
+                                "no_area_equipe": "PSF TESTE",
+                                "co_area_equipe": "001",
+                            }
+                        ]
+                    }
+                return {"cnes_profissionais": []}
+            return {}
+
+        monkeypatch.setattr(cnes_parser_connector, "_http_get_json", fake_http_get)
+
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user_senha_ok] = lambda: db.get(User, 1)
+        try:
+            client = TestClient(app)
+            res_sync = client.post("/api/settings/cnes/sincronizar")
+            assert res_sync.status_code == 200, res_sync.text
+            body = res_sync.json()
+            assert body["unidades_criadas"] == 2
+            assert body["servicos_sincronizados"] == 2
+            assert body["equipes_ine_sincronizadas"] == 1
+            assert body["profissionais_criados"] == 1
+
+            srvs = list(db.exec(select(UnidadeServicoEspecializado)).all())
+            assert len(srvs) == 2
+            por_cod = {s.servico_codigo: s for s in srvs}
+            assert por_cod["145"].servico_descricao == "SERVICO DE DIAGNOSTICO DE LABORATORIO CLINICO"
+            assert por_cod["145"].classificacao_descricao == "EXAMES BIOQUIMICOS"
+            assert por_cod["145"].caracteristica == "TERCEIRIZADO"
+            assert por_cod["106"].caracteristica == "PROPRIO"
+
+            med = db.exec(select(Medico).where(Medico.nome == "DRA CLARA DEMAS")).first()
+            assert med is not None
+            assert med.cbo_codigo == "225120"
+            assert med.cbo_descricao == "MEDICO CARDIOLOGISTA"
+            assert med.chs_total == 30
+
+            eq = db.exec(select(EquipeSaude).where(EquipeSaude.ine == "0000245410")).first()
+            assert eq is not None
+            assert eq.nome_equipe == "PSF TESTE"
+
+            # Também valida importação XML usando tag <SERV_ESPEC><SERVICO>...</SERVICO></SERV_ESPEC>
+            xml_serv = b"""<?xml version="1.0" encoding="UTF-8"?>
+<SCNES>
+  <ESTABELECIMENTO>
+    <CO_CNES>2146479</CO_CNES>
+    <NO_FANTASIA>SANTA CASA DE GUAPE</NO_FANTASIA>
+    <SERV_ESPEC>
+      <SERVICO>
+        <CO_SERVICO>135</CO_SERVICO>
+        <DS_SERVICO>SERVICO DE REABILITACAO</DS_SERVICO>
+        <CO_CLASSIFICACAO>001</CO_CLASSIFICACAO>
+        <DS_CLASSIFICACAO>FISIOTERAPIA</DS_CLASSIFICACAO>
+      </SERVICO>
+    </SERV_ESPEC>
+  </ESTABELECIMENTO>
+</SCNES>"""
+            res_xml = client.post(
+                "/api/settings/cnes/importar",
+                files={"file": ("servicos_scnes.xml", xml_serv, "application/xml")},
+            )
+            assert res_xml.status_code == 200, res_xml.text
+            assert res_xml.json()["servicos_sincronizados"] == 1
+            assert db.exec(
+                select(UnidadeServicoEspecializado).where(
+                    UnidadeServicoEspecializado.servico_codigo == "135"
+                )
+            ).first() is not None
+        finally:
+            app.dependency_overrides.clear()

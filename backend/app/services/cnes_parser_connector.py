@@ -19,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -107,10 +108,21 @@ def _limpar_doc_lgpd(val: Any, *, max_len: int | None = None) -> str:
     return dig
 
 
-def _norm_cnes(val: Any) -> str:
+def _clean_str(val: Any) -> str:
+    if val is None:
+        return ""
+    txt = str(val).strip()
+    if txt.lower() in ("none", "null") or txt == "-":
+        return ""
+    return txt
+
+
+def _norm_cnes(val: Any, *, from_codigo_estab: bool = False) -> str:
     dig = so_digitos(_clean_str(val))
     if not dig or set(dig) == {"0"}:
         return ""
+    if from_codigo_estab and len(dig) > 7:
+        dig = dig[-7:]
     if len(dig) < 7:
         return dig.zfill(7)
     return dig[:7]
@@ -132,9 +144,21 @@ def _norm_tipo_estab(val: Any) -> str:
     txt = _clean_str(val)
     if not txt:
         return ""
+    m = re.match(r"^(\d{1,2})\s*-", txt)
+    if m:
+        return m.group(1).zfill(2)
     if txt.isdigit() and len(txt) < 2:
         return txt.zfill(2)
     return txt[:50]
+
+
+def _strip_codigo_prefix(val: Any, max_len: int = 150) -> str:
+    txt = _clean_str(val)
+    if not txt:
+        return ""
+    # Remove prefixo "145 - " ou "145 -" comum na API DEMAS
+    txt = re.sub(r"^\d{1,6}\s*-\s*", "", txt).strip()
+    return txt[:max_len]
 
 
 def _to_int(val: Any, default: int = 0) -> int:
@@ -202,7 +226,11 @@ def _first(row: dict[str, Any], *keys: str) -> Any:
 
 
 def _build_unidade_dict(row: dict[str, Any], *, ibge_fallback: str = "") -> dict[str, Any] | None:
-    cnes = _norm_cnes(_first(row, "codigo_cnes", "co_cnes", "cnes", "codigo_estabelecimento_saude"))
+    cnes_raw = _first(row, "codigo_cnes", "co_cnes", "cnes")
+    if cnes_raw is not None:
+        cnes = _norm_cnes(cnes_raw)
+    else:
+        cnes = _norm_cnes(_first(row, "codigo_estabelecimento_saude"), from_codigo_estab=True)
     if not cnes:
         return None
     nome = _clean_str(
@@ -212,6 +240,7 @@ def _build_unidade_dict(row: dict[str, Any], *, ibge_fallback: str = "") -> dict
             "no_fantasia",
             "nome_razao_social",
             "no_razao_social",
+            "no_empresarial",
             "nome",
             "nome_estabelecimento",
         )
@@ -238,7 +267,9 @@ def _build_unidade_dict(row: dict[str, Any], *, ibge_fallback: str = "") -> dict
         ),
         "codigo_ibge": ibge,
         "cnpj": so_digitos(
-            _clean_str(_first(row, "numero_cnpj_entidade", "nu_cnpj", "numero_cnpj", "cnpj", "nu_cnpj_mantenedora"))
+            _clean_str(
+                _first(row, "numero_cnpj_entidade", "numero_cnpj", "nu_cnpj", "cnpj", "nu_cnpj_mantenedora")
+            )
         )[:14],
         "responsavel_tecnico_nome": _clean_str(
             _first(row, "responsavel_tecnico_nome", "nome_diretor", "no_diretor", "nome_responsavel")
@@ -250,15 +281,28 @@ def _build_unidade_dict(row: dict[str, Any], *, ibge_fallback: str = "") -> dict
         "responsavel_tecnico_conselho": _clean_str(
             _first(row, "responsavel_tecnico_conselho", "conselho_diretor")
         )[:50],
-        "endereco": _clean_str(_first(row, "nome_logradouro", "no_logradouro", "endereco", "logradouro"))[:200],
-        "numero": _clean_str(_first(row, "numero_endereco", "nu_endereco", "numero"))[:20],
+        "endereco": _clean_str(
+            _first(row, "nome_logradouro", "no_logradouro", "endereco_estabelecimento", "endereco", "logradouro")
+        )[:200],
+        "numero": _clean_str(
+            _first(row, "numero_endereco", "nu_endereco", "numero_estabelecimento", "numero")
+        )[:20],
         "bairro": _clean_str(_first(row, "bairro", "no_bairro", "bairro_estabelecimento"))[:100],
         "municipio": _clean_str(_first(row, "nome_municipio", "no_municipio", "municipio", "descricao_municipio"))[:100],
-        "cep": so_digitos(_clean_str(_first(row, "numero_cep", "co_cep", "cep")))[:8],
-        "telefone": _clean_str(_first(row, "numero_telefone_estabelecimento", "nu_telefone", "telefone"))[:30],
+        "cep": so_digitos(
+            _clean_str(_first(row, "numero_cep", "nu_cep", "codigo_cep_estabelecimento", "co_cep", "cep"))
+        )[:8],
+        "telefone": _clean_str(
+            _first(row, "numero_telefone_estabelecimento", "nu_telefone", "telefone")
+        )[:30],
         "ativo": _norm_ativo(
-            _first(row, "estabelecimento_ativo", "st_ativo", "ativo", "tp_situacao"),
-            motivo_desab=_first(row, "codigo_motivo_desabilitacao", "co_motivo_desab"),
+            _first(row, "estabelecimento_ativo", "st_ativo", "ds_status", "ativo", "tp_situacao"),
+            motivo_desab=_first(
+                row,
+                "codigo_motivo_desabilitacao",
+                "codigo_motivo_desabilitacao_estabelecimento",
+                "co_motivo_desab",
+            ),
             dt_desativacao=_first(row, "dt_desativacao", "data_desativacao"),
             default=True,
         ),
@@ -278,12 +322,39 @@ def _build_profissional_dict(row: dict[str, Any], *, cnes_fallback: str = "") ->
     if not (nome or cns or cpf):
         return None
 
+    ds_cbo_raw = _clean_str(_first(row, "descricao_cbo", "ds_cbo", "no_cbo", "cbo_descricao"))
     cbo_codigo = _norm_cbo(_first(row, "codigo_cbo", "co_cbo", "cbo_codigo", "cbo"))
-    cbo_desc = _clean_str(_first(row, "descricao_cbo", "ds_cbo", "no_cbo", "cbo_descricao"))[:120]
+    if not cbo_codigo and ds_cbo_raw:
+        m_cbo = re.match(r"^([0-9A-Za-z]{4,6})\s*-\s*(.+)$", ds_cbo_raw)
+        if m_cbo:
+            cbo_codigo = m_cbo.group(1).upper()[:6]
+            cbo_desc = m_cbo.group(2).strip()[:120]
+        else:
+            cbo_desc = ds_cbo_raw[:120]
+    else:
+        cbo_desc = _strip_codigo_prefix(ds_cbo_raw, max_len=120) if ds_cbo_raw else ""
+
     esp = _clean_str(_first(row, "especialidade", "descricao_especialidade"))[:120] or cbo_desc
 
-    chs_amb = _to_int(_first(row, "carga_horaria_ambulatorial", "qt_carga_horaria_ambulatorial", "chs_ambulatorial"))
-    chs_hosp = _to_int(_first(row, "carga_horaria_hospitalar", "qt_carga_horaria_hospitalar", "chs_hospitalar"))
+    chs_amb = _to_int(
+        _first(
+            row,
+            "carga_horaria_ambulatorial",
+            "qt_carga_horaria_ambulatorial",
+            "nu_carga_horaria_ambul",
+            "chs_ambulatorial",
+        )
+    )
+    chs_hosp = _to_int(
+        _first(
+            row,
+            "carga_horaria_hospitalar",
+            "qt_carga_horaria_hospitalar",
+            "nu_carga_hor_hosp_sus",
+            "nu_carga_horaria_hosp",
+            "chs_hospitalar",
+        )
+    )
     chs_out = _to_int(
         _first(
             row,
@@ -291,15 +362,21 @@ def _build_profissional_dict(row: dict[str, Any], *, cnes_fallback: str = "") ->
             "carga_horaria_outras",
             "qt_carga_horaria_outras",
             "qt_carga_horaria_outros",
+            "nu_carga_horaria_outro",
             "chs_outros",
         )
     )
-    chs_total = _to_int(_first(row, "carga_horaria_total", "chs_total", "qt_carga_horaria"))
+    chs_total = _to_int(
+        _first(row, "carga_horaria_total", "nu_carga_horaria_total", "chs_total", "qt_carga_horaria")
+    )
     if chs_total == 0:
         chs_total = chs_amb + chs_hosp + chs_out
 
-    cnes_unidade = _norm_cnes(
-        _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes", "codigo_estabelecimento_saude")
+    cnes_raw = _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes")
+    cnes_unidade = (
+        _norm_cnes(cnes_raw)
+        if cnes_raw is not None
+        else _norm_cnes(_first(row, "codigo_estabelecimento_saude"), from_codigo_estab=True)
     ) or cnes_fallback
 
     return {
@@ -319,7 +396,7 @@ def _build_profissional_dict(row: dict[str, Any], *, cnes_fallback: str = "") ->
         "cbo_descricao": cbo_desc,
         "especialidade": esp,
         "vinculo": _clean_str(
-            _first(row, "tipo_vinculo", "descricao_vinculo", "vinculo", "tp_vinculo", "ind_vinculacao")
+            _first(row, "tipo_vinculo", "descricao_vinculo", "ds_vinculo", "vinculo", "tp_vinculo", "ind_vinculacao")
         ).upper()[:50],
         "chs_total": chs_total,
         "chs_ambulatorial": chs_amb,
@@ -333,8 +410,11 @@ def _build_profissional_dict(row: dict[str, Any], *, cnes_fallback: str = "") ->
 
 
 def _build_servico_dict(row: dict[str, Any], *, cnes_fallback: str = "") -> dict[str, Any] | None:
-    cnes_unidade = _norm_cnes(
-        _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes", "codigo_estabelecimento_saude")
+    cnes_raw = _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes")
+    cnes_unidade = (
+        _norm_cnes(cnes_raw)
+        if cnes_raw is not None
+        else _norm_cnes(_first(row, "codigo_estabelecimento_saude"), from_codigo_estab=True)
     ) or cnes_fallback
     serv_cod = _clean_str(_first(row, "codigo_servico", "co_servico", "servico_codigo"))[:10]
     if not serv_cod:
@@ -349,15 +429,24 @@ def _build_servico_dict(row: dict[str, Any], *, cnes_fallback: str = "") -> dict
     return {
         "cnes_unidade": cnes_unidade,
         "servico_codigo": serv_cod,
-        "servico_descricao": _clean_str(
-            _first(row, "descricao_servico", "ds_servico", "no_servico", "servico_descricao")
-        )[:150],
+        "servico_descricao": _strip_codigo_prefix(
+            _first(row, "descricao_servico", "ds_servico", "no_servico", "servico_descricao"),
+            max_len=150,
+        ),
         "classificacao_codigo": class_cod,
-        "classificacao_descricao": _clean_str(
-            _first(row, "descricao_classificacao", "ds_classificacao", "no_classificacao", "classificacao_descricao")
-        )[:150],
+        "classificacao_descricao": _strip_codigo_prefix(
+            _first(row, "descricao_classificacao", "ds_classificacao", "no_classificacao", "classificacao_descricao"),
+            max_len=150,
+        ),
         "caracteristica": _norm_caracteristica(
-            _first(row, "caracteristica", "tp_caracteristica", "ind_caracteristica", "descricao_caracteristica")
+            _first(
+                row,
+                "caracteristica",
+                "tp_servico",
+                "tp_caracteristica",
+                "ind_caracteristica",
+                "descricao_caracteristica",
+            )
         ),
         "cnes_terceiro": _norm_cnes(
             _first(row, "codigo_cnes_terceiro", "co_cnes_terceiro", "cnes_terceiro")
@@ -379,11 +468,14 @@ def _build_equipe_dict(
     if len(ine) < 10:
         ine = ine.zfill(10)
 
-    cnes_unidade = _norm_cnes(
-        _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes", "codigo_estabelecimento_saude")
+    cnes_raw = _first(row, "cnes_unidade", "codigo_cnes", "co_cnes", "cnes")
+    cnes_unidade = (
+        _norm_cnes(cnes_raw)
+        if cnes_raw is not None
+        else _norm_cnes(_first(row, "codigo_estabelecimento_saude"), from_codigo_estab=True)
     ) or cnes_fallback
     nome_equipe = _clean_str(
-        _first(row, "nome_equipe", "no_equipe", "no_referencia", "nome_referencia")
+        _first(row, "nome_equipe", "no_equipe", "no_referencia", "nome_referencia", "no_area_equipe")
     )[:150] or f"EQUIPE {ine}"
 
     return {
@@ -391,10 +483,10 @@ def _build_equipe_dict(
         "cnes_unidade": cnes_unidade,
         "nome_equipe": nome_equipe,
         "tipo_equipe": _clean_str(_first(row, "tipo_equipe", "tp_equipe", "ds_tipo_equipe"))[:100],
-        "area": _clean_str(_first(row, "area", "co_area", "ds_area"))[:50],
+        "area": _clean_str(_first(row, "area", "co_area", "co_area_equipe", "ds_area"))[:50],
         "ativo": _norm_ativo(
             _first(row, "st_ativo", "ativo"),
-            dt_desativacao=_first(row, "dt_desativacao", "data_desativacao"),
+            dt_desativacao=_first(row, "dt_desativacao", "data_desativacao", "dt_desat_equipe"),
             default=True,
         ),
         "profissionais": profissionais if profissionais is not None else [],
@@ -514,6 +606,173 @@ def _extrair_lista_demas(resp: dict[str, Any] | list[Any], preferred_keys: tuple
     return []
 
 
+def _row_matches_ibge(row: dict[str, Any], ibge6: str) -> bool:
+    """Garante que o registro retornado pertença ao município solicitado (quando informado)."""
+    if not ibge6:
+        return True
+    row_ibge = _norm_ibge(
+        _first(row, "co_ibge", "codigo_municipio", "co_municipio", "co_municipio_gestor", "codigo_ibge")
+    )
+    return not row_ibge or row_ibge == ibge6
+
+
+def _competencias_recentes(qtd_meses: int = 18) -> list[str]:
+    hoje = date.today()
+    y, m = hoje.year, hoje.month
+    out: list[str] = []
+    for _ in range(qtd_meses):
+        out.append(f"{y:04d}{m:02d}")
+        m -= 1
+        if m == 0:
+            m = 12
+            y -= 1
+    return out
+
+
+async def _descobrir_competencia_recente_demas(
+    ibge6: str,
+    *,
+    timeout: float,
+) -> tuple[str | None, bool]:
+    """Descobre a competência `nu_comp` mais recente na API DEMAS `/assistencia-a-saude/*`.
+
+    Retorna `(nu_comp | None, endpoint_nao_encontrado_404)`.
+    """
+    probe_url = f"{DEMAS_BASE_URL}/assistencia-a-saude/cnes-servicos-especializados"
+    fallback_probe_url = f"{DEMAS_BASE_URL}/assistencia-a-saude/cnes-estabelecimentos"
+    pref_keys = ("cnes_servicos_especializados", "servicos_especializados", "cnes_estabelecimentos")
+
+    # Pré-checagem rápida sem nu_comp: se vazio/404, evita sondar 18 competências à toa
+    try:
+        resp0 = await _fetch_json_async(
+            probe_url, {"co_ibge": ibge6, "limit": 1, "offset": 0}, timeout
+        )
+        items0 = [r for r in _extrair_lista_demas(resp0, pref_keys) if _row_matches_ibge(r, ibge6)]
+        if not items0:
+            return None, False
+    except _DemasNotFoundError:
+        probe_url = fallback_probe_url
+        try:
+            resp0 = await _fetch_json_async(
+                probe_url, {"co_ibge": ibge6, "limit": 1, "offset": 0}, timeout
+            )
+            items0 = [r for r in _extrair_lista_demas(resp0, pref_keys) if _row_matches_ibge(r, ibge6)]
+            if not items0:
+                return None, True
+        except _DemasNotFoundError:
+            return None, True
+
+    cands = _competencias_recentes(18)
+    for ini in range(0, len(cands), 6):
+        bloco = cands[ini : ini + 6]
+
+        async def _probe(comp: str) -> tuple[str, bool]:
+            try:
+                r = await _fetch_json_async(
+                    probe_url,
+                    {"co_ibge": ibge6, "nu_comp": comp, "limit": 1, "offset": 0},
+                    timeout,
+                )
+                its = [x for x in _extrair_lista_demas(r, pref_keys) if _row_matches_ibge(x, ibge6)]
+                return comp, bool(its)
+            except _DemasNotFoundError:
+                return comp, False
+
+        respostas = await asyncio.gather(*(_probe(c) for c in bloco))
+        encontradas = [c for c, ok in respostas if ok]
+        if encontradas:
+            return max(encontradas), False
+
+    return None, False
+
+
+async def _consultar_cnes_paginado_offset(
+    url: str,
+    preferred_keys: tuple[str, ...],
+    base_params: dict[str, Any],
+    ibge6: str,
+    *,
+    timeout: float,
+    max_items: int = 2500,
+    batch_size: int = 12,
+) -> list[dict[str, Any]]:
+    """Pagina endpoint DEMAS suportando tanto retorno em lote quanto 1 item por offset."""
+    resultados: list[dict[str, Any]] = []
+    seen_sigs: set[str] = set()
+
+    def _adicionar_se_novo(items: list[dict[str, Any]]) -> bool:
+        adicionou = False
+        for it in items:
+            if not _row_matches_ibge(it, ibge6):
+                continue
+            sig = json.dumps(it, sort_keys=True, ensure_ascii=False, default=str)
+            if sig not in seen_sigs:
+                seen_sigs.add(sig)
+                resultados.append(it)
+                adicionou = True
+        return adicionou
+
+    resp0 = await _fetch_json_async(url, {**base_params, "limit": DEMAS_PAGE_LIMIT, "offset": 0}, timeout)
+    items0 = _extrair_lista_demas(resp0, preferred_keys)
+    if not items0:
+        return []
+    if not _adicionar_se_novo(items0) and all(_row_matches_ibge(x, ibge6) for x in items0):
+        return resultados
+
+    # Caso 1: Endpoint retorna lotes (> 1 item por página, ex: /cnes/estabelecimentos)
+    if len(items0) > 1:
+        offset = len(items0)
+        for _ in range(MAX_DEMAS_PAGES):
+            if len(items0) < DEMAS_PAGE_LIMIT and offset >= DEMAS_PAGE_LIMIT:
+                # Já veio menos que o limite solicitado -> última página
+                break
+            resp = await _fetch_json_async(
+                url, {**base_params, "limit": DEMAS_PAGE_LIMIT, "offset": offset}, timeout
+            )
+            items = _extrair_lista_demas(resp, preferred_keys)
+            if not items:
+                break
+            sig_bloco = json.dumps(items[:3], sort_keys=True, ensure_ascii=False, default=str)
+            if not _adicionar_se_novo(items) and sig_bloco:
+                break
+            if len(items) < DEMAS_PAGE_LIMIT:
+                break
+            offset += len(items)
+        return resultados
+
+    # Caso 2: Endpoint retorna 1 item por offset (/assistencia-a-saude/cnes-*)
+    # Sonda offset=1 primeiro para detectar mocks sem paginação e evitar chamadas extras.
+    resp1 = await _fetch_json_async(url, {**base_params, "limit": DEMAS_PAGE_LIMIT, "offset": 1}, timeout)
+    items1 = _extrair_lista_demas(resp1, preferred_keys)
+    if not items1 or not _adicionar_se_novo(items1):
+        return resultados
+
+    sem = asyncio.Semaphore(batch_size)
+
+    async def _fetch_off(off: int) -> list[dict[str, Any]]:
+        async with sem:
+            r = await _fetch_json_async(url, {**base_params, "limit": DEMAS_PAGE_LIMIT, "offset": off}, timeout)
+            return _extrair_lista_demas(r, preferred_keys)
+
+    offset = 2
+    while offset < max_items:
+        offsets = list(range(offset, min(offset + batch_size, max_items)))
+        lote = await asyncio.gather(*(_fetch_off(off) for off in offsets))
+        parar = False
+        algum_novo = False
+        for items in lote:
+            if not items:
+                parar = True
+                break
+            if _adicionar_se_novo(items):
+                algum_novo = True
+        if parar or not algum_novo:
+            break
+        offset += len(offsets)
+
+    return resultados
+
+
 async def _consultar_endpoint_paginado(
     primary_path: str,
     fallback_path: str,
@@ -521,50 +780,34 @@ async def _consultar_endpoint_paginado(
     codigo_municipio: str,
     *,
     timeout: float,
+    param_municipio: str = "co_ibge",
+    nu_comp: str | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Consulta endpoint DEMAS com fallback 404 e paginação segura.
 
     Retorna `(registros, encontrou_404_em_ambos)`.
     """
     urls = [f"{DEMAS_BASE_URL}{primary_path}", f"{DEMAS_BASE_URL}{fallback_path}"]
-    active_url = urls[0]
-    resultados: list[dict[str, Any]] = []
-    prev_signature: str | None = None
+    base_params: dict[str, Any] = {param_municipio: codigo_municipio}
+    if nu_comp:
+        base_params["nu_comp"] = nu_comp
+    ibge6 = _norm_ibge(codigo_municipio)
 
-    for page in range(MAX_DEMAS_PAGES):
-        offset = page * DEMAS_PAGE_LIMIT
-        params = {
-            "codigo_municipio": codigo_municipio,
-            "limit": DEMAS_PAGE_LIMIT,
-            "offset": offset,
-        }
+    for idx, url in enumerate(urls):
         try:
-            resp = await _fetch_json_async(active_url, params, timeout)
+            itens = await _consultar_cnes_paginado_offset(
+                url, preferred_keys, base_params, ibge6, timeout=timeout
+            )
+            return itens, False
         except _DemasNotFoundError:
-            if page == 0 and active_url == urls[0]:
-                active_url = urls[1]
-                try:
-                    resp = await _fetch_json_async(active_url, params, timeout)
-                except _DemasNotFoundError:
-                    return [], True
-            else:
-                return resultados, page == 0
+            if idx == 0 and urls[1] != urls[0]:
+                # Se cair no fallback `/cnes/*`, ajusta parâmetro para `codigo_municipio`
+                if "/cnes/" in urls[1]:
+                    base_params = {"codigo_municipio": codigo_municipio}
+                continue
+            return [], True
 
-        items = _extrair_lista_demas(resp, preferred_keys)
-        if not items:
-            break
-
-        # Evita loop infinito caso o endpoint ignore `offset` e repita a mesma página
-        page_signature = json.dumps(items[:3], sort_keys=True, ensure_ascii=False, default=str)
-        if prev_signature is not None and page_signature == prev_signature:
-            break
-        prev_signature = page_signature
-
-        resultados.extend(items)
-        if len(items) < DEMAS_PAGE_LIMIT:
-            break
-
-    return resultados, False
+    return [], True
 
 
 async def buscar_dados_cnes_demas(codigo_ibge: str, *, timeout: float = 15.0) -> dict[str, Any]:
@@ -578,41 +821,98 @@ async def buscar_dados_cnes_demas(codigo_ibge: str, *, timeout: float = 15.0) ->
     ibge6 = ibge_digits[:6]
     payload = _empty_payload()
 
-    # 1) Estabelecimentos (obrigatório)
-    raw_estabs, estab_404 = await _consultar_endpoint_paginado(
-        "/assistencia-a-saude/cnes-estabelecimentos",
+    # Descobre a competência mais recente (nu_comp) para os endpoints /assistencia-a-saude/cnes-*
+    nu_comp, assist_404 = await _descobrir_competencia_recente_demas(ibge6, timeout=timeout)
+
+    # 1) Estabelecimentos: prioriza `/cnes/estabelecimentos` (lote único rápido com bairro/endereço)
+    #    e complementa com `/assistencia-a-saude/cnes-estabelecimentos` (ds_status / unidades extras).
+    raw_estabs_cnes, cnes_404 = await _consultar_endpoint_paginado(
         "/cnes/estabelecimentos",
+        "/assistencia-a-saude/cnes-estabelecimentos",
         ("estabelecimentos", "cnes_estabelecimentos"),
         ibge6,
         timeout=timeout,
+        param_municipio="codigo_municipio",
     )
-    if not raw_estabs and len(ibge_digits) >= 7 and ibge_digits[:7] != ibge6:
-        raw_estabs, estab_404 = await _consultar_endpoint_paginado(
-            "/assistencia-a-saude/cnes-estabelecimentos",
-            "/cnes/estabelecimentos",
-            ("estabelecimentos", "cnes_estabelecimentos"),
-            ibge_digits[:7],
-            timeout=timeout,
-        )
-    if estab_404 and not raw_estabs:
+    raw_estabs_assist: list[dict[str, Any]] = []
+    if not assist_404 and nu_comp:
+        try:
+            raw_estabs_assist, _ = await _consultar_endpoint_paginado(
+                "/assistencia-a-saude/cnes-estabelecimentos",
+                "/assistencia-a-saude/cnes-estabelecimentos",
+                ("cnes_estabelecimentos", "estabelecimentos"),
+                ibge6,
+                timeout=timeout,
+                param_municipio="co_ibge",
+                nu_comp=nu_comp,
+            )
+        except CnesIntegracaoError:
+            raw_estabs_assist = []
+
+    if cnes_404 and not raw_estabs_cnes and not raw_estabs_assist:
         raise CnesIntegracaoError(
             "Endpoint de estabelecimentos da API pública do CNES (DEMAS) não encontrado (HTTP 404).",
             status_code=502,
         )
 
-    for row in raw_estabs:
+    unidades_por_cnes: dict[str, dict[str, Any]] = {}
+    for row in raw_estabs_cnes:
         item = _build_unidade_dict(row, ibge_fallback=ibge6)
         if item:
-            payload["unidades"].append(item)
+            unidades_por_cnes[item["cnes"]] = item
+    for row in raw_estabs_assist:
+        item = _build_unidade_dict(row, ibge_fallback=ibge6)
+        if not item:
+            continue
+        atual = unidades_por_cnes.get(item["cnes"])
+        if atual is None:
+            unidades_por_cnes[item["cnes"]] = item
+        else:
+            # Enriquece campos ausentes e status oficial da competência mais recente
+            for k, v in item.items():
+                if k == "ativo":
+                    atual["ativo"] = v
+                elif v and not atual.get(k):
+                    atual[k] = v
+    payload["unidades"].extend(unidades_por_cnes.values())
 
-    # 2) Profissionais (tolerante a 404 em ambos endpoints)
-    raw_profs, prof_404 = await _consultar_endpoint_paginado(
-        "/assistencia-a-saude/cnes-profissionais",
-        "/cnes/profissionais",
-        ("profissionais", "cnes_profissionais"),
-        ibge6,
-        timeout=timeout,
-    )
+    # 2) Profissionais e Equipes (INE) + 3) Serviços Especializados (em paralelo)
+    async def _buscar_profs():
+        try:
+            return await _consultar_endpoint_paginado(
+                "/assistencia-a-saude/cnes-profissionais",
+                "/cnes/profissionais",
+                ("cnes_profissionais", "profissionais"),
+                ibge6,
+                timeout=timeout,
+                param_municipio="co_ibge",
+                nu_comp=nu_comp,
+            )
+        except CnesIntegracaoError as exc:
+            payload["avisos"].append(
+                f"Profissionais da API DEMAS indisponíveis no momento ({exc}); estabelecimentos preservados."
+            )
+            return [], False
+
+    async def _buscar_servs():
+        try:
+            return await _consultar_endpoint_paginado(
+                "/assistencia-a-saude/cnes-servicos-especializados",
+                "/cnes/servicos-especializados",
+                ("cnes_servicos_especializados", "servicos_especializados", "servicos"),
+                ibge6,
+                timeout=timeout,
+                param_municipio="co_ibge",
+                nu_comp=nu_comp,
+            )
+        except CnesIntegracaoError as exc:
+            payload["avisos"].append(
+                f"Serviços especializados da API DEMAS indisponíveis no momento ({exc}); demais dados preservados."
+            )
+            return [], False
+
+    (raw_profs, prof_404), (raw_servs, serv_404) = await asyncio.gather(_buscar_profs(), _buscar_servs())
+
     if prof_404:
         payload["avisos"].append(
             "Endpoint de profissionais da API DEMAS retornou 404; apenas estabelecimentos foram sincronizados."
@@ -641,28 +941,15 @@ async def buscar_dados_cnes_demas(codigo_ibge: str, *, timeout: float = 15.0) ->
                         )
         payload["equipes"].extend(equipes_map.values())
 
-    # 3) Serviços Especializados (tolerante a 404 ou indisponibilidade)
-    try:
-        raw_servs, serv_404 = await _consultar_endpoint_paginado(
-            "/assistencia-a-saude/cnes-servicos-especializados",
-            "/cnes/servicos-especializados",
-            ("servicos_especializados", "servicos", "cnes_servicos_especializados"),
-            ibge6,
-            timeout=timeout,
-        )
-        if serv_404:
-            payload["avisos"].append(
-                "Endpoint de serviços especializados da API DEMAS indisponível (404); etapas anteriores preservadas."
-            )
-        else:
-            for row in raw_servs:
-                srv = _build_servico_dict(row)
-                if srv:
-                    payload["servicos"].append(srv)
-    except CnesIntegracaoError as exc:
+    if serv_404:
         payload["avisos"].append(
-            f"Serviços especializados da API DEMAS indisponíveis no momento ({exc}); demais dados preservados."
+            "Endpoint de serviços especializados da API DEMAS indisponível (404); etapas anteriores preservadas."
         )
+    else:
+        for row in raw_servs:
+            srv = _build_servico_dict(row)
+            if srv:
+                payload["servicos"].append(srv)
 
     return payload
 
