@@ -301,3 +301,19 @@ def test_construir_query_pec_inclui_no_acs_pec():
     assert "tb_cds_prof" in sql
     assert "tb_fat_cad_individual" in sql
     assert "515105%" in sql
+
+    cols_pec_cns = {
+        "tb_cidadao": cols_pec["tb_cidadao"],
+        "tb_cds_cad_individual": {"co_seq_cds_cad_individual", "co_cidadao", "co_cds_prof", "st_versao_atual", "dt_cad_individual"},
+        "tb_cds_prof": {"co_seq_cds_prof", "nu_cns"},
+        "tb_prof": {"co_seq_prof", "nu_cns", "no_profissional"},
+        "tb_fat_cidadao_pec": cols_pec["tb_fat_cidadao_pec"],
+        "tb_fat_cidadao_territorio": {"co_seq_fat_cidadao_territorio", "co_fat_cidadao_pec", "co_dim_profissional", "co_dim_cbo", "co_dim_tempo"},
+        "tb_fat_visita_domiciliar": {"co_seq_fat_visita_domiciliar", "co_fat_cidadao_pec", "co_dim_profissional", "co_dim_cbo", "co_dim_tempo"},
+        "tb_dim_profissional": cols_pec["tb_dim_profissional"],
+        "tb_dim_cbo": cols_pec["tb_dim_cbo"],
+    }
+    sql2 = _construir_query_pec(cols_pec_cns)
+    assert "pf_cds.nu_cns" in sql2
+    assert "tb_fat_cidadao_territorio" in sql2
+    assert "tb_fat_visita_domiciliar" in sql2

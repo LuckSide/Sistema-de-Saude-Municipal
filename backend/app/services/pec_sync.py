@@ -500,6 +500,8 @@ def _inspecionar_colunas_pec(pec_conn) -> dict[str, set[str]]:
                       'tb_profissional',
                       'tb_dim_profissional',
                       'tb_fat_cad_individual',
+                      'tb_fat_cidadao_territorio',
+                      'tb_fat_visita_domiciliar',
                       'tb_cds_cad_domiciliar',
                       'tb_lotacao',
                       'tb_equipe',
@@ -558,6 +560,8 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     prof_tbl = "tb_prof" if cols_pec.get("tb_prof") else ("tb_profissional" if cols_pec.get("tb_profissional") else "")
     dp_cols = cols_pec.get("tb_dim_profissional", set())
     fat_fci_cols = cols_pec.get("tb_fat_cad_individual", set())
+    fat_terr_cols = cols_pec.get("tb_fat_cidadao_territorio", set())
+    fat_vd_cols = cols_pec.get("tb_fat_visita_domiciliar", set())
     dcbo_cols = cols_pec.get("tb_dim_cbo", set())
 
     def _primeira_col(cols: set[str], cands: tuple[str, ...]) -> str | None:
@@ -623,6 +627,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 "tp_cds_tipo_saida",
                 "co_dim_tipo_saida_cadastro",
                 "co_cds_prof",
+                "co_cds_prof_cadastrante",
                 "co_prof",
                 "co_profissional",
                 "no_profissional",
@@ -646,16 +651,31 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 acs_exprs.append(f"NULLIF(TRIM(v.{ac}::text), '')")
 
     join_cds_prof = ""
+    join_cds_prof_nome = ""
     cds_prof_pk = _primeira_col(cds_prof_cols, ("co_seq_cds_prof", "co_cds_prof"))
     cds_prof_nome = _primeira_col(cds_prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
-    if join_fci and "co_cds_prof" in fci_cols and cds_prof_pk and cds_prof_nome:
-        join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.co_cds_prof"
-        acs_exprs.append(f"NULLIF(TRIM(cds_p.{cds_prof_nome}::text), '')")
+    cds_prof_cns = _primeira_col(cds_prof_cols, ("nu_cns", "co_cns_prof", "nu_cns_profissional"))
+    fci_cds_fk = _primeira_col(fci_cols, ("co_cds_prof", "co_cds_prof_cadastrante"))
+    prof_pk = _primeira_col(prof_cols, ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional"))
+    prof_nome = _primeira_col(prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
+    prof_cns = _primeira_col(prof_cols, ("nu_cns", "nu_cns_profissional"))
+    dp_pk = _primeira_col(dp_cols, ("co_seq_dim_profissional", "co_dim_profissional"))
+    dp_nome = _primeira_col(dp_cols, ("no_profissional", "no_prof"))
+    dp_cns = _primeira_col(dp_cols, ("nu_cns",))
+
+    if join_fci and fci_cds_fk and cds_prof_pk:
+        join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.{fci_cds_fk}"
+        if cds_prof_nome:
+            acs_exprs.append(f"NULLIF(TRIM(cds_p.{cds_prof_nome}::text), '')")
+        elif cds_prof_cns and prof_tbl and prof_cns and prof_nome:
+            join_cds_prof_nome = f"LEFT JOIN {prof_tbl} pf_cds ON NULLIF(TRIM(pf_cds.{prof_cns}::text), '') = NULLIF(TRIM(cds_p.{cds_prof_cns}::text), '')"
+            acs_exprs.append(f"NULLIF(TRIM(pf_cds.{prof_nome}::text), '')")
+        elif cds_prof_cns and dp_cns and dp_nome:
+            join_cds_prof_nome = f"LEFT JOIN tb_dim_profissional dp_cds ON NULLIF(TRIM(dp_cds.{dp_cns}::text), '') = NULLIF(TRIM(cds_p.{cds_prof_cns}::text), '')"
+            acs_exprs.append(f"NULLIF(TRIM(dp_cds.{dp_nome}::text), '')")
 
     join_prof_fci = ""
     fci_prof_fk = _primeira_col(fci_cols, ("co_prof", "co_profissional"))
-    prof_pk = _primeira_col(prof_cols, ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional"))
-    prof_nome = _primeira_col(prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
     if join_fci and fci_prof_fk and prof_tbl and prof_pk and prof_nome:
         join_prof_fci = f"LEFT JOIN {prof_tbl} pf_fci ON pf_fci.{prof_pk} = fci.{fci_prof_fk}"
         acs_exprs.append(f"NULLIF(TRIM(pf_fci.{prof_nome}::text), '')")
@@ -663,40 +683,46 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     if join_fci and "no_profissional" in fci_cols:
         acs_exprs.append("NULLIF(TRIM(fci.no_profissional::text), '')")
 
-    join_fat_fci = ""
-    dp_pk = _primeira_col(dp_cols, ("co_seq_dim_profissional", "co_dim_profissional"))
-    dp_nome = _primeira_col(dp_cols, ("no_profissional", "no_prof"))
-    fat_fci_fk_col = "co_fat_cidadao_pec" if (tem_f and "co_seq_fat_cidadao_pec" in f_cols and "co_fat_cidadao_pec" in fat_fci_cols) else (
-        "co_cidadao" if "co_cidadao" in fat_fci_cols else ""
-    )
-    fat_fci_parent_expr = "f.co_seq_fat_cidadao_pec" if fat_fci_fk_col == "co_fat_cidadao_pec" else "c.co_seq_cidadao"
-    if fat_fci_fk_col and "co_dim_profissional" in fat_fci_cols and dp_pk and dp_nome:
-        fat_where = [f"ffci.{fat_fci_fk_col} = {fat_fci_parent_expr}"]
-        if "st_ficha_inativa" in fat_fci_cols:
-            fat_where.append("COALESCE(ffci.st_ficha_inativa, 0) = 0")
+    def _montar_lateral_fat_acs(tbl: str, tbl_cols: set[str], alias: str, seq_col: str, only_acs_cbo: bool) -> str:
+        fk_col = "co_fat_cidadao_pec" if (tem_f and "co_seq_fat_cidadao_pec" in f_cols and "co_fat_cidadao_pec" in tbl_cols) else (
+            "co_cidadao" if "co_cidadao" in tbl_cols else ""
+        )
+        parent_expr = "f.co_seq_fat_cidadao_pec" if fk_col == "co_fat_cidadao_pec" else "c.co_seq_cidadao"
+        if not (fk_col and "co_dim_profissional" in tbl_cols and dp_pk and dp_nome):
+            return ""
+        wh = [f"{alias}_sub.{fk_col} = {parent_expr}"]
+        if "st_ficha_inativa" in tbl_cols:
+            wh.append(f"COALESCE({alias}_sub.st_ficha_inativa, 0) = 0")
         dcbo_join = ""
-        fat_order = []
+        ord_parts = []
         dcbo_pk = _primeira_col(dcbo_cols, ("co_seq_dim_cbo", "co_dim_cbo"))
         dcbo_num = _primeira_col(dcbo_cols, ("nu_cbo", "co_cbo"))
-        if "co_dim_cbo" in fat_fci_cols and dcbo_pk and dcbo_num:
-            dcbo_join = f"LEFT JOIN tb_dim_cbo dcbo_ffci ON dcbo_ffci.{dcbo_pk} = ffci.co_dim_cbo"
-            fat_order.append(f"CASE WHEN dcbo_ffci.{dcbo_num}::text LIKE '515105%' THEN 0 ELSE 1 END")
-        if "co_dim_tempo" in fat_fci_cols:
-            fat_order.append("ffci.co_dim_tempo DESC NULLS LAST")
-        if "co_seq_fat_cad_individual" in fat_fci_cols:
-            fat_order.append("ffci.co_seq_fat_cad_individual DESC")
-        fat_order_sql = ", ".join(fat_order) or "1"
-        join_fat_fci = (
+        if "co_dim_cbo" in tbl_cols and dcbo_pk and dcbo_num:
+            dcbo_join = f"LEFT JOIN tb_dim_cbo {alias}_cbo ON {alias}_cbo.{dcbo_pk} = {alias}_sub.co_dim_cbo"
+            if only_acs_cbo:
+                wh.append(f"{alias}_cbo.{dcbo_num}::text LIKE '515105%'")
+            else:
+                ord_parts.append(f"CASE WHEN {alias}_cbo.{dcbo_num}::text LIKE '515105%' THEN 0 ELSE 1 END")
+        if "co_dim_tempo" in tbl_cols:
+            ord_parts.append(f"{alias}_sub.co_dim_tempo DESC NULLS LAST")
+        if seq_col in tbl_cols:
+            ord_parts.append(f"{alias}_sub.{seq_col} DESC")
+        ord_sql = ", ".join(ord_parts) or "1"
+        acs_exprs.append(f"NULLIF(TRIM({alias}.no_prof_fat::text), '')")
+        return (
             f"LEFT JOIN LATERAL ("
-            f"SELECT dp_ffci.{dp_nome} AS no_prof_fat "
-            f"FROM tb_fat_cad_individual ffci "
+            f"SELECT {alias}_dp.{dp_nome} AS no_prof_fat "
+            f"FROM {tbl} {alias}_sub "
             f"{dcbo_join} "
-            f"JOIN tb_dim_profissional dp_ffci ON dp_ffci.{dp_pk} = ffci.co_dim_profissional "
-            f"WHERE {' AND '.join(fat_where)} "
-            f"ORDER BY {fat_order_sql} LIMIT 1"
-            f") fat_acs ON TRUE"
+            f"JOIN tb_dim_profissional {alias}_dp ON {alias}_dp.{dp_pk} = {alias}_sub.co_dim_profissional "
+            f"WHERE {' AND '.join(wh)} "
+            f"ORDER BY {ord_sql} LIMIT 1"
+            f") {alias} ON TRUE"
         )
-        acs_exprs.append("NULLIF(TRIM(fat_acs.no_prof_fat::text), '')")
+
+    join_fat_terr = _montar_lateral_fat_acs("tb_fat_cidadao_territorio", fat_terr_cols, "fat_terr", "co_seq_fat_cidadao_territorio", False)
+    join_fat_fci = _montar_lateral_fat_acs("tb_fat_cad_individual", fat_fci_cols, "fat_acs", "co_seq_fat_cad_individual", False)
+    join_fat_vd = _montar_lateral_fat_acs("tb_fat_visita_domiciliar", fat_vd_cols, "fat_vd", "co_seq_fat_visita_domiciliar", True)
 
     sel_acs = f"COALESCE({', '.join(acs_exprs)}, '') AS no_acs_pec" if acs_exprs else "'' AS no_acs_pec"
 
@@ -854,8 +880,11 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             {join_saida}
             {join_fci}
             {join_cds_prof}
+            {join_cds_prof_nome}
             {join_prof_fci}
+            {join_fat_terr}
             {join_fat_fci}
+            {join_fat_vd}
             {join_u}
             {join_e}
             ORDER BY {inner_order_sql}
@@ -2113,6 +2142,27 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         log.total_removidos_inativos = total_removidos_inativos
         log.total_erros = total_erros
         log.duracao_segundos = duracao
+        acs_diag = {
+            t: sorted(c for c in cols_pec.get(t, set()) if any(k in c for k in ("prof", "acs", "cbo", "micro", "cns", "cidadao")))[:15]
+            for t in (
+                "tb_ods_cidadaos_vinculados",
+                "tb_acomp_cidadaos_vinculados",
+                "tb_cds_cad_individual",
+                "tb_cds_prof",
+                "tb_prof",
+                "tb_profissional",
+                "tb_dim_profissional",
+                "tb_fat_cidadao_territorio",
+                "tb_fat_cad_individual",
+                "tb_fat_visita_domiciliar",
+                "tb_lotacao",
+            )
+            if cols_pec.get(t)
+        }
+        log.detalhes = _json.dumps(
+            {"acs_lotacao_mapa": len(mapa_acs_lotacao), "acs_colunas_pec": acs_diag},
+            ensure_ascii=False,
+        )[:2000]
         log.mensagem = (
             f"Sincronização concluída em {duracao}s: {total_lidos} cidadãos lidos do e-SUS PEC, "
             f"{total_inseridos} novos cadastros, {total_atualizados} atualizados, "
