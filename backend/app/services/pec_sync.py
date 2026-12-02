@@ -186,6 +186,24 @@ def nomes_sao_compativeis(nome1: Optional[str], nome2: Optional[str]) -> bool:
     return True
 
 
+def _nomes_similares_mesmo_documento(nome1: Optional[str], nome2: Optional[str]) -> bool:
+    """Aceita pequenas variações ortográficas ou troca de ordem de sobrenomes quando CPF/CNS já coincide."""
+    if nomes_sao_compativeis(nome1, nome2):
+        return True
+    s1 = normalizar_nome_sem_prep(nome1)
+    s2 = normalizar_nome_sem_prep(nome2)
+    if not s1 or not s2:
+        return False
+    t1 = s1.split()
+    t2 = s2.split()
+    if len(t1) >= 2 and sorted(t1) == sorted(t2):
+        return True
+    if t1 and t2 and SequenceMatcher(None, s1, s2).ratio() >= 0.82:
+        if SequenceMatcher(None, t1[0], t2[0]).ratio() >= 0.75 and SequenceMatcher(None, t1[-1], t2[-1]).ratio() >= 0.75:
+            return True
+    return False
+
+
 def calcular_completude_endereco(logr: str, num: str, comp: str, bairro: str, cep: str) -> int:
     """Calcula score de completude e qualidade do endereço para priorização contra duplicatas."""
     score = 0
@@ -476,7 +494,17 @@ def _inspecionar_colunas_pec(pec_conn) -> dict[str, set[str]]:
                       'tb_localidade',
                       'tb_municipio',
                       'tb_dim_municipio',
-                      'tb_cds_cad_individual'
+                      'tb_cds_cad_individual',
+                      'tb_cds_prof',
+                      'tb_prof',
+                      'tb_profissional',
+                      'tb_dim_profissional',
+                      'tb_fat_cad_individual',
+                      'tb_cds_cad_domiciliar',
+                      'tb_lotacao',
+                      'tb_equipe',
+                      'tb_cbo',
+                      'tb_dim_cbo'
                   )
                 """
             )
@@ -525,6 +553,18 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     mun_cols = cols_pec.get("tb_municipio", set())
     dm_cols = cols_pec.get("tb_dim_municipio", set())
     fci_cols = cols_pec.get("tb_cds_cad_individual", set())
+    cds_prof_cols = cols_pec.get("tb_cds_prof", set())
+    prof_cols = cols_pec.get("tb_prof", set()) or cols_pec.get("tb_profissional", set())
+    prof_tbl = "tb_prof" if cols_pec.get("tb_prof") else ("tb_profissional" if cols_pec.get("tb_profissional") else "")
+    dp_cols = cols_pec.get("tb_dim_profissional", set())
+    fat_fci_cols = cols_pec.get("tb_fat_cad_individual", set())
+    dcbo_cols = cols_pec.get("tb_dim_cbo", set())
+
+    def _primeira_col(cols: set[str], cands: tuple[str, ...]) -> str | None:
+        for c_name in cands:
+            if c_name in cols:
+                return c_name
+        return None
 
     logger.info(
         "PEC Sync: tabela de cidadãos vinculados detectada = %s",
@@ -582,6 +622,10 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 "co_cds_tipo_saida",
                 "tp_cds_tipo_saida",
                 "co_dim_tipo_saida_cadastro",
+                "co_cds_prof",
+                "co_prof",
+                "co_profissional",
+                "no_profissional",
             )
             if col in fci_cols
         ]
@@ -593,6 +637,68 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 f"ORDER BY {order_fci_sql} LIMIT 1"
                 f") fci ON TRUE"
             )
+
+    # Joins opcionais para descobrir o ACS / profissional responsável pelo cadastro
+    acs_exprs: list[str] = []
+    if tabela_v:
+        for ac in ("no_acs", "no_profissional_acs", "no_agente_saude", "no_profissional"):
+            if ac in v_cols:
+                acs_exprs.append(f"NULLIF(TRIM(v.{ac}::text), '')")
+
+    join_cds_prof = ""
+    cds_prof_pk = _primeira_col(cds_prof_cols, ("co_seq_cds_prof", "co_cds_prof"))
+    cds_prof_nome = _primeira_col(cds_prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
+    if join_fci and "co_cds_prof" in fci_cols and cds_prof_pk and cds_prof_nome:
+        join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.co_cds_prof"
+        acs_exprs.append(f"NULLIF(TRIM(cds_p.{cds_prof_nome}::text), '')")
+
+    join_prof_fci = ""
+    fci_prof_fk = _primeira_col(fci_cols, ("co_prof", "co_profissional"))
+    prof_pk = _primeira_col(prof_cols, ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional"))
+    prof_nome = _primeira_col(prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
+    if join_fci and fci_prof_fk and prof_tbl and prof_pk and prof_nome:
+        join_prof_fci = f"LEFT JOIN {prof_tbl} pf_fci ON pf_fci.{prof_pk} = fci.{fci_prof_fk}"
+        acs_exprs.append(f"NULLIF(TRIM(pf_fci.{prof_nome}::text), '')")
+
+    if join_fci and "no_profissional" in fci_cols:
+        acs_exprs.append("NULLIF(TRIM(fci.no_profissional::text), '')")
+
+    join_fat_fci = ""
+    dp_pk = _primeira_col(dp_cols, ("co_seq_dim_profissional", "co_dim_profissional"))
+    dp_nome = _primeira_col(dp_cols, ("no_profissional", "no_prof"))
+    fat_fci_fk_col = "co_fat_cidadao_pec" if (tem_f and "co_seq_fat_cidadao_pec" in f_cols and "co_fat_cidadao_pec" in fat_fci_cols) else (
+        "co_cidadao" if "co_cidadao" in fat_fci_cols else ""
+    )
+    fat_fci_parent_expr = "f.co_seq_fat_cidadao_pec" if fat_fci_fk_col == "co_fat_cidadao_pec" else "c.co_seq_cidadao"
+    if fat_fci_fk_col and "co_dim_profissional" in fat_fci_cols and dp_pk and dp_nome:
+        fat_where = [f"ffci.{fat_fci_fk_col} = {fat_fci_parent_expr}"]
+        if "st_ficha_inativa" in fat_fci_cols:
+            fat_where.append("COALESCE(ffci.st_ficha_inativa, 0) = 0")
+        dcbo_join = ""
+        fat_order = []
+        dcbo_pk = _primeira_col(dcbo_cols, ("co_seq_dim_cbo", "co_dim_cbo"))
+        dcbo_num = _primeira_col(dcbo_cols, ("nu_cbo", "co_cbo"))
+        if "co_dim_cbo" in fat_fci_cols and dcbo_pk and dcbo_num:
+            dcbo_join = f"LEFT JOIN tb_dim_cbo dcbo_ffci ON dcbo_ffci.{dcbo_pk} = ffci.co_dim_cbo"
+            fat_order.append(f"CASE WHEN dcbo_ffci.{dcbo_num}::text LIKE '515105%' THEN 0 ELSE 1 END")
+        if "co_dim_tempo" in fat_fci_cols:
+            fat_order.append("ffci.co_dim_tempo DESC NULLS LAST")
+        if "co_seq_fat_cad_individual" in fat_fci_cols:
+            fat_order.append("ffci.co_seq_fat_cad_individual DESC")
+        fat_order_sql = ", ".join(fat_order) or "1"
+        join_fat_fci = (
+            f"LEFT JOIN LATERAL ("
+            f"SELECT dp_ffci.{dp_nome} AS no_prof_fat "
+            f"FROM tb_fat_cad_individual ffci "
+            f"{dcbo_join} "
+            f"JOIN tb_dim_profissional dp_ffci ON dp_ffci.{dp_pk} = ffci.co_dim_profissional "
+            f"WHERE {' AND '.join(fat_where)} "
+            f"ORDER BY {fat_order_sql} LIMIT 1"
+            f") fat_acs ON TRUE"
+        )
+        acs_exprs.append("NULLIF(TRIM(fat_acs.no_prof_fat::text), '')")
+
+    sel_acs = f"COALESCE({', '.join(acs_exprs)}, '') AS no_acs_pec" if acs_exprs else "'' AS no_acs_pec"
 
     faleceu_exprs = []
     if "st_faleceu" in c_cols:
@@ -738,7 +844,8 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 {sel_cnes} AS nu_cnes,
                 {sel_unidade},
                 {sel_ine} AS nu_ine,
-                {sel_equipe} AS no_equipe
+                {sel_equipe} AS no_equipe,
+                {sel_acs}
             FROM tb_cidadao c
             {join_v}
             {join_f}
@@ -746,6 +853,9 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             {join_dm}
             {join_saida}
             {join_fci}
+            {join_cds_prof}
+            {join_prof_fci}
+            {join_fat_fci}
             {join_u}
             {join_e}
             ORDER BY {inner_order_sql}
@@ -754,6 +864,69 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                  sub_pec.dt_atualizado DESC NULLS LAST,
                  sub_pec.co_seq_cidadao DESC;
     """
+
+
+def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> dict[tuple[str, str], str]:
+    """Carrega mapa (nu_ine, nu_micro_area) -> nome do ACS a partir de tb_lotacao quando disponível."""
+    lot_cols = cols_pec.get("tb_lotacao", set())
+    eq_cols = cols_pec.get("tb_equipe", set())
+    prof_cols = cols_pec.get("tb_prof", set()) or cols_pec.get("tb_profissional", set())
+    prof_tbl = "tb_prof" if cols_pec.get("tb_prof") else ("tb_profissional" if cols_pec.get("tb_profissional") else "")
+    cbo_cols = cols_pec.get("tb_cbo", set())
+
+    micro_col = next((c for c in ("nu_micro_area", "nu_microarea", "no_micro_area") if c in lot_cols), None)
+    if not (lot_cols and micro_col and eq_cols and prof_tbl and prof_cols):
+        return {}
+
+    eq_pk = next((c for c in ("co_seq_equipe", "co_equipe") if c in eq_cols), None)
+    lot_eq_fk = next((c for c in ("co_equipe", "co_seq_equipe") if c in lot_cols), None)
+    lot_prof_fk = next((c for c in ("co_prof", "co_profissional", "co_ator_papel") if c in lot_cols), None)
+    prof_pk = next((c for c in ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional") if c in prof_cols), None)
+    prof_nome = next((c for c in ("no_profissional", "no_prof", "no_pessoa") if c in prof_cols), None)
+    if not (eq_pk and "nu_ine" in eq_cols and lot_eq_fk and lot_prof_fk and prof_pk and prof_nome):
+        return {}
+
+    cbo_join = ""
+    cbo_filter = ""
+    lot_cbo_fk = next((c for c in ("co_cbo", "co_seq_cbo") if c in lot_cols), None)
+    cbo_pk = next((c for c in ("co_seq_cbo", "co_cbo") if c in cbo_cols), None)
+    cbo_cod = next((c for c in ("co_cbo", "nu_cbo") if c in cbo_cols), None)
+    if lot_cbo_fk and cbo_pk and cbo_cod:
+        cbo_join = f"LEFT JOIN tb_cbo cb ON cb.{cbo_pk} = l.{lot_cbo_fk}"
+        cbo_filter = f"AND cb.{cbo_cod}::text LIKE '515105%'"
+    elif "co_cbo" in lot_cols:
+        cbo_filter = "AND l.co_cbo::text LIKE '515105%'"
+
+    ativo_filter = "AND COALESCE(l.st_ativo::text, '1') IN ('1', 'true', 't', 'TRUE')" if "st_ativo" in lot_cols else ""
+    sql = f"""
+        SELECT DISTINCT ON (TRIM(e.nu_ine::text), TRIM(l.{micro_col}::text))
+            TRIM(e.nu_ine::text) AS nu_ine,
+            TRIM(l.{micro_col}::text) AS microarea,
+            TRIM(p.{prof_nome}::text) AS no_acs
+        FROM tb_lotacao l
+        JOIN tb_equipe e ON e.{eq_pk} = l.{lot_eq_fk}
+        JOIN {prof_tbl} p ON p.{prof_pk} = l.{lot_prof_fk}
+        {cbo_join}
+        WHERE NULLIF(TRIM(l.{micro_col}::text), '') IS NOT NULL
+          AND NULLIF(TRIM(e.nu_ine::text), '') IS NOT NULL
+          AND NULLIF(TRIM(p.{prof_nome}::text), '') IS NOT NULL
+          {cbo_filter}
+          {ativo_filter}
+    """
+    mapa: dict[tuple[str, str], str] = {}
+    try:
+        for r in pec_conn.execute(text(sql)).mappings():
+            ine = str(r.get("nu_ine") or "").strip()
+            ma = str(r.get("microarea") or "").strip()
+            acs = str(r.get("no_acs") or "").strip()
+            if ine and ma and acs:
+                mapa[(ine, ma)] = acs
+                if ma.isdigit():
+                    mapa[(ine, ma.zfill(2))] = acs
+                    mapa[(ine, str(int(ma)))] = acs
+    except Exception:
+        pass
+    return mapa
 
 
 def _construir_query_enderecos_pec(cols_pec: dict[str, set[str]]) -> str:
@@ -843,26 +1016,41 @@ def _registros_compatíveis_para_mescla(p1: Paciente, p2: Paciente) -> bool:
     """Confirma que dois cadastros locais podem ser da mesma pessoa sem conflito rígido."""
     cpf1, cpf2 = limpar_cpf(p1.cpf), limpar_cpf(p2.cpf)
     cns1, cns2 = limpar_cns(p1.cns), limpar_cns(p2.cns)
+    mesmo_cpf = bool(cpf1 and cpf1 == cpf2)
+    mesmo_cns = bool(cns1 and cns2 and cns1 == cns2)
+    nomes_doc_ok = _nomes_similares_mesmo_documento(p1.nome, p2.nome)
     mesmo_cns_forte = bool(
-        cns1
-        and cns2
-        and cns1 == cns2
+        mesmo_cns
         and p1.nascimento
         and p2.nascimento
         and abs((p1.nascimento - p2.nascimento).days) <= 2
-        and nomes_sao_compativeis(p1.nome, p2.nome)
+        and nomes_doc_ok
         and comparar_nomes_mae(p1.nome_mae, p2.nome_mae)
     )
     if cpf1 and cpf2 and cpf1 != cpf2 and not mesmo_cns_forte:
         return False
-    if cns1 and cns2 and cns1 != cns2 and not (cpf1 and cpf1 == cpf2):
+    # Mesmo CNS sem conflito de CPF e nome compatível/similar = mesma pessoa (tolera erro de digitação em nascimento/mãe)
+    if mesmo_cns and nomes_doc_ok and not (cpf1 and cpf2 and cpf1 != cpf2):
+        return True
+    nome_sp1 = normalizar_nome_sem_prep(p1.nome)
+    nome_sp2 = normalizar_nome_sem_prep(p2.nome)
+    mesmo_nome_completo_e_nasc = bool(
+        nome_sp1
+        and nome_sp1 == nome_sp2
+        and len(nome_sp1.split()) >= 3
+        and p1.nascimento
+        and p2.nascimento
+        and p1.nascimento == p2.nascimento
+        and not (cpf1 and cpf2)
+    )
+    if cns1 and cns2 and cns1 != cns2 and not mesmo_cpf and not mesmo_nome_completo_e_nasc:
         return False
     if p1.nascimento and p2.nascimento and p1.nascimento != p2.nascimento:
         diff_dias = abs((p1.nascimento - p2.nascimento).days)
-        if not (cpf1 and cpf1 == cpf2) and not (cns1 and cns1 == cns2 and diff_dias <= 2 and nomes_sao_compativeis(p1.nome, p2.nome)):
+        if not mesmo_cpf and not (mesmo_cns and diff_dias <= 2 and nomes_doc_ok):
             return False
     if not comparar_nomes_mae(p1.nome_mae, p2.nome_mae):
-        if not (cpf1 and cpf1 == cpf2):
+        if not mesmo_cpf and not mesmo_nome_completo_e_nasc:
             return False
     return True
 
@@ -964,6 +1152,8 @@ def _consolidar_campos_master_em_memoria(
         master.equipe_esf = dup.equipe_esf
     if not master.microarea and dup.microarea:
         master.microarea = dup.microarea
+    if not master.acs_nome and dup.acs_nome:
+        master.acs_nome = dup.acs_nome
 
     sit_m = (getattr(master, "situacao_cadastral", None) or "ativo").lower()
     sit_d = (getattr(dup, "situacao_cadastral", None) or "ativo").lower()
@@ -1546,6 +1736,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         with pec_engine.connect() as pec_conn:
             cols_pec = _inspecionar_colunas_pec(pec_conn)
             query_pec = text(_construir_query_pec(cols_pec))
+            mapa_acs_lotacao = _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec)
             result = pec_conn.execute(query_pec)
             batch_count = 0
 
@@ -1581,7 +1772,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 or not dt_nasc
                                 or cand.nascimento == dt_nasc
                                 or abs((cand.nascimento - dt_nasc).days) <= 2
-                                or nomes_sao_compativeis(cand.nome, nome)
+                                or _nomes_similares_mesmo_documento(cand.nome, nome)
                             ):
                                 if cid not in candidatos_ids:
                                     candidatos_ids.append(cid)
@@ -1591,17 +1782,20 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             if not cand:
                                 continue
                             cpf_c = limpar_cpf(cand.cpf)
-                            mesmo_nome_e_mae = nomes_sao_compativeis(cand.nome, nome) and comparar_nomes_mae(cand.nome_mae, nome_mae_raw)
+                            nomes_doc_ok = _nomes_similares_mesmo_documento(cand.nome, nome)
+                            mesmo_nome_e_mae = nomes_doc_ok and comparar_nomes_mae(cand.nome_mae, nome_mae_raw)
                             if cpf and cpf_c and cpf != cpf_c:
                                 if not (dt_nasc and cand.nascimento and abs((cand.nascimento - dt_nasc).days) <= 2 and mesmo_nome_e_mae):
                                     continue
-                            if dt_nasc and cand.nascimento and dt_nasc != cand.nascimento:
-                                if not (abs((cand.nascimento - dt_nasc).days) <= 2 and nomes_sao_compativeis(cand.nome, nome)):
+                            elif dt_nasc and cand.nascimento and dt_nasc != cand.nascimento:
+                                # Mesmo CNS sem conflito de CPF: aceita qualquer diferença de nascimento se o nome for compatível/similar
+                                if not nomes_doc_ok and abs((cand.nascimento - dt_nasc).days) > 2:
                                     continue
                             if cid not in candidatos_ids:
                                 candidatos_ids.append(cid)
 
                         if nome_norm and dt_nasc_str:
+                            nome_completo_3_ou_mais = len(nome_sp.split()) >= 3
                             for cid in (nome_nasc_map.get((nome_norm, dt_nasc_str), []) + nome_sp_nasc_map.get((nome_sp, dt_nasc_str), [])):
                                 if cid in candidatos_ids:
                                     continue
@@ -1612,7 +1806,9 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 if cpf and cpf_c and cpf != cpf_c:
                                     continue
                                 if not comparar_nomes_mae(cand.nome_mae, nome_mae_raw):
-                                    continue
+                                    # Se nome completo (3+ termos) e nascimento são idênticos e não há conflito de CPF, ainda consolida
+                                    if not (nome_completo_3_ou_mais and not (cpf and cpf_c)):
+                                        continue
                                 candidatos_ids.append(cid)
 
                         # Legado sem nascimento e sem CPF/CNS com nome idêntico e mãe compatível
@@ -1665,6 +1861,11 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             cnes_raw = str(row_map.get("nu_cnes") or "").strip()
                             unidade_nome_raw = str(row_map.get("no_unidade_saude") or "").strip()
                             uid = obter_ou_criar_unidade(cnes_raw, unidade_nome_raw) if cnes_raw else None
+                            ine_raw = str(row_map.get("nu_ine") or "").strip()[:20]
+                            micro_raw = str(row_map.get("nu_micro_area") or "").strip()[:20]
+                            acs_raw = str(row_map.get("no_acs_pec") or "").strip()
+                            if not acs_raw and ine_raw and micro_raw:
+                                acs_raw = mapa_acs_lotacao.get((ine_raw, micro_raw), "")
                             agora = datetime.utcnow()
 
                             novo_p = Paciente(
@@ -1687,9 +1888,10 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 unidade_saude_id=uid,
                                 unidade_cnes=cnes_raw[:20],
                                 unidade_nome=unidade_nome_raw[:150],
-                                equipe_ine=str(row_map.get("nu_ine") or "").strip()[:20],
+                                equipe_ine=ine_raw,
                                 equipe_esf=str(row_map.get("no_equipe") or "").strip()[:80],
-                                microarea=str(row_map.get("nu_micro_area") or "").strip()[:20],
+                                microarea=micro_raw,
+                                acs_nome=acs_raw[:150],
                                 co_seq_cidadao_pec=pec_id,
                                 situacao_cadastral="ativo",
                                 sincronizado_em=agora,
@@ -1808,11 +2010,21 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 p.unidade_nome = unidade_nome_raw[:150]
                                 if uid:
                                     p.unidade_saude_id = uid
-                            if str(row_map.get("nu_ine") or "").strip():
-                                p.equipe_ine = str(row_map.get("nu_ine")).strip()[:20]
+                            ine_upd = str(row_map.get("nu_ine") or "").strip()[:20]
+                            micro_upd = str(row_map.get("nu_micro_area") or "").strip()[:20]
+                            if ine_upd:
+                                p.equipe_ine = ine_upd
                                 p.equipe_esf = str(row_map.get("no_equipe") or "").strip()[:80]
-                            if str(row_map.get("nu_micro_area") or "").strip():
-                                p.microarea = str(row_map.get("nu_micro_area")).strip()[:20]
+                            if micro_upd:
+                                p.microarea = micro_upd
+                            acs_upd = str(row_map.get("no_acs_pec") or "").strip()
+                            if not acs_upd:
+                                ine_ref = ine_upd or (p.equipe_ine or "").strip()
+                                micro_ref = micro_upd or (p.microarea or "").strip()
+                                if ine_ref and micro_ref:
+                                    acs_upd = mapa_acs_lotacao.get((ine_ref, micro_ref), "")
+                            if acs_upd:
+                                p.acs_nome = acs_upd[:150]
 
                             if situacao_pec == "ativo":
                                 p.co_seq_cidadao_pec = pec_id

@@ -213,3 +213,91 @@ def test_ignorar_agendados_e_bloqueio_exclusao_tipo_fila(mem_db: Session):
         assert r4.status_code == 409
     finally:
         app.dependency_overrides.clear()
+
+
+def test_consolidar_duplicados_cns_variacao_nome_e_nasc_e_nome_completo_sem_cpf(mem_db: Session):
+    # 1. Mesmo CNS, variacao ortografica no nome e nascimento com >2 dias de diferenca (1 ano)
+    a1 = Paciente(
+        nome="WESCLEY DONIZETT FERNANDES",
+        cpf="11111111111",
+        cns="708403777697067",
+        nascimento=date(1994, 11, 3),
+        nome_mae="MARIA FERNANDES",
+        co_seq_cidadao_pec=23645,
+        codigo_prontuario="PR-300001",
+        acs_nome="JOANA ACS",
+    )
+    a2 = Paciente(
+        nome="WESCLEY DONIZETTI FERNANDES",
+        cpf="",
+        cns="708403777697067",
+        nascimento=date(1993, 11, 2),
+        nome_mae="MARIA FERNANDES",
+        co_seq_cidadao_pec=8353,
+        codigo_prontuario="PR-300002",
+    )
+    # 2. Mesmo CNS, sobrenomes invertidos e diferenca de 3 dias no nascimento
+    b1 = Paciente(
+        nome="JOAO MIGUEL DE MELO SOUZA",
+        cpf="22222222222",
+        cns="702401367107730",
+        nascimento=date(2007, 11, 11),
+        nome_mae="ANA SOUZA",
+        co_seq_cidadao_pec=26269,
+        codigo_prontuario="PR-300003",
+    )
+    b2 = Paciente(
+        nome="JOAO MIGUEL DE SOUZA MELO",
+        cpf="",
+        cns="702401367107730",
+        nascimento=date(2007, 11, 8),
+        nome_mae="ANA SOUZA",
+        co_seq_cidadao_pec=14699,
+        codigo_prontuario="PR-300004",
+    )
+    # 3. Mesmo nome completo (3+ palavras) + nascimento identico, CNS provisorio vs definitivo, mae divergente, apenas 1 com CPF
+    c1 = Paciente(
+        nome="GISLENE MARIA ROCHA",
+        cpf="33333333333",
+        cns="701000000000001",
+        nascimento=date(1972, 9, 21),
+        nome_mae="APARECIDA SOARES ROCHA",
+        co_seq_cidadao_pec=21417,
+        codigo_prontuario="PR-300005",
+    )
+    c2 = Paciente(
+        nome="GISLENE MARIA ROCHA",
+        cpf="",
+        cns="701000000000002",
+        nascimento=date(1972, 9, 21),
+        nome_mae="PEDRO SILVIO ROCHA",
+        co_seq_cidadao_pec=11236,
+        codigo_prontuario="PR-300006",
+    )
+    mem_db.add_all([a1, a2, b1, b2, c1, c2])
+    mem_db.commit()
+
+    res = consolidar_pacientes_duplicados(mem_db, remover_inelegiveis_sem_vinculo=False)
+    restantes = list(mem_db.exec(select(Paciente)).all())
+    assert res["duplicados_mesclados"] == 3
+    assert len(restantes) == 3
+
+
+def test_construir_query_pec_inclui_no_acs_pec():
+    from app.services.pec_sync import _construir_query_pec
+
+    cols_pec = {
+        "tb_cidadao": {"co_seq_cidadao", "no_cidadao", "nu_cpf", "nu_cns", "dt_nascimento", "no_sexo", "no_mae", "ds_logradouro", "nu_numero", "ds_complemento", "no_bairro", "ds_cep", "ds_ponto_referencia", "nu_micro_area", "dt_atualizado", "st_ativo"},
+        "tb_ods_cidadaos_vinculados": {"co_cidadao", "nu_ine_vinc_equipe", "no_equipe_vinc_equipe", "nu_micro_area_domicilio", "no_acs"},
+        "tb_cds_cad_individual": {"co_seq_cds_cad_individual", "co_cidadao", "co_cds_prof", "st_versao_atual", "dt_cad_individual"},
+        "tb_cds_prof": {"co_seq_cds_prof", "no_profissional"},
+        "tb_fat_cidadao_pec": {"co_seq_fat_cidadao_pec", "co_cidadao", "co_dim_unidade_saude_vinc", "co_dim_equipe_vinc"},
+        "tb_fat_cad_individual": {"co_seq_fat_cad_individual", "co_fat_cidadao_pec", "co_dim_profissional", "co_dim_cbo", "co_dim_tempo", "st_ficha_inativa"},
+        "tb_dim_profissional": {"co_seq_dim_profissional", "no_profissional"},
+        "tb_dim_cbo": {"co_seq_dim_cbo", "nu_cbo"},
+    }
+    sql = _construir_query_pec(cols_pec)
+    assert "no_acs_pec" in sql
+    assert "tb_cds_prof" in sql
+    assert "tb_fat_cad_individual" in sql
+    assert "515105%" in sql
