@@ -355,6 +355,7 @@ const STATUS_NAO_CANCELAVEIS = new Set([
 export function podeCancelarPedido(
   user: {
     is_superuser?: boolean;
+    gerenciar_lancamentos_terceiros?: boolean;
     telas?: string[];
     acoes?: Record<string, Acao[] | string[]>;
     nome?: string;
@@ -380,7 +381,10 @@ export function podeCancelarPedido(
   if (item.faturado || STATUS_NAO_CANCELAVEIS.has(st)) return false;
   if (user.is_superuser) return true;
 
+  const podeTerceiros = Boolean(user.gerenciar_lancamentos_terceiros);
+
   if (
+    !podeTerceiros &&
     user.unidade_saude_id &&
     item.unidade_saude_id &&
     Number(item.unidade_saude_id) !== Number(user.unidade_saude_id)
@@ -388,6 +392,7 @@ export function podeCancelarPedido(
     return false;
   }
   if (
+    !podeTerceiros &&
     user.laboratorio_id &&
     item.laboratorio_id &&
     Number(item.laboratorio_id) !== Number(user.laboratorio_id)
@@ -406,6 +411,7 @@ export function podeCancelarPedido(
 
   const temAcesso = [...telasGestao, ...telasCriador].some((t) => concedida(telas, t));
   if (!temAcesso) return false;
+  if (podeTerceiros) return true;
 
   const alvo = (item.criado_por || item.criado_por_nome || item.agendado_por || "")
     .trim()

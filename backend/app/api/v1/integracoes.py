@@ -354,6 +354,10 @@ def testar_pec(db: Session = Depends(get_db), user: User = Depends(need_perm("cf
                     total_cid_ativos = int(row_at or 0)
                 except Exception:
                     total_cid_ativos = total_cid
+                from app.services.pec_sync import _filtrar_tabelas_acessiveis_pec, _inspecionar_colunas_pec
+
+                cols_pec_raw = _inspecionar_colunas_pec(conn)
+                _, tabelas_sem_permissao = _filtrar_tabelas_acessiveis_pec(conn, cols_pec_raw)
         finally:
             eng.dispose()
         from app.models.tfd import Paciente as _Pac
@@ -364,10 +368,15 @@ def testar_pec(db: Session = Depends(get_db), user: User = Depends(need_perm("cf
         db_nome = row_db[0] if row_db else (c.pec_banco_nome or "esus")
         user_nome = row_db[1] if row_db else (c.pec_usuario or "painel_readonly")
         tunel_info = "via Túnel SSH Seguro" if c.pec_ssh_habilitado else "Conexão Direta"
+        aviso_perm = (
+            f" ATENÇÃO: usuário '{user_nome}' sem permissão SELECT em: {', '.join(tabelas_sem_permissao)}."
+            if tabelas_sem_permissao
+            else ""
+        )
         msg = (
             f"Conexão com e-SUS PEC realizada com sucesso ({tunel_info})! Banco '{db_nome}', usuário '{user_nome}', "
             f"{total_cid_ativos:,} cidadãos ativos/vivos de {total_cid:,} registros brutos no PEC "
-            f"({total_locais_ativos:,} ativos locais) ({ms}ms)."
+            f"({total_locais_ativos:,} ativos locais) ({ms}ms).{aviso_perm}"
         )
         return {
             "ok": True,
@@ -379,6 +388,7 @@ def testar_pec(db: Session = Depends(get_db), user: User = Depends(need_perm("cf
             "total_cidadaos_ativos": total_cid_ativos,
             "total_pacientes_locais": total_locais_ativos,
             "tunel_ssh": c.pec_ssh_habilitado,
+            "tabelas_sem_permissao": tabelas_sem_permissao,
             "detalhe": msg,
         }
     except Exception as e:

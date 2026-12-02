@@ -4581,11 +4581,24 @@ def criar_exames_lote(
     )
 
 
+def _exigir_perm_editar_exame_tfd(ator: User) -> None:
+    if bool(getattr(ator, "is_superuser", False)):
+        return
+    if tem_tela(ator, "tfd_exames") and tem_acao(ator, "tfd_exames", "editar"):
+        return
+    if bool(getattr(ator, "gerenciar_lancamentos_terceiros", False)) and (
+        tem_tela(ator, "tfd_exames") or tem_tela(ator, "tfd_fila_lancamento")
+    ):
+        return
+    raise HTTPException(403, "Sem permissão para editar exames na fila.")
+
+
 @router.put("/exames/lote", response_model=ExameLoteOut)
 def atualizar_exames_lote(
-    data: ExameLoteIn, db: Session = Depends(get_db), ator: User = Depends(need_perm("tfd_exames", "editar"))
+    data: ExameLoteIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
 ):
     """Atualiza vários pedidos de uma vez — só campos enviados são aplicados."""
+    _exigir_perm_editar_exame_tfd(ator)
     ids = sorted(set(data.ids))
     objs = {o.id: o for o in db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all()}  # noqa: E712
     from app.services.users import validar_acesso_tipo_fila_tfd
@@ -5342,8 +5355,9 @@ def alterar_prioridade(
 
 @router.put("/exames/{eid}", response_model=ExameOut)
 def atualizar_exame(
-    eid: int, data: ExameIn, db: Session = Depends(get_db), ator: User = Depends(need_perm("tfd_exames", "editar"))
+    eid: int, data: ExameIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
 ):
+    _exigir_perm_editar_exame_tfd(ator)
     obj = db.get(ExameFila, eid)
     if not obj or not obj.ativo:
         raise HTTPException(404, "Exame não encontrado")
@@ -5387,8 +5401,11 @@ def atualizar_exame(
         medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
     )
 
-    # Travas de unidade/médico do usuário também valem na edição (evita burlar o lançamento).
-    if data.medico_id is not None or (getattr(data, "medico_nome", "") or "").strip() or data.unidade_saude_id is not None:
+    # Travas de unidade/médico do usuário também valem na edição (evita burlar o lançamento),
+    # exceto quando o usuário possui permissão explícita para gerenciar lançamentos de terceiros.
+    if not bool(getattr(ator, "gerenciar_lancamentos_terceiros", False)) and (
+        data.medico_id is not None or (getattr(data, "medico_nome", "") or "").strip() or data.unidade_saude_id is not None
+    ):
         from app.services.users import validar_trava_psf_usuario
 
         validar_trava_psf_usuario(

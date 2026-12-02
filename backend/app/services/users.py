@@ -687,6 +687,7 @@ def _montar_user_out(
         "paciente_telefone": getattr(paciente, "telefone", None) if paciente else None,
         "paciente_nascimento": p_nasc.isoformat() if p_nasc else None,
         "permite_retroativo": bool(getattr(user, "permite_retroativo", True)),
+        "gerenciar_lancamentos_terceiros": bool(getattr(user, "gerenciar_lancamentos_terceiros", False)),
         "is_superuser": user.is_superuser,
         "is_active": user.is_active,
         "must_change_password": bool(getattr(user, "must_change_password", False)),
@@ -1183,6 +1184,7 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         laboratorio_id=_validar_laboratorio_id(db, data.laboratorio_id),
         paciente_id=pid,
         permite_retroativo=data.permite_retroativo,
+        gerenciar_lancamentos_terceiros=bool(getattr(data, "gerenciar_lancamentos_terceiros", False)),
         is_superuser=data.is_superuser,
         is_active=data.is_active,
         must_change_password=True,
@@ -1461,6 +1463,7 @@ _CAMPOS_CONFIG_PERFIL = (
     "telas",
     "acoes",
     "permite_retroativo",
+    "gerenciar_lancamentos_terceiros",
     "restringir_psf_unidade_medico",
     "restringir_medicos_especificos",
     "medicos_autorizados_ids",
@@ -1554,6 +1557,7 @@ def _default_config_permissoes() -> dict:
         "telas": [],
         "acoes": {},
         "permite_retroativo": True,
+        "gerenciar_lancamentos_terceiros": False,
         "restringir_psf_unidade_medico": False,
         "restringir_medicos_especificos": False,
         "medicos_autorizados_ids": [],
@@ -1596,6 +1600,7 @@ def _normalizar_config_permissoes(db: Session, raw: dict) -> dict:
         "telas": telas,
         "acoes": acoes,
         "permite_retroativo": bool(raw.get("permite_retroativo", True)),
+        "gerenciar_lancamentos_terceiros": bool(raw.get("gerenciar_lancamentos_terceiros", False)),
         "restringir_psf_unidade_medico": bool(
             raw.get("restringir_psf_unidade_medico", False)
         ),
@@ -1624,6 +1629,7 @@ def extrair_config_base_usuario(db: Session, user: User) -> UsuarioConfigBaseOut
         telas=telas_to_list(user.telas),
         acoes=acoes_map(user),
         permite_retroativo=bool(getattr(user, "permite_retroativo", True)),
+        gerenciar_lancamentos_terceiros=bool(getattr(user, "gerenciar_lancamentos_terceiros", False)),
         restringir_psf_unidade_medico=bool(
             getattr(user, "restringir_psf_unidade_medico", False)
         ),

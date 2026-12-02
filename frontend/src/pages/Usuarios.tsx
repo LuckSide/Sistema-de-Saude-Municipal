@@ -140,6 +140,7 @@ type Form = {
   laboratorio_id: string;
   paciente_id: string;
   permite_retroativo: boolean;
+  gerenciar_lancamentos_terceiros: boolean;
   is_superuser: boolean;
   is_active: boolean;
 };
@@ -150,6 +151,7 @@ function extrairConfiguracaoForm(f: Form): PerfilTagConfiguracao {
     telas: [...f.telas],
     acoes: sanitizarAcoes(f.acoes),
     permite_retroativo: f.permite_retroativo,
+    gerenciar_lancamentos_terceiros: f.gerenciar_lancamentos_terceiros,
     restringir_psf_unidade_medico: f.restringir_psf_unidade_medico,
     restringir_medicos_especificos: f.restringir_medicos_especificos,
     medicos_autorizados_ids: [...f.medicos_especificos_ids],
@@ -190,6 +192,7 @@ const vazio: Form = {
   laboratorio_id: "",
   paciente_id: "",
   permite_retroativo: true,
+  gerenciar_lancamentos_terceiros: false,
   is_superuser: false,
   is_active: true,
 };
@@ -487,6 +490,7 @@ export default function Usuarios() {
           laboratorio_id: form.laboratorio_id ? Number(form.laboratorio_id) : null,
           paciente_id: form.paciente_id ? Number(form.paciente_id) : null,
           permite_retroativo: form.permite_retroativo,
+          gerenciar_lancamentos_terceiros: form.gerenciar_lancamentos_terceiros,
           is_superuser: form.is_superuser,
           is_active: form.is_active,
         });
@@ -536,6 +540,10 @@ export default function Usuarios() {
       acoes: sanitizarAcoes(cfg.acoes),
       permite_retroativo:
         cfg.permite_retroativo !== undefined ? Boolean(cfg.permite_retroativo) : f.permite_retroativo,
+      gerenciar_lancamentos_terceiros:
+        cfg.gerenciar_lancamentos_terceiros !== undefined
+          ? Boolean(cfg.gerenciar_lancamentos_terceiros)
+          : f.gerenciar_lancamentos_terceiros,
       restringir_psf_unidade_medico: Boolean(cfg.restringir_psf_unidade_medico),
       restringir_medicos_especificos: Boolean(cfg.restringir_medicos_especificos),
       medicos_especificos_ids: [...(cfg.medicos_autorizados_ids ?? [])],
@@ -679,6 +687,7 @@ export default function Usuarios() {
         laboratorio_id: u.laboratorio_id ? String(u.laboratorio_id) : "",
         paciente_id: u.paciente_id ? String(u.paciente_id) : "",
         permite_retroativo: u.permite_retroativo !== false,
+        gerenciar_lancamentos_terceiros: Boolean(u.gerenciar_lancamentos_terceiros),
         is_superuser: u.is_superuser,
         is_active: u.is_active,
       };
@@ -1405,6 +1414,7 @@ export default function Usuarios() {
                           <Badge variant="outline">Restr. CBO</Badge>
                         )}
                         {u.permite_retroativo === false && <Badge variant="outline">Sem retroativo</Badge>}
+                        {u.gerenciar_lancamentos_terceiros && <Badge variant="outline">Terceiros</Badge>}
                       </div>
                     </td>
 
@@ -1786,6 +1796,20 @@ export default function Usuarios() {
                             className="h-4 w-4 accent-teal"
                           />
                           Lançamentos retroativos
+                        </label>
+                        <label
+                          className="flex cursor-pointer items-center gap-2 text-sm text-ink"
+                          title="Permite editar e excluir lançamentos feitos por outros usuários ou outras unidades de saúde"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={form.gerenciar_lancamentos_terceiros}
+                            onChange={(e) =>
+                              setForm({ ...form, gerenciar_lancamentos_terceiros: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-teal"
+                          />
+                          Editar/excluir lançamentos de terceiros
                         </label>
                         <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
                           <input

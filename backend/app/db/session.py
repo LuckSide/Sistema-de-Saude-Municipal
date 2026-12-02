@@ -681,6 +681,11 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN permite_retroativo BOOLEAN DEFAULT TRUE NOT NULL"))
             except Exception:
                 pass
+        if "gerenciar_lancamentos_terceiros" not in cols_u3b:
+            try:
+                conn.execute(text("ALTER TABLE usuarios ADD COLUMN gerenciar_lancamentos_terceiros BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
         if "restringir_psf_unidade_medico" not in cols_u3b:
             try:
                 conn.execute(text("ALTER TABLE usuarios ADD COLUMN restringir_psf_unidade_medico BOOLEAN DEFAULT FALSE NOT NULL"))

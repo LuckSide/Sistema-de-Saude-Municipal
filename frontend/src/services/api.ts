@@ -134,6 +134,7 @@ export type Usuario = {
   paciente_telefone?: string | null;
   paciente_nascimento?: string | null;
   permite_retroativo?: boolean;
+  gerenciar_lancamentos_terceiros?: boolean;
   is_superuser: boolean;
   is_active: boolean;
   must_change_password: boolean;
@@ -355,6 +356,7 @@ export type UsuarioConfigBase = {
   telas: string[];
   acoes: Record<string, string[]>;
   permite_retroativo: boolean;
+  gerenciar_lancamentos_terceiros?: boolean;
   restringir_psf_unidade_medico: boolean;
   restringir_medicos_especificos: boolean;
   medicos_autorizados_ids: number[];
@@ -376,6 +378,7 @@ export type PerfilUsuarioTemplateIn = {
   telas: string[];
   acoes: Record<string, string[]>;
   permite_retroativo: boolean;
+  gerenciar_lancamentos_terceiros?: boolean;
   restringir_psf_unidade_medico: boolean;
   restringir_medicos_especificos: boolean;
   medicos_autorizados_ids: number[];

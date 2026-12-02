@@ -100,6 +100,7 @@ type TagForm = {
   telas: string[];
   acoes: Record<string, Acao[]>;
   permite_retroativo: boolean;
+  gerenciar_lancamentos_terceiros: boolean;
   restringir_psf_unidade_medico: boolean;
   restringir_medicos_especificos: boolean;
   medicos_autorizados_ids: number[];
@@ -122,6 +123,7 @@ const FORM_VAZIO: TagForm = {
   telas: ["dashboard"],
   acoes: {},
   permite_retroativo: true,
+  gerenciar_lancamentos_terceiros: false,
   restringir_psf_unidade_medico: false,
   restringir_medicos_especificos: false,
   medicos_autorizados_ids: [],
@@ -145,6 +147,7 @@ function tagParaForm(tag: PerfilUsuarioTemplate, duplicar = false): TagForm {
     telas: Array.isArray(tag.telas) ? [...tag.telas] : [],
     acoes: sanitizarAcoes(tag.acoes),
     permite_retroativo: Boolean(tag.permite_retroativo),
+    gerenciar_lancamentos_terceiros: Boolean(tag.gerenciar_lancamentos_terceiros),
     restringir_psf_unidade_medico: Boolean(tag.restringir_psf_unidade_medico),
     restringir_medicos_especificos: Boolean(tag.restringir_medicos_especificos),
     medicos_autorizados_ids: Array.isArray(tag.medicos_autorizados_ids)
@@ -344,6 +347,7 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
         telas: Array.isArray(cfg.telas) ? [...cfg.telas] : [],
         acoes: sanitizarAcoes(cfg.acoes),
         permite_retroativo: Boolean(cfg.permite_retroativo),
+        gerenciar_lancamentos_terceiros: Boolean(cfg.gerenciar_lancamentos_terceiros),
         restringir_psf_unidade_medico: Boolean(cfg.restringir_psf_unidade_medico),
         restringir_medicos_especificos: Boolean(cfg.restringir_medicos_especificos),
         medicos_autorizados_ids: Array.isArray(cfg.medicos_autorizados_ids)
@@ -436,6 +440,7 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
       telas: form.telas,
       acoes: form.acoes,
       permite_retroativo: form.permite_retroativo,
+      gerenciar_lancamentos_terceiros: form.gerenciar_lancamentos_terceiros,
       restringir_psf_unidade_medico: form.restringir_psf_unidade_medico,
       restringir_medicos_especificos: form.restringir_medicos_especificos,
       medicos_autorizados_ids: form.restringir_medicos_especificos
@@ -1088,6 +1093,17 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
                           className="h-4 w-4 accent-teal"
                         />
                         Permitir lançamentos retroativos por padrão
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                        <input
+                          type="checkbox"
+                          checked={form.gerenciar_lancamentos_terceiros}
+                          onChange={(e) =>
+                            setForm({ ...form, gerenciar_lancamentos_terceiros: e.target.checked })
+                          }
+                          className="h-4 w-4 accent-teal"
+                        />
+                        Permitir editar/excluir lançamentos de terceiros
                       </label>
                     </div>
                   </div>

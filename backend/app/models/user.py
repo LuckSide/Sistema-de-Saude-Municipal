@@ -25,6 +25,7 @@ class User(SQLModel, table=True):
     laboratorio_id: int | None = Field(default=None, index=True)  # vínculo conta <-> laboratório conveniado
     paciente_id: int | None = Field(default=None, index=True)  # vínculo conta <-> cadastro de pessoa/paciente do município
     permite_retroativo: bool = Field(default=True)  # trava de lançamentos retroativos (data < hoje)
+    gerenciar_lancamentos_terceiros: bool = Field(default=False)  # permite editar/excluir lançamentos de outros usuários/unidades
     is_superuser: bool = Field(default=False)
     is_active: bool = Field(default=True)
     must_change_password: bool = Field(default=True)

@@ -317,3 +317,108 @@ def test_construir_query_pec_inclui_no_acs_pec():
     assert "pf_cds.nu_cns" in sql2
     assert "tb_fat_cidadao_territorio" in sql2
     assert "tb_fat_visita_domiciliar" in sql2
+
+    cols_pec_cnf = {
+        "tb_cidadao": cols_pec["tb_cidadao"],
+        "tb_cidadao_nucleo_familiar": {"co_seq_cidadao_nucleo_familiar", "co_cidadao", "co_familia", "nu_cns_profissional", "nu_cbo2002", "st_responsavel"},
+        "tb_prof": {"co_seq_prof", "nu_cns", "nu_cpf", "no_civil_profissional"},
+    }
+    sql3 = _construir_query_pec(cols_pec_cnf)
+    assert "tb_cidadao_nucleo_familiar" in sql3
+    assert "no_civil_profissional" in sql3
+    assert "515105%" in sql3
+
+
+def test_gerenciar_lancamentos_terceiros_tfd_editar_e_excluir(mem_db: Session):
+    from app.core.deps import get_current_user
+    from app.models.cadastros_saude import UnidadeSaude
+
+    u1 = UnidadeSaude(nome="UBS A", cnes="1111111", ativo=True)
+    u2 = UnidadeSaude(nome="UBS B", cnes="2222222", ativo=True)
+    pac = Paciente(nome="PACIENTE TERCEIROS", cpf="55566677788", codigo_prontuario="PR-400001")
+    mem_db.add_all([u1, u2, pac])
+    mem_db.commit()
+    mem_db.refresh(u1)
+    mem_db.refresh(u2)
+    mem_db.refresh(pac)
+
+    ex = ExameFila(
+        paciente_id=pac.id,
+        exame="TOMOGRAFIA",
+        tipo_fila="ELETIVO",
+        status="aguardando",
+        prioridade="rotina",
+        especialidade="CLÍNICA MÉDICA",
+        data_pedido=date(2026, 12, 2),
+        unidade_saude_id=u2.id,
+        criado_por="Outro Operador",
+        ativo=True,
+    )
+    mem_db.add(ex)
+    operador = User(
+        username="op_tfd_terceiros",
+        password_hash=hash_password("Teste123!"),
+        nome="Operador TFD",
+        telas="tfd_fila_lancamento",
+        unidade_saude_id=u1.id,
+        restringir_psf_unidade_medico=True,
+        gerenciar_lancamentos_terceiros=False,
+        is_superuser=False,
+        is_active=True,
+        must_change_password=False,
+    )
+    mem_db.add(operador)
+    mem_db.commit()
+    mem_db.refresh(ex)
+    mem_db.refresh(operador)
+
+    def _override_db():
+        yield mem_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: operador
+    try:
+        client = TestClient(app)
+
+        # Sem a permissao: bloqueado para editar e excluir lancamento de outro usuario/unidade
+        r_edit_403 = client.put(
+            f"/api/tfd/exames/{ex.id}",
+            json={
+                "paciente_id": pac.id,
+                "exame": "TOMOGRAFIA DE CRANIO",
+                "especialidade": "CLÍNICA MÉDICA",
+                "tipo_fila": "ELETIVO",
+                "status": "aguardando",
+                "prioridade": "rotina",
+                "data_pedido": "2026-12-02",
+            },
+        )
+        assert r_edit_403.status_code == 403
+
+        r_del_403 = client.delete(f"/api/tfd/exames/{ex.id}?motivo=Teste")
+        assert r_del_403.status_code == 403
+
+        # Habilita gerenciar_lancamentos_terceiros: passa a editar e excluir livremente
+        operador.gerenciar_lancamentos_terceiros = True
+        mem_db.add(operador)
+        mem_db.commit()
+
+        r_edit_ok = client.put(
+            f"/api/tfd/exames/{ex.id}",
+            json={
+                "paciente_id": pac.id,
+                "exame": "TOMOGRAFIA DE CRANIO",
+                "especialidade": "CLÍNICA MÉDICA",
+                "tipo_fila": "ELETIVO",
+                "status": "aguardando",
+                "prioridade": "rotina",
+                "data_pedido": "2026-12-02",
+            },
+        )
+        assert r_edit_ok.status_code == 200
+        assert r_edit_ok.json()["exame"] == "TOMOGRAFIA DE CRANIO"
+
+        r_del_ok = client.delete(f"/api/tfd/exames/{ex.id}?motivo=Ajuste+TFD")
+        assert r_del_ok.status_code == 204
+    finally:
+        app.dependency_overrides.clear()

@@ -41,6 +41,7 @@ class UserCreate(BaseModel):
     laboratorio_id: int | None = None
     paciente_id: int | None = None
     permite_retroativo: bool = True
+    gerenciar_lancamentos_terceiros: bool = False
     is_superuser: bool = False
     is_active: bool = True
 
@@ -66,6 +67,7 @@ class UserUpdate(BaseModel):
     laboratorio_id: int | None = None
     paciente_id: int | None = None
     permite_retroativo: bool | None = None
+    gerenciar_lancamentos_terceiros: bool | None = None
     is_superuser: bool | None = None
     is_active: bool | None = None
 
@@ -112,6 +114,7 @@ class UserOut(BaseModel):
     paciente_telefone: str | None = None
     paciente_nascimento: str | None = None
     permite_retroativo: bool = True
+    gerenciar_lancamentos_terceiros: bool = False
     is_superuser: bool
     is_active: bool
     must_change_password: bool = False
@@ -124,6 +127,7 @@ class UsuarioConfigBaseOut(BaseModel):
     telas: list[str] = Field(default_factory=list)
     acoes: dict[str, list[str]] = Field(default_factory=dict)
     permite_retroativo: bool = True
+    gerenciar_lancamentos_terceiros: bool = False
     restringir_psf_unidade_medico: bool = False
     restringir_medicos_especificos: bool = False
     medicos_autorizados_ids: list[int] = Field(default_factory=list)
@@ -147,6 +151,7 @@ class PerfilTemplateCreate(BaseModel):
     telas: list[str] | None = None
     acoes: dict[str, list[str]] | None = None
     permite_retroativo: bool | None = None
+    gerenciar_lancamentos_terceiros: bool | None = None
     restringir_psf_unidade_medico: bool | None = None
     restringir_medicos_especificos: bool | None = None
     medicos_autorizados_ids: list[int] | None = None
@@ -169,6 +174,7 @@ class PerfilTemplateUpdate(BaseModel):
     telas: list[str] | None = None
     acoes: dict[str, list[str]] | None = None
     permite_retroativo: bool | None = None
+    gerenciar_lancamentos_terceiros: bool | None = None
     restringir_psf_unidade_medico: bool | None = None
     restringir_medicos_especificos: bool | None = None
     medicos_autorizados_ids: list[int] | None = None

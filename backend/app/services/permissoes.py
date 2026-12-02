@@ -247,7 +247,8 @@ def pode_cancelar_pedido(
         )
 
     is_super = bool(getattr(user, "is_superuser", False))
-    if not is_super:
+    pode_terceiros = bool(getattr(user, "gerenciar_lancamentos_terceiros", False))
+    if not is_super and not pode_terceiros:
         user_uid = getattr(user, "unidade_saude_id", None)
         obj_uid = getattr(obj, "unidade_saude_id", None)
         if verificar_unidade and user_uid and obj_uid and int(obj_uid) != int(user_uid):
@@ -275,6 +276,8 @@ def pode_cancelar_pedido(
 
     telas_acesso = telas_gestao + telas_criador
     tem_acesso_criador = any(tem_tela(user, t) for t in telas_acesso)
+    if pode_terceiros and tem_acesso_criador:
+        return
     if tem_acesso_criador and eh_criador_pedido(user, obj):
         if status_atual not in status_pendentes_criador:
             raise HTTPException(

@@ -495,6 +495,7 @@ def _inspecionar_colunas_pec(pec_conn) -> dict[str, set[str]]:
                       'tb_municipio',
                       'tb_dim_municipio',
                       'tb_cds_cad_individual',
+                      'tb_cidadao_nucleo_familiar',
                       'tb_cds_prof',
                       'tb_prof',
                       'tb_profissional',
@@ -516,6 +517,34 @@ def _inspecionar_colunas_pec(pec_conn) -> dict[str, set[str]]:
     except Exception:
         pass
     return mapa
+
+
+def _filtrar_tabelas_acessiveis_pec(pec_conn, cols_pec: dict[str, set[str]]) -> tuple[dict[str, set[str]], list[str]]:
+    """Testa SELECT 1 nas tabelas opcionais de ACS/profissionais para evitar falha por falta de permissão."""
+    opcionais = (
+        "tb_cidadao_nucleo_familiar",
+        "tb_prof",
+        "tb_profissional",
+        "tb_dim_profissional",
+        "tb_cds_prof",
+        "tb_fat_cidadao_territorio",
+        "tb_fat_cad_individual",
+        "tb_fat_visita_domiciliar",
+        "tb_lotacao",
+    )
+    filtrado = {k: set(v) for k, v in cols_pec.items()}
+    sem_perm: list[str] = []
+    for tbl in opcionais:
+        if not filtrado.get(tbl):
+            continue
+        try:
+            with pec_conn.begin_nested():
+                pec_conn.execute(text(f"SELECT 1 FROM {tbl} LIMIT 1"))
+        except Exception as exc:
+            logger.warning("PEC Sync: sem permissão de leitura na tabela '%s': %s", tbl, exc)
+            filtrado.pop(tbl, None)
+            sem_perm.append(tbl)
+    return filtrado, sem_perm
 
 
 def _resolver_tabela_vinculados_pec(cols_pec: dict[str, set[str]]) -> tuple[str | None, set[str]]:
@@ -555,6 +584,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     mun_cols = cols_pec.get("tb_municipio", set())
     dm_cols = cols_pec.get("tb_dim_municipio", set())
     fci_cols = cols_pec.get("tb_cds_cad_individual", set())
+    cnf_cols = cols_pec.get("tb_cidadao_nucleo_familiar", set())
     cds_prof_cols = cols_pec.get("tb_cds_prof", set())
     prof_cols = cols_pec.get("tb_prof", set()) or cols_pec.get("tb_profissional", set())
     prof_tbl = "tb_prof" if cols_pec.get("tb_prof") else ("tb_profissional" if cols_pec.get("tb_profissional") else "")
@@ -657,11 +687,49 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     cds_prof_cns = _primeira_col(cds_prof_cols, ("nu_cns", "co_cns_prof", "nu_cns_profissional"))
     fci_cds_fk = _primeira_col(fci_cols, ("co_cds_prof", "co_cds_prof_cadastrante"))
     prof_pk = _primeira_col(prof_cols, ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional"))
-    prof_nome = _primeira_col(prof_cols, ("no_profissional", "no_prof", "no_pessoa"))
+    prof_nome = _primeira_col(prof_cols, ("no_civil_profissional", "no_profissional", "no_prof", "no_pessoa"))
     prof_cns = _primeira_col(prof_cols, ("nu_cns", "nu_cns_profissional"))
     dp_pk = _primeira_col(dp_cols, ("co_seq_dim_profissional", "co_dim_profissional"))
-    dp_nome = _primeira_col(dp_cols, ("no_profissional", "no_prof"))
+    dp_nome = _primeira_col(dp_cols, ("no_profissional", "no_civil_profissional", "no_prof"))
     dp_cns = _primeira_col(dp_cols, ("nu_cns",))
+
+    # Prioridade 1: tb_cidadao_nucleo_familiar (co_cidadao -> nu_cns_profissional + nu_cbo2002 = 515105 -> tb_prof/tb_dim_profissional)
+    join_cnf_acs = ""
+    cnf_cns_col = _primeira_col(cnf_cols, ("nu_cns_profissional", "nu_cns_prof"))
+    cnf_cbo_col = _primeira_col(cnf_cols, ("nu_cbo2002", "nu_cbo_2002", "co_cbo"))
+    if "co_cidadao" in cnf_cols and cnf_cns_col and ((prof_tbl and prof_cns and prof_nome) or (dp_cns and dp_nome)):
+        cnf_wh = [
+            "cnf_sub.co_cidadao = c.co_seq_cidadao",
+            f"NULLIF(TRIM(cnf_sub.{cnf_cns_col}::text), '') IS NOT NULL",
+        ]
+        if cnf_cbo_col:
+            cnf_wh.append(f"TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '515105%'")
+        cnf_ord = []
+        if "st_ativo" in cnf_cols:
+            cnf_ord.append("CASE WHEN COALESCE(cnf_sub.st_ativo::text, '1') IN ('1', 'true', 't', 'TRUE') THEN 0 ELSE 1 END")
+        if "co_seq_cidadao_nucleo_familiar" in cnf_cols:
+            cnf_ord.append("cnf_sub.co_seq_cidadao_nucleo_familiar DESC")
+        elif "co_familia" in cnf_cols:
+            cnf_ord.append("cnf_sub.co_familia DESC NULLS LAST")
+        cnf_ord_sql = ", ".join(cnf_ord) or "1"
+
+        if prof_tbl and prof_cns and prof_nome:
+            cnf_prof_join = f"JOIN {prof_tbl} cnf_pf ON NULLIF(TRIM(cnf_pf.{prof_cns}::text), '') = NULLIF(TRIM(cnf_sub.{cnf_cns_col}::text), '')"
+            cnf_prof_sel = f"cnf_pf.{prof_nome}"
+        else:
+            cnf_prof_join = f"JOIN tb_dim_profissional cnf_dp ON NULLIF(TRIM(cnf_dp.{dp_cns}::text), '') = NULLIF(TRIM(cnf_sub.{cnf_cns_col}::text), '')"
+            cnf_prof_sel = f"cnf_dp.{dp_nome}"
+
+        join_cnf_acs = (
+            f"LEFT JOIN LATERAL ("
+            f"SELECT {cnf_prof_sel} AS no_acs_cnf "
+            f"FROM tb_cidadao_nucleo_familiar cnf_sub "
+            f"{cnf_prof_join} "
+            f"WHERE {' AND '.join(cnf_wh)} "
+            f"ORDER BY {cnf_ord_sql} LIMIT 1"
+            f") cnf_acs ON TRUE"
+        )
+        acs_exprs.insert(0, "NULLIF(TRIM(cnf_acs.no_acs_cnf::text), '')")
 
     if join_fci and fci_cds_fk and cds_prof_pk:
         join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.{fci_cds_fk}"
@@ -879,6 +947,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             {join_dm}
             {join_saida}
             {join_fci}
+            {join_cnf_acs}
             {join_cds_prof}
             {join_cds_prof_nome}
             {join_prof_fci}
@@ -911,7 +980,7 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
     lot_eq_fk = next((c for c in ("co_equipe", "co_seq_equipe") if c in lot_cols), None)
     lot_prof_fk = next((c for c in ("co_prof", "co_profissional", "co_ator_papel") if c in lot_cols), None)
     prof_pk = next((c for c in ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional") if c in prof_cols), None)
-    prof_nome = next((c for c in ("no_profissional", "no_prof", "no_pessoa") if c in prof_cols), None)
+    prof_nome = next((c for c in ("no_civil_profissional", "no_profissional", "no_prof", "no_pessoa") if c in prof_cols), None)
     if not (eq_pk and "nu_ine" in eq_cols and lot_eq_fk and lot_prof_fk and prof_pk and prof_nome):
         return {}
 
@@ -1763,7 +1832,8 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         pec_ids_lidos: set[int] = set()
 
         with pec_engine.connect() as pec_conn:
-            cols_pec = _inspecionar_colunas_pec(pec_conn)
+            cols_pec_raw = _inspecionar_colunas_pec(pec_conn)
+            cols_pec, tabelas_sem_permissao_pec = _filtrar_tabelas_acessiveis_pec(pec_conn, cols_pec_raw)
             query_pec = text(_construir_query_pec(cols_pec))
             mapa_acs_lotacao = _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec)
             result = pec_conn.execute(query_pec)
@@ -2145,6 +2215,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         acs_diag = {
             t: sorted(c for c in cols_pec.get(t, set()) if any(k in c for k in ("prof", "acs", "cbo", "micro", "cns", "cidadao")))[:15]
             for t in (
+                "tb_cidadao_nucleo_familiar",
                 "tb_ods_cidadaos_vinculados",
                 "tb_acomp_cidadaos_vinculados",
                 "tb_cds_cad_individual",
@@ -2160,16 +2231,25 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             if cols_pec.get(t)
         }
         log.detalhes = _json.dumps(
-            {"acs_lotacao_mapa": len(mapa_acs_lotacao), "acs_colunas_pec": acs_diag},
+            {
+                "acs_lotacao_mapa": len(mapa_acs_lotacao),
+                "tabelas_sem_permissao": tabelas_sem_permissao_pec,
+                "acs_colunas_pec": acs_diag,
+            },
             ensure_ascii=False,
         )[:2000]
+        aviso_perm = (
+            f" Aviso: sem permissão SELECT em {', '.join(tabelas_sem_permissao_pec)}."
+            if tabelas_sem_permissao_pec
+            else ""
+        )
         log.mensagem = (
             f"Sincronização concluída em {duracao}s: {total_lidos} cidadãos lidos do e-SUS PEC, "
             f"{total_inseridos} novos cadastros, {total_atualizados} atualizados, "
             f"{total_ignorados_pec} ignorados (óbitos/mudanças/inativos), "
             f"{total_duplicados_mesclados} duplicados unificados, "
             f"{total_removidos_inativos} fantasmas inativos limpos e "
-            f"{total_baixas_fila} baixa(s) na fila. Ativos no município: {total_ativos_base}."
+            f"{total_baixas_fila} baixa(s) na fila. Ativos no município: {total_ativos_base}.{aviso_perm}"
         )
 
         cfg = db.exec(select(IntegrationSettings).where(IntegrationSettings.id == 1)).first()
