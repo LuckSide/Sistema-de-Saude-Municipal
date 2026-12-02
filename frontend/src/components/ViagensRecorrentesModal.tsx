@@ -197,14 +197,31 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
       setErro("Adicione ao menos um paciente ao modelo.");
       return;
     }
+    for (const p of pacientes) {
+      if (p.acompanhante && p.acompanhante_id && p.acompanhante_id === p.paciente_id) {
+        setErro(`O acompanhante de ${p.paciente_nome || "um paciente"} não pode ser o próprio paciente.`);
+        return;
+      }
+      if (p.acompanhante && !p.acompanhante_id && !(p.acompanhante_nome || "").trim()) {
+        setErro(`Busque ou informe o acompanhante para ${p.paciente_nome || "o paciente"} selecionado.`);
+        return;
+      }
+    }
     setSalvando(true);
     try {
+      const pacientesNormalizados = pacientes.map((p) => ({
+        ...p,
+        acompanhante: Boolean(p.acompanhante),
+        acompanhante_id: p.acompanhante ? (p.acompanhante_id ?? null) : null,
+        acompanhante_nome: p.acompanhante ? (p.acompanhante_nome || "").trim() : "",
+        acompanhante_cpf: p.acompanhante ? (p.acompanhante_cpf || "").replace(/\D/g, "").slice(0, 11) : "",
+      }));
       const payload = {
         ...form,
         veiculo_id: form.veiculo_id ? Number(form.veiculo_id) : null,
         motorista_id: form.motorista_id ? Number(form.motorista_id) : null,
         destino: form.destino.trim().toUpperCase(),
-        pacientes,
+        pacientes: pacientesNormalizados,
       };
       if (editandoId) {
         await tfdAtualizarViagemRecorrente(editandoId, payload);
@@ -423,7 +440,7 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
-                    <div className="mt-2 grid gap-2 md:grid-cols-4">
+                    <div className="mt-2 grid gap-2 md:grid-cols-3">
                       <div>
                         <Label className="text-[11px]">Tratamento</Label>
                         <Input
@@ -442,17 +459,6 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
                         />
                       </div>
                       <div>
-                        <Label className="text-[11px]">Acompanhante (nome)</Label>
-                        <Input
-                          value={p.acompanhante_nome || ""}
-                          onChange={(e) => {
-                            atualizarPaciente(idx, "acompanhante_nome", e.target.value);
-                            atualizarPaciente(idx, "acompanhante", Boolean(e.target.value.trim()));
-                          }}
-                          className="h-8 text-xs"
-                        />
-                      </div>
-                      <div>
                         <Label className="text-[11px]">Observações</Label>
                         <Input
                           value={p.observacoes}
@@ -460,6 +466,99 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
                           className="h-8 text-xs"
                         />
                       </div>
+                    </div>
+
+                    <div className="mt-2.5 space-y-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-sus-950 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(p.acompanhante)}
+                          onChange={(e) => {
+                            const marcado = e.target.checked;
+                            setPacientes((atual) =>
+                              atual.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      ...item,
+                                      acompanhante: marcado,
+                                      ...(marcado
+                                        ? {}
+                                        : {
+                                            acompanhante_id: null,
+                                            acompanhante_nome: "",
+                                            acompanhante_cpf: "",
+                                          }),
+                                    }
+                                  : item,
+                              ),
+                            );
+                          }}
+                          className="h-4 w-4 accent-teal"
+                        />
+                        Com acompanhante
+                      </label>
+
+                      {p.acompanhante && (
+                        <div className="grid gap-2.5 rounded-xl border border-teal/30 bg-teal/5 p-3 md:grid-cols-2">
+                          <div className="md:col-span-2">
+                            <BuscaPacienteAutocomplete
+                              pacienteId={p.acompanhante_id ? String(p.acompanhante_id) : ""}
+                              onSelect={(acomp) => {
+                                if (acomp && acomp.id === p.paciente_id) {
+                                  setErro("O acompanhante não pode ser o próprio paciente.");
+                                  return;
+                                }
+                                setErro("");
+                                setPacientes((atual) =>
+                                  atual.map((item, i) =>
+                                    i === idx
+                                      ? acomp
+                                        ? {
+                                            ...item,
+                                            acompanhante: true,
+                                            acompanhante_id: acomp.id!,
+                                            acompanhante_nome: acomp.nome,
+                                            acompanhante_cpf: (acomp.cpf || "").replace(/\D/g, "").slice(0, 11),
+                                          }
+                                        : {
+                                            ...item,
+                                            acompanhante_id: null,
+                                          }
+                                      : item,
+                                  ),
+                                );
+                              }}
+                              label="Buscar acompanhante no sistema"
+                              obrigatorio={false}
+                              placeholder="Buscar acompanhante por nome, CPF ou CNS…"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-[11px]">Nome completo do acompanhante</Label>
+                            <Input
+                              value={p.acompanhante_nome || ""}
+                              onChange={(e) => atualizarPaciente(idx, "acompanhante_nome", e.target.value)}
+                              placeholder="Nome do acompanhante"
+                              className="h-8 text-xs"
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-[11px]">CPF do acompanhante</Label>
+                            <Input
+                              value={p.acompanhante_cpf || ""}
+                              onChange={(e) =>
+                                atualizarPaciente(
+                                  idx,
+                                  "acompanhante_cpf",
+                                  e.target.value.replace(/\D/g, "").slice(0, 11),
+                                )
+                              }
+                              placeholder="Somente números"
+                              className="h-8 text-xs"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
