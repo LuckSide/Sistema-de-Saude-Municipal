@@ -128,13 +128,20 @@ const MODULOS_NAV: ModuloNav[] = [
     ],
   },
   {
+    id: "profissionais",
+    label: "Área do Profissional",
+    icon: Stethoscope,
+    itens: [
+      { to: "/agenda-profissional", label: "Agenda do Profissional", icon: CalendarCheck, tela: "producao_ambulatorial" },
+      { to: "/producao-ambulatorial", label: "Produção Ambulatorial", icon: Activity, tela: "producao_ambulatorial" },
+    ],
+  },
+  {
     id: "faturamento",
     label: "Faturamento",
     icon: ReceiptText,
     itens: [
       { to: "/faturamento/bpa", label: "Faturamento BPA (SIA/SUS)", icon: FileCheck, tela: "faturamento_bpa" },
-      { to: "/producao-ambulatorial", label: "Produção Ambulatorial (BPA)", icon: Activity, tela: "producao_ambulatorial" },
-      { to: "/agenda-profissional", label: "Agenda dos Profissionais", icon: CalendarCheck, tela: "producao_ambulatorial" },
       { to: "/apac/faturamento", label: "Faturamento APAC-Mag", icon: ReceiptText, tela: "apac_faturamento" },
       { to: "/lab/faturamento", label: "Faturamento de Prestadores", icon: ReceiptText, tela: "lab_faturamento" },
       { to: "/lab/orcamento", label: "Orçamento e Lotes de Exames", icon: Coins, tela: "lab_orcamento" },
@@ -233,6 +240,11 @@ export function SidebarConteudo({
     itens: m.itens.filter((it) => podeVerItem(it, can)),
   })).filter((m) => m.itens.length > 0);
 
+  const totalItensVisiveis = modulosVisiveis.reduce((acc, m) => acc + m.itens.length, 0);
+  const poucasTelasLiberadas =
+    !user?.is_superuser && (totalItensVisiveis <= 8 || modulosVisiveis.length <= 3);
+  const assinaturaModulos = modulosVisiveis.map((m) => m.id).join(",");
+
   // Estado de abertura dos accordions
   const [abertos, setAbertos] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
@@ -244,6 +256,22 @@ export function SidebarConteudo({
     return initial;
   });
 
+  // Expande todos os módulos por padrão quando o usuário possui poucas telas liberadas
+  useEffect(() => {
+    if (!poucasTelasLiberadas || modulosVisiveis.length === 0) return;
+    setAbertos((prev) => {
+      let mudou = false;
+      const next = { ...prev };
+      for (const m of modulosVisiveis) {
+        if (next[m.id] === undefined) {
+          next[m.id] = true;
+          mudou = true;
+        }
+      }
+      return mudou ? next : prev;
+    });
+  }, [assinaturaModulos, poucasTelasLiberadas]);
+
   // Expande automaticamente a categoria quando a rota atual pertencer a ela
   useEffect(() => {
     for (const m of modulosVisiveis) {
@@ -251,7 +279,7 @@ export function SidebarConteudo({
         setAbertos((prev) => ({ ...prev, [m.id]: true }));
       }
     }
-  }, [loc.pathname, loc.search]);
+  }, [loc.pathname, loc.search, assinaturaModulos]);
 
   function toggleModulo(id: string) {
     setAbertos((prev) => ({ ...prev, [id]: !prev[id] }));

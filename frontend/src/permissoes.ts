@@ -139,13 +139,21 @@ export const MODULOS: NoPermissao[] = [
     ],
   },
   {
+    codigo: "grupo_profissionais",
+    rotulo: "Área do Profissional",
+    icone: Stethoscope,
+    apenasGrupo: true,
+    filhos: [
+      { codigo: "producao_ambulatorial", rotulo: "Agenda e Produção Ambulatorial", icone: Activity, rota: "/producao-ambulatorial" },
+    ],
+  },
+  {
     codigo: "apac",
     rotulo: "Faturamento",
     icone: ReceiptText,
     rota: "/faturamento/bpa",
     filhos: [
       { codigo: "faturamento_bpa", rotulo: "Faturamento BPA (SIA/SUS)", icone: FileCheck, rota: "/faturamento/bpa" },
-      { codigo: "producao_ambulatorial", rotulo: "Produção Ambulatorial (BPA)", icone: Activity, rota: "/producao-ambulatorial" },
       { codigo: "apac_faturamento", rotulo: "Faturamento APAC-Mag", icone: ReceiptText, rota: "/apac/faturamento" },
       { codigo: "lab_faturamento", rotulo: "Faturamento de Prestadores", icone: ReceiptText, rota: "/lab/faturamento" },
       { codigo: "lab_orcamento", rotulo: "Orçamento e Lotes de Exames", icone: Coins, rota: "/lab/orcamento" },
