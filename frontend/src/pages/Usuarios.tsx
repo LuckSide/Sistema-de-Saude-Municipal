@@ -1194,15 +1194,6 @@ export default function Usuarios() {
             </Select>
           </div>
 
-          <div className="w-full sm:w-44">
-            <Label>Área</Label>
-            <Select value={filtroArea} onChange={(e) => setFiltroArea(e.target.value)}>
-              <option value="">Todas as áreas</option>
-              <option value="painel">painel</option>
-              <option value="ferramentas">ferramentas</option>
-            </Select>
-          </div>
-
           {temFiltroAtivo && (
             <Button
               type="button"
@@ -1309,7 +1300,6 @@ export default function Usuarios() {
 
                     <td className="px-4 py-3.5 align-top">
                       <div className="flex flex-wrap gap-1.5">
-                        <Badge variant="outline">{u.area}</Badge>
                         {unidadeNome && (
                           <span className="inline-flex items-center rounded-md bg-teal/10 px-2 py-0.5 text-[11px] font-semibold text-teal">
                             🏥 {unidadeNome}
@@ -1681,29 +1671,17 @@ export default function Usuarios() {
                       <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
                         Credenciais e Identificação
                       </p>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <Label>Usuário (login) *</Label>
-                          <Input
-                            value={form.username}
-                            disabled={editId !== null}
-                            onChange={(e) => {
-                              setUsernameEditadoManual(true);
-                              setForm({ ...form, username: e.target.value });
-                            }}
-                            placeholder="ex: maria.silva"
-                          />
-                        </div>
-                        <div>
-                          <Label>Área</Label>
-                          <Select
-                            value={form.area}
-                            onChange={(e) => setForm({ ...form, area: e.target.value })}
-                          >
-                            <option value="painel">painel</option>
-                            <option value="ferramentas">ferramentas</option>
-                          </Select>
-                        </div>
+                      <div>
+                        <Label>Usuário (login) *</Label>
+                        <Input
+                          value={form.username}
+                          disabled={editId !== null}
+                          onChange={(e) => {
+                            setUsernameEditadoManual(true);
+                            setForm({ ...form, username: e.target.value });
+                          }}
+                          placeholder="ex: maria.silva"
+                        />
                       </div>
 
                       <div>

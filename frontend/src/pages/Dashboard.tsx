@@ -308,7 +308,7 @@ export default function Dashboard() {
             Olá, {(user?.nome || user?.username)?.split(" ")[0]}
           </h1>
           <p className="mt-1 text-xs md:text-sm text-ink/55">
-            Perfil: <b className="text-sus-950">{user?.is_superuser ? "Superusuário" : user?.area || "Operador"}</b>
+            Perfil: <b className="text-sus-950">{user?.is_superuser ? "Superusuário" : "Operador"}</b>
             {saveState === "salvando" && <span className="ml-2 font-medium text-teal">Salvando alterações…</span>}
             {saveState === "erro" && <span className="ml-2 font-bold text-red-600">Falha ao salvar — tente de novo</span>}
           </p>

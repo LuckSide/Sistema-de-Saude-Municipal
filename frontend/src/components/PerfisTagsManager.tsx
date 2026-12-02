@@ -784,11 +784,8 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
                     <p className="text-xs leading-relaxed text-ink/75">{tag.descricao}</p>
                   )}
 
-                  {/* Meta: Área e Retroativo */}
+                  {/* Meta: Retroativo e telas */}
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink/65">
-                    <span className="rounded-lg bg-sand/70 px-2 py-0.5 font-medium text-sus-900">
-                      Área: {tag.area === "ferramentas" ? "Ferramentas" : "Painel"}
-                    </span>
                     <span className="rounded-lg bg-sand/70 px-2 py-0.5 font-medium text-sus-900">
                       Retroativo: {tag.permite_retroativo ? "Permitido" : "Bloqueado"}
                     </span>
@@ -1004,30 +1001,13 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
                     </div>
 
                     {/* Campos principais */}
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div>
-                        <Label>Nome da Tag / Perfil *</Label>
-                        <Input
-                          value={form.nome}
-                          onChange={(e) => setForm({ ...form, nome: e.target.value })}
-                          placeholder="Ex: Recepção PSF, Médico Regulador…"
-                        />
-                      </div>
-                      <div>
-                        <Label>Área padrão *</Label>
-                        <Select
-                          value={form.area}
-                          onChange={(e) =>
-                            setForm({
-                              ...form,
-                              area: e.target.value === "ferramentas" ? "ferramentas" : "painel",
-                            })
-                          }
-                        >
-                          <option value="painel">Painel (Operação SUS)</option>
-                          <option value="ferramentas">Ferramentas (Configurações/Admin)</option>
-                        </Select>
-                      </div>
+                    <div>
+                      <Label>Nome da Tag / Perfil *</Label>
+                      <Input
+                        value={form.nome}
+                        onChange={(e) => setForm({ ...form, nome: e.target.value })}
+                        placeholder="Ex: Recepção PSF, Médico Regulador…"
+                      />
                     </div>
 
                     <div>

@@ -496,7 +496,7 @@ export function SidebarConteudo({
         {emColapso ? (
           <>
             <div
-              title={`${user?.nome || user?.username} (${user?.is_superuser ? "Superuser" : user?.area || "SUS"})`}
+              title={`${user?.nome || user?.username} (${user?.is_superuser ? "Superuser" : "SUS"})`}
               className="grid h-9 w-9 place-items-center rounded-full bg-teal/25 font-display text-sm font-bold text-teal ring-1 ring-teal/40 cursor-default"
             >
               {(user?.nome || user?.username || "?").slice(0, 1).toUpperCase()}
@@ -520,7 +520,7 @@ export function SidebarConteudo({
                   {user?.nome || user?.username}
                 </p>
                 <p className="truncate text-xs text-white/60">
-                  {user?.is_superuser ? "Superusuário" : user?.area || "Operador"} ·{" "}
+                  {user?.is_superuser ? "Superusuário" : "Operador"} ·{" "}
                   <HeartPulse className="mr-0.5 inline h-3 w-3 text-teal" />
                   SUS
                 </p>
