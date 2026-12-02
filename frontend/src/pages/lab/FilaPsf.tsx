@@ -268,7 +268,30 @@ export default function FilaPsf() {
         .catch(() => setSigtap([]));
     }, 250);
     return () => clearTimeout(t);
-  }, [buscaSig, modalAberto, form.tipo_fila, form.especialidade]);
+  }, [buscaSig, modalAberto, form.fila_id, form.tipo_fila, form.especialidade]);
+
+  useEffect(() => {
+    if (!modalAberto || itens.length === 0) return;
+    const tfAtual = (form.tipo_fila || form.especialidade || "").trim();
+    if (!tfAtual) return;
+    let cancelado = false;
+    labSigtap(undefined, undefined, 1, 5000, true, undefined, undefined, undefined, tfAtual)
+      .then((r) => {
+        if (cancelado) return;
+        const permitidos = new Set(pagData<SigtapProc>(r).map((p) => p.id));
+        setItens((atual) => {
+          const filtrados = atual.filter((i) => permitidos.has(i.sigtap.id));
+          if (filtrados.length < atual.length) {
+            setErro(`Exames não liberados para a fila "${tfAtual}" foram removidos.`);
+          }
+          return filtrados;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [modalAberto, form.fila_id, form.tipo_fila, form.especialidade]);
 
   useEffect(() => {
     if (!feedbackExame) return;
@@ -472,11 +495,13 @@ export default function FilaPsf() {
     setFeedbackExame("");
     const unidInitNome = unidPadraoUsuario || (unidades[0]?.nome ?? "");
     const unidInitObj = unidades.find((x) => x.nome === unidInitNome);
+    const filaInitId = filtroFilaId || (filasLab[0] ? String(filasLab[0].id) : "");
+    const filaInitObj = filasLab.find((f) => String(f.id) === filaInitId);
     setForm({
       paciente_id: "",
-      fila_id: filtroFilaId || (filasLab[0] ? String(filasLab[0].id) : ""),
-      tipo_fila: "",
-      especialidade: "",
+      fila_id: filaInitId,
+      tipo_fila: filaInitObj?.nome || "",
+      especialidade: filaInitObj?.nome || "",
       unidade_psf: unidInitNome,
       unidade_saude_id: unidInitObj ? String(unidInitObj.id) : (user?.unidade_saude_id ? String(user.unidade_saude_id) : ""),
       medico: isRestritoMedicosEspecificos ? (medicoPadraoUnidade || MEDICO_GENERICO) : MEDICO_GENERICO,

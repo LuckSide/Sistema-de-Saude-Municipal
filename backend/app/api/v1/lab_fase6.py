@@ -1753,7 +1753,9 @@ def criar_fila(
             validar_exames_autorizados_tipo_lancamento,
         )
 
-        nome_fila_eff = (fila_cfg.nome if fila_cfg else (data.tipo_fila or "")).strip()
+        nome_fila_eff = (
+            fila_cfg.nome if fila_cfg else (data.tipo_fila or data.especialidade or "")
+        ).strip()
         if nome_fila_eff:
             validar_exames_autorizados_tipo_lancamento(
                 db,
@@ -1942,6 +1944,27 @@ def atualizar_fila(
         obj.prioridade = data.prioridade
     if data.justificativa is not None:
         obj.justificativa = data.justificativa.strip()
+    if data.sigtap_ids is not None:
+        from app.models.tfd import TipoFila
+        from app.services.marcacao_direta_service import (
+            validar_exames_autorizados_tipo_lancamento,
+        )
+
+        fila_id_eff = getattr(data, "fila_id", None) or obj.fila_id
+        fila_cfg_upd = db.get(TipoFila, fila_id_eff) if fila_id_eff else None
+        nome_fila_upd = (
+            (fila_cfg_upd.nome if fila_cfg_upd else None)
+            or getattr(data, "tipo_fila", None)
+            or obj.tipo_fila
+            or obj.especialidade
+            or ""
+        ).strip()
+        if nome_fila_upd and data.sigtap_ids:
+            validar_exames_autorizados_tipo_lancamento(
+                db,
+                data.sigtap_ids,
+                tipo_fila_nome=nome_fila_upd,
+            )
     if data.observacoes is not None:
         obs_limpa = data.observacoes.strip()
         if data.sigtap_ids is not None:

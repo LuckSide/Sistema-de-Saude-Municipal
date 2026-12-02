@@ -4345,6 +4345,13 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         tipo_fila=payload.get("tipo_fila"),
         medico_id=payload.get("medico_id"),
     )
+    from app.services.marcacao_direta_service import validar_codigo_exame_autorizado_fila_tfd
+
+    validar_codigo_exame_autorizado_fila_tfd(
+        db,
+        codigo_procedimento=payload.get("codigo_procedimento"),
+        tipo_fila_nome=payload.get("tipo_fila"),
+    )
 
     obj = ExameFila(**payload)
     if obj.data_agendada and obj.status in ("aguardando",):
@@ -4549,6 +4556,13 @@ def criar_exames_lote(
             codigo_procedimento=cod_proc,
             tipo_fila=tipo_fila_item,
             medico_id=payload_obj.get("medico_id"),
+        )
+        from app.services.marcacao_direta_service import validar_codigo_exame_autorizado_fila_tfd
+
+        validar_codigo_exame_autorizado_fila_tfd(
+            db,
+            codigo_procedimento=cod_proc,
+            tipo_fila_nome=tipo_fila_item,
         )
 
         obj = ExameFila(**payload_obj)

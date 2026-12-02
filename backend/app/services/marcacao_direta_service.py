@@ -1438,3 +1438,29 @@ def validar_exames_autorizados_tipo_lancamento(
             f"Exame(s) não autorizado(s) para o tipo de lançamento{ctx}: "
             f"{', '.join(nao_autorizados[:5])}.",
         )
+
+
+def validar_codigo_exame_autorizado_fila_tfd(
+    db: Session,
+    *,
+    codigo_procedimento: str | None,
+    tipo_fila_nome: str | None,
+) -> None:
+    """Valida código SIGTAP laboratorial no lançamento de fila TFD quando houver regra por tipo de fila."""
+    cod = (codigo_procedimento or "").strip()
+    tf = (tipo_fila_nome or "").strip()
+    if not cod or not tf:
+        return
+    tem_restricao, permitidos, nome_tipo = resolver_codigos_autorizados_tipo_lancamento(
+        db,
+        tipo_fila_nome=tf,
+    )
+    if not tem_restricao:
+        return
+    # Só bloqueia no fluxo TFD se a chave do tipo de fila existir explicitamente ou for código 0202%
+    if cod.startswith("0202") and cod not in permitidos:
+        ctx = f" '{nome_tipo}'" if nome_tipo else ""
+        raise HTTPException(
+            422,
+            f"Exame '{cod}' não está autorizado para o tipo de fila{ctx}.",
+        )

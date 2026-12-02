@@ -14,16 +14,16 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app.api.v1.cadastros_saude import listar_unidades
 from app.api.v1.lab import listar_sigtap
-from app.api.v1.lab_fase6 import criar_fila
+from app.api.v1.lab_fase6 import atualizar_fila, criar_fila
 from app.models.cadastros_saude import UnidadeSaude
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import Laboratorio, VagaLab
 from app.models.settings import SystemSettings
 from app.models.tfd import Paciente, TipoFila
 from app.models.user import User
-from app.schemas.lab_fase6 import FilaPsfIn, LabTipoMarcacaoDiretaIn
+from app.schemas.lab_fase6 import FilaPsfIn, FilaPsfUpdateIn, LabTipoMarcacaoDiretaIn
 from app.services.lab_fase6 import criar_solicitacao_mestre, editar_pedido_exames
-from app.services.marcacao_direta_service import criar_tipo
+from app.services.marcacao_direta_service import criar_tipo, validar_codigo_exame_autorizado_fila_tfd
 
 
 @pytest.fixture(name="db")
@@ -223,6 +223,49 @@ def test_b12_nao_autorizado_na_secretaria_bloqueado_na_busca_criacao_edicao_e_fi
         )
     assert exc_fila.value.status_code == 422
     assert "não autorizado" in str(exc_fila.value.detail).lower()
+
+    # Busca na fila Rotina Lab também não deve retornar B12
+    res_rotina = listar_sigtap(
+        q="B12",
+        apenas_laboratoriais=True,
+        tipo_fila="Rotina Lab",
+        db=db,
+    )
+    assert res_rotina["total"] == 0
+
+    # Criação com Hemograma na fila Rotina Lab funciona, mas edição tentando incluir B12 falha (422)
+    fila_ok = criar_fila(
+        FilaPsfIn(
+            paciente_id=c["pac"].id,
+            fila_id=tf.id,
+            tipo_fila="Rotina Lab",
+            especialidade="Rotina Lab",
+            unidade_psf="PSF Central",
+            unidade_saude_id=c["u1"].id,
+            medico_solicitante="Profissional Teste",
+            sigtap_ids=[c["proc_hemo"].id],
+        ),
+        db=db,
+        user=admin,
+    )
+    with pytest.raises(HTTPException) as exc_fila_upd:
+        atualizar_fila(
+            fila_ok.id,
+            FilaPsfUpdateIn(sigtap_ids=[c["proc_hemo"].id, c["proc_b12"].id]),
+            db=db,
+            ator=admin,
+        )
+    assert exc_fila_upd.value.status_code == 422
+    assert "não autorizado" in str(exc_fila_upd.value.detail).lower()
+
+    # Trava no fluxo TFD para código 0202% não autorizado na fila
+    with pytest.raises(HTTPException) as exc_tfd:
+        validar_codigo_exame_autorizado_fila_tfd(
+            db,
+            codigo_procedimento="0202010600",
+            tipo_fila_nome="Rotina Lab",
+        )
+    assert exc_tfd.value.status_code == 422
 
 
 def test_usuario_travado_psf_lista_apenas_sua_unidade(db: Session):

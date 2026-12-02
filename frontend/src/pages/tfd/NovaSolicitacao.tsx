@@ -1153,13 +1153,23 @@ export default function NovaSolicitacao() {
     }
     setBuscandoSig(true);
     const t = setTimeout(() => {
-      labSigtap(buscaSig.trim() || undefined)
+      labSigtap(
+        buscaSig.trim() || undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        tipoServico.trim() || undefined,
+      )
         .then((r) => setSigtapResultados(pagData<SigtapProc>(r)))
         .catch(() => setSigtapResultados([]))
         .finally(() => setBuscandoSig(false));
     }, 250);
     return () => clearTimeout(t);
-  }, [buscaSig, isLaboratorial]);
+  }, [buscaSig, isLaboratorial, tipoServico]);
 
   function adicionarSigtapItem(s: SigtapProc) {
     if (procedimentosAdicionados.some((p) => p.codigo === s.codigo || p.nome === s.descricao)) {
