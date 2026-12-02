@@ -1155,7 +1155,7 @@ function SecaoUnificacao({ onUnificacaoSucesso, onErro }: SecaoUnificacaoProps) 
       fks: "18 tabelas dependentes reatribuídas com tratamento de colisões em viagens e SIGTAP.",
     },
     medicos: {
-      titulo: "Médicos (cadastros_medicos)",
+      titulo: "Profissionais (cadastros_medicos)",
       desc: "Reatribui pedidos de exames TFD, solicitações laboratoriais e laudos.",
       fks: "Atualização atômica de FKs e nomes desnormalizados em filas e solicitações.",
     },
@@ -1236,7 +1236,7 @@ function SecaoUnificacao({ onUnificacaoSucesso, onErro }: SecaoUnificacaoProps) 
               disabled={carregando}
             >
               <option value="pacientes">Pacientes (tfd_pacientes)</option>
-              <option value="medicos">Médicos e Profissionais (cadastros_medicos)</option>
+              <option value="medicos">Profissionais de Saúde (cadastros_medicos)</option>
               <option value="unidades">Unidades de Saúde e PSFs (cadastros_unidades_saude)</option>
               <option value="laboratorios">Laboratórios Conveniados (lab_laboratorios)</option>
               <option value="prestadores">Prestadores de Saúde (prestadores)</option>
@@ -2611,7 +2611,7 @@ function ModalUnificarRegistros({
               disabled={carregando}
             >
               <option value="pacientes">Pacientes</option>
-              <option value="medicos">Médicos</option>
+              <option value="medicos">Profissionais</option>
               <option value="unidades">Unidades de Saúde</option>
               <option value="laboratorios">Laboratórios</option>
               <option value="prestadores">Prestadores de Saúde</option>

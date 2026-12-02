@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlmodel import Session, col, func, select
 
-from app.models.cadastros_saude import EquipeSaude, Medico, UnidadeSaude
+from app.models.cadastros_saude import EquipeSaude, Medico, UnidadeMedico, UnidadeSaude
 from app.models.lab_exames import SigtapCbo, SigtapCid, SigtapProcedimento
 from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.tfd import Paciente
@@ -16,6 +16,7 @@ from app.schemas.producao_ambulatorial import (
     ResumoCompetenciaOut,
     ResumoTopProcedimento,
 )
+from app.services.permissoes import telas_list
 from app.services.validacoes import so_digitos, valida_cns, valida_cpf
 
 
@@ -56,6 +57,80 @@ def extrair_competencia(dt: date | None, comp_informada: str | None) -> str:
     return f"{hoje.year:04d}{hoje.month:02d}"
 
 
+def _usuario_eh_admin_producao(user: User | None) -> bool:
+    if not user:
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    telas = set(telas_list(user))
+    return "usuarios" in telas or "cfg_geral" in telas
+
+
+def resolver_unidade_padrao_medico(
+    db: Session,
+    usuario: User | None = None,
+    medico: Medico | None = None,
+) -> int | None:
+    """Resolve a unidade de saúde padrão do usuário/profissional vinculado."""
+    uid_user = getattr(usuario, "unidade_saude_id", None) if usuario else None
+    if uid_user:
+        return int(uid_user)
+    if not medico or not medico.id:
+        return None
+    vinc = db.exec(
+        select(UnidadeMedico).where(
+            UnidadeMedico.medico_id == medico.id,
+            UnidadeMedico.ativo == True,  # noqa: E712
+        )
+    ).first()
+    if vinc:
+        return int(vinc.unidade_saude_id)
+    uni_resp = db.exec(
+        select(UnidadeSaude).where(
+            UnidadeSaude.medico_id == medico.id,
+            UnidadeSaude.ativo == True,  # noqa: E712
+        )
+    ).first()
+    if uni_resp and uni_resp.id:
+        return int(uni_resp.id)
+    raw_ids = (getattr(medico, "unidades_ids", "") or "").strip()
+    for part in raw_ids.split(","):
+        p = part.strip()
+        if p.isdigit():
+            return int(p)
+    return None
+
+
+def validar_compatibilidade_cbo_procedimento(
+    db: Session,
+    proc: SigtapProcedimento,
+    cbo_codigo: str | None,
+) -> None:
+    """Valida estritamente se o CBO do profissional executante é compatível com o procedimento SIGTAP."""
+    proc_codigo_10 = proc.codigo[:10]
+    cbo_limpo = normalizar_cbo(cbo_codigo)
+    cbos_permitidos = list(
+        db.exec(
+            select(SigtapCbo.cbo).where(
+                (SigtapCbo.procedimento_codigo == proc.codigo)
+                | (SigtapCbo.procedimento_codigo == proc_codigo_10)
+            )
+        ).all()
+    )
+    if cbos_permitidos:
+        cbos_limpos = {normalizar_cbo(c) for c in cbos_permitidos if c}
+        if not cbo_limpo or cbo_limpo not in cbos_limpos:
+            lista_permitidos = ", ".join(sorted(list(cbos_limpos))[:5])
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Procedimento {proc_codigo_10} - {proc.descricao} não é compatível com o CBO "
+                    f"({cbo_limpo or 'não informado'}) do profissional executante segundo a Tabela SIGTAP. "
+                    f"Exemplos de CBOs autorizados: {lista_permitidos}."
+                ),
+            )
+
+
 def validar_e_preparar_dados_producao(
     db: Session,
     dados: dict | ProducaoAmbulatorialCreate | ProducaoAmbulatorialUpdate,
@@ -65,21 +140,37 @@ def validar_e_preparar_dados_producao(
     """Validação rigorosa de regras SIA/SUS e SIGTAP para produção ambulatorial."""
     d = dados.model_dump(exclude_unset=True) if hasattr(dados, "model_dump") else dict(dados)
 
-    # 1. Unidade de Saúde
-    unidade_id = d.get("unidade_saude_id") or (producao_existente.unidade_saude_id if producao_existente else None)
+    eh_admin = _usuario_eh_admin_producao(usuario_atual)
+    medico_id_usuario = (
+        int(usuario_atual.medico_id)
+        if (usuario_atual and not eh_admin and getattr(usuario_atual, "medico_id", None))
+        else None
+    )
+
+    # 1. Profissional Executante (auto-preenchido para profissional vinculado e isolado por RLS)
+    medico_id = d.get("medico_id") or (producao_existente.medico_id if producao_existente else None) or medico_id_usuario
+    if not medico_id:
+        raise HTTPException(status_code=422, detail="Profissional executante é obrigatório.")
+    if medico_id_usuario and int(medico_id) != medico_id_usuario:
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: o profissional autenticado só pode lançar ou alterar produção para o próprio cadastro.",
+        )
+    medico = db.get(Medico, medico_id)
+    if not medico or not medico.ativo:
+        raise HTTPException(status_code=422, detail=f"Profissional executante ID {medico_id} não encontrado ou inativo.")
+
+    # 2. Unidade de Saúde
+    unidade_id = (
+        d.get("unidade_saude_id")
+        or (producao_existente.unidade_saude_id if producao_existente else None)
+        or resolver_unidade_padrao_medico(db, usuario_atual, medico)
+    )
     if not unidade_id:
         raise HTTPException(status_code=422, detail="Unidade de Saúde é obrigatória.")
     unidade = db.get(UnidadeSaude, unidade_id)
     if not unidade or not unidade.ativo:
         raise HTTPException(status_code=422, detail=f"Unidade de Saúde ID {unidade_id} não encontrada ou inativa.")
-
-    # 2. Profissional / Médico Executante
-    medico_id = d.get("medico_id") or (producao_existente.medico_id if producao_existente else None)
-    if not medico_id:
-        raise HTTPException(status_code=422, detail="Profissional executante (médico/profissional) é obrigatório.")
-    medico = db.get(Medico, medico_id)
-    if not medico or not medico.ativo:
-        raise HTTPException(status_code=422, detail=f"Profissional executante ID {medico_id} não encontrado ou inativo.")
 
     # 3. Equipe de Saúde (opcional)
     equipe_id = d.get("equipe_id") if "equipe_id" in d else (producao_existente.equipe_id if producao_existente else None)
@@ -97,6 +188,16 @@ def validar_e_preparar_dados_producao(
     competencia = extrair_competencia(data_atend, comp_informada)
 
     # 5. CBO do Profissional
+    cbo_medico_cadastro = normalizar_cbo(medico.cbo_codigo)
+    cbo_informado = normalizar_cbo(d.get("cbo_codigo")) if d.get("cbo_codigo") else ""
+    if medico_id_usuario and cbo_medico_cadastro and cbo_informado and cbo_informado != cbo_medico_cadastro:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"O CBO informado ({cbo_informado}) diverge do CBO cadastrado ({cbo_medico_cadastro}) "
+                f"para o profissional autenticado."
+            ),
+        )
     cbo_raw = d.get("cbo_codigo") or (producao_existente.cbo_codigo if producao_existente else None) or medico.cbo_codigo
     cbo_codigo = normalizar_cbo(cbo_raw)
     if not cbo_codigo:
@@ -127,26 +228,7 @@ def validar_e_preparar_dados_producao(
     proc_nome = proc.descricao
 
     # 7. Compatibilidade CBO x Procedimento (se houver restrições cadastradas em sigtap_cbos)
-    cbos_permitidos = list(
-        db.exec(
-            select(SigtapCbo.cbo).where(
-                (SigtapCbo.procedimento_codigo == proc.codigo)
-                | (SigtapCbo.procedimento_codigo == proc_codigo_10)
-            )
-        ).all()
-    )
-    if cbos_permitidos:
-        cbos_limpos = {normalizar_cbo(c) for c in cbos_permitidos if c}
-        if cbo_codigo not in cbos_limpos:
-            lista_permitidos = ", ".join(sorted(list(cbos_limpos)[:5]))
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"O CBO '{cbo_codigo}' informado não é compatível com o procedimento "
-                    f"'{proc_codigo_10} - {proc_nome}' segundo a Tabela SIGTAP do DATASUS. "
-                    f"Exemplos de CBOs autorizados: {lista_permitidos}."
-                ),
-            )
+    validar_compatibilidade_cbo_procedimento(db, proc, cbo_codigo)
 
     # 8. Instrumento de Registro e Validações BPA-C vs BPA-I
     inst_procedimento = (proc.instrumento or "BPA-C").strip().upper()

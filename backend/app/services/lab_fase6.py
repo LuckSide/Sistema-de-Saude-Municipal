@@ -277,6 +277,16 @@ def criar_solicitacao_mestre(
     # Verba de marcação direta: bloqueia antes de criar qualquer registro.
     # Fila/lote não consome verba direta e mantém o comportamento legado.
     tipo_marcacao_id = None if origem_fila_id else tipo_marcacao_direta_id
+    if not origem_fila_id:
+        from app.services.marcacao_direta_service import (
+            validar_exames_autorizados_tipo_lancamento,
+        )
+
+        validar_exames_autorizados_tipo_lancamento(
+            db,
+            list(totais.keys()),
+            tipo_marcacao_id=tipo_marcacao_id,
+        )
     if tipo_marcacao_id:
         from app.services.marcacao_direta_service import (
             obter_tipo,
@@ -1287,7 +1297,14 @@ def editar_pedido_exames(
             alertar_se_limite_atingido as _alertar_se_limite_atingido,
             competencia_de,
             dec,
+            validar_exames_autorizados_tipo_lancamento,
             validar_lancamento_direto,
+        )
+
+        validar_exames_autorizados_tipo_lancamento(
+            db,
+            list(itens_novos.keys()),
+            tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
         )
 
         alertar_se_limite_atingido = _alertar_se_limite_atingido

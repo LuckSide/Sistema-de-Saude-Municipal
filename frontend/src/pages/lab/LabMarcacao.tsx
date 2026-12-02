@@ -279,22 +279,83 @@ export default function LabMarcacao() {
       tfdPacientes(buscaPac.trim() || undefined, 1, 100)
         .then((r) => setPacientes(pagData<Paciente>(r)))
         .catch(() => {});
-      labSigtap(buscaSig.trim() || undefined)
+      const tipoIdNum = tipoMarcacaoId ? Number(tipoMarcacaoId) : undefined;
+      if (tiposMarcacao.length > 0 && !tipoIdNum && !user?.is_superuser) {
+        setSigtap([]);
+        return;
+      }
+      labSigtap(
+        buscaSig.trim() || undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        tipoSelecionado?.nome || undefined,
+        tipoIdNum,
+      )
         .then((r) => setSigtap(pagData<SigtapProc>(r)))
         .catch(() => setSigtap([]));
     }, 250);
     return () => clearTimeout(t);
-  }, [buscaPac, buscaSig, modal]);
+  }, [buscaPac, buscaSig, modal, tipoMarcacaoId, tipoSelecionado?.nome, tiposMarcacao.length, user?.is_superuser]);
+
+  // Ao trocar o tipo de lançamento, remove itens já selecionados que não sejam autorizados para o novo tipo.
+  useEffect(() => {
+    if (!modal || !tipoMarcacaoId || itens.length === 0) return;
+    const tipoIdNum = Number(tipoMarcacaoId);
+    let cancelado = false;
+    labSigtap(
+      undefined,
+      undefined,
+      1,
+      5000,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      tipoSelecionado?.nome || undefined,
+      tipoIdNum,
+    )
+      .then((r) => {
+        if (cancelado) return;
+        const permitidos = new Set(pagData<SigtapProc>(r).map((p) => p.id));
+        setItens((atual) => {
+          const filtrados = atual.filter((i) => permitidos.has(i.sigtap.id));
+          if (filtrados.length < atual.length) {
+            setErro("Exames não autorizados para o tipo de lançamento selecionado foram removidos.");
+          }
+          return filtrados;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [modal, tipoMarcacaoId, tipoSelecionado?.nome]);
 
   useEffect(() => {
     if (!modalEditar) return;
     const t = setTimeout(() => {
-      labSigtap(buscaSigEdicao.trim() || undefined)
+      labSigtap(
+        buscaSigEdicao.trim() || undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        pedidoEditando?.tipo_marcacao_nome || undefined,
+        pedidoEditando?.tipo_marcacao_direta_id || undefined,
+      )
         .then((r) => setSigtapEdicao(pagData<SigtapProc>(r)))
         .catch(() => setSigtapEdicao([]));
     }, 250);
     return () => clearTimeout(t);
-  }, [buscaSigEdicao, modalEditar]);
+  }, [buscaSigEdicao, modalEditar, pedidoEditando?.tipo_marcacao_nome, pedidoEditando?.tipo_marcacao_direta_id]);
 
   const mapa = useMemo(() => {
     const m = new Map<string, VagaDia>();
@@ -325,12 +386,16 @@ export default function LabMarcacao() {
   }, [medicos, unidadeId, unidades]);
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
-    return unidades.map((u) => ({
+    const lista =
+      isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id
+        ? unidades.filter((u) => u.id === user.unidade_saude_id)
+        : unidades;
+    return lista.map((u) => ({
       value: String(u.id),
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades]);
+  }, [unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
 
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
     const opts: ComboOption[] = [
@@ -820,8 +885,8 @@ export default function LabMarcacao() {
                         </div>
                         {m.medico_solicitante && (
                           <div className="col-span-2">
-                            <span className="text-[10px] text-ink/50 block">Médico Solicitante</span>
-                            <span className="text-ink/75">Dr(a). {m.medico_solicitante}</span>
+                            <span className="text-[10px] text-ink/50 block">Profissional Solicitante</span>
+                            <span className="text-ink/75">{m.medico_solicitante}</span>
                           </div>
                         )}
                         {(m.agendado_por_nome || m.criado_por_nome || m.agendado_por) && (
@@ -1077,21 +1142,21 @@ export default function LabMarcacao() {
                     <div>
                       <div className="flex items-center min-h-[26px] mb-1.5">
                         <Label className="!mb-0 flex items-center gap-1.5">
-                          <Stethoscope className="h-3.5 w-3.5 text-teal" /> Médico(a) Requisitante
+                          <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional Requisitante
                         </Label>
                       </div>
                       <Combobox
                         value={medicoId}
                         onChange={setMedicoId}
                         options={opcoesMedicos}
-                        placeholder="Buscar médico requisitante…"
-                        searchPlaceholder="Digite o nome do médico, CRM, CBO ou especialidade…"
-                        emptyText="Nenhum médico encontrado"
+                        placeholder="Buscar profissional requisitante…"
+                        searchPlaceholder="Digite o nome do profissional, CRM, CBO ou especialidade…"
+                        emptyText="Nenhum profissional encontrado"
                         showAll={false}
                       />
                       <p className="mt-1.5 text-[11px] text-ink/50">
                         {isRestritoMedicosEspecificos
-                          ? "Liberado apenas para os médicos autorizados na sua conta."
+                          ? "Liberado apenas para os profissionais autorizados na sua conta."
                           : "Padrão: Médico da Unidade / Resp. Técnico."}
                       </p>
                     </div>
@@ -1354,7 +1419,7 @@ export default function LabMarcacao() {
                       </p>
                     </div>
                     <div>
-                      <span className="text-ink/50">Médico:</span>
+                      <span className="text-ink/50">Profissional:</span>
                       <p className="font-semibold text-ink/80 truncate">
                         {medicoId === "GENERICO_UNIDADE"
                           ? NOME_MEDICO_UNIDADE
@@ -1572,24 +1637,28 @@ export default function LabMarcacao() {
                     <Label>Unidade de Saúde (PSF Solicitante)</Label>
                     <Combobox
                       value={unidadeIdEdicao}
-                      onChange={setUnidadeIdEdicao}
+                      onChange={(v) => {
+                        if (isBloqueadoPsfUnidadeMedico) return;
+                        setUnidadeIdEdicao(v);
+                      }}
                       options={opcoesUnidades}
                       placeholder="Selecionar PSF solicitante…"
                       searchPlaceholder="Buscar PSF..."
                       emptyText="Nenhum PSF encontrado"
                       showAll={false}
+                      disabled={isBloqueadoPsfUnidadeMedico}
                     />
                   </div>
 
                   <div>
-                    <Label>Médico Solicitante</Label>
+                    <Label>Profissional Solicitante</Label>
                     <Combobox
                       value={medicoIdEdicao}
                       onChange={setMedicoIdEdicao}
                       options={opcoesMedicos}
-                      placeholder="Selecionar médico solicitante…"
-                      searchPlaceholder="Buscar médico..."
-                      emptyText="Nenhum médico encontrado"
+                      placeholder="Selecionar profissional solicitante…"
+                      searchPlaceholder="Buscar profissional..."
+                      emptyText="Nenhum profissional encontrado"
                       showAll={false}
                     />
                   </div>

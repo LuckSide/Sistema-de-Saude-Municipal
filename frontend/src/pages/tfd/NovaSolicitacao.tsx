@@ -555,7 +555,7 @@ export default function NovaSolicitacao() {
       return;
     }
     if (!medicoId) {
-      setErro("Selecione o(a) Médico(a) Requisitante / Profissional Responsável.");
+      setErro("Selecione o(a) Profissional Requisitante / Responsável.");
       return;
     }
     // CBO do executante é apenas informativo: NUNCA impede a requisição.
@@ -1266,7 +1266,7 @@ export default function NovaSolicitacao() {
     }
 
     if (!medicoId) {
-      setErro("Selecione o(a) Médico(a) Requisitante.");
+      setErro("Selecione o(a) Profissional Requisitante.");
       return;
     }
 
@@ -1283,7 +1283,7 @@ export default function NovaSolicitacao() {
     }
 
     if (agendamentoDireto && podeAgendarDireto && (!dataAgendada || !unidadeId || !medicoId)) {
-      setErro("Para agendamento direto, informe a data agendada, unidade e médico.");
+      setErro("Para agendamento direto, informe a data agendada, unidade e profissional.");
       return;
     }
 
@@ -1349,14 +1349,19 @@ export default function NovaSolicitacao() {
   }
 
   const opcoesUnidades = useMemo(
-    () =>
-      unidades.map((u) => ({
+    () => {
+      const lista =
+        (!isTfdCentral || isBloqueadoPsfUnidadeMedico) && user?.unidade_saude_id
+          ? unidades.filter((u) => u.id === user.unidade_saude_id)
+          : unidades;
+      return lista.map((u) => ({
         value: String(u.id),
         label: u.nome,
         sub: u.cnes ? `CNES ${u.cnes}` : undefined,
         keywords: `${u.nome} ${u.cnes || ""}`,
-      })),
-    [unidades],
+      }));
+    },
+    [unidades, isTfdCentral, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id],
   );
 
   const tipoFilaAtivo = useMemo(() => {
@@ -1706,7 +1711,7 @@ export default function NovaSolicitacao() {
     if (validandoCbo) {
       return (
         <p className="mt-1 text-[11px] text-ink/60 animate-pulse">
-          Verificando compatibilidade de CBO do médico com o serviço...
+          Verificando compatibilidade de CBO do profissional com o serviço...
         </p>
       );
     }
@@ -1721,7 +1726,7 @@ export default function NovaSolicitacao() {
               {valCbo.alerta ||
                 valCbo.motivo ||
                 "O CBO do profissional selecionado difere do CBO executante do SIGTAP."}{" "}
-              O médico requisitante pode solicitar normalmente; a compatibilidade de CBO vale para quem
+              O profissional requisitante pode solicitar normalmente; a compatibilidade de CBO vale para quem
               executa o procedimento.
             </p>
           </div>
@@ -1737,7 +1742,7 @@ export default function NovaSolicitacao() {
       return (
         <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-          <span>Médico especialista autorizado para {tipoServico} (CBO {valCbo.cbo_profissional}).</span>
+          <span>Profissional especialista autorizado para {tipoServico} (CBO {valCbo.cbo_profissional}).</span>
         </div>
       );
     }
@@ -1749,7 +1754,7 @@ export default function NovaSolicitacao() {
           <div>
             <p className="font-bold">CBO do executor (informativo)</p>
             <p className="mt-0.5 text-[11px]">
-              O serviço &quot;{tipoServico}&quot; tem especialistas executantes recomendados. O médico requisitante
+              O serviço &quot;{tipoServico}&quot; tem especialistas executantes recomendados. O profissional requisitante
               pode solicitar normalmente; esta regra não bloqueia a requisição.
             </p>
           </div>
@@ -2154,7 +2159,7 @@ export default function NovaSolicitacao() {
                         <AlertTriangle className="h-3 w-3" />{" "}
                         {[
                           isBloqueadoPsfUnidadeMedico ? "Restrito à Unidade do Operador" : "",
-                          isRestritoMedicosEspecificos ? "Médicos autorizados" : "",
+                          isRestritoMedicosEspecificos ? "Profissionais autorizados" : "",
                         ].filter(Boolean).join(" · ") || "Restrito à Unidade do Operador"}
                       </span>
                     )}
@@ -2199,25 +2204,25 @@ export default function NovaSolicitacao() {
                       )}
                     </div>
 
-                    {/* Médico Requisitante com busca inteligente Combobox */}
+                    {/* Profissional Requisitante com busca inteligente Combobox */}
                     <div>
                       <div className="min-h-[22px] flex items-center mb-1">
                         <Label className="!mb-0 text-xs font-bold text-sus-950">
-                          Médico(a) Requisitante <span className="text-red-500">*</span>
+                          Profissional Requisitante <span className="text-red-500">*</span>
                         </Label>
                       </div>
                       <Combobox
                         value={medicoId}
                         onChange={(v) => setMedicoId(v)}
                         options={opcoesMedicos}
-                        placeholder="Buscar Médico(a) Requisitante…"
+                        placeholder="Buscar Profissional Requisitante…"
                         searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                        emptyText="Nenhum médico encontrado"
+                        emptyText="Nenhum profissional encontrado"
                         showAll={false}
                       />
                       {isRestritoMedicosEspecificos && (
                         <p className="mt-1 text-[11px] text-amber-800">
-                          Lançamentos liberados apenas para os médicos autorizados na sua conta.
+                          Lançamentos liberados apenas para os profissionais autorizados na sua conta.
                         </p>
                       )}
                       {renderAlertaCboMedico()}
@@ -2284,7 +2289,7 @@ export default function NovaSolicitacao() {
                         value={justificativa}
                         onChange={(e) => setJustificativa(e.target.value)}
                         rows={3}
-                        placeholder="Descreva a indicação clínica, sintomas ou observações do médico solicitante (obrigatório, mínimo 12 caracteres)…"
+                        placeholder="Descreva a indicação clínica, sintomas ou observações do profissional solicitante (obrigatório, mínimo 12 caracteres)…"
                         className={`w-full rounded-xl border p-3 text-xs outline-none transition focus:ring-2 ${
                           justificativa.trim().length > 0 && justificativa.trim().length < JUST_MIN
                             ? "border-amber-400 focus:border-amber-500 focus:ring-amber-200"
@@ -2839,7 +2844,7 @@ export default function NovaSolicitacao() {
                 <span className="font-medium text-sus-950 text-right">{unidNomeAtual}</span>
               </div>
               <div className="flex justify-between border-b border-sus-900/5 pb-2">
-                <span className="text-ink/60 font-medium">Médico(a):</span>
+                <span className="text-ink/60 font-medium">Profissional:</span>
                 <span className="font-medium text-sus-950 text-right">{medNomeAtual}</span>
               </div>
               {podeDefinirPrioridade && (
@@ -3305,22 +3310,22 @@ export default function NovaSolicitacao() {
 
                 <div>
                   <Label className="text-xs font-bold text-sus-950">
-                    Médico(a) Requisitante / Responsável <span className="text-red-500">*</span>
+                    Profissional Requisitante / Responsável <span className="text-red-500">*</span>
                   </Label>
                   <div className="mt-1">
                     <Combobox
                       value={medicoId}
                       onChange={(v) => setMedicoId(v)}
                       options={opcoesMedicos}
-                      placeholder="Buscar Médico(a) Requisitante…"
+                      placeholder="Buscar Profissional Requisitante…"
                       searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                      emptyText="Nenhum médico encontrado"
+                      emptyText="Nenhum profissional encontrado"
                       showAll={false}
                     />
                   </div>
                   {isRestritoMedicosEspecificos && (
                     <p className="mt-1 text-[11px] text-amber-800">
-                      Lançamentos liberados apenas para os médicos autorizados na sua conta.
+                      Lançamentos liberados apenas para os profissionais autorizados na sua conta.
                     </p>
                   )}
                   {renderAlertaCboMedico()}
@@ -3790,7 +3795,7 @@ export default function NovaSolicitacao() {
                     <span className="font-medium text-sus-950 text-right">{unidNomeAtual}</span>
                   </div>
                   <div className="flex justify-between border-b border-sus-900/5 pb-2">
-                    <span className="text-ink/60 font-medium">Médico(a) Responsável:</span>
+                    <span className="text-ink/60 font-medium">Profissional Responsável:</span>
                     <span className="font-medium text-sus-950 text-right">{medNomeAtual}</span>
                   </div>
                   <div className="flex justify-between border-b border-sus-900/5 pb-2">

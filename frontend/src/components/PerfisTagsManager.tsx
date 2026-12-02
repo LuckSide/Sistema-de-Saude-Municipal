@@ -171,7 +171,7 @@ function resumirTravas(t: PerfilUsuarioTemplate): string[] {
   const travas: string[] = [];
   if (t.restringir_psf_unidade_medico) travas.push("PSF/Unidade");
   if (t.restringir_medicos_especificos) {
-    travas.push(`Médicos (${t.medicos_autorizados_ids?.length || 0})`);
+    travas.push(`Profissionais (${t.medicos_autorizados_ids?.length || 0})`);
   }
   if (t.restringir_cbos) travas.push(`CBOs (${t.cbos_bloqueados?.length || 0})`);
   if (t.restringir_tipos_marcacao_direta) {
@@ -408,7 +408,7 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
     }
     if (form.restringir_medicos_especificos && form.medicos_autorizados_ids.length === 0) {
       setAbaModal("travas");
-      setErroModal("Selecione ao menos um médico autorizado ou desative a trava de médicos.");
+      setErroModal("Selecione ao menos um profissional autorizado ou desative a trava de profissionais.");
       return;
     }
     if (form.restringir_cbos && form.cbos_bloqueados.length === 0) {
@@ -1129,10 +1129,10 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
 
                 {abaModal === "travas" && (
                   <div className="space-y-4">
-                    {/* Card 1: Unidade / PSF & Médicos */}
+                    {/* Card 1: Unidade / PSF & Profissionais */}
                     <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
                       <p className="font-display text-xs font-bold uppercase tracking-wide text-indigo-950">
-                        Unidade / PSF & Médicos Autorizados
+                        Unidade / PSF & Profissionais Autorizados
                       </p>
 
                       <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">
@@ -1170,7 +1170,7 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
                             }
                             className="mt-0.5 h-4 w-4 accent-teal shrink-0"
                           />
-                          <span>Restringir lançamentos aos médicos selecionados</span>
+                          <span>Restringir lançamentos aos profissionais selecionados</span>
                         </label>
                         {form.restringir_medicos_especificos && (
                           <BuscaMultiplaMedicos

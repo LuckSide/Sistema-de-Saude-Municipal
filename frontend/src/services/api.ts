@@ -2381,10 +2381,22 @@ export const labSigtap = (
   subgrupo_codigo?: string,
   cbo?: string,
   tipo_fila?: string,
+  tipo_marcacao_direta_id?: number,
 ) =>
   api
     .get<Pagina<SigtapProc> | SigtapProc[]>("/api/lab/sigtap", {
-      params: { q, instrumento, page, limit, apenas_laboratoriais, grupo_codigo, subgrupo_codigo, cbo, tipo_fila },
+      params: {
+        q,
+        instrumento,
+        page,
+        limit,
+        apenas_laboratoriais,
+        grupo_codigo,
+        subgrupo_codigo,
+        cbo,
+        tipo_fila,
+        tipo_marcacao_direta_id,
+      },
     })
     .then((r) => r.data);
 

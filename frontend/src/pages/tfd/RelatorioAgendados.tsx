@@ -530,7 +530,7 @@ export default function RelatorioAgendados() {
           </div>
 
           <div>
-            <Label className="text-[11px] text-ink/70">Médico(a) / Profissional</Label>
+            <Label className="text-[11px] text-ink/70">Profissional</Label>
             <div className="mt-1">
               <Combobox
                 value={medicoId}

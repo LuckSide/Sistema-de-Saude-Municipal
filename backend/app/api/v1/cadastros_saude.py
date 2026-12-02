@@ -451,6 +451,13 @@ def listar_unidades(
     elif somente_ativas is False:
         base = select(UnidadeSaude).where(UnidadeSaude.ativo == False).order_by(UnidadeSaude.nome)  # noqa: E712
 
+    if (
+        not getattr(_ator, "is_superuser", False)
+        and bool(getattr(_ator, "restringir_psf_unidade_medico", False))
+        and getattr(_ator, "unidade_saude_id", None)
+    ):
+        base = base.where(UnidadeSaude.id == int(_ator.unidade_saude_id))
+
     unidades = list(db.exec(base).all())
     termo = (q or "").strip().lower()
     med_ids = {u.medico_id for u in unidades if getattr(u, "medico_id", None)}

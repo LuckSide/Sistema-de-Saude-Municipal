@@ -121,7 +121,7 @@ export default function AlertaPedidoDuplicado({
               Profissional:
             </span>
             <strong className="block text-slate-900 font-bold mt-0.5 truncate" title={pedido.profissional}>
-              {pedido.profissional || "Médico Solicitante"}
+              {pedido.profissional || "Profissional Solicitante"}
             </strong>
           </div>
 
@@ -221,7 +221,7 @@ export default function AlertaPedidoDuplicado({
                 </div>
                 <div>
                   <span className="text-slate-500 block">Profissional Solicitante:</span>
-                  <strong className="text-slate-900">{pedido.profissional || "Médico"}</strong>
+                  <strong className="text-slate-900">{pedido.profissional || "Profissional"}</strong>
                 </div>
                 <div>
                   <span className="text-slate-500 block">Unidade de Saúde:</span>

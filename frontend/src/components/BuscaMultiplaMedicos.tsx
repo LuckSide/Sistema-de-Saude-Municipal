@@ -44,8 +44,8 @@ export default function BuscaMultiplaMedicos({
   selecionados,
   onChange,
   disabled = false,
-  placeholder = "Buscar médico por nome, CRM ou especialidade…",
-  contagemLabel = "médico(s) autorizado(s)",
+  placeholder = "Buscar profissional por nome, CRM/conselho ou especialidade…",
+  contagemLabel = "profissional(is) autorizado(s)",
   fixos = [],
 }: {
   medicos: Medico[];
@@ -72,9 +72,9 @@ export default function BuscaMultiplaMedicos({
       placeholder={placeholder}
       contagemLabel={contagemLabel}
       fixos={fixos}
-      vazioTexto="Nenhum médico encontrado"
+      vazioTexto="Nenhum profissional encontrado"
       dicaBusca="A busca considera nome, CRM e especialidade."
-      fixoTitulo="Médico padrão da unidade (não removível)"
+      fixoTitulo="Profissional padrão da unidade (não removível)"
     />
   );
 }

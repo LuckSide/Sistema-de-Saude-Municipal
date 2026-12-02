@@ -665,7 +665,7 @@ export default function UnidadesSaude() {
                       )}
                       {u.medico_nome && (
                         <p className="mt-1 text-[11px] font-semibold text-teal">
-                          Médico da unidade: {u.medico_nome}
+                          Profissional da unidade: {u.medico_nome}
                         </p>
                       )}
                     </td>
@@ -900,14 +900,14 @@ export default function UnidadesSaude() {
                     </div>
                     <div className="mt-2.5 pt-2.5 border-t border-sus-900/10">
                       <label className="mb-1 block text-xs font-semibold text-ink/70">
-                        Médico(a) da Unidade (PSF)
+                        Profissional da Unidade (PSF)
                       </label>
                       <select
                         value={form.medico_id}
                         onChange={(e) => setForm({ ...form, medico_id: e.target.value })}
                         className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-sm outline-none focus:border-teal"
                       >
-                        <option value="">Nenhum médico padrão vinculado</option>
+                        <option value="">Nenhum profissional padrão vinculado</option>
                         {profissionais.map((m) => (
                           <option key={m.id} value={String(m.id)}>
                             {m.nome}
@@ -917,11 +917,11 @@ export default function UnidadesSaude() {
                         ))}
                       </select>
                       <p className="mt-1 text-[11px] text-ink/55">
-                        Usado como médico padrão da unidade e no bloqueio automático para usuários de PSF.
+                        Usado como profissional padrão da unidade e no bloqueio automático para usuários de PSF.
                       </p>
                       <div className="mt-2.5 rounded-xl border border-sus-900/10 bg-sand/30 p-2.5">
                         <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-sus-900/60">
-                          Médicos vinculados à unidade
+                          Profissionais vinculados à unidade
                         </p>
                         <BuscaMultiplaMedicos
                           medicos={profissionais}
@@ -941,7 +941,7 @@ export default function UnidadesSaude() {
                           contagemLabel="profissional(is) vinculado(s) à unidade"
                         />
                         <p className="mt-1 text-[10px] text-ink/50">
-                          A trava de PSF aceita qualquer médico vinculado a esta unidade.
+                          A trava de PSF aceita qualquer profissional vinculado a esta unidade.
                         </p>
                       </div>
                     </div>

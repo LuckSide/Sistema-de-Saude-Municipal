@@ -596,7 +596,7 @@ export default function GestaoFilas() {
             <Settings2 className="h-6 w-6 text-teal" /> Organização de Tipos de Serviço & Regras CBO
           </h2>
           <p className="text-sm text-ink/70">
-            Controle centralizado dos tipos de exames e serviços: vincule quais CBOs médicos podem solicitar ou realizar cada procedimento (ex: restringir exames cardiológicos a cardiologistas).
+            Controle centralizado dos tipos de exames e serviços: vincule quais CBOs de profissionais podem solicitar ou realizar cada procedimento (ex: restringir exames cardiológicos a cardiologistas).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -743,7 +743,7 @@ export default function GestaoFilas() {
               <tr>
                 <th className="p-3 w-16">Código</th>
                 <th className="p-3">Tipo de Serviço / Destino</th>
-                <th className="p-3">CBOs Médicos Liberados</th>
+                <th className="p-3">CBOs de Profissionais Liberados</th>
                 <th className="p-3">Regra de Validação</th>
                 <th className="p-3">Vínculo SIGTAP & Especialidade</th>
                 <th className="p-3 text-center w-24">Status</th>
@@ -793,7 +793,7 @@ export default function GestaoFilas() {
                       <td className="p-3 max-w-xs">
                         {cbosArr.length === 0 ? (
                           <span className="inline-flex items-center gap-1 text-[11px] text-ink/60 bg-gray-50 border border-gray-200 px-2 py-0.5 rounded-md">
-                            Livre (qualquer especialidade médica)
+                            Livre (qualquer especialidade)
                           </span>
                         ) : (
                           <div className="flex flex-wrap gap-1">
@@ -1032,7 +1032,7 @@ export default function GestaoFilas() {
               <div className="bg-teal-50/40 p-4 rounded-xl border border-teal-200/60 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold text-teal-950 uppercase tracking-wider flex items-center gap-1.5">
-                    <Stethoscope className="h-4 w-4 text-teal" /> 2. Liberação de CBOs & Especialidades Médicas
+                    <Stethoscope className="h-4 w-4 text-teal" /> 2. Liberação de CBOs & Especialidades
                   </h4>
                   <div className="flex items-center gap-2">
                     {form.cbos_permitidos.length > 0 && (
@@ -1040,7 +1040,7 @@ export default function GestaoFilas() {
                         type="button"
                         onClick={limparTodosCbosForm}
                         className="text-[11px] font-semibold text-red-600 hover:text-red-800 hover:underline"
-                        title="Remover todas as restrições e liberar para qualquer médico"
+                        title="Remover todas as restrições e liberar para qualquer profissional"
                       >
                         Limpar todos os CBOs
                       </button>
@@ -1051,7 +1051,7 @@ export default function GestaoFilas() {
                   </div>
                 </div>
                 <p className="text-[11px] text-ink/70">
-                  Adicione os CBOs médicos autorizados a requisitar ou realizar este serviço (ex: liberar apenas Cardiologia para exames cardiológicos).
+                  Adicione os CBOs autorizados a requisitar ou realizar este serviço (ex: liberar apenas Cardiologia para exames cardiológicos).
                 </p>
 
                 {/* Seletor / Adicionador de CBO */}
@@ -1074,7 +1074,7 @@ export default function GestaoFilas() {
                             keywords: `${item.cbo} ${item.nome} ${item.profs.map((p) => p.nome).join(" ")}`,
                           }))}
                         placeholder="Buscar por código CBO, profissão ou nome do profissional…"
-                        searchPlaceholder="Digite o CBO (ex: 225120, 2232, 2235), especialidade ou médico…"
+                        searchPlaceholder="Digite o CBO (ex: 225120, 2232, 2235), especialidade ou profissional…"
                         emptyText="Nenhum CBO encontrado"
                         showAll={false}
                       />
@@ -1130,7 +1130,7 @@ export default function GestaoFilas() {
                   </Label>
                   {form.cbos_permitidos.length === 0 ? (
                     <div className="p-3 bg-white border border-dashed border-sus-900/20 rounded-xl text-center text-xs text-ink/60">
-                      Nenhum CBO restrito configurado. Qualquer médico (inclusive clínicos gerais da atenção primária) poderá solicitar este exame.
+                      Nenhum CBO restrito configurado. Qualquer profissional ativo (inclusive da atenção primária) poderá solicitar este exame.
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2 p-2 bg-white rounded-xl border border-teal-200 min-h-[46px] items-center">
@@ -1177,8 +1177,8 @@ export default function GestaoFilas() {
                   </div>
                   <p className="text-[11px] text-ink/70 pl-6">
                     {form.exigir_cbo_estrito
-                      ? "Restrição estrita ATIVA: apenas médicos com os CBOs liberados acima poderão ser vinculados sem divergência. Médicos não autorizados serão sinalizados no sistema."
-                      : "Modo orientativo: médicos com outros CBOs poderão ser selecionados com aviso informativo orientando a especialidade requerida."}
+                      ? "Restrição estrita ATIVA: apenas profissionais com os CBOs liberados acima poderão ser vinculados sem divergência. Profissionais não autorizados serão sinalizados no sistema."
+                      : "Modo orientativo: profissionais com outros CBOs poderão ser selecionados com aviso informativo orientando a especialidade requerida."}
                   </p>
                 </div>
 
@@ -1186,7 +1186,7 @@ export default function GestaoFilas() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                   <div>
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-semibold">Especialidade Médica Padrão</Label>
+                      <Label className="text-xs font-semibold">Especialidade Padrão</Label>
                       {form.especialidade_padrao && (
                         <button
                           type="button"
@@ -1318,19 +1318,19 @@ export default function GestaoFilas() {
                 </div>
               </div>
 
-              {/* Bloco 4: Médicos e Unidades Liberadas para esta Fila */}
+              {/* Bloco 4: Profissionais e Unidades Liberadas para esta Fila */}
               <div className="bg-purple-50/40 p-4 rounded-xl border border-purple-200/70 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-bold text-sus-950 uppercase tracking-wider flex items-center gap-1.5">
-                    <Building2 className="h-4 w-4 text-purple-700" /> 4. Médicos e Unidades Liberadas
+                    <Building2 className="h-4 w-4 text-purple-700" /> 4. Profissionais e Unidades Liberadas
                   </h4>
                   <span className="text-[11px] font-semibold text-purple-800 bg-purple-100/70 px-2 py-0.5 rounded-md">
                     {form.unidades_permitidas.length === 0 ? "Todas as unidades" : `${form.unidades_permitidas.length} unidade(s)`} ·{" "}
-                    {form.medicos_permitidos.length === 0 ? "Todos os médicos" : `${form.medicos_permitidos.length} médico(s)`}
+                    {form.medicos_permitidos.length === 0 ? "Todos os profissionais" : `${form.medicos_permitidos.length} profissional(is)`}
                   </span>
                 </div>
                 <p className="text-[11px] text-ink/70">
-                  Selecione quais unidades de saúde e quais médicos podem lançar nesta fila (ideal para filas de exames de sangue). Deixar vazio libera para todas as unidades ou todos os médicos ativos.
+                  Selecione quais unidades de saúde e quais profissionais podem lançar nesta fila (ideal para filas de exames de sangue). Deixar vazio libera para todas as unidades ou todos os profissionais ativos.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1384,10 +1384,10 @@ export default function GestaoFilas() {
                     </div>
                   </div>
 
-                  {/* Médicos Liberados */}
+                  {/* Profissionais Liberados */}
                   <div className="rounded-xl border border-sus-900/10 bg-white p-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <Label className="!mb-0 text-xs font-bold text-sus-950">Médicos Liberados</Label>
+                      <Label className="!mb-0 text-xs font-bold text-sus-950">Profissionais Liberados</Label>
                       {form.medicos_permitidos.length > 0 && (
                         <button
                           type="button"
@@ -1401,7 +1401,7 @@ export default function GestaoFilas() {
                     <Input
                       value={buscaMedicoRegra}
                       onChange={(e) => setBuscaMedicoRegra(e.target.value)}
-                      placeholder="Filtrar médico, CRM, CBO ou especialidade…"
+                      placeholder="Filtrar profissional, CRM/conselho, CBO ou especialidade…"
                       className="text-xs !h-8"
                     />
                     <div className="max-h-36 overflow-y-auto divide-y divide-sus-900/5 text-xs">

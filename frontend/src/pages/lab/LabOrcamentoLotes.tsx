@@ -202,7 +202,7 @@ export default function LabOrcamentoLotes() {
   const handleCriarMedico = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!novoMedico.nome.trim()) {
-      alert("Informe o nome do médico.");
+      alert("Informe o nome do profissional.");
       return;
     }
     setSalvandoMedico(true);
@@ -222,7 +222,7 @@ export default function LabOrcamentoLotes() {
       setModalNovoMedico(false);
       setNovoMedico({ nome: "", crm: "", cbo_codigo: "", especialidade: "" });
     } catch (err: any) {
-      alert(err?.response?.data?.detail || "Erro ao cadastrar médico.");
+      alert(err?.response?.data?.detail || "Erro ao cadastrar profissional.");
     } finally {
       setSalvandoMedico(false);
     }
@@ -921,14 +921,14 @@ export default function LabOrcamentoLotes() {
                   </div>
 
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <Label>Médico Solicitante do Lote</Label>
+                    <Label>Profissional Solicitante do Lote</Label>
                     <div className="mt-1 flex flex-col gap-2 sm:flex-row">
                       <Select
                         value={formMedicoId}
                         onChange={(e) => setFormMedicoId(e.target.value ? Number(e.target.value) : "")}
                         className="flex-1"
                       >
-                        <option value="">Manter médico original de cada solicitação</option>
+                        <option value="">Manter profissional original de cada solicitação</option>
                         {medicos.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.nome}{m.crm ? ` · CRM ${m.crm}` : ""}{m.cbo_codigo ? ` · CBO ${m.cbo_codigo}` : ""}
@@ -941,7 +941,7 @@ export default function LabOrcamentoLotes() {
                         onClick={() => setModalNovoMedico(true)}
                         className="shrink-0"
                       >
-                        <Plus className="h-4 w-4" /> Novo médico
+                        <Plus className="h-4 w-4" /> Novo profissional
                       </Button>
                     </div>
                     <p className="mt-1 text-[11px] text-ink/60">
@@ -1411,7 +1411,7 @@ export default function LabOrcamentoLotes() {
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                <Stethoscope className="h-5 w-5 text-teal" /> Cadastrar médico solicitante
+                <Stethoscope className="h-5 w-5 text-teal" /> Cadastrar profissional solicitante
               </h3>
               <button onClick={() => setModalNovoMedico(false)} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
                 <X className="h-5 w-5" />

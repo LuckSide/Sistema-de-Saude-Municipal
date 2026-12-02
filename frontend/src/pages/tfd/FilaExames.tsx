@@ -217,6 +217,7 @@ export default function FilaExames() {
     podeAlterarPrioridade,
     retroativoBloqueado,
     isLancamentoRestrito,
+    isBloqueadoPsfUnidadeMedico,
   } = useAuth();
   const { notificarUndo } = useUndo();
   const RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com datas retroativas.";
@@ -405,12 +406,17 @@ export default function FilaExames() {
   }, [medicos, form.unidade_saude_id, unidades]);
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
-    return unidades.filter((u) => u.ativo).map((u) => ({
+    const ativas = unidades.filter((u) => u.ativo);
+    const lista =
+      isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id
+        ? ativas.filter((u) => u.id === user.unidade_saude_id)
+        : ativas;
+    return lista.map((u) => ({
       value: String(u.id),
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades]);
+  }, [unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
 
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
     const opts: ComboOption[] = [
@@ -469,7 +475,7 @@ export default function FilaExames() {
           return;
         }
         if (loteForm.data_agendada && ((!loteForm.medico_id && !loteForm.medico_nome_livre.trim()) || !loteForm.unidade_id)) {
-          setErro("Agendamento exige médico executante (selecionado ou digitado) e unidade de atendimento (PSF).");
+          setErro("Agendamento exige profissional executante (selecionado ou digitado) e unidade de atendimento (PSF).");
           setLoteSalvando(false);
           return;
         }
@@ -896,7 +902,7 @@ export default function FilaExames() {
       .catch(() => setTiposCadastrados([]));
     fetchMedicos({ somente_ativos: true })
       .then((m) => { setMedicos(m); setMedicosErro(""); })
-      .catch(() => { setMedicos([]); setMedicosErro("Falha ao carregar médicos. Confira o cadastro em Médicos/profissionais."); });
+      .catch(() => { setMedicos([]); setMedicosErro("Falha ao carregar profissionais. Confira o cadastro em Profissionais de Saúde."); });
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
     tfdEspecialidades({ limit: 500, ativos: true })
       .then((r) => setListaEspecialidades(pagData<EspecialidadeCat>(r)))
@@ -1101,7 +1107,7 @@ export default function FilaExames() {
       return;
     }
     if (mostrarAgendamento && (!form.data_agendada || (!form.medico_id && !form.medico_nome.trim()) || !form.unidade_saude_id)) {
-      setErro("Agendamento exige data agendada, médico executante (selecionado ou digitado) e unidade de atendimento.");
+      setErro("Agendamento exige data agendada, profissional executante (selecionado ou digitado) e unidade de atendimento.");
       return;
     }
     const pid = Number(form.paciente_id);
@@ -1126,7 +1132,7 @@ export default function FilaExames() {
       return;
     }
     if (novoAgendamento && ((!form.medico_id && !form.medico_nome.trim()) || !form.unidade_saude_id)) {
-      setErro("Agendamento exige médico executante e unidade de atendimento.");
+      setErro("Agendamento exige profissional executante e unidade de atendimento.");
       return;
     }
 
@@ -1151,7 +1157,7 @@ export default function FilaExames() {
     }
     // Agendamento expandido exige data + médico + unidade.
     if (mostrarAgendamento && (!form.data_agendada || (!form.medico_id && !form.medico_nome.trim()) || !form.unidade_saude_id)) {
-      setErro("Agendamento exige data agendada, médico executante (selecionado ou digitado) e unidade de atendimento.");
+      setErro("Agendamento exige data agendada, profissional executante (selecionado ou digitado) e unidade de atendimento.");
       return;
     }
     const pid = Number(form.paciente_id);
@@ -1176,7 +1182,7 @@ export default function FilaExames() {
       return;
     }
     if (novoAgendamento && ((!form.medico_id && !form.medico_nome.trim()) || !form.unidade_saude_id)) {
-      setErro("Agendamento exige médico executante e unidade de atendimento.");
+      setErro("Agendamento exige profissional executante e unidade de atendimento.");
       return;
     }
     setSalvando(true);
@@ -1392,7 +1398,7 @@ export default function FilaExames() {
                 <button
                   type="button"
                   onClick={() => { const v = !soMeus; setSoMeus(v); setPage(1); setSel([]); setErro(""); carregar(1, { meus: v }).catch(() => setErro("Falha ao carregar fila.")); }}
-                  title="Mostrar apenas solicitações vinculadas ao seu cadastro de médico"
+                  title="Mostrar apenas solicitações vinculadas ao seu cadastro de profissional"
                   className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold transition ${soMeus ? "border-teal bg-teal text-white" : "border-sus-900/10 bg-white text-sus-900 hover:bg-sus-900/5"}`}
                 >
                   Meus encaminhamentos
@@ -1917,7 +1923,7 @@ export default function FilaExames() {
                   </div>
                   <div>
                     <Label className="mb-1.5 flex items-center gap-1.5">
-                      <Stethoscope className="h-3.5 w-3.5 text-teal" /> Médico(a) Executante *
+                      <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional Executante *
                     </Label>
                     <Combobox
                       value={
@@ -1933,15 +1939,15 @@ export default function FilaExames() {
                         }
                       }}
                       options={opcoesMedicos}
-                      placeholder="Selecionar médico executante…"
+                      placeholder="Selecionar profissional executante…"
                       searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                      emptyText="Nenhum médico encontrado"
+                      emptyText="Nenhum profissional encontrado"
                       showAll={false}
                     />
                     <Input
                       value={loteForm.medico_nome_livre}
                       onChange={(e) => setLoteForm({ ...loteForm, medico_nome_livre: e.target.value, medico_id: e.target.value.trim() ? "" : loteForm.medico_id })}
-                      placeholder="Ou digite o nome do médico executante (caso não exista no sistema)…"
+                      placeholder="Ou digite o nome do profissional executante (caso não exista no sistema)…"
                       className="mt-1.5 text-xs"
                       maxLength={150}
                     />
@@ -2044,11 +2050,11 @@ export default function FilaExames() {
                       return;
                     }
                     if (!loteForm.medico_id && !loteForm.medico_nome_livre.trim()) {
-                      setErro("Informe ou digite o médico executante e selecione a unidade de atendimento.");
+                      setErro("Informe ou digite o profissional executante e selecione a unidade de atendimento.");
                       return;
                     }
                     if (!loteForm.unidade_id) {
-                      setErro("Agendamento exige médico executante e unidade de atendimento.");
+                      setErro("Agendamento exige profissional executante e unidade de atendimento.");
                       return;
                     }
                     setConfirmandoLote(true);
@@ -2076,7 +2082,7 @@ export default function FilaExames() {
               <p><b>{sel.length}</b> paciente(s) afetado(s).</p>
               <p>Especialidade: <b>{[...new Set(lista.filter((e) => sel.includes(e.id)).map((e) => e.nome_especialidade || e.especialidade).filter(Boolean))].join(", ") || "—"}</b></p>
               <p>Data: <b>{loteForm.data_agendada.split("-").reverse().join("/")}{loteForm.hora_agendada ? ` · ${loteForm.hora_agendada}` : ""}</b></p>
-              <p>Médico(a) Executante: <b>{loteForm.medico_nome_livre.trim() ? loteForm.medico_nome_livre.trim() : loteForm.medico_id === GENERICO_UNIDADE ? NOME_MEDICO_UNIDADE : medicos.find((m) => String(m.id) === loteForm.medico_id)?.nome || "—"}</b></p>
+              <p>Profissional Executante: <b>{loteForm.medico_nome_livre.trim() ? loteForm.medico_nome_livre.trim() : loteForm.medico_id === GENERICO_UNIDADE ? NOME_MEDICO_UNIDADE : medicos.find((m) => String(m.id) === loteForm.medico_id)?.nome || "—"}</b></p>
               <p>Unidade / PSF: <b>{unidades.find((u) => String(u.id) === loteForm.unidade_id)?.nome || (loteForm.destino.trim() || "—")}</b></p>
             </div>
             <div className="mt-4 flex gap-2">
@@ -2490,7 +2496,7 @@ export default function FilaExames() {
                 <div>
                   <div className="flex items-center min-h-[26px] mb-1.5">
                     <Label className="!mb-0 flex items-center gap-1.5">
-                      <Stethoscope className="h-3.5 w-3.5 text-teal" /> Médico(a) Requisitante
+                      <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional Requisitante
                     </Label>
                   </div>
                   <Combobox
@@ -2519,9 +2525,9 @@ export default function FilaExames() {
                       }));
                     }}
                     options={opcoesMedicos}
-                    placeholder="Buscar médico requisitante…"
+                    placeholder="Buscar profissional requisitante…"
                     searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                    emptyText="Nenhum médico encontrado"
+                    emptyText="Nenhum profissional encontrado"
                     showAll={false}
                   />
                   {medicosErro ? (
@@ -2538,7 +2544,7 @@ export default function FilaExames() {
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
                         <div className="flex-1">
-                          <p className="font-bold text-amber-950">Aviso de CBO / Habilitação Médica no SIGTAP</p>
+                          <p className="font-bold text-amber-950">Aviso de CBO / Habilitação Profissional no SIGTAP</p>
                           <p className="mt-0.5 text-amber-900 leading-relaxed">{valCbo.alerta}</p>
                         </div>
                       </div>

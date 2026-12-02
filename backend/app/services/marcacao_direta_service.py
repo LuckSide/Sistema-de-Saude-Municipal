@@ -1314,3 +1314,127 @@ def excluir_tipo(db: Session, tipo_id: int) -> LabTipoMarcacaoDireta:
         db.add(espelho)
         db.commit()
     return tipo
+
+
+def localizar_tipo_fila_espelho(
+    db: Session, *, nome: str = "", codigo: str = ""
+) -> TipoFila | None:
+    """Wrapper público para localizar o TipoFila espelho de um tipo de marcação direta."""
+    return _localizar_tipo_fila_marcacao(db, nome=nome, codigo=codigo)
+
+
+def resolver_codigos_autorizados_tipo_lancamento(
+    db: Session,
+    *,
+    tipo_marcacao_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> tuple[bool, set[str], str]:
+    """Resolve se há restrição de exames configurada para o tipo de lançamento/fila.
+
+    Retorna ``(tem_restricao, codigos_autorizados, nome_tipo_exibicao)``.
+    Se a chave existir em ``exames_por_tipo_fila_json`` (inclusive com lista vazia ``[]``),
+    ``tem_restricao`` será ``True`` e apenas os códigos daquela lista são permitidos.
+    """
+    import json
+    from app.models.settings import SystemSettings
+
+    candidatos: list[str] = []
+    nome_exibicao = (tipo_fila_nome or "").strip()
+
+    if tipo_marcacao_id:
+        tp = db.get(LabTipoMarcacaoDireta, tipo_marcacao_id)
+        if tp:
+            if tp.nome and tp.nome.strip():
+                candidatos.append(tp.nome.strip())
+                nome_exibicao = tp.nome.strip()
+            espelho = _localizar_tipo_fila_marcacao(
+                db, nome=(tp.nome or "").strip(), codigo=(tp.codigo or "").strip()
+            )
+            if espelho and espelho.nome and espelho.nome.strip() not in candidatos:
+                candidatos.append(espelho.nome.strip())
+
+    if tipo_fila_nome and tipo_fila_nome.strip() not in candidatos:
+        candidatos.append(tipo_fila_nome.strip())
+
+    cfg = db.get(SystemSettings, 1)
+    if not cfg:
+        return False, set(), nome_exibicao
+
+    raw_por_fila = getattr(cfg, "exames_por_tipo_fila_json", "{}") or "{}"
+    try:
+        mapa_filas = json.loads(raw_por_fila)
+    except Exception:
+        mapa_filas = {}
+
+    if isinstance(mapa_filas, dict) and candidatos:
+        cand_upper = [c.upper() for c in candidatos if c]
+        chave_match = None
+        for cu in cand_upper:
+            for k in mapa_filas:
+                if str(k).strip().upper() == cu:
+                    chave_match = k
+                    break
+            if chave_match is not None:
+                break
+        if chave_match is None:
+            for cu in cand_upper:
+                for k in mapa_filas:
+                    ku = str(k).strip().upper()
+                    if ku and (cu in ku or ku in cu):
+                        chave_match = k
+                        break
+                if chave_match is not None:
+                    break
+        if chave_match is not None:
+            cods = mapa_filas.get(chave_match)
+            if isinstance(cods, list):
+                permitidos = {str(c).strip() for c in cods if str(c).strip()}
+                return True, permitidos, nome_exibicao or str(chave_match)
+
+    raw_habilitados = getattr(cfg, "exames_habilitados_sigtap", "") or ""
+    codigos_globais = {c.strip() for c in raw_habilitados.split(",") if c.strip()}
+    if codigos_globais:
+        return True, codigos_globais, nome_exibicao or "Catálogo Geral"
+
+    return False, set(), nome_exibicao
+
+
+def validar_exames_autorizados_tipo_lancamento(
+    db: Session,
+    sigtap_ids: list[int] | set[int],
+    *,
+    tipo_marcacao_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> None:
+    """Bloqueia no backend qualquer exame não autorizado para o tipo de lançamento."""
+    from app.models.lab_exames import SigtapProcedimento
+
+    ids_limpos = [int(sid) for sid in sigtap_ids if sid]
+    if not ids_limpos:
+        return
+
+    tem_restricao, permitidos, nome_tipo = resolver_codigos_autorizados_tipo_lancamento(
+        db,
+        tipo_marcacao_id=tipo_marcacao_id,
+        tipo_fila_nome=tipo_fila_nome,
+    )
+    if not tem_restricao:
+        return
+
+    procs = list(
+        db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.id.in_(ids_limpos))
+        ).all()
+    )
+    nao_autorizados = [
+        f"{p.codigo} ({p.descricao})"
+        for p in procs
+        if (p.codigo or "").strip() not in permitidos
+    ]
+    if nao_autorizados:
+        ctx = f" '{nome_tipo}'" if nome_tipo else ""
+        raise HTTPException(
+            422,
+            f"Exame(s) não autorizado(s) para o tipo de lançamento{ctx}: "
+            f"{', '.join(nao_autorizados[:5])}.",
+        )

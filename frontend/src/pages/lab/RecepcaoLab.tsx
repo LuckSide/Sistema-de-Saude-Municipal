@@ -732,7 +732,7 @@ export default function RecepcaoLab() {
                       {item.medico_solicitante ? (
                         <span className="text-ink/80">Dr(a). {item.medico_solicitante}</span>
                       ) : (
-                        <span className="text-ink/40">Médico não especificado</span>
+                        <span className="text-ink/40">Profissional não especificado</span>
                       )}
                       <span className="text-[10px] text-ink/60">
                         Agendado por: <strong className="text-sus-950">{item.agendado_por_nome || item.agendado_por || "Sistema"}</strong>

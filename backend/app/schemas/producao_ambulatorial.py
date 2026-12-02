@@ -3,8 +3,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProducaoAmbulatorialBase(BaseModel):
-    unidade_saude_id: int = Field(..., description="ID da Unidade de Saúde")
-    medico_id: int = Field(..., description="ID do Profissional/Médico executante")
+    unidade_saude_id: int | None = Field(default=None, description="ID da Unidade de Saúde")
+    medico_id: int | None = Field(default=None, description="ID do Profissional/Médico executante")
     equipe_id: int | None = Field(default=None, description="ID da Equipe de Saúde (INE opcional)")
     procedimento_id: int | None = Field(default=None, description="ID do Procedimento no SIGTAP")
     procedimento_codigo: str = Field(..., max_length=10, description="Código de 10 dígitos do SIGTAP")

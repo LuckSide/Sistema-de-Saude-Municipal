@@ -98,7 +98,7 @@ const ABAS: { id: Aba; rotulo: string }[] = [
   { id: "rnds", rotulo: "RNDS" },
   { id: "whatsapp", rotulo: "WhatsApp / Notificações" },
   { id: "exames", rotulo: "Procedimentos / Exames Permitidos" },
-  { id: "medicos", rotulo: "Médicos e Profissionais de Saúde" },
+  { id: "medicos", rotulo: "Profissionais de Saúde" },
   { id: "unidades", rotulo: "Unidades de Saúde e PSFs" },
   { id: "dados", rotulo: "Gerenciamento de Dados" },
   { id: "backup", rotulo: "Backup e Restauração" },

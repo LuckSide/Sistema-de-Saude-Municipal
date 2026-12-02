@@ -22,8 +22,9 @@ import {
   X,
 } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
+import Modal from "../components/ui/Modal";
 import { useAuth } from "../hooks/useAuth";
-import {
+import api, {
   atualizarProducaoAmbulatorial,
   buscarCidsSigtapProducao,
   buscarProcedimentosSigtapProducao,
@@ -135,6 +136,7 @@ export default function ProducaoProfissional() {
   const [buscaProcTexto, setBuscaProcTexto] = useState<string>("");
   const [sugestoesProc, setSugestoesProc] = useState<ProcedimentoSigtapItem[]>([]);
   const [buscandoProc, setBuscandoProc] = useState<boolean>(false);
+  const [erroBuscaProc, setErroBuscaProc] = useState<string>("");
   const [procSelecionado, setProcSelecionado] = useState<ProcedimentoSigtapItem | null>(null);
   const [dropdownProcAberto, setDropdownProcAberto] = useState<boolean>(false);
   const procContainerRef = useRef<HTMLDivElement>(null);
@@ -215,8 +217,13 @@ export default function ProducaoProfissional() {
   }, [formMedicoId, medicos]);
 
   // A API /medicos já aplica a restrição por médicos específicos da conta.
-  // A trava apenas de unidade/PSF não limita os médicos disponíveis.
+  // A trava apenas de unidade/PSF não limita os profissionais disponíveis.
   const medicosFormulario = medicos;
+  const isProfissionalLogado = Boolean(user?.medico_id);
+  const profissionalLogadoObj = useMemo(
+    () => medicos.find((m) => m.id === Number(user?.medico_id)) ?? null,
+    [medicos, user?.medico_id]
+  );
 
   // Se a unidade do formulário mudar, carrega equipes daquela unidade se necessário
   const equipesDisponiveisForm = useMemo(() => {
@@ -271,27 +278,46 @@ export default function ProducaoProfissional() {
     setCompetencia(`${novoAno}${novoMes}`);
   };
 
-  // Autocomplete SIGTAP com debounce
+  // Autocomplete SIGTAP com debounce (restrito estritamente ao CBO do profissional)
   useEffect(() => {
     if (!buscaProcTexto || buscaProcTexto.trim().length < 2) {
       setSugestoesProc([]);
+      setErroBuscaProc("");
+      setDropdownProcAberto(false);
+      return;
+    }
+    if (!formCbo.trim() && !formMedicoId) {
+      setSugestoesProc([]);
+      setErroBuscaProc("Selecione o profissional ou informe o CBO executante para buscar procedimentos permitidos.");
       setDropdownProcAberto(false);
       return;
     }
     const timer = setTimeout(async () => {
       setBuscandoProc(true);
+      setErroBuscaProc("");
       try {
-        const itens = await buscarProcedimentosSigtapProducao(buscaProcTexto, formCbo);
+        const { data: itens } = await api.get<ProcedimentoSigtapItem[]>(
+          "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+          {
+            params: {
+              termo: buscaProcTexto.trim(),
+              cbo: formCbo.trim() || undefined,
+              medico_id: formMedicoId ? Number(formMedicoId) : undefined,
+              limit: 30,
+            },
+          }
+        );
         setSugestoesProc(itens);
         setDropdownProcAberto(true);
       } catch (err) {
-        console.error(err);
+        setSugestoesProc([]);
+        setErroBuscaProc(msgErro(err, "Procedimento não permitido para o CBO informado."));
       } finally {
         setBuscandoProc(false);
       }
     }, 280);
     return () => clearTimeout(timer);
-  }, [buscaProcTexto, formCbo]);
+  }, [buscaProcTexto, formCbo, formMedicoId]);
 
   // Autocomplete CID com debounce
   useEffect(() => {
@@ -684,9 +710,18 @@ export default function ProducaoProfissional() {
               <Activity className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl md:text-2xl font-bold text-sus-950 tracking-tight">
-                Lançamento da Produção
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl md:text-2xl font-bold text-sus-950 tracking-tight font-display">
+                  Lançamento da Produção
+                </h1>
+                {isProfissionalLogado && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-teal/30 bg-teal/10 px-3 py-0.5 text-xs font-bold text-teal">
+                    <Stethoscope className="h-3.5 w-3.5" />
+                    {profissionalLogadoObj?.nome || user?.nome || "Profissional"}
+                    {profissionalLogadoObj?.cbo_codigo ? ` · CBO ${profissionalLogadoObj.cbo_codigo}` : ""}
+                  </span>
+                )}
+              </div>
               <p className="text-xs md:text-sm text-sus-900/60 font-medium">
                 Digitação e validação de procedimentos dos profissionais de saúde (BPA-C e BPA-I / SIA-SUS)
               </p>
@@ -820,18 +855,29 @@ export default function ProducaoProfissional() {
             <label className="block text-xs font-medium text-sus-900/70 mb-1">
               Profissional Executante
             </label>
-            <select
-              value={medicoFiltroId}
-              onChange={(e) => setMedicoFiltroId(e.target.value ? Number(e.target.value) : "")}
-              className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-sus-900/5 px-3 py-2 text-sus-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"
-            >
-              <option value="">Todos os Profissionais</option>
-              {medicos.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.nome} ({m.crm ? `CRM ${m.crm}` : m.cbo_codigo || "Profissional"})
-                </option>
-              ))}
-            </select>
+            {isProfissionalLogado ? (
+              <div className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/5 px-3 py-2 text-xs font-bold text-sus-950">
+                <span className="truncate">{profissionalLogadoObj?.nome || user?.nome || "Profissional"}</span>
+                {profissionalLogadoObj?.cbo_codigo && (
+                  <span className="ml-2 shrink-0 rounded bg-teal/15 px-1.5 py-0.5 font-mono text-[10px] text-teal">
+                    CBO {profissionalLogadoObj.cbo_codigo}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <select
+                value={medicoFiltroId}
+                onChange={(e) => setMedicoFiltroId(e.target.value ? Number(e.target.value) : "")}
+                className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-sus-900/5 px-3 py-2 text-sus-950 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal/30"
+              >
+                <option value="">Todos os Profissionais</option>
+                {medicos.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nome} ({m.crm ? `CRM ${m.crm}` : m.cbo_codigo || "Profissional"})
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {/* Filtro Unidade */}
@@ -1065,34 +1111,21 @@ export default function ProducaoProfissional() {
       </div>
 
       {/* MODAL DE NOVO LANÇAMENTO / EDIÇÃO */}
-      {modalAberto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-sus-950/40 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl border border-sus-900/10 w-full max-w-6xl my-8 overflow-hidden animate-scale-up">
-            {/* Cabeçalho do Modal */}
-            <div className="flex items-center justify-between p-4 px-6 border-b border-sus-900/10 bg-sus-900/5">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-teal/15 text-teal rounded-xl">
-                  {editandoId ? <Edit3 className="h-5 w-5" /> : <Plus className="h-5 w-5" />}
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-sus-950">
-                    {editandoId ? "Editar Lançamento Ambulatorial" : "Novo Lançamento Ambulatorial"}
-                  </h3>
-                  <p className="text-xs text-sus-900/60">
-                    Competência Ativa: <span className="font-bold text-sus-950">{formatarCompetenciaVisual(competencia)}</span>
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setModalAberto(false)}
-                className="p-1.5 rounded-lg text-sus-900/50 hover:bg-sus-900/10 hover:text-sus-950 transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
+      <Modal
+        aberto={modalAberto}
+        onClose={() => setModalAberto(false)}
+        titulo={
+          <span className="flex items-center gap-2">
+            {editandoId ? <Edit3 className="h-4 w-4 text-teal" /> : <Plus className="h-4 w-4 text-teal" />}
+            {editandoId ? "Editar Lançamento Ambulatorial" : "Novo Lançamento Ambulatorial"}
+          </span>
+        }
+        descricao={`Competência Ativa: ${formatarCompetenciaVisual(competencia)}`}
+        tamanho="full"
+        isDirty={Boolean(buscaProcTexto || procSelecionado || pacienteId || pacienteNome || cidSelecionado)}
+      >
             {/* Formulário */}
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sus-900/10 bg-sand/40 px-3.5 py-2.5">
                 <div>
                   <p className="text-xs font-bold text-sus-950">Modo de lançamento</p>
@@ -1142,19 +1175,30 @@ export default function ProducaoProfissional() {
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
                     Profissional de Saúde Executante *
                   </label>
-                  <select
-                    value={formMedicoId}
-                    onChange={(e) => setFormMedicoId(e.target.value ? Number(e.target.value) : "")}
-                    className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
-                    required
-                  >
-                    <option value="">Selecione o profissional…</option>
-                    {medicosFormulario.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.nome} ({m.crm ? `CRM ${m.crm}` : m.cbo_codigo || "Profissional"})
-                      </option>
-                    ))}
-                  </select>
+                  {isProfissionalLogado ? (
+                    <div className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/5 px-3 py-2.5 text-xs font-bold text-sus-950">
+                      <span>{profissionalLogadoObj?.nome || user?.nome || "Profissional"}</span>
+                      {profissionalLogadoObj?.cbo_codigo && (
+                        <span className="rounded bg-teal/15 px-1.5 py-0.5 font-mono text-[10px] text-teal">
+                          CBO {profissionalLogadoObj.cbo_codigo}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      value={formMedicoId}
+                      onChange={(e) => setFormMedicoId(e.target.value ? Number(e.target.value) : "")}
+                      className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
+                      required
+                    >
+                      <option value="">Selecione o profissional…</option>
+                      {medicosFormulario.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nome} ({m.crm ? `CRM ${m.crm}` : m.cbo_codigo || "Profissional"})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div>
@@ -1240,6 +1284,9 @@ export default function ProducaoProfissional() {
                     <RefreshCw className="absolute right-3 top-3 h-4 w-4 animate-spin text-teal" />
                   )}
                 </div>
+                {erroBuscaProc && (
+                  <p className="mt-1 text-[11px] font-semibold text-red-600">{erroBuscaProc}</p>
+                )}
 
                 {/* Dropdown de sugestões do SIGTAP */}
                 {dropdownProcAberto && sugestoesProc.length > 0 && (
@@ -1888,14 +1935,16 @@ export default function ProducaoProfissional() {
                 </div>
               </div>
             </form>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* MODAL DE CONFIRMAÇÃO DE EXCLUSÃO */}
-      {excluindoId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-sus-950/40 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl shadow-xl border border-sus-900/10 w-full max-w-sm p-6 text-center space-y-4 animate-scale-up">
+      <Modal
+        aberto={Boolean(excluindoId)}
+        onClose={() => setExcluindoId(null)}
+        tamanho="sm"
+        esconderBotaoFechar
+      >
+          <div className="text-center space-y-4">
             <div className="p-3 bg-red-50 text-red-600 rounded-full w-12 h-12 flex items-center justify-center mx-auto">
               <Trash2 className="h-6 w-6" />
             </div>
@@ -1907,12 +1956,14 @@ export default function ProducaoProfissional() {
             </div>
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setExcluindoId(null)}
                 className="px-4 py-2 text-xs font-semibold rounded-xl text-sus-900/70 hover:bg-sus-900/5 transition-colors"
               >
                 Cancelar
               </button>
               <button
+                type="button"
                 onClick={handleConfirmarExclusao}
                 className="px-4 py-2 text-xs font-bold rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-xs transition-colors"
               >
@@ -1920,8 +1971,7 @@ export default function ProducaoProfissional() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

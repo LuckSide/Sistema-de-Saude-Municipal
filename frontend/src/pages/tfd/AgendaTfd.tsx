@@ -168,7 +168,7 @@ export default function AgendaTfd() {
       return;
     }
     if (!medicoId || !unidadeId) {
-      setErroModal("Agendamento exige médico e unidade de atendimento.");
+      setErroModal("Agendamento exige profissional e unidade de atendimento.");
       return;
     }
     setSalvando(true);
@@ -474,7 +474,7 @@ export default function AgendaTfd() {
                 <div><Label>Data do atendimento *</Label><Input type="date" value={dataMarca} min={retroativoBloqueado ? hojeISO() : undefined} onChange={(e) => setDataMarca(e.target.value)} /></div>
                 <div><Label>Hora</Label><Input type="time" value={horaMarca} onChange={(e) => setHoraMarca(e.target.value)} /></div>
                 <div>
-                  <Label>Médico(a) *</Label>
+                  <Label>Profissional *</Label>
                   <Select value={medicoId} onChange={(e) => setMedicoId(e.target.value)}>
                     <option value="">Selecionar…</option>
                     {medicos.map((m) => <option key={m.id} value={m.id}>{m.nome}{m.crm ? ` · ${m.crm}` : ""}</option>)}

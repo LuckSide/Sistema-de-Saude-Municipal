@@ -1132,7 +1132,7 @@ export default function VagasAgenda() {
               <div>
                 <Label>Justificativa / Motivo da Transferência</Label>
                 <Input
-                  placeholder="Ex: Pedido do paciente, indisponibilidade médica…"
+                  placeholder="Ex: Pedido do paciente, indisponibilidade do profissional…"
                   value={transfMotivo}
                   onChange={(e) => setTransfMotivo(e.target.value)}
                 />

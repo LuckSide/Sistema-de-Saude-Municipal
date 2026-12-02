@@ -1749,6 +1749,17 @@ def criar_fila(
     obs_final = (data.observacoes or "").strip()
     sigtap_nomes_map: dict[int, str] = {}
     if data.sigtap_ids:
+        from app.services.marcacao_direta_service import (
+            validar_exames_autorizados_tipo_lancamento,
+        )
+
+        nome_fila_eff = (fila_cfg.nome if fila_cfg else (data.tipo_fila or "")).strip()
+        if nome_fila_eff:
+            validar_exames_autorizados_tipo_lancamento(
+                db,
+                data.sigtap_ids,
+                tipo_fila_nome=nome_fila_eff,
+            )
         procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))).all()
         sigtap_nomes_map = {p.id: (p.descricao or "") for p in procs if p.id is not None}
         nomes_exames = [sigtap_nomes_map[sid] for sid in data.sigtap_ids if sid in sigtap_nomes_map] or [p.descricao for p in procs]

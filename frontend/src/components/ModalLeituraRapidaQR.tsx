@@ -249,7 +249,7 @@ export default function ModalLeituraRapidaQR({
                       {dados.destino || "Laboratório Municipal"}
                     </p>
                     <p className="text-[11px] text-ink/70">
-                      Solicitante: {dados.medico_nome || "Médico da Unidade"} (
+                      Solicitante: {dados.medico_nome || "Profissional da Unidade"} (
                       {dados.unidade_nome || "PSF"})
                     </p>
                   </div>

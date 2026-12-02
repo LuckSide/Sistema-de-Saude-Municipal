@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { EXCLUSIVAS, MODULOS, concedida, todosCodigos } from "../src/permissoes.ts";
+import { EXCLUSIVAS, MODULOS, concedida, podeCancelarPedido, todosCodigos } from "../src/permissoes.ts";
 
 test("tela /tfd (tfd_resumo) removida da árvore de permissões e telas consolidadas presentes", () => {
   const codigos = todosCodigos();
@@ -29,4 +29,33 @@ test("usuário novo com permissões pontuais não recebe telas exclusivas nem n�
   assert.strictEqual(concedida(["dashboard", "integracoes"], "cfg_geral"), false);
   assert.strictEqual(concedida(["dashboard", "integracoes"], "cfg_backup"), false);
   assert.strictEqual(concedida(["dashboard", "tfd_fila_lancamento"], "tfd_exames"), false);
+});
+
+test("podeCancelarPedido exibe lixeira para usuário com gerenciar_lancamentos_terceiros mesmo para pedidos de outros usuários/unidades", () => {
+  const daniel = {
+    is_superuser: false,
+    gerenciar_lancamentos_terceiros: true,
+    telas: ["tfd_exames", "lab_fila"],
+    acoes: { tfd_exames: ["ver", "criar"], lab_fila: ["ver", "criar"] },
+    nome: "Daniel",
+    username: "daniel",
+    unidade_saude_id: 1,
+  };
+  const pedidoOutraUnidade = {
+    status: "aguardando",
+    criado_por: "Outro Operador",
+    unidade_saude_id: 2,
+  };
+  assert.strictEqual(
+    podeCancelarPedido(daniel, pedidoOutraUnidade, ["tfd_exames", "tfd_agenda"], ["tfd_fila_lancamento"]),
+    true
+  );
+  assert.strictEqual(
+    podeCancelarPedido(daniel, { ...pedidoOutraUnidade, status: "na_fila" }, ["lab_fila", "lab_agenda"], ["lab_marcacao"]),
+    true
+  );
+  assert.strictEqual(
+    podeCancelarPedido(daniel, { ...pedidoOutraUnidade, status: "realizado" }, ["tfd_exames", "tfd_agenda"], ["tfd_fila_lancamento"]),
+    false
+  );
 });

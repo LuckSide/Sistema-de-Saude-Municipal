@@ -551,7 +551,7 @@ export default function Agendamentos() {
       return;
     }
     if ((!medicoIdMarca && !medicoNomeMarca.trim()) || !unidadeIdMarca) {
-      setErroModal("Agendamento exige médico executante (selecionado ou digitado) e unidade de atendimento.");
+      setErroModal("Agendamento exige profissional executante (selecionado ou digitado) e unidade de atendimento.");
       return;
     }
 
@@ -893,7 +893,7 @@ export default function Agendamentos() {
           </div>
 
           <div>
-            <Label className="text-[11px] font-bold text-ink/70">Profissional / Médico</Label>
+            <Label className="text-[11px] font-bold text-ink/70">Profissional</Label>
             <Select
               value={fMedico}
               onChange={(e) => setFMedico(e.target.value)}
@@ -1387,7 +1387,7 @@ export default function Agendamentos() {
               </p>
               {sel.medico_nome && (
                 <p>
-                  <span className="text-ink/60">Médico:</span> <strong>{sel.medico_nome}</strong>
+                  <span className="text-ink/60">Profissional:</span> <strong>{sel.medico_nome}</strong>
                 </p>
               )}
             </div>
@@ -1751,7 +1751,7 @@ export default function Agendamentos() {
               </div>
 
               <div>
-                <Label className="text-xs font-bold text-sus-950">Médico(a) Executante *</Label>
+                <Label className="text-xs font-bold text-sus-950">Profissional Executante *</Label>
                 <div className="mt-1">
                   <Combobox
                     value={medicoIdMarca}
@@ -1760,9 +1760,9 @@ export default function Agendamentos() {
                       if (val) setMedicoNomeMarca("");
                     }}
                     options={opcoesMedicosMarca}
-                    placeholder="Selecionar médico cadastrado…"
+                    placeholder="Selecionar profissional cadastrado…"
                     searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                    emptyText="Nenhum médico cadastrado encontrado"
+                    emptyText="Nenhum profissional cadastrado encontrado"
                     showAll={false}
                   />
                 </div>
@@ -1772,7 +1772,7 @@ export default function Agendamentos() {
                     setMedicoNomeMarca(e.target.value);
                     if (e.target.value.trim()) setMedicoIdMarca("");
                   }}
-                  placeholder="Ou digite o nome do médico executante (se não cadastrado)…"
+                  placeholder="Ou digite o nome do profissional executante (se não cadastrado)…"
                   className="mt-1.5 text-xs"
                   maxLength={150}
                 />

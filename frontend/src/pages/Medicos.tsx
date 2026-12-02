@@ -158,7 +158,7 @@ export default function Medicos() {
       setUnidades(unis);
       setEspecialidadesCadastradas(pagData<EspecialidadeCat>(esps));
     } catch {
-      setErro("Falha ao carregar médicos e unidades de saúde.");
+      setErro("Falha ao carregar profissionais e unidades de saúde.");
     }
   }
   useEffect(() => { carregar(); }, []);
@@ -312,13 +312,13 @@ export default function Medicos() {
       };
       if (editId) {
         await updateMedico(editId, payload);
-        setOk("Médico atualizado com sucesso.");
+        setOk("Profissional atualizado com sucesso.");
       } else {
         const criado = await createMedico(payload);
         if (criado?.usuario_criado && criado?.senha_temporaria) {
-          setOk(`Médico cadastrado com sucesso! Usuário criado: "${criado.usuario_criado}" | Senha provisória: "${criado.senha_temporaria}".`);
+          setOk(`Profissional cadastrado com sucesso! Usuário criado: "${criado.usuario_criado}" | Senha provisória: "${criado.senha_temporaria}".`);
         } else {
-          setOk("Médico cadastrado com sucesso.");
+          setOk("Profissional cadastrado com sucesso.");
         }
       }
       fechar(); await carregar();
@@ -335,7 +335,7 @@ export default function Medicos() {
   }
   async function excluir(m: Medico) {
     const ok = await confirmar({
-      titulo: `Inativar médico(a) ${m.nome}`,
+      titulo: `Inativar profissional ${m.nome}`,
       descricao: `Deseja realmente inativar o cadastro de ${m.nome}? Você poderá reativá-lo a qualquer momento.`,
       textoConfirmar: "Sim, Inativar",
       variante: "danger",
@@ -346,7 +346,7 @@ export default function Medicos() {
       await deleteMedico(m.id);
       await carregar();
       notificarUndo({
-        titulo: `Médico ${snap.nome} inativado.`,
+        titulo: `Profissional ${snap.nome} inativado.`,
         descricao: "Desfazer reativa o cadastro.",
         onUndo: async () => {
           await updateMedico(snap.id, {
@@ -366,11 +366,11 @@ export default function Medicos() {
   return (
     <div>
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <h1 className="font-display text-2xl font-extrabold text-sus-950">Médicos / profissionais</h1>
+        <h1 className="font-display text-2xl font-extrabold text-sus-950">Profissionais de Saúde</h1>
         <ExportarExcel url="/api/medicos/exportar" arquivo="medicos" />
-        <Button onClick={() => abrir()} className="ml-auto"><Plus className="h-4 w-4" /> Novo médico</Button>
+        <Button onClick={() => abrir()} className="ml-auto"><Plus className="h-4 w-4" /> Novo profissional</Button>
       </div>
-      <p className="mb-4 mt-1 text-sm text-ink/55">Cadastro administrativo de médicos e profissionais de saúde.</p>
+      <p className="mb-4 mt-1 text-sm text-ink/55">Cadastro administrativo de profissionais de saúde.</p>
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm font-medium text-teal">{ok}</p>}
 
@@ -506,7 +506,7 @@ export default function Medicos() {
             {medicosFiltrados.length === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-8 text-center text-ink/45">
-                  {buscaTabela ? `Nenhum profissional encontrado para “${buscaTabela}”.` : "Nenhum médico cadastrado."}
+                  {buscaTabela ? `Nenhum profissional encontrado para “${buscaTabela}”.` : "Nenhum profissional cadastrado."}
                 </td>
               </tr>
             )}
@@ -519,7 +519,7 @@ export default function Medicos() {
         <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...backdrop}>
           <div className="rise max-h-[90vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between gap-2">
-              <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar médico" : "Novo médico"}</p>
+              <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar profissional" : "Novo profissional"}</p>
               <button onClick={fechar} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
@@ -715,7 +715,7 @@ export default function Medicos() {
                   placeholder="Ex: Clínico Geral, Cardiologia, Pediatria, Ginecologia..."
                 />
                 <span className="text-[11px] text-ink/50">
-                  Preenchida automaticamente nos formulários e filas ao selecionar este médico.
+                  Preenchida automaticamente nos formulários e filas ao selecionar este profissional.
                 </span>
               </div>
               <div className="md:col-span-2">

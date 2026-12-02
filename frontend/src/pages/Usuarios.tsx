@@ -432,7 +432,7 @@ export default function Usuarios() {
       return;
     }
     if (form.restringir_medicos_especificos && form.medicos_especificos_ids.length === 0) {
-      setErroModal("Selecione ao menos um médico autorizado para ativar a restrição por médicos específicos.");
+      setErroModal("Selecione ao menos um profissional autorizado para ativar a restrição por profissionais específicos.");
       setAbaModal("restricoes");
       return;
     }
@@ -1190,7 +1190,7 @@ export default function Usuarios() {
               <option value="ativos">Apenas ativos</option>
               <option value="inativos">Apenas inativos</option>
               <option value="superuser">Superusuários</option>
-              <option value="medicos">Médicos vinculados</option>
+              <option value="medicos">Profissionais vinculados</option>
             </Select>
           </div>
 
@@ -1244,7 +1244,7 @@ export default function Usuarios() {
                   ? (u.medicos_especificos_nomes?.length
                       ? u.medicos_especificos_nomes
                       : (u.medicos_especificos_ids ?? []).map(
-                          (id) => medicosPorId.get(id) || `Médico #${id}`
+                          (id) => medicosPorId.get(id) || `Profissional #${id}`
                         ))
                   : [];
                 const tiposEspNomes = u.restringir_tipos_marcacao_direta
@@ -1322,16 +1322,16 @@ export default function Usuarios() {
                         )}
                         {u.medico_id && (
                           <span className="inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                            🩺 {medicoNome || `Médico #${u.medico_id}`}
+                            🩺 {medicoNome || `Profissional #${u.medico_id}`}
                           </span>
                         )}
                         {u.restringir_medicos_especificos && (
                           <span
                             className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
-                            title={medicosEspNomes.join(", ") || "Médicos autorizados"}
+                            title={medicosEspNomes.join(", ") || "Profissionais autorizados"}
                           >
                             <Lock className="h-3 w-3" />
-                            {medicosEspNomes.length} médico(s) autorizado(s)
+                            {medicosEspNomes.length} profissional(is) autorizado(s)
                           </span>
                         )}
                         {u.restringir_cbos && (
@@ -1408,7 +1408,7 @@ export default function Usuarios() {
                           <Badge variant="outline">Bloq. Unidade/PSF</Badge>
                         )}
                         {u.restringir_medicos_especificos && (
-                          <Badge variant="outline">Restr. médicos</Badge>
+                          <Badge variant="outline">Restr. profissionais</Badge>
                         )}
                         {u.restringir_cbos && (
                           <Badge variant="outline">Restr. CBO</Badge>
@@ -1757,15 +1757,15 @@ export default function Usuarios() {
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                          <Label>Médico vinculado</Label>
+                          <Label>Profissional vinculado</Label>
                           <Combobox
                             value={form.medico_id}
                             onChange={(v) => setForm({ ...form, medico_id: v })}
                             options={medicoOptions}
                             placeholder="Nenhum"
                             allLabel="Nenhum"
-                            searchPlaceholder="Buscar médico por nome, CRM ou especialidade…"
-                            emptyText="Nenhum médico encontrado"
+                            searchPlaceholder="Buscar profissional por nome, CRM ou especialidade…"
+                            emptyText="Nenhum profissional encontrado"
                           />
                         </div>
                         <div>
@@ -1914,7 +1914,7 @@ export default function Usuarios() {
                   {/* Card 1: Unidade/PSF e Médicos Específicos (controles independentes) */}
                   <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
                     <p className="font-display text-xs font-bold uppercase tracking-wide text-indigo-950">
-                      Unidade / PSF & Médicos Autorizados
+                      Unidade / PSF & Profissionais Autorizados
                     </p>
 
                     {form.unidade_saude_id ? (() => {
@@ -1936,7 +1936,7 @@ export default function Usuarios() {
                             <span>Bloquear lançamento somente na Unidade/PSF ({uniSel?.nome})</span>
                           </label>
                           <p className="pl-6 text-[11px] text-amber-900/80">
-                            Trava apenas a unidade de saúde; não restringe o médico.
+                            Trava apenas a unidade de saúde; não restringe o profissional.
                           </p>
                         </div>
                       );
@@ -1962,10 +1962,10 @@ export default function Usuarios() {
                           }
                           className="mt-0.5 h-4 w-4 accent-teal shrink-0"
                         />
-                        <span>Restringir lançamentos aos médicos selecionados</span>
+                        <span>Restringir lançamentos aos profissionais selecionados</span>
                       </label>
                       <p className="pl-6 text-[11px] text-indigo-900/80">
-                        Quando ativo, apenas os médicos abaixo podem lançar (inclusive médicos
+                        Quando ativo, apenas os profissionais abaixo podem lançar (inclusive profissionais
                         de outras unidades). Pode ser combinado com a trava de unidade.
                       </p>
                       {form.restringir_medicos_especificos && (
@@ -2003,7 +2003,7 @@ export default function Usuarios() {
                       <span>Bloquear lançamentos com CBOs específicos</span>
                     </label>
                     <p className="pl-6 text-[11px] text-rose-900/80">
-                      Médicos com os CBOs selecionados ficam impedidos de lançar TFD, fila de
+                      Profissionais com os CBOs selecionados ficam impedidos de lançar TFD, fila de
                       sangue e marcação direta. Não afeta superusuários.
                     </p>
                     {form.restringir_cbos && (

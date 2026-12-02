@@ -589,8 +589,17 @@ export default function FilaPsf() {
     [filasLab, form.fila_id]
   );
 
-  // Opções para o Combobox de Unidades (respeitando unidades liberadas da fila selecionada, se configuradas)
+  // Opções para o Combobox de Unidades (respeitando trava de PSF do usuário e unidades liberadas da fila)
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
+    if (usuarioRestritoUnidade && user?.unidade_saude_id) {
+      return unidades
+        .filter((u) => u.id === user.unidade_saude_id)
+        .map((u) => ({
+          value: u.nome,
+          label: u.nome,
+          sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
+        }));
+    }
     const permitidas = parseIdsRegra(filaFormSel?.unidades_permitidas);
     const filtradas = permitidas.length > 0 ? unidades.filter((u) => permitidas.includes(u.id)) : unidades;
     return filtradas.map((u) => ({
@@ -598,7 +607,7 @@ export default function FilaPsf() {
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades, filaFormSel]);
+  }, [unidades, filaFormSel, usuarioRestritoUnidade, user?.unidade_saude_id]);
 
   // Opções para o Combobox de Médicos (CBO + Especialidades, respeitando médicos liberados da fila se configurados)
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
@@ -650,7 +659,7 @@ export default function FilaPsf() {
       return;
     }
     if (!form.medico.trim()) {
-      setErro("Selecione o médico requisitante.");
+      setErro("Selecione o profissional requisitante.");
       return;
     }
     if (itens.length === 0) {
@@ -1084,7 +1093,7 @@ export default function FilaPsf() {
               <Input
                 value={filtroEspecialidade}
                 onChange={(e) => setFiltroEspecialidade(e.target.value)}
-                placeholder="Filtrar por especialidade médica…"
+                placeholder="Filtrar por especialidade…"
                 className="h-9 text-xs bg-white"
               />
             </div>
@@ -1197,7 +1206,7 @@ export default function FilaPsf() {
                 <th className="px-4 py-3 font-semibold">Paciente</th>
                 <th className="px-4 py-3 font-semibold">Fila</th>
                 <th className="px-4 py-3 font-semibold">PSF / Origem</th>
-                <th className="px-4 py-3 font-semibold">Médico</th>
+                <th className="px-4 py-3 font-semibold">Profissional</th>
                 <th className="px-4 py-3 font-semibold">Exames</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 text-right font-semibold">Ações</th>
@@ -1385,7 +1394,9 @@ export default function FilaPsf() {
                             ["lab_marcacao"],
                             ["na_fila", "aguardando", "pendente", ""]
                           )) &&
-                          f.status === "na_fila" && (
+                          ["na_fila", "aguardando", "pendente", ""].includes(
+                            (f.status || "").trim().toLowerCase()
+                          ) && (
                           <button
                             type="button"
                             onClick={() => excluir(f.id)}
@@ -1669,7 +1680,7 @@ export default function FilaPsf() {
                       <div>
                         <div className="flex items-center min-h-[26px] mb-1.5">
                           <Label className="!mb-0 flex items-center gap-1.5">
-                            <Stethoscope className="h-3.5 w-3.5 text-teal" /> Médico(a) *
+                            <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional *
                           </Label>
                         </div>
                         <Combobox
@@ -1684,15 +1695,15 @@ export default function FilaPsf() {
                             }));
                           }}
                           options={opcoesMedicos}
-                          placeholder="Buscar médico requisitante…"
+                          placeholder="Buscar profissional requisitante…"
                           searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                          emptyText="Nenhum médico encontrado"
+                          emptyText="Nenhum profissional encontrado"
                           showAll={false}
                         />
                         <p className="mt-1 text-[11px] text-ink/50">
                           {isRestritoMedicosEspecificos
-                            ? "Liberado apenas para os médicos autorizados na sua conta."
-                            : "Médico(a) solicitante."}
+                            ? "Liberado apenas para os profissionais autorizados na sua conta."
+                            : "Profissional solicitante."}
                         </p>
                       </div>
                     </div>
@@ -2129,7 +2140,7 @@ export default function FilaPsf() {
                   <span className="font-semibold">{detalheItem.unidade_psf || "—"}</span>
                 </div>
                 <div>
-                  <span className="text-ink/45 block">Médico(a) Requisitante</span>
+                  <span className="text-ink/45 block">Profissional Requisitante</span>
                   <span className="font-semibold">{detalheItem.medico || "—"}</span>
                 </div>
                 <div>
@@ -2322,7 +2333,7 @@ export default function FilaPsf() {
                   </strong>
                 </div>
                 <div className="col-span-2">
-                  <span className="text-ink/55 block text-[11px]">Médico(a) Requisitante / CBO</span>
+                  <span className="text-ink/55 block text-[11px]">Profissional Requisitante / CBO</span>
                   <strong className="text-sus-950">
                     {pedidoCriado.medico || pedidoCriado.medico_solicitante || "—"}
                     {" · "}

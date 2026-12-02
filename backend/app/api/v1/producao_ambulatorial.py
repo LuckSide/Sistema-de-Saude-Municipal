@@ -26,6 +26,8 @@ from app.services.producao_service import (
     extrair_competencia,
     normalizar_cbo,
     obter_resumo_competencia,
+    resolver_unidade_padrao_medico,
+    validar_compatibilidade_cbo_procedimento,
 )
 
 router = APIRouter()
@@ -37,6 +39,69 @@ def _eh_admin_producao(user: User) -> bool:
         return True
     telas = set(telas_list(user))
     return "usuarios" in telas or "cfg_geral" in telas
+
+
+def _medico_id_vinculado(user: User) -> int | None:
+    """Retorna o medico_id do profissional autenticado quando não for administrador."""
+    if _eh_admin_producao(user):
+        return None
+    mid = getattr(user, "medico_id", None)
+    return int(mid) if mid else None
+
+
+def _resolver_medico_id_escopo(
+    ator: User,
+    medico_id_informado: int | None,
+    *,
+    exigir: bool = True,
+) -> int | None:
+    """Garante isolamento estrito do profissional autenticado e auto-preenche medico_id."""
+    mid_vinc = _medico_id_vinculado(ator)
+    if mid_vinc is not None:
+        if medico_id_informado is not None and int(medico_id_informado) != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode visualizar e gerenciar sua própria agenda, agendamentos e produção.",
+            )
+        return mid_vinc
+    if exigir and not medico_id_informado:
+        raise HTTPException(status_code=422, detail="Informe o profissional executante.")
+    return int(medico_id_informado) if medico_id_informado else None
+
+
+@router.get("/meu-perfil-profissional", response_model=dict[str, Any])
+def obter_meu_perfil_profissional(
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Retorna os dados do profissional vinculado ao usuário autenticado (CBO, CNS, unidade padrão)."""
+    eh_admin = _eh_admin_producao(ator)
+    mid = getattr(ator, "medico_id", None)
+    med = db.get(Medico, mid) if mid else None
+    unidade_id = resolver_unidade_padrao_medico(db, ator, med)
+    unidade = db.get(UnidadeSaude, unidade_id) if unidade_id else None
+    unidades_ids = [
+        int(x.strip())
+        for x in (getattr(med, "unidades_ids", "") or "").split(",")
+        if x.strip().isdigit()
+    ]
+    if unidade_id and unidade_id not in unidades_ids:
+        unidades_ids.insert(0, unidade_id)
+    return {
+        "usuario_id": ator.id,
+        "eh_admin": eh_admin,
+        "vinculado": med is not None,
+        "medico_id": med.id if med else None,
+        "nome": med.nome if med else (ator.nome or ator.username),
+        "cbo_codigo": normalizar_cbo(med.cbo_codigo) if med else "",
+        "cbo_descricao": getattr(med, "cbo_descricao", "") if med else "",
+        "cns": getattr(med, "cns", "") if med else "",
+        "conselho_tipo": getattr(med, "conselho_tipo", "") if med else "",
+        "crm": getattr(med, "crm", "") if med else "",
+        "unidade_saude_id": unidade_id,
+        "unidade_saude_nome": unidade.nome if unidade else "",
+        "unidades_ids": unidades_ids,
+    }
 
 
 def _enriquecer_producao_out(
@@ -124,8 +189,16 @@ def listar_producoes(
     Usuários não-administradores visualizam apenas os próprios lançamentos.
     """
     eh_admin = _eh_admin_producao(ator)
+    mid_vinc = _medico_id_vinculado(ator)
     stmt = select(ProducaoAmbulatorial)
-    if not eh_admin:
+    if mid_vinc is not None:
+        if medico_id is not None and int(medico_id) != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode visualizar sua própria produção.",
+            )
+        stmt = stmt.where(ProducaoAmbulatorial.medico_id == mid_vinc)
+    elif not eh_admin:
         stmt = stmt.where(ProducaoAmbulatorial.usuario_id == ator.id)
 
     if competencia:
@@ -218,6 +291,20 @@ def resumo_competencia(
 ):
     """Retorna indicadores agregados da produção ambulatorial na competência."""
     eh_admin = _eh_admin_producao(ator)
+    mid_vinc = _medico_id_vinculado(ator)
+    if mid_vinc is not None:
+        if medico_id is not None and int(medico_id) != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode visualizar o próprio resumo de produção.",
+            )
+        return obter_resumo_competencia(
+            db=db,
+            competencia=competencia,
+            medico_id=mid_vinc,
+            unidade_saude_id=unidade_saude_id,
+            usuario_id=None,
+        )
     return obter_resumo_competencia(
         db=db,
         competencia=competencia,
@@ -261,7 +348,14 @@ def alterar_producao(
     atual = db.get(ProducaoAmbulatorial, producao_id)
     if not atual:
         raise HTTPException(status_code=404, detail="Registro de produção ambulatorial não encontrado.")
-    if not _eh_admin_producao(ator) and atual.usuario_id != ator.id:
+    mid_vinc = _medico_id_vinculado(ator)
+    if mid_vinc is not None:
+        if atual.medico_id != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode editar a própria produção.",
+            )
+    elif not _eh_admin_producao(ator) and atual.usuario_id != ator.id:
         raise HTTPException(status_code=403, detail="Você só pode editar lançamentos digitados por você.")
 
     registro = atualizar_producao(db, producao_id, dados, usuario_atual=ator)
@@ -289,7 +383,14 @@ def remover_producao(
     atual = db.get(ProducaoAmbulatorial, producao_id)
     if not atual:
         raise HTTPException(status_code=404, detail="Registro de produção ambulatorial não encontrado.")
-    if not _eh_admin_producao(ator) and atual.usuario_id != ator.id:
+    mid_vinc = _medico_id_vinculado(ator)
+    if mid_vinc is not None:
+        if atual.medico_id != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode excluir a própria produção.",
+            )
+    elif not _eh_admin_producao(ator) and atual.usuario_id != ator.id:
         raise HTTPException(status_code=403, detail="Você só pode excluir lançamentos digitados por você.")
     excluir_producao(db, producao_id)
 
@@ -298,13 +399,43 @@ def remover_producao(
 def buscar_procedimentos_sigtap(
     termo: str = Query(..., min_length=1, description="Código (10 dígitos) ou nome do procedimento"),
     cbo: str | None = Query(default=None, description="Filtrar por CBO do profissional"),
+    medico_id: int | None = Query(default=None, description="Filtrar pelo CBO do profissional executante"),
+    apenas_cbo_profissional: bool = Query(
+        default=False,
+        description="Quando true, exige filtro estrito pelo CBO do profissional",
+    ),
     limit: int = Query(default=30, ge=1, le=100),
     db: Session = Depends(get_db),
-    _ator: User = Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
-    """Busca rápida de procedimentos do SIGTAP com valores e regras de validação para autocomplete."""
+    """Busca rápida de procedimentos do SIGTAP com filtro estrito por CBO do profissional."""
     termo_limpo = termo.strip()
     termo_num = normalizar_cbo(termo_limpo)
+
+    mid_vinc = _medico_id_vinculado(ator)
+    cbo_efetivo = ""
+    aplicar_filtro_cbo = False
+
+    if mid_vinc is not None:
+        if medico_id is not None and int(medico_id) != mid_vinc:
+            raise HTTPException(
+                status_code=403,
+                detail="Acesso negado: o profissional autenticado só pode consultar procedimentos para o próprio CBO.",
+            )
+        med_vinc = db.get(Medico, mid_vinc)
+        cbo_efetivo = normalizar_cbo(med_vinc.cbo_codigo) if med_vinc else ""
+        aplicar_filtro_cbo = True
+    elif medico_id is not None:
+        med_sel = db.get(Medico, medico_id)
+        if not med_sel:
+            raise HTTPException(status_code=404, detail="Profissional não encontrado.")
+        cbo_efetivo = normalizar_cbo(med_sel.cbo_codigo) or (normalizar_cbo(cbo) if cbo else "")
+        aplicar_filtro_cbo = True
+    elif cbo and cbo.strip():
+        cbo_efetivo = normalizar_cbo(cbo)
+        aplicar_filtro_cbo = bool(cbo_efetivo)
+    elif apenas_cbo_profissional:
+        return []
 
     stmt = select(SigtapProcedimento)
     if termo_num and len(termo_num) >= 2:
@@ -317,22 +448,22 @@ def buscar_procedimentos_sigtap(
     else:
         stmt = stmt.where(SigtapProcedimento.descricao.ilike(f"%{termo_limpo}%"))
 
-    # Filtro opcional por CBO
-    if cbo and cbo.strip():
-        cbo_limpo = normalizar_cbo(cbo)
-        if cbo_limpo:
-            procs_cbo = list(
-                db.exec(
-                    select(SigtapCbo.procedimento_codigo).where(SigtapCbo.cbo == cbo_limpo)
-                ).all()
-            )
-            if procs_cbo:
-                stmt = stmt.where(
-                    or_(
-                        SigtapProcedimento.codigo.in_(procs_cbo),
-                        SigtapProcedimento.codigo.in_([c[:10] for c in procs_cbo]),
-                    )
-                )
+    # Filtro estrito por CBO na tabela de compatibilidade SIGTAP
+    if aplicar_filtro_cbo:
+        if not cbo_efetivo:
+            return []
+        tem_tabela_cbo = db.exec(select(SigtapCbo.id).limit(1)).first() is not None
+        if tem_tabela_cbo:
+            todas_relacoes = list(db.exec(select(SigtapCbo.procedimento_codigo, SigtapCbo.cbo)).all())
+            procs_cbo = [
+                proc_cod
+                for proc_cod, cbo_rel in todas_relacoes
+                if normalizar_cbo(cbo_rel) == cbo_efetivo
+            ]
+            if not procs_cbo:
+                return []
+            codigos_permitidos = list({c for c in procs_cbo} | {c[:10] for c in procs_cbo})
+            stmt = stmt.where(SigtapProcedimento.codigo.in_(codigos_permitidos))
 
     stmt = stmt.order_by(SigtapProcedimento.codigo).limit(limit)
     procs = list(db.exec(stmt).all())
@@ -483,8 +614,8 @@ class ProducaoLoteIn(BaseModel):
 
 
 class AgendaProfissionalIn(BaseModel):
-    medico_id: int
-    unidade_saude_id: int
+    medico_id: int | None = None
+    unidade_saude_id: int | None = None
     dia_semana: int = Field(ge=0, le=6)
     hora_inicio: str = Field(pattern=r"^\d{2}:\d{2}$")
     hora_fim: str = Field(pattern=r"^\d{2}:\d{2}$")
@@ -497,6 +628,8 @@ class AgendaProfissionalIn(BaseModel):
 
 class AgendaProfissionalOut(AgendaProfissionalIn):
     id: int
+    medico_id: int
+    unidade_saude_id: int
     medico_nome: str = ""
     unidade_nome: str = ""
     procedimento_codigo: str = ""
@@ -505,12 +638,13 @@ class AgendaProfissionalOut(AgendaProfissionalIn):
 
 class AgendamentoProfissionalIn(BaseModel):
     agenda_id: int | None = None
-    medico_id: int
-    unidade_saude_id: int
+    medico_id: int | None = None
+    unidade_saude_id: int | None = None
     paciente_id: int
     data: date
     hora: str = Field(pattern=r"^\d{2}:\d{2}$")
     procedimento_id: int | None = None
+    procedimento_codigo: str | None = None
     cbo_codigo: str = Field(default="", max_length=10)
     cid10: str = Field(default="", max_length=10)
     servico_codigo: str = Field(default="", max_length=10)
@@ -520,6 +654,8 @@ class AgendamentoProfissionalIn(BaseModel):
 
 class AgendamentoProfissionalOut(AgendamentoProfissionalIn):
     id: int
+    medico_id: int
+    unidade_saude_id: int
     procedimento_id: int
     procedimento_codigo: str = ""
     procedimento_nome: str = ""
@@ -531,13 +667,42 @@ class AgendamentoProfissionalOut(AgendamentoProfissionalIn):
     unidade_nome: str = ""
     status: str = "agendado"
     producao_id: int | None = None
+    faturado_bpa: bool = False
+    pronto_para_bpa: bool = False
+    instrumento_registro: str = ""
+    valor_total_bpa: float = 0.0
     recepcionado_em: datetime | None = None
     recepcionado_por: str = ""
 
 
 class AgendamentoStatusIn(BaseModel):
-    status: str = Field(pattern=r"^(agendado|faltou|cancelado)$")
+    status: str = Field(pattern=r"^(agendado|recepcionado|atendido|faltou|cancelado)$")
     motivo: str = Field(default="", max_length=500)
+
+
+class RecepcionarAgendamentoIn(BaseModel):
+    procedimento_id: int | None = None
+    procedimento_codigo: str | None = None
+    cid10: str | None = None
+    cid_codigo: str | None = None
+    quantidade: int = Field(default=1, ge=1)
+    servico_codigo: str | None = None
+    classificacao_codigo: str | None = None
+    cbo_codigo: str | None = None
+    status_final: str = Field(default="recepcionado", pattern=r"^(recepcionado|atendido)$")
+
+
+class RecepcionarLoteIn(BaseModel):
+    agendamento_ids: list[int] = Field(min_length=1)
+    procedimento_id: int | None = None
+    procedimento_codigo: str | None = None
+    cid10: str | None = None
+    cid_codigo: str | None = None
+    quantidade: int = Field(default=1, ge=1)
+    servico_codigo: str | None = None
+    classificacao_codigo: str | None = None
+    cbo_codigo: str | None = None
+    status_final: str = Field(default="recepcionado", pattern=r"^(recepcionado|atendido)$")
 
 
 def _hhmm_min(valor: str) -> int:
@@ -577,6 +742,12 @@ def _agendamento_out(a: AgendamentoProfissional, db: Session) -> AgendamentoProf
     med = db.get(Medico, a.medico_id)
     uni = db.get(UnidadeSaude, a.unidade_saude_id)
     proc = db.get(SigtapProcedimento, a.procedimento_id)
+    prod = db.get(ProducaoAmbulatorial, a.producao_id) if a.producao_id else None
+    instrumento = (
+        prod.instrumento_registro
+        if prod
+        else ((getattr(proc, "instrumento", "") or "BPA-C").upper() if proc else "")
+    )
     return AgendamentoProfissionalOut(
         id=a.id,
         agenda_id=a.agenda_id,
@@ -601,6 +772,10 @@ def _agendamento_out(a: AgendamentoProfissional, db: Session) -> AgendamentoProf
         unidade_nome=uni.nome if uni else "",
         status=a.status,
         producao_id=a.producao_id,
+        faturado_bpa=bool(a.producao_id),
+        pronto_para_bpa=bool(a.producao_id),
+        instrumento_registro=instrumento,
+        valor_total_bpa=float(prod.valor_total) if prod else 0.0,
         recepcionado_em=a.recepcionado_em,
         recepcionado_por=a.recepcionado_por,
     )
@@ -634,13 +809,14 @@ def listar_agendas_profissionais(
     unidade_saude_id: int | None = None,
     somente_ativas: bool = True,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
+    medico_id_eff = _resolver_medico_id_escopo(ator, medico_id, exigir=False)
     stmt = select(AgendaProfissional).order_by(
         AgendaProfissional.dia_semana, AgendaProfissional.hora_inicio
     )
-    if medico_id:
-        stmt = stmt.where(AgendaProfissional.medico_id == medico_id)
+    if medico_id_eff:
+        stmt = stmt.where(AgendaProfissional.medico_id == medico_id_eff)
     if unidade_saude_id:
         stmt = stmt.where(AgendaProfissional.unidade_saude_id == unidade_saude_id)
     if somente_ativas:
@@ -654,16 +830,30 @@ def criar_agenda_profissional(
     db: Session = Depends(get_db),
     ator: User = Depends(get_current_user),
 ):
-    if not db.get(Medico, dados.medico_id):
+    medico_id_eff = _resolver_medico_id_escopo(ator, dados.medico_id, exigir=True)
+    med = db.get(Medico, medico_id_eff)
+    if not med:
         raise HTTPException(404, "Profissional não encontrado.")
-    if not db.get(UnidadeSaude, dados.unidade_saude_id):
+    unidade_id_eff = dados.unidade_saude_id or resolver_unidade_padrao_medico(db, ator, med)
+    if not unidade_id_eff:
+        raise HTTPException(422, "Unidade de saúde é obrigatória.")
+    if not db.get(UnidadeSaude, unidade_id_eff):
         raise HTTPException(404, "Unidade de saúde não encontrada.")
-    if dados.procedimento_id and not db.get(SigtapProcedimento, dados.procedimento_id):
-        raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+    cbo_eff = normalizar_cbo(dados.cbo_codigo) or normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    if dados.procedimento_id:
+        proc = db.get(SigtapProcedimento, dados.procedimento_id)
+        if not proc:
+            raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+        if cbo_eff:
+            validar_compatibilidade_cbo_procedimento(db, proc, cbo_eff)
     if _hhmm_min(dados.hora_fim) <= _hhmm_min(dados.hora_inicio):
         raise HTTPException(400, "Horário final deve ser maior que o horário inicial.")
+    payload = dados.model_dump(exclude={"medico_id", "unidade_saude_id", "cbo_codigo"})
     obj = AgendaProfissional(
-        **dados.model_dump(),
+        **payload,
+        medico_id=medico_id_eff,
+        unidade_saude_id=unidade_id_eff,
+        cbo_codigo=cbo_eff,
         criado_por=getattr(ator, "nome", "") or ator.username,
     )
     db.add(obj)
@@ -677,15 +867,33 @@ def atualizar_agenda_profissional(
     aid: int,
     dados: AgendaProfissionalIn,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
     obj = db.get(AgendaProfissional, aid)
     if not obj:
         raise HTTPException(404, "Agenda não encontrada.")
+    _resolver_medico_id_escopo(ator, obj.medico_id, exigir=True)
+    medico_id_eff = _resolver_medico_id_escopo(ator, dados.medico_id or obj.medico_id, exigir=True)
+    med = db.get(Medico, medico_id_eff)
+    if not med:
+        raise HTTPException(404, "Profissional não encontrado.")
+    unidade_id_eff = dados.unidade_saude_id or obj.unidade_saude_id
+    if not db.get(UnidadeSaude, unidade_id_eff):
+        raise HTTPException(404, "Unidade de saúde não encontrada.")
+    cbo_eff = normalizar_cbo(dados.cbo_codigo) or normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    if dados.procedimento_id:
+        proc = db.get(SigtapProcedimento, dados.procedimento_id)
+        if not proc:
+            raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+        if cbo_eff:
+            validar_compatibilidade_cbo_procedimento(db, proc, cbo_eff)
     if _hhmm_min(dados.hora_fim) <= _hhmm_min(dados.hora_inicio):
         raise HTTPException(400, "Horário final deve ser maior que o horário inicial.")
-    for k, v in dados.model_dump().items():
+    for k, v in dados.model_dump(exclude={"medico_id", "unidade_saude_id", "cbo_codigo"}).items():
         setattr(obj, k, v)
+    obj.medico_id = medico_id_eff
+    obj.unidade_saude_id = unidade_id_eff
+    obj.cbo_codigo = cbo_eff
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -696,11 +904,12 @@ def atualizar_agenda_profissional(
 def excluir_agenda_profissional(
     aid: int,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
     obj = db.get(AgendaProfissional, aid)
     if not obj:
         raise HTTPException(404, "Agenda não encontrada.")
+    _resolver_medico_id_escopo(ator, obj.medico_id, exigir=True)
     futuros = db.exec(
         select(func.count(AgendamentoProfissional.id)).where(
             AgendamentoProfissional.agenda_id == aid,
@@ -721,14 +930,15 @@ def excluir_agenda_profissional(
 
 @router.get("/agendas/horarios")
 def horarios_disponiveis_agenda(
-    medico_id: int,
+    medico_id: int | None = None,
     data_ref: date = Query(alias="data"),
     unidade_saude_id: int | None = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
+    medico_id_eff = _resolver_medico_id_escopo(ator, medico_id, exigir=True)
     filtros = [
-        AgendaProfissional.medico_id == medico_id,
+        AgendaProfissional.medico_id == medico_id_eff,
         AgendaProfissional.ativo == True,  # noqa: E712
         AgendaProfissional.dia_semana == data_ref.weekday(),
     ]
@@ -739,7 +949,7 @@ def horarios_disponiveis_agenda(
         a.hora
         for a in db.exec(
             select(AgendamentoProfissional).where(
-                AgendamentoProfissional.medico_id == medico_id,
+                AgendamentoProfissional.medico_id == medico_id_eff,
                 AgendamentoProfissional.data == data_ref,
                 AgendamentoProfissional.status != "cancelado",
             )
@@ -779,8 +989,9 @@ def listar_agendamentos_profissionais(
     unidade_saude_id: int | None = None,
     status: str | None = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    ator: User = Depends(get_current_user),
 ):
+    medico_id_eff = _resolver_medico_id_escopo(ator, medico_id, exigir=False)
     stmt = select(AgendamentoProfissional).order_by(
         AgendamentoProfissional.data, AgendamentoProfissional.hora
     )
@@ -788,8 +999,8 @@ def listar_agendamentos_profissionais(
         stmt = stmt.where(AgendamentoProfissional.data >= data_de)
     if data_ate:
         stmt = stmt.where(AgendamentoProfissional.data <= data_ate)
-    if medico_id:
-        stmt = stmt.where(AgendamentoProfissional.medico_id == medico_id)
+    if medico_id_eff:
+        stmt = stmt.where(AgendamentoProfissional.medico_id == medico_id_eff)
     if unidade_saude_id:
         stmt = stmt.where(AgendamentoProfissional.unidade_saude_id == unidade_saude_id)
     if status:
@@ -806,16 +1017,15 @@ def marcar_agendamento_profissional(
     pac = db.get(Paciente, dados.paciente_id)
     if not pac:
         raise HTTPException(404, "Paciente não encontrado.")
-    med = db.get(Medico, dados.medico_id)
+    medico_id_eff = _resolver_medico_id_escopo(ator, dados.medico_id, exigir=True)
+    med = db.get(Medico, medico_id_eff)
     if not med:
         raise HTTPException(404, "Profissional não encontrado.")
-    if not db.get(UnidadeSaude, dados.unidade_saude_id):
-        raise HTTPException(404, "Unidade de saúde não encontrada.")
     # Serializa marcações concorrentes do mesmo profissional quando não há
     # agenda explícita para servir de lock.
     if not dados.agenda_id:
         db.exec(
-            select(Medico).where(Medico.id == dados.medico_id).with_for_update()
+            select(Medico).where(Medico.id == medico_id_eff).with_for_update()
         ).first()
     agenda = (
         db.exec(
@@ -826,12 +1036,46 @@ def marcar_agendamento_profissional(
         if dados.agenda_id
         else None
     )
+    if dados.agenda_id and not agenda:
+        raise HTTPException(404, "Agenda não encontrada.")
+    if agenda and agenda.medico_id != medico_id_eff:
+        raise HTTPException(403, "Acesso negado: a agenda selecionada pertence a outro profissional.")
+
+    unidade_id_eff = (
+        dados.unidade_saude_id
+        or (agenda.unidade_saude_id if agenda else None)
+        or resolver_unidade_padrao_medico(db, ator, med)
+    )
+    if not unidade_id_eff:
+        raise HTTPException(422, "Unidade de saúde é obrigatória.")
+    if not db.get(UnidadeSaude, unidade_id_eff):
+        raise HTTPException(404, "Unidade de saúde não encontrada.")
+
+    proc: SigtapProcedimento | None = None
     proc_id = dados.procedimento_id or (agenda.procedimento_id if agenda else None)
-    if not proc_id:
+    if proc_id:
+        proc = db.get(SigtapProcedimento, proc_id)
+    elif dados.procedimento_codigo:
+        cod_dig = "".join(ch for ch in dados.procedimento_codigo if ch.isdigit())
+        if cod_dig:
+            proc = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo.like(f"{cod_dig}%"))
+            ).first()
+    if not proc and not proc_id and not dados.procedimento_codigo:
         raise HTTPException(400, "Selecione o procedimento SIGTAP da consulta.")
-    proc = db.get(SigtapProcedimento, proc_id)
     if not proc:
         raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+
+    cbo_cadastro = normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    cbo_informado = normalizar_cbo(dados.cbo_codigo)
+    if _medico_id_vinculado(ator) is not None and cbo_cadastro and cbo_informado and cbo_informado != cbo_cadastro:
+        raise HTTPException(
+            422,
+            f"O CBO informado ({cbo_informado}) diverge do CBO cadastrado ({cbo_cadastro}) para o profissional autenticado.",
+        )
+    cbo_eff = cbo_informado or cbo_cadastro
+    validar_compatibilidade_cbo_procedimento(db, proc, cbo_eff)
+
     if dados.data < date.today():
         raise HTTPException(400, "Não é permitido agendar em data passada.")
     if agenda and agenda.dia_semana != dados.data.weekday():
@@ -840,7 +1084,7 @@ def marcar_agendamento_profissional(
         raise HTTPException(400, "Horário fora da faixa configurada na agenda.")
     dup = db.exec(
         select(AgendamentoProfissional).where(
-            AgendamentoProfissional.medico_id == dados.medico_id,
+            AgendamentoProfissional.medico_id == medico_id_eff,
             AgendamentoProfissional.data == dados.data,
             AgendamentoProfissional.hora == dados.hora,
             AgendamentoProfissional.status != "cancelado",
@@ -849,10 +1093,14 @@ def marcar_agendamento_profissional(
     if dup:
         raise HTTPException(400, "Horário já ocupado na agenda deste profissional.")
     obj = AgendamentoProfissional(
-        **dados.model_dump(exclude={"procedimento_id", "cbo_codigo"}),
-        procedimento_id=proc_id,
+        **dados.model_dump(
+            exclude={"medico_id", "unidade_saude_id", "procedimento_id", "procedimento_codigo", "cbo_codigo"}
+        ),
+        medico_id=medico_id_eff,
+        unidade_saude_id=unidade_id_eff,
+        procedimento_id=proc.id,
         procedimento_codigo=proc.codigo,
-        cbo_codigo=dados.cbo_codigo or getattr(med, "cbo_codigo", "") or "",
+        cbo_codigo=cbo_eff,
         criado_por=getattr(ator, "nome", "") or ator.username,
     )
     db.add(obj)
@@ -861,74 +1109,74 @@ def marcar_agendamento_profissional(
     return _agendamento_out(obj, db)
 
 
-@router.patch("/agendamentos-profissionais/{aid}/status", response_model=AgendamentoProfissionalOut)
-def alterar_status_agendamento_profissional(
-    aid: int,
-    dados: AgendamentoStatusIn,
-    db: Session = Depends(get_db),
-    _=Depends(get_current_user),
-):
-    obj = db.get(AgendamentoProfissional, aid)
-    if not obj:
-        raise HTTPException(404, "Agendamento não encontrado.")
-    if obj.producao_id and dados.status != "agendado":
-        raise HTTPException(400, "Atendimento já faturado; estorne o lançamento na produção antes de alterar o status.")
-    obj.status = dados.status
-    if dados.motivo:
-        obj.observacoes = (obj.observacoes + " | " + dados.motivo.strip()).strip(" |")
-    db.add(obj)
-    db.commit()
-    db.refresh(obj)
-    return _agendamento_out(obj, db)
-
-
-@router.post("/agendamentos-profissionais/{aid}/recepcionar", response_model=dict[str, Any])
-def recepcionar_agendamento_profissional(
-    aid: int,
-    db: Session = Depends(get_db),
-    ator: User = Depends(get_current_user),
-):
-    """Recepciona o paciente e lança automaticamente a produção BPA uma única vez."""
-    obj = db.exec(
-        select(AgendamentoProfissional)
-        .where(AgendamentoProfissional.id == aid)
-        .with_for_update()
-    ).first()
-    if not obj:
-        raise HTTPException(404, "Agendamento não encontrado.")
+def _recepcionar_agendamento_atomico(
+    db: Session,
+    obj: AgendamentoProfissional,
+    ator: User,
+    *,
+    procedimento_id: int | None = None,
+    procedimento_codigo: str | None = None,
+    cid10: str | None = None,
+    quantidade: int = 1,
+    servico_codigo: str | None = None,
+    classificacao_codigo: str | None = None,
+    cbo_codigo: str | None = None,
+    status_final: str = "recepcionado",
+) -> tuple[AgendamentoProfissional, bool]:
+    """Processa recepção/atendimento e gera o registro BPA sem commitar a transação."""
     if obj.producao_id:
-        return {
-            "ok": True,
-            "ja_faturado": True,
-            "agendamento": _agendamento_out(obj, db).model_dump(),
-            "producao_id": obj.producao_id,
-        }
+        return obj, True
     if obj.status != "agendado":
-        raise HTTPException(400, f"Agendamento com status '{obj.status}' não pode ser recepcionado.")
+        raise HTTPException(
+            400,
+            f"Agendamento #{obj.id} com status '{obj.status}' não pode ser recepcionado.",
+        )
 
     pac = db.get(Paciente, obj.paciente_id)
     med = db.get(Medico, obj.medico_id)
-    proc = db.get(SigtapProcedimento, obj.procedimento_id)
-    if not pac or not med or not proc:
-        raise HTTPException(404, "Paciente, profissional ou procedimento não encontrado.")
+    if not pac or not med:
+        raise HTTPException(404, "Paciente ou profissional não encontrado.")
 
-    # CPF/CNS: usa o cadastro; se vazio, respeita as exigências do SIGTAP.
+    proc: SigtapProcedimento | None = None
+    if procedimento_id:
+        proc = db.get(SigtapProcedimento, procedimento_id)
+    elif procedimento_codigo:
+        cod_dig = "".join(ch for ch in procedimento_codigo if ch.isdigit())
+        if cod_dig:
+            proc = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo.like(f"{cod_dig}%"))
+            ).first()
+    else:
+        proc = db.get(SigtapProcedimento, obj.procedimento_id)
+
+    if not proc:
+        raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+
+    cbo_eff = normalizar_cbo(cbo_codigo) or normalizar_cbo(obj.cbo_codigo) or normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    validar_compatibilidade_cbo_procedimento(db, proc, cbo_eff)
+
+    # CPF/CNS: usa o cadastro unificado (PEC/TFD); respeita exigências do SIGTAP.
     cpf_d = "".join(ch for ch in (pac.cpf or "") if ch.isdigit())
     cns_d = "".join(ch for ch in (pac.cns or "") if ch.isdigit())
     sem_cpf = "N"
     if not cpf_d and (getattr(proc, "exige_cpf", False) or getattr(proc, "exige_cns", False)):
         sem_cpf = "S" if cns_d else "N"
+
+    cid_eff = (cid10 if cid10 is not None else obj.cid10) or ""
+    srv_eff = (servico_codigo if servico_codigo is not None else obj.servico_codigo) or ""
+    cls_eff = (classificacao_codigo if classificacao_codigo is not None else obj.classificacao_codigo) or ""
+
     payload = ProducaoAmbulatorialCreate(
         unidade_saude_id=obj.unidade_saude_id,
         medico_id=obj.medico_id,
         procedimento_id=proc.id,
         procedimento_codigo=proc.codigo,
         procedimento_nome=proc.descricao,
-        cbo_codigo=obj.cbo_codigo or getattr(med, "cbo_codigo", "") or "",
+        cbo_codigo=cbo_eff,
         competencia=obj.data.strftime("%Y%m"),
         data_atendimento=obj.data,
         instrumento_registro=(getattr(proc, "instrumento", "") or "BPA-C").upper(),
-        quantidade=1,
+        quantidade=quantidade,
         paciente_id=pac.id,
         paciente_nome=pac.nome or "",
         paciente_cpf=cpf_d,
@@ -942,23 +1190,182 @@ def recepcionar_agendamento_profissional(
         paciente_bairro=pac.bairro or "",
         paciente_telefone=pac.telefone or "",
         paciente_sem_cpf=sem_cpf,
-        cid10=obj.cid10,
-        servico_codigo=obj.servico_codigo,
-        classificacao_codigo=obj.classificacao_codigo,
+        cid10=cid_eff,
+        servico_codigo=srv_eff,
+        classificacao_codigo=cls_eff,
         origem="AGENDA_PROFISSIONAL",
         status="VALIDADO",
     )
-    producao = criar_producao(db, payload, usuario_atual=ator)
-    obj.status = "recepcionado"
+    valores = validar_e_preparar_dados_producao(db, payload, usuario_atual=ator)
+    producao = ProducaoAmbulatorial(**valores)
+    producao.criado_em = datetime.utcnow()
+    db.add(producao)
+    db.flush()
+
+    obj.procedimento_id = proc.id
+    obj.procedimento_codigo = proc.codigo
+    obj.cbo_codigo = cbo_eff
+    if cid_eff:
+        obj.cid10 = cid_eff
+    obj.status = status_final
     obj.recepcionado_em = datetime.utcnow()
     obj.recepcionado_por = getattr(ator, "nome", "") or ator.username
     obj.producao_id = producao.id
     db.add(obj)
+    return obj, False
+
+
+@router.patch("/agendamentos-profissionais/{aid}/status", response_model=AgendamentoProfissionalOut)
+def alterar_status_agendamento_profissional(
+    aid: int,
+    dados: AgendamentoStatusIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    obj = db.exec(
+        select(AgendamentoProfissional)
+        .where(AgendamentoProfissional.id == aid)
+        .with_for_update()
+    ).first()
+    if not obj:
+        raise HTTPException(404, "Agendamento não encontrado.")
+    _resolver_medico_id_escopo(ator, obj.medico_id, exigir=True)
+
+    if dados.status in ("recepcionado", "atendido"):
+        if obj.producao_id:
+            if obj.status != dados.status:
+                obj.status = dados.status
+                db.add(obj)
+                db.commit()
+                db.refresh(obj)
+            return _agendamento_out(obj, db)
+        obj, _ = _recepcionar_agendamento_atomico(
+            db, obj, ator, status_final=dados.status
+        )
+        if dados.motivo:
+            obj.observacoes = (obj.observacoes + " | " + dados.motivo.strip()).strip(" |")
+            db.add(obj)
+        db.commit()
+        db.refresh(obj)
+        return _agendamento_out(obj, db)
+
+    if obj.producao_id and dados.status != "agendado":
+        raise HTTPException(
+            400,
+            "Atendimento já faturado; estorne o lançamento na produção antes de alterar o status.",
+        )
+    obj.status = dados.status
+    if dados.motivo:
+        obj.observacoes = (obj.observacoes + " | " + dados.motivo.strip()).strip(" |")
+    db.add(obj)
     db.commit()
     db.refresh(obj)
+    return _agendamento_out(obj, db)
+
+
+@router.post("/agendamentos-profissionais/recepcionar-lote", response_model=dict[str, Any])
+def recepcionar_agendamentos_em_lote(
+    dados: RecepcionarLoteIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Recepciona múltiplos agendamentos em transação atômica com lock e gera produção BPA sem duplicidade."""
+    ids_unicos = list(dict.fromkeys(dados.agendamento_ids))
+    agendamentos = list(
+        db.exec(
+            select(AgendamentoProfissional)
+            .where(AgendamentoProfissional.id.in_(ids_unicos))
+            .with_for_update()
+        ).all()
+    )
+    por_id = {a.id: a for a in agendamentos}
+    faltantes = [aid for aid in ids_unicos if aid not in por_id]
+    if faltantes:
+        raise HTTPException(404, f"Agendamento(s) não encontrado(s): {faltantes}.")
+
+    for aid in ids_unicos:
+        _resolver_medico_id_escopo(ator, por_id[aid].medico_id, exigir=True)
+
+    cid_lote = dados.cid10 if dados.cid10 is not None else dados.cid_codigo
+    recepcionados = 0
+    ja_faturados = 0
+    producao_ids: list[int] = []
+
+    for aid in ids_unicos:
+        obj, ja_fat = _recepcionar_agendamento_atomico(
+            db,
+            por_id[aid],
+            ator,
+            procedimento_id=dados.procedimento_id,
+            procedimento_codigo=dados.procedimento_codigo,
+            cid10=cid_lote,
+            quantidade=dados.quantidade,
+            servico_codigo=dados.servico_codigo,
+            classificacao_codigo=dados.classificacao_codigo,
+            cbo_codigo=dados.cbo_codigo,
+            status_final=dados.status_final,
+        )
+        if ja_fat:
+            ja_faturados += 1
+        else:
+            recepcionados += 1
+        if obj.producao_id:
+            producao_ids.append(obj.producao_id)
+
+    db.commit()
+    out_agendamentos = []
+    for aid in ids_unicos:
+        db.refresh(por_id[aid])
+        out_agendamentos.append(_agendamento_out(por_id[aid], db).model_dump())
+
     return {
         "ok": True,
-        "ja_faturado": False,
+        "total_processados": len(ids_unicos),
+        "total_recepcionados": recepcionados,
+        "ja_faturados": ja_faturados,
+        "producao_ids": producao_ids,
+        "agendamentos": out_agendamentos,
+    }
+
+
+@router.post("/agendamentos-profissionais/{aid}/recepcionar", response_model=dict[str, Any])
+def recepcionar_agendamento_profissional(
+    aid: int,
+    dados: RecepcionarAgendamentoIn | None = None,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Recepciona o paciente e lança automaticamente a produção BPA uma única vez."""
+    obj = db.exec(
+        select(AgendamentoProfissional)
+        .where(AgendamentoProfissional.id == aid)
+        .with_for_update()
+    ).first()
+    if not obj:
+        raise HTTPException(404, "Agendamento não encontrado.")
+    _resolver_medico_id_escopo(ator, obj.medico_id, exigir=True)
+
+    cid_inf = (dados.cid10 if dados.cid10 is not None else dados.cid_codigo) if dados else None
+    obj, ja_fat = _recepcionar_agendamento_atomico(
+        db,
+        obj,
+        ator,
+        procedimento_id=dados.procedimento_id if dados else None,
+        procedimento_codigo=dados.procedimento_codigo if dados else None,
+        cid10=cid_inf,
+        quantidade=dados.quantidade if dados else 1,
+        servico_codigo=dados.servico_codigo if dados else None,
+        classificacao_codigo=dados.classificacao_codigo if dados else None,
+        cbo_codigo=dados.cbo_codigo if dados else None,
+        status_final=dados.status_final if dados else "recepcionado",
+    )
+    if not ja_fat:
+        db.commit()
+        db.refresh(obj)
+
+    return {
+        "ok": True,
+        "ja_faturado": ja_fat,
         "agendamento": _agendamento_out(obj, db).model_dump(),
-        "producao_id": producao.id,
+        "producao_id": obj.producao_id,
     }
