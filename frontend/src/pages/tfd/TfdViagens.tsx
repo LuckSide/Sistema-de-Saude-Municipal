@@ -1,5 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { AlertTriangle, Check, Clock, Copy, FileText, MessageCircle, Pencil, Plus, Repeat2, RotateCcw, Search, Sparkles, Trash2, UserPlus, X, XCircle } from "lucide-react";
 import {
   tfdAddPassageiro,
@@ -243,6 +244,8 @@ export default function TfdViagens() {
     setErro("");
     setOk("");
   }
+
+  const modalBackdrop = useBackdropClose({ onClose: fecharModal, aberto: modal });
 
   async function removerPassageiroViagem(
     p: Passageiro,
@@ -591,11 +594,11 @@ export default function TfdViagens() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...modalBackdrop}>
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar viagem" : "Nova viagem"}</p>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
+              <button onClick={modalBackdrop.fecharProtegido} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-4">
               {/* 1. SELEÇÃO PRÉVIA OBRIGATÓRIA: DATA E HORÁRIOS DA VIAGEM */}

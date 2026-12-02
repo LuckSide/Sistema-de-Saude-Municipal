@@ -1,4 +1,4 @@
-import { useRef, useCallback, useEffect } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { useConfirm } from "../components/ConfirmDialog";
 
 export interface UseBackdropCloseOptions {
@@ -43,6 +43,14 @@ export function useBackdropClose(
 
   const isMouseDownOnBackdrop = useRef(false);
   const isMouseUpOnBackdrop = useRef(false);
+  const confirmandoRef = useRef(false);
+  const [autoDirty, setAutoDirty] = useState(false);
+
+  useEffect(() => {
+    setAutoDirty(false);
+  }, [modalAberto]);
+
+  const effectiveDirty = isDirty || autoDirty;
 
   // Hook de confirmação caso o Provider esteja montado
   let confirmarFn: ((opcoes: any) => Promise<boolean>) | null = null;
@@ -54,24 +62,29 @@ export function useBackdropClose(
   }
 
   const fecharProtegido = useCallback(async () => {
-    if (!onClose) return;
-    if (isDirty) {
-      if (confirmarFn) {
-        const confirmou = await confirmarFn({
-          titulo: "Descartar alterações?",
-          descricao: mensagemDirty,
-          textoConfirmar: "Descartar e Fechar",
-          textoCancelar: "Continuar Editando",
-          variante: "danger",
-        });
-        if (!confirmou) return;
-      } else {
-        const confirmou = window.confirm(mensagemDirty);
-        if (!confirmou) return;
+    if (!onClose || confirmandoRef.current) return;
+    if (effectiveDirty) {
+      confirmandoRef.current = true;
+      try {
+        if (confirmarFn) {
+          const confirmou = await confirmarFn({
+            titulo: "Descartar alterações?",
+            descricao: mensagemDirty,
+            textoConfirmar: "Descartar e Fechar",
+            textoCancelar: "Continuar Editando",
+            variante: "danger",
+          });
+          if (!confirmou) return;
+        } else {
+          const confirmou = window.confirm(mensagemDirty);
+          if (!confirmou) return;
+        }
+      } finally {
+        confirmandoRef.current = false;
       }
     }
     onClose();
-  }, [onClose, isDirty, mensagemDirty, confirmarFn]);
+  }, [onClose, effectiveDirty, mensagemDirty, confirmarFn]);
 
   // Previne scroll do background da página enquanto o modal estiver visível
   useEffect(() => {
@@ -123,10 +136,22 @@ export function useBackdropClose(
     [fecharProtegido]
   );
 
+  const marcarSujoPorEvento = useCallback((e: React.SyntheticEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    if (target.closest("[data-ignore-dirty]")) return;
+    const tag = target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      setAutoDirty(true);
+    }
+  }, []);
+
   return {
     onMouseDown,
     onMouseUp,
     onClick,
+    onInputCapture: marcarSujoPorEvento,
+    onChangeCapture: marcarSujoPorEvento,
     fecharProtegido,
   };
 }

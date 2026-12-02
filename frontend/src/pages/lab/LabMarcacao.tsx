@@ -53,6 +53,7 @@ import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
 import { podeCancelarPedido } from "../../permissoes";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useUndo } from "../../components/UndoToast";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import {
   formatarSubMedico,
@@ -65,6 +66,7 @@ type ItemLote = { sigtap: SigtapProc; quantidade: number };
 
 export default function LabMarcacao() {
   const { confirmar } = useConfirm();
+  const { notificarUndo } = useUndo();
   const { user, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos } = useAuth();
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
@@ -613,6 +615,15 @@ export default function LabMarcacao() {
       if (criada?.id) {
         setPedidosEncontrados((atual) => [mapMestre(criada), ...atual.filter((p) => p.id !== criada.id)]);
         setComprovanteModalId(criada.id);
+        notificarUndo({
+          titulo: `Marcação #${criada.id} lançada`,
+          descricao: "Clique em Desfazer para cancelar este agendamento.",
+          onUndo: async () => {
+            await labCancelarSolicitacao(criada.id, "Lançamento desfeito pelo usuário");
+            setComprovanteModalId(null);
+            setPedidosEncontrados((atual) => atual.filter((p) => p.id !== criada.id));
+          },
+        });
       } else if (pacienteSelecionado?.nome) {
         setTermoBusca(pacienteSelecionado.nome);
       }

@@ -17,6 +17,7 @@ import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useUndo } from "../../components/UndoToast";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 
 const vazio = { placa: "", modelo: "", capacidade: "4", tipo: "carro", status: "disponivel", ativo: true };
 
@@ -141,6 +142,8 @@ export default function TfdFrota() {
     setErro("");
     setOk("");
   }
+
+  const modalBackdrop = useBackdropClose({ onClose: fecharModal, aberto: modal });
 
   async function salvar() {
     setErro("");
@@ -594,7 +597,7 @@ export default function TfdFrota() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...modalBackdrop}>
           <div
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-card"
             onKeyDown={(e) => {
@@ -606,7 +609,7 @@ export default function TfdFrota() {
           >
             <div className="mb-4 flex items-center justify-between">
               <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar veículo" : "Novo veículo"}</p>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
+              <button onClick={modalBackdrop.fecharProtegido} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3">
               <div className="grid gap-3 md:grid-cols-5">

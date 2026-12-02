@@ -12,6 +12,7 @@ import {
 import { Badge, Button, Card, Input, Label } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 
 const vazio = {
   nome_destino: "",
@@ -32,6 +33,7 @@ export default function TfdDestinos() {
   const [form, setForm] = useState(vazio);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
+  const modalBackdrop = useBackdropClose({ onClose: fecharModal, aberto: modal });
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
@@ -179,11 +181,11 @@ export default function TfdDestinos() {
       </Card>
 
       {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...modalBackdrop}>
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar destino" : "Novo destino"}</p>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
+              <button onClick={modalBackdrop.fecharProtegido} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
             <div className="space-y-3">
               <p className="rounded-xl border border-teal/25 bg-teal/5 px-3 py-2 text-[11px] text-sus-950">

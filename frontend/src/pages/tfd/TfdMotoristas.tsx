@@ -12,6 +12,7 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useUndo } from "../../components/UndoToast";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 import {
   erros422,
   toastCampos,
@@ -164,6 +165,8 @@ export default function TfdMotoristas() {
     setForm(vazio);
     setErro("");
   }
+
+  const modalBackdrop = useBackdropClose({ onClose: fecharModal, aberto: modal });
 
   async function salvar() {
     setErro("");
@@ -542,11 +545,11 @@ export default function TfdMotoristas() {
       </Card>
 
       {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...modalBackdrop}>
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar motorista" : "Novo motorista"}</p>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
+              <button onClick={modalBackdrop.fecharProtegido} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="md:col-span-2"><Label>Nome completo *</Label><Input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} placeholder="Nome completo" className={borda("nome")} />{campoMsg("nome")}</div>

@@ -41,7 +41,7 @@ export default function Modal({
   tamanho = "xl",
   esconderBotaoFechar = false,
 }: ModalProps) {
-  const { onMouseDown, onMouseUp, onClick, fecharProtegido } = useBackdropClose({
+  const { onMouseDown, onMouseUp, onClick, onInputCapture, onChangeCapture, fecharProtegido } = useBackdropClose({
     onClose,
     modalAberto: aberto,
     isDirty,
@@ -78,6 +78,8 @@ export default function Modal({
           className
         )}
         onClick={(e) => e.stopPropagation()}
+        onInputCapture={onInputCapture}
+        onChangeCapture={onChangeCapture}
       >
         {(titulo || !esconderBotaoFechar) && (
           <div className="flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-sus-900/10 bg-sand/30 shrink-0">

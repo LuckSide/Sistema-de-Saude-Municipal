@@ -22,6 +22,7 @@ import ExportarExcel from "../../components/ExportarExcel";
 import PerfilPaciente from "../../components/PerfilPaciente";
 import PacienteDocumentosLista from "../../components/PacienteDocumentosLista";
 import { useAuth } from "../../hooks/useAuth";
+import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { acoesEfetivas, type Acao } from "../../permissoes";
 import { useConfirm } from "../../components/ConfirmDialog";
 
@@ -146,6 +147,8 @@ export default function TfdPacientes() {
     setErro("");
     setOk("");
   }
+
+  const modalBackdrop = useBackdropClose({ onClose: fecharModal, aberto: modal });
 
   async function salvar() {
     setErro("");
@@ -509,7 +512,7 @@ export default function TfdPacientes() {
       )}
 
       {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={fecharModal}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...modalBackdrop}>
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -520,7 +523,7 @@ export default function TfdPacientes() {
                   </span>
                 )}
               </div>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
+              <button onClick={modalBackdrop.fecharProtegido} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
             </div>
             {editId && (
               <div className="mb-4 flex gap-2 border-b border-sus-900/10 pb-2">

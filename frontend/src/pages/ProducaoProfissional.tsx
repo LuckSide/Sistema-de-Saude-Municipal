@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import Modal from "../components/ui/Modal";
+import { useUndo } from "../components/UndoToast";
 import { useAuth } from "../hooks/useAuth";
 import api, {
   atualizarProducaoAmbulatorial,
@@ -89,6 +90,7 @@ function formatarCompetenciaVisual(comp: string): string {
 
 export default function ProducaoProfissional() {
   const { user } = useAuth();
+  const { notificarUndo } = useUndo();
 
   // Competência selecionada (AAAAMM)
   const [competencia, setCompetencia] = useState<string>(getCompetenciaAtual());
@@ -640,8 +642,18 @@ export default function ProducaoProfissional() {
         await atualizarProducaoAmbulatorial(editandoId, payload);
         setMensagemSucesso("Lançamento atualizado com sucesso!");
       } else {
-        await criarProducaoAmbulatorial(payload);
+        const criado = await criarProducaoAmbulatorial(payload);
         setMensagemSucesso("Produção lançada e validada com sucesso no SIA/SUS!");
+        if (criado?.id) {
+          notificarUndo({
+            titulo: `Produção ${payload.procedimento_codigo} lançada`,
+            descricao: "Clique em Desfazer para remover este lançamento.",
+            onUndo: async () => {
+              await excluirProducaoAmbulatorial(criado.id);
+              await recarregarDados();
+            },
+          });
+        }
       }
 
       setModalAberto(false);
@@ -657,12 +669,55 @@ export default function ProducaoProfissional() {
   // Exclusão de Registro
   const handleConfirmarExclusao = async () => {
     if (!excluindoId) return;
+    const itemAlvo = producoes.find((p) => p.id === excluindoId);
     try {
       await excluirProducaoAmbulatorial(excluindoId);
       setMensagemSucesso("Lançamento removido com sucesso.");
       setTimeout(() => setMensagemSucesso(""), 4000);
       setExcluindoId(null);
       await recarregarDados();
+      if (itemAlvo) {
+        notificarUndo({
+          titulo: `Produção ${itemAlvo.procedimento_codigo} excluída`,
+          descricao: "Clique em Desfazer para restaurar este lançamento.",
+          onUndo: async () => {
+            await criarProducaoAmbulatorial({
+              competencia: itemAlvo.competencia,
+              data_atendimento: itemAlvo.data_atendimento,
+              medico_id: itemAlvo.medico_id,
+              unidade_saude_id: itemAlvo.unidade_saude_id,
+              equipe_id: itemAlvo.equipe_id ?? null,
+              cbo_codigo: itemAlvo.cbo_codigo,
+              procedimento_codigo: itemAlvo.procedimento_codigo,
+              quantidade: itemAlvo.quantidade,
+              paciente_id: itemAlvo.paciente_id ?? null,
+              paciente_nome: itemAlvo.paciente_nome || "",
+              paciente_cns: itemAlvo.paciente_cns || "",
+              paciente_cpf: itemAlvo.paciente_cpf || "",
+              paciente_sexo: itemAlvo.paciente_sexo || "I",
+              paciente_data_nascimento: itemAlvo.paciente_data_nascimento ?? null,
+              paciente_raca_cor: itemAlvo.paciente_raca_cor || "01",
+              paciente_etnia: itemAlvo.paciente_etnia || "",
+              paciente_nacionalidade: itemAlvo.paciente_nacionalidade || "010",
+              carater_atendimento: itemAlvo.carater_atendimento || "01",
+              paciente_situacao_rua: itemAlvo.paciente_situacao_rua || "N",
+              paciente_cep: itemAlvo.paciente_cep || "",
+              paciente_municipio_ibge: itemAlvo.paciente_municipio_ibge || "",
+              paciente_logradouro: itemAlvo.paciente_logradouro || "",
+              paciente_numero: itemAlvo.paciente_numero || "",
+              paciente_complemento: itemAlvo.paciente_complemento || "",
+              paciente_bairro: itemAlvo.paciente_bairro || "",
+              paciente_telefone: itemAlvo.paciente_telefone || "",
+              cid10: itemAlvo.cid10 || "",
+              numero_autorizacao: itemAlvo.numero_autorizacao || "",
+              servico_codigo: itemAlvo.servico_codigo || "",
+              classificacao_codigo: itemAlvo.classificacao_codigo || "",
+              origem: itemAlvo.origem || "DIGITACAO_PROFISSIONAL",
+            });
+            await recarregarDados();
+          },
+        });
+      }
     } catch (err) {
       alert(msgErro(err, "Falha ao excluir o lançamento."));
     }

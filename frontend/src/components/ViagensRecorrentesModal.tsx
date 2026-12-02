@@ -30,6 +30,7 @@ import {
 } from "../services/api";
 import { Button, Card, Input, Label, Select } from "./ui/primitives";
 import { useConfirm } from "./ConfirmDialog";
+import { useBackdropClose } from "../hooks/useBackdropClose";
 import BuscaPacienteAutocomplete from "./BuscaPacienteAutocomplete";
 
 type Props = {
@@ -74,6 +75,11 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
 
   const hoje = new Date().toISOString().slice(0, 10);
   const editando = modoForm;
+  const backdrop = useBackdropClose({
+    onClose: onFechar,
+    aberto,
+    isDirty: editando && Boolean(form.nome.trim() || form.destino.trim() || pacientes.length > 0),
+  });
   const veiculoSelecionado = useMemo(
     () => veiculos.find((v) => String(v.id) === String(form.veiculo_id)),
     [veiculos, form.veiculo_id],
@@ -269,7 +275,7 @@ export default function ViagensRecorrentesModal({ aberto, onFechar, onGerou }: P
   if (!aberto) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center bg-sus-950/60 p-4" onClick={onFechar}>
+    <div className="fixed inset-0 z-[70] grid place-items-center bg-sus-950/60 p-4" {...backdrop}>
       <div
         className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white p-5 shadow-card"
         onClick={(e) => e.stopPropagation()}

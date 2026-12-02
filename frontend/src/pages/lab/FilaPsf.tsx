@@ -60,6 +60,7 @@ import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplet
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useUndo } from "../../components/UndoToast";
 import ModalPedidosInelegiveis from "../../components/ModalPedidosInelegiveis";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import { acoesEfetivas, filtrarTiposFilaPermitidos, podeCancelarPedido, type Acao } from "../../permissoes";
@@ -144,6 +145,7 @@ export default function FilaPsf() {
   const { confirmar } = useConfirm();
   const auth = useAuth();
   const { user, can, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado } = auth;
+  const { notificarUndo } = useUndo();
   const canAction = (tela: string, acao: "ver" | "criar" | "editar" | "excluir"): boolean => {
     if (typeof (auth as any).canAction === "function") {
       return Boolean((auth as any).canAction(tela, acao));
@@ -763,6 +765,15 @@ export default function FilaPsf() {
         await carregar();
         setPedidoCopiado(false);
         setPedidoCriado(criado);
+        notificarUndo({
+          titulo: `Pedido ${criado.codigo_solicitacao || `#${criado.id}`} lançado na fila`,
+          descricao: "Clique em Desfazer para cancelar este pedido.",
+          onUndo: async () => {
+            await filaPsfExcluir(criado.id, "Lançamento desfeito pelo usuário");
+            setPedidoCriado(null);
+            await carregar();
+          },
+        });
       }
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Erro ao salvar pedido na fila.");
