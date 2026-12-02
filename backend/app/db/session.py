@@ -230,6 +230,7 @@ def _init_db_impl() -> None:
         SigtapGrupo,
         SigtapOcupacao,
         SigtapProcedimento,
+        SigtapProcedimentoCompetencia,
         SigtapSubgrupo,
         SigtapVersao,
     )
@@ -763,6 +764,20 @@ def _init_db_impl() -> None:
                 "CONSTRAINT uq_usuario_cbo_bloqueado UNIQUE (usuario_id, cbo_codigo))"
             ))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_cbos_bloqueados_usuario_id ON usuarios_cbos_bloqueados (usuario_id)"))
+        except Exception:
+            pass
+        try:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS usuarios_unidades ("
+                "id SERIAL PRIMARY KEY, "
+                "usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, "
+                "unidade_saude_id INTEGER NOT NULL REFERENCES unidades_saude(id) ON DELETE CASCADE, "
+                "CONSTRAINT uq_usuario_unidade UNIQUE (usuario_id, unidade_saude_id))"
+            ))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_unidades_usuario_id ON usuarios_unidades (usuario_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_unidades_unidade_id ON usuarios_unidades (unidade_saude_id)"))
+        except Exception:
+            pass
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_usuarios_cbos_bloqueados_cbo_codigo ON usuarios_cbos_bloqueados (cbo_codigo)"))
         except Exception:
             pass

@@ -17,6 +17,7 @@ import {
   Lock,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Tag,
   Trash2,
@@ -37,6 +38,7 @@ import {
   labContratoPrecosListar,
   labContratosPainel,
   labFaturamentoAprovar,
+  labFaturamentoRecalcularPrecos,
   labFaturamentoRelatorio,
   labFpoCriar,
   labFpoExportarSia,
@@ -63,6 +65,7 @@ import {
 import { Badge, Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
+import RelatorioLaboratorioFormalPrint from "../../components/RelatorioLaboratorioFormalPrint";
 import { useAuth } from "../../hooks/useAuth";
 
 type AbaFaturamento = "contratos" | "espelho" | "fpo" | "bi_pacientes" | "consolidado" | "nominal";
@@ -196,6 +199,31 @@ export default function LabFaturamento() {
       const msg = e?.response?.data?.detail || "Falha ao carregar espelho de faturamento.";
       setErro(msg);
       setRelatorioPrestador(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function recalcularPrecosEspelho() {
+    if (!labSelecionadoId || !comp) return;
+    if (
+      !window.confirm(
+        `Deseja recalcular os preços dos exames da competência ${comp} usando o contrato vigente e a tabela SIGTAP da própria competência?`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setErro("");
+    setOk("");
+    try {
+      const res = await labFaturamentoRecalcularPrecos(Number(labSelecionadoId), comp);
+      setOk(
+        `Preços recalculados (${res.itens_atualizados} de ${res.itens_analisados} item(ns) atualizado(s)).`
+      );
+      await carregarEspelhoPrestador();
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Falha ao recalcular preços da competência.");
     } finally {
       setBusy(false);
     }
@@ -869,7 +897,7 @@ export default function LabFaturamento() {
               </div>
             </div>
 
-            <div className="text-[11px] text-ink/65">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink/65">
               {visaoFaturamento === "concluidos" ? (
                 <span className="text-emerald-700 font-medium">
                   ● Liquidação Oficial: apenas pedidos recepcionados com laudo PDF conferido.
@@ -879,11 +907,59 @@ export default function LabFaturamento() {
                   ● Projeção Financeira: simulação caso 100% dos exames agendados no mês sejam concluídos.
                 </span>
               )}
+              {!user?.laboratorio_id && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy || !labSelecionadoId || !comp}
+                  onClick={recalcularPrecosEspelho}
+                  className="text-xs py-1.5 px-3 flex items-center gap-1.5"
+                  title="Atualiza os valores dos exames desta competência pelo contrato vigente e pela tabela SIGTAP da própria competência"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${busy ? "animate-spin" : ""}`} />
+                  Recalcular Preços
+                </Button>
+              )}
             </div>
           </div>
 
           {relatorioPrestador ? (
-            <Card className="p-6 border-sus-900/15 shadow-sm space-y-6 print:border-none print:shadow-none print:p-0">
+            <>
+            <RelatorioLaboratorioFormalPrint
+              competencia={relatorioPrestador.competencia || comp}
+              laboratorioId={relatorioPrestador.laboratorio_id}
+              laboratorioNome={relatorioPrestador.laboratorio_nome}
+              cnes={relatorioPrestador.cnes_laboratorio}
+              numeroContrato={relatorioPrestador.numero_contrato}
+              responsavelTecnico={relatorioPrestador.responsavel_tecnico}
+              itens={(Array.isArray(relatorioPrestador.itens)
+                ? relatorioPrestador.itens
+                : Array.isArray((relatorioPrestador as any).itens_agrupados)
+                ? (relatorioPrestador as any).itens_agrupados
+                : []
+              ).map((it: any) => ({
+                codigo_procedimento: it.codigo_procedimento || "",
+                descricao_procedimento: it.descricao_procedimento || "",
+                quantidade: Number(it.quantidade ?? it.quantidade_executada ?? 0),
+                valor_unitario_sigtap: Number(it.valor_unitario_sigtap ?? 0),
+                valor_unitario_contrato: Number(it.valor_unitario_contrato ?? it.valor_unitario ?? 0),
+                valor_total_contrato: Number(
+                  it.valor_total_contrato ??
+                    it.valor_total ??
+                    Number(it.valor_unitario_contrato ?? it.valor_unitario ?? 0) *
+                      Number(it.quantidade ?? it.quantidade_executada ?? 1)
+                ),
+                origem_preco: it.origem_preco,
+              }))}
+              totalProcedimentos={Number(
+                relatorioPrestador.total_exames ?? (relatorioPrestador as any).qtd_exames_total ?? 0
+              )}
+              valorTotalSigtap={Number(relatorioPrestador.valor_total_sigtap ?? 0)}
+              valorTotalContrato={Number(
+                relatorioPrestador.valor_total_contrato ?? relatorioPrestador.valor_total ?? 0
+              )}
+            />
+            <Card className="p-6 border-sus-900/15 shadow-sm space-y-6 print:hidden">
               {/* CABEÇALHO DO ESPELHO */}
               <div className="border-b border-sus-900/10 pb-4 flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -1129,6 +1205,7 @@ export default function LabFaturamento() {
                 </div>
               )}
             </Card>
+            </>
           ) : (
             <Card className="p-8 text-center border-sus-900/10 text-ink/50 text-xs">
               Selecione o laboratório e a competência para visualizar o espelho do faturamento.

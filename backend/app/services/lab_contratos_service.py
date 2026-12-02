@@ -43,13 +43,16 @@ def resolver_preco_procedimento(
     sigtap_id: int,
     data_referencia: date,
     proc_padrao: Optional[SigtapProcedimento] = None,
+    sigtap_comp_map: Optional[dict[str, tuple[float, float, float]]] = None,
+    competencia: Optional[str] = None,
 ) -> tuple[float, str, Optional[int]]:
     """Retorna (valor_unitario, origem_preco, contrato_id) com precedência do contrato ativo.
     
     Regra de Negócio:
     1. Busca contrato ativo do laboratório na data especificada.
     2. Se existir preço customizado ativo no contrato para o procedimento, usa esse valor.
-    3. Caso contrário, aplica o valor ambulatorial padrão da Tabela Unificada SIGTAP (valor_sa).
+    3. Caso contrário, aplica o valor ambulatorial padrão da Tabela Unificada SIGTAP (valor_sa)
+       vigente na competência de `data_referencia` (nunca de competências futuras).
     """
     if proc_padrao is None:
         proc_padrao = db.get(SigtapProcedimento, sigtap_id)
@@ -82,11 +85,17 @@ def resolver_preco_procedimento(
         if preco_custom and preco_custom.valor_customizado > 0:
             return round(float(preco_custom.valor_customizado), 2), "contrato_custom", contrato.id
 
-    # 3. Fallback: Valor Contrato Local ou Tabela SIGTAP/SUS Federal
+    # 3. Fallback: Valor Contrato Local ou Tabela SIGTAP/SUS Federal da competência
     if proc_padrao:
         if getattr(proc_padrao, "valor_combinado", 0.0) > 0:
             return round(float(proc_padrao.valor_combinado), 2), "combinado_local", (contrato.id if contrato else None)
-        val_sigtap = float(proc_padrao.valor_sa or proc_padrao.valor_sp or 0.0)
+        from app.services.sigtap_competencia_service import resolver_valor_sigtap_competencia
+
+        comp_alvo = competencia or (data_referencia.strftime("%Y-%m") if data_referencia else None)
+        v_sa, v_sp, _ = resolver_valor_sigtap_competencia(
+            db, proc_padrao, comp_alvo, mapa_comp=sigtap_comp_map
+        )
+        val_sigtap = float(v_sa or v_sp or 0.0)
         return round(val_sigtap, 2), "sigtap_padrao", (contrato.id if contrato else None)
 
     return 0.0, "sigtap_padrao", (contrato.id if contrato else None)

@@ -144,7 +144,7 @@ function hojeISO(): string {
 export default function FilaPsf() {
   const { confirmar } = useConfirm();
   const auth = useAuth();
-  const { user, can, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado } = auth;
+  const { user, can, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado } = auth;
   const { notificarUndo } = useUndo();
   const canAction = (tela: string, acao: "ver" | "criar" | "editar" | "excluir"): boolean => {
     if (typeof (auth as any).canAction === "function") {
@@ -618,6 +618,15 @@ export default function FilaPsf() {
 
   // Opções para o Combobox de Unidades (respeitando trava de PSF do usuário e unidades liberadas da fila)
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
+    if (isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length > 0) {
+      return unidades
+        .filter((u) => unidadesPermitidasIds.includes(u.id))
+        .map((u) => ({
+          value: u.nome,
+          label: u.nome,
+          sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
+        }));
+    }
     if (usuarioRestritoUnidade && user?.unidade_saude_id) {
       return unidades
         .filter((u) => u.id === user.unidade_saude_id)
@@ -634,7 +643,7 @@ export default function FilaPsf() {
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades, filaFormSel, usuarioRestritoUnidade, user?.unidade_saude_id]);
+  }, [unidades, filaFormSel, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, usuarioRestritoUnidade, user?.unidade_saude_id]);
 
   // Opções para o Combobox de Médicos (CBO + Especialidades, respeitando médicos liberados da fila se configurados)
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
@@ -1682,7 +1691,7 @@ export default function FilaPsf() {
                         <Combobox
                           value={form.unidade_psf}
                           onChange={(v) => {
-                            if (usuarioRestritoUnidade) return;
+                            if (usuarioRestritoUnidade && (!isBloqueadoPsfUnidadeMedico || unidadesPermitidasIds.length <= 1)) return;
                             const uObj = unidades.find((u) => u.nome === v);
                             setForm((prev) => ({
                               ...prev,
@@ -1695,7 +1704,7 @@ export default function FilaPsf() {
                           searchPlaceholder="Digite o nome da unidade…"
                           emptyText="Nenhuma unidade encontrada"
                           showAll={false}
-                          disabled={usuarioRestritoUnidade}
+                          disabled={usuarioRestritoUnidade && (!isBloqueadoPsfUnidadeMedico || unidadesPermitidasIds.length <= 1)}
                         />
                         {pacienteSelecionado?.unidade_saude_id &&
                         String(pacienteSelecionado.unidade_saude_id) === form.unidade_saude_id ? (

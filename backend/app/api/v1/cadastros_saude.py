@@ -454,9 +454,14 @@ def listar_unidades(
     if (
         not getattr(_ator, "is_superuser", False)
         and bool(getattr(_ator, "restringir_psf_unidade_medico", False))
-        and getattr(_ator, "unidade_saude_id", None)
     ):
-        base = base.where(UnidadeSaude.id == int(_ator.unidade_saude_id))
+        from app.services.users import ids_unidades_autorizadas_usuario
+
+        permitidas = ids_unidades_autorizadas_usuario(db, _ator)
+        if permitidas:
+            base = base.where(UnidadeSaude.id.in_(permitidas))
+        elif getattr(_ator, "unidade_saude_id", None):
+            base = base.where(UnidadeSaude.id == int(_ator.unidade_saude_id))
 
     unidades = list(db.exec(base).all())
     termo = (q or "").strip().lower()

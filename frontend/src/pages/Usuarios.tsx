@@ -127,6 +127,7 @@ type Form = {
   medico_id: string;
   unidade_saude_id: string;
   restringir_psf_unidade_medico: boolean;
+  unidades_autorizadas_ids: number[];
   restringir_medicos_especificos: boolean;
   medicos_especificos_ids: number[];
   restringir_cbos: boolean;
@@ -179,6 +180,7 @@ const vazio: Form = {
   medico_id: "",
   unidade_saude_id: "",
   restringir_psf_unidade_medico: false,
+  unidades_autorizadas_ids: [],
   restringir_medicos_especificos: false,
   medicos_especificos_ids: [],
   restringir_cbos: false,
@@ -456,11 +458,19 @@ export default function Usuarios() {
       setAbaModal("restricoes");
       return;
     }
-    if (form.restringir_psf_unidade_medico && !form.unidade_saude_id) {
-      setErroModal("Selecione a unidade de saúde antes de ativar o bloqueio por unidade.");
+    if (form.restringir_psf_unidade_medico && form.unidades_autorizadas_ids.length === 0 && !form.unidade_saude_id) {
+      setErroModal("Selecione ao menos uma unidade de saúde (PSF) para ativar o bloqueio por unidade.");
       setAbaModal("restricoes");
       return;
     }
+
+    const unidadesAutorizadasFinal = form.restringir_psf_unidade_medico
+      ? (form.unidades_autorizadas_ids.length > 0
+          ? form.unidades_autorizadas_ids
+          : form.unidade_saude_id
+          ? [Number(form.unidade_saude_id)]
+          : [])
+      : [];
 
     const cbosBloqueadosFinal = Array.from(
       new Set(form.cbos_bloqueados.map(apenasDigitos).filter(Boolean))
@@ -475,8 +485,11 @@ export default function Usuarios() {
           telas: form.telas,
           acoes: sanitizarAcoes(form.acoes),
           medico_id: form.medico_id ? Number(form.medico_id) : null,
-          unidade_saude_id: form.unidade_saude_id ? Number(form.unidade_saude_id) : null,
-          restringir_psf_unidade_medico: Boolean(form.unidade_saude_id && form.restringir_psf_unidade_medico),
+          unidade_saude_id: form.unidade_saude_id
+            ? Number(form.unidade_saude_id)
+            : (unidadesAutorizadasFinal[0] ?? null),
+          restringir_psf_unidade_medico: Boolean(form.restringir_psf_unidade_medico && unidadesAutorizadasFinal.length > 0),
+          unidades_autorizadas_ids: unidadesAutorizadasFinal,
           restringir_medicos_especificos: form.restringir_medicos_especificos,
           medicos_especificos_ids: form.medicos_especificos_ids,
           restringir_cbos: form.restringir_cbos,
@@ -503,8 +516,11 @@ export default function Usuarios() {
           restringir_cbos: form.restringir_cbos,
           cbos_bloqueados: cbosBloqueadosFinal,
           medico_id: medico_id ? Number(medico_id) : null,
-          unidade_saude_id: unidade_saude_id ? Number(unidade_saude_id) : null,
-          restringir_psf_unidade_medico: Boolean(unidade_saude_id && resto.restringir_psf_unidade_medico),
+          unidade_saude_id: unidade_saude_id
+            ? Number(unidade_saude_id)
+            : (unidadesAutorizadasFinal[0] ?? null),
+          restringir_psf_unidade_medico: Boolean(resto.restringir_psf_unidade_medico && unidadesAutorizadasFinal.length > 0),
+          unidades_autorizadas_ids: unidadesAutorizadasFinal,
           laboratorio_id: laboratorio_id ? Number(laboratorio_id) : null,
           paciente_id: paciente_id ? Number(paciente_id) : null,
           gerar_temporaria: true,
@@ -674,6 +690,10 @@ export default function Usuarios() {
         medico_id: u.medico_id ? String(u.medico_id) : "",
         unidade_saude_id: u.unidade_saude_id ? String(u.unidade_saude_id) : "",
         restringir_psf_unidade_medico: Boolean(u.restringir_psf_unidade_medico),
+        unidades_autorizadas_ids:
+          (u.unidades_autorizadas_ids && u.unidades_autorizadas_ids.length > 0)
+            ? u.unidades_autorizadas_ids
+            : (u.unidade_saude_id && u.restringir_psf_unidade_medico ? [u.unidade_saude_id] : []),
         restringir_medicos_especificos: Boolean(u.restringir_medicos_especificos),
         medicos_especificos_ids: u.medicos_especificos_ids ?? [],
         restringir_cbos: Boolean(u.restringir_cbos),
@@ -951,6 +971,18 @@ export default function Usuarios() {
           keywords: [u.cnes, u.municipio, u.bairro].filter(Boolean).join(" "),
         })),
     [unidades, form.unidade_saude_id]
+  );
+  const unidadesBuscaItens = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      unidades
+        .filter((u) => u.ativo || form.unidades_autorizadas_ids.includes(u.id))
+        .map((u) => ({
+          id: u.id,
+          titulo: u.nome,
+          subtitulo: [u.cnes ? `CNES ${u.cnes}` : "", u.municipio].filter(Boolean).join(" · "),
+          busca: [u.cnes, u.municipio, u.bairro].filter(Boolean).join(" "),
+        })),
+    [unidades, form.unidades_autorizadas_ids]
   );
   const labOptions = useMemo<ComboOption[]>(
     () =>
@@ -1717,7 +1749,10 @@ export default function Usuarios() {
                             setForm((prev) => ({
                               ...prev,
                               unidade_saude_id: novaUid,
-                              restringir_psf_unidade_medico: novaUid ? prev.restringir_psf_unidade_medico : false,
+                              restringir_psf_unidade_medico:
+                                novaUid || prev.unidades_autorizadas_ids.length > 0
+                                  ? prev.restringir_psf_unidade_medico
+                                  : false,
                             }))
                           }
                           options={unidadeOptions}
@@ -1895,34 +1930,45 @@ export default function Usuarios() {
                       Unidade / PSF & Profissionais Autorizados
                     </p>
 
-                    {form.unidade_saude_id ? (() => {
-                      const uniSel = unidades.find((u) => String(u.id) === String(form.unidade_saude_id));
-                      return (
-                        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-1">
-                          <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
-                            <input
-                              type="checkbox"
-                              checked={form.restringir_psf_unidade_medico}
-                              onChange={(e) =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  restringir_psf_unidade_medico: e.target.checked,
-                                }))
-                              }
-                              className="mt-0.5 h-4 w-4 accent-teal shrink-0"
-                            />
-                            <span>Bloquear lançamento somente na Unidade/PSF ({uniSel?.nome})</span>
-                          </label>
-                          <p className="pl-6 text-[11px] text-amber-900/80">
-                            Trava apenas a unidade de saúde; não restringe o profissional.
-                          </p>
-                        </div>
-                      );
-                    })() : (
-                      <p className="rounded-xl border border-sus-900/10 bg-white/70 px-3 py-2 text-[11px] text-ink/60">
-                        Selecione uma Unidade de Saúde / PSF na aba <b>Dados & Lotação</b> para habilitar a trava por unidade.
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-2">
+                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                        <input
+                          type="checkbox"
+                          checked={form.restringir_psf_unidade_medico}
+                          onChange={(e) => {
+                            const marcado = e.target.checked;
+                            setForm((prev) => ({
+                              ...prev,
+                              restringir_psf_unidade_medico: marcado,
+                              unidades_autorizadas_ids: marcado
+                                ? prev.unidades_autorizadas_ids.length > 0
+                                  ? prev.unidades_autorizadas_ids
+                                  : prev.unidade_saude_id
+                                  ? [Number(prev.unidade_saude_id)]
+                                  : []
+                                : [],
+                            }));
+                          }}
+                          className="mt-0.5 h-4 w-4 accent-teal shrink-0"
+                        />
+                        <span>Bloquear lançamentos para apenas os PSF / Unidades selecionados</span>
+                      </label>
+                      <p className="pl-6 text-[11px] text-amber-900/80">
+                        Quando ativo, o usuário enxerga e lança apenas pelas unidades/PSFs liberados abaixo.
                       </p>
-                    )}
+                      {form.restringir_psf_unidade_medico && (
+                        <BuscaMultipla
+                          itens={unidadesBuscaItens}
+                          selecionados={form.unidades_autorizadas_ids}
+                          onChange={(ids) =>
+                            setForm((prev) => ({ ...prev, unidades_autorizadas_ids: ids }))
+                          }
+                          placeholder="Buscar PSF / Unidade por nome ou CNES…"
+                          contagemLabel="unidade(s) autorizada(s)"
+                          vazioTexto="Nenhuma unidade encontrada"
+                        />
+                      )}
+                    </div>
 
                     <div className="space-y-2 pt-1">
                       <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">

@@ -111,6 +111,8 @@ export type Usuario = {
   unidade_saude_medico_id?: number | null;
   unidade_saude_medico_nome?: string | null;
   restringir_psf_unidade_medico?: boolean;
+  unidades_autorizadas_ids?: number[];
+  unidades_autorizadas_nomes?: string[];
   restringir_medicos_especificos?: boolean;
   medicos_especificos_ids?: number[];
   medicos_especificos_nomes?: string[];
@@ -478,6 +480,54 @@ export const fetchSettings = () =>
   api.get<SystemSettings>("/api/settings").then((r) => r.data);
 export const saveSettings = (p: SystemSettings) =>
   api.put<SystemSettings>("/api/settings", p).then((r) => r.data);
+
+export type CnesSyncResumo = {
+  ok: boolean;
+  dry_run?: boolean;
+  origem: string;
+  codigo_ibge: string;
+  executado_em?: string;
+  unidades_atualizadas: number;
+  unidades_criadas: number;
+  unidades_inalteradas?: number;
+  profissionais_atualizados: number;
+  profissionais_criados: number;
+  profissionais_inalterados?: number;
+  servicos_sincronizados: number;
+  equipes_ine_sincronizadas: number;
+  avisos: string[];
+};
+
+export type CnesSyncStatus = {
+  codigo_ibge: string;
+  cidade?: string;
+  uf?: string;
+  ultima_execucao: string | null;
+  origem: string;
+  ultimo_status: string;
+  ultimo_erro?: string;
+  ultimo_resumo: CnesSyncResumo | null;
+};
+
+export const fetchCnesStatus = () =>
+  api.get<CnesSyncStatus>("/api/settings/cnes/status").then((r) => r.data);
+
+export const sincronizarCnesOnline = (dryRun = false) =>
+  api
+    .post<CnesSyncResumo>("/api/settings/cnes/sincronizar", null, {
+      params: { dry_run: dryRun },
+    })
+    .then((r) => r.data);
+
+export const importarArquivoCnes = (arquivo: File, dryRun = false) => {
+  const form = new FormData();
+  form.append("file", arquivo);
+  return api
+    .post<CnesSyncResumo>("/api/settings/cnes/importar", form, {
+      params: { dry_run: dryRun },
+    })
+    .then((r) => r.data);
+};
 
 // ---------- Integrações (e-SUS APS/PEC, RNDS, importação de filas) ----------
 export type Integracoes = {
@@ -5438,6 +5488,22 @@ export const labFaturamentoAprovar = (p: {
   liberado_visualizacao_lab: boolean;
   parecer_secretaria?: string;
 }) => api.post("/api/lab/faturamento/aprovar", p).then((r) => r.data);
+
+export const labFaturamentoRecalcularPrecos = (laboratorio_id: number, competencia: string) =>
+  api
+    .post<{
+      ok: boolean;
+      laboratorio_id: number;
+      competencia: string;
+      itens_analisados: number;
+      itens_atualizados: number;
+      valor_total_anterior: number;
+      valor_total_novo: number;
+      valor_total_apurado: number;
+    }>("/api/lab/faturamento/recalcular-precos", null, {
+      params: { laboratorio_id, competencia },
+    })
+    .then((r) => r.data);
 
 export const labFpoListar = (competencia?: string, laboratorio_id?: number) =>
   api.get<LabFPO[]>("/api/lab/fpo/competencias", { params: { competencia, laboratorio_id } }).then((r) => r.data);

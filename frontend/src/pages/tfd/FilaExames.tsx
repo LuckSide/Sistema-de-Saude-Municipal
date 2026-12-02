@@ -218,6 +218,7 @@ export default function FilaExames() {
     retroativoBloqueado,
     isLancamentoRestrito,
     isBloqueadoPsfUnidadeMedico,
+    unidadesPermitidasIds,
   } = useAuth();
   const { notificarUndo } = useUndo();
   const RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com datas retroativas.";
@@ -408,15 +409,15 @@ export default function FilaExames() {
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
     const ativas = unidades.filter((u) => u.ativo);
     const lista =
-      isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id
-        ? ativas.filter((u) => u.id === user.unidade_saude_id)
+      isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length > 0
+        ? ativas.filter((u) => unidadesPermitidasIds.includes(u.id))
         : ativas;
     return lista.map((u) => ({
       value: String(u.id),
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
+  }, [unidades, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds]);
 
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
     const opts: ComboOption[] = [

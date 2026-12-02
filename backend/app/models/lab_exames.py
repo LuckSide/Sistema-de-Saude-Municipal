@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import Column, Date, DateTime, Text
+from sqlalchemy import Column, Date, DateTime, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -128,6 +128,31 @@ class SigtapVersao(SQLModel, table=True):
     cid_total: int = Field(default=0)
     ignorados: int = Field(default=0)
     usuario: str = Field(default="", max_length=120)
+    criado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
+    )
+
+
+class SigtapProcedimentoCompetencia(SQLModel, table=True):
+    """Histórico mensal de valores SIGTAP por competência (AAAA-MM).
+
+    Garante que atualizações da Tabela SIGTAP em competências futuras
+    (ex.: mês 12) não alterem os valores de referência ao apurar ou
+    recalcular competências anteriores (ex.: mês 11).
+    """
+
+    __tablename__ = "sigtap_procedimentos_competencia"
+    __table_args__ = (
+        UniqueConstraint("codigo", "competencia", name="uq_sigtap_proc_comp"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    codigo: str = Field(max_length=20, index=True)
+    competencia: str = Field(max_length=7, index=True)  # AAAA-MM
+    valor_sa: float = Field(default=0.0)
+    valor_sp: float = Field(default=0.0)
+    valor_sh: float = Field(default=0.0)
     criado_em: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False)),

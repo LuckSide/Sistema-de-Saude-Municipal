@@ -174,7 +174,7 @@ const MEDICO_GENERICO = "Médico da Unidade / Responsável Técnico";
 
 export default function NovaSolicitacao() {
   const navigate = useNavigate();
-  const { user, can, isMedico, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado } = useAuth();
+  const { user, can, isMedico, isTfdCentral, isLancamentoRestrito, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado } = useAuth();
   const podeDataRetroativa = isTfdCentral && !retroativoBloqueado;
   /** Apenas médicos (ou superuser) podem classificar prioridade urgente na tela de lançamento. */
   const podeDefinirPrioridade = Boolean(
@@ -1361,7 +1361,9 @@ export default function NovaSolicitacao() {
   const opcoesUnidades = useMemo(
     () => {
       const lista =
-        (!isTfdCentral || isBloqueadoPsfUnidadeMedico) && user?.unidade_saude_id
+        isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length > 0
+          ? unidades.filter((u) => unidadesPermitidasIds.includes(u.id))
+          : !isTfdCentral && user?.unidade_saude_id
           ? unidades.filter((u) => u.id === user.unidade_saude_id)
           : unidades;
       return lista.map((u) => ({
@@ -1371,7 +1373,7 @@ export default function NovaSolicitacao() {
         keywords: `${u.nome} ${u.cnes || ""}`,
       }));
     },
-    [unidades, isTfdCentral, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id],
+    [unidades, isTfdCentral, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, user?.unidade_saude_id],
   );
 
   const tipoFilaAtivo = useMemo(() => {
@@ -2183,7 +2185,7 @@ export default function NovaSolicitacao() {
                           PSF / Unidade Solicitante <span className="text-red-500">*</span>
                         </Label>
                       </div>
-                      {isTfdCentral && !isBloqueadoPsfUnidadeMedico ? (
+                      {(isTfdCentral && !isBloqueadoPsfUnidadeMedico) || (isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length > 1) ? (
                         <div>
                           <Combobox
                             value={unidadeId}

@@ -23,6 +23,7 @@ import {
   type Usuario,
 } from "../../services/api";
 import { Button, Card, Label } from "../../components/ui/primitives";
+import RelatorioLaboratorioFormalPrint from "../../components/RelatorioLaboratorioFormalPrint";
 
 function mesAtual(): string {
   const d = new Date();
@@ -208,7 +209,34 @@ export default function PortalLaboratorio() {
 
       {/* Relatório Liberado e Aprovado */}
       {relatorio && !erroBloqueio && (
-        <div className="space-y-6">
+        <>
+          <RelatorioLaboratorioFormalPrint
+            competencia={competencia}
+            laboratorioId={relatorio.laboratorio_id}
+            laboratorioNome={relatorio.laboratorio_nome}
+            cnes={relatorio.cnes_laboratorio}
+            numeroContrato={relatorio.numero_contrato}
+            responsavelTecnico={relatorio.responsavel_tecnico}
+            itens={(relatorio.itens || (relatorio as unknown as { itens_agrupados: any[] }).itens_agrupados || []).map(
+              (it: any) => ({
+                codigo_procedimento: it.codigo_procedimento || "",
+                descricao_procedimento: it.descricao_procedimento || "",
+                quantidade: Number(it.quantidade ?? it.quantidade_executada ?? 0),
+                valor_unitario_sigtap: Number(it.valor_unitario_sigtap ?? 0),
+                valor_unitario_contrato: Number(it.valor_unitario_contrato ?? it.valor_unitario ?? 0),
+                valor_total_contrato: Number(it.valor_total_contrato ?? it.valor_total ?? 0),
+                origem_preco: it.origem_preco,
+              })
+            )}
+            totalProcedimentos={Number(
+              relatorio.total_exames ?? (relatorio as unknown as { qtd_exames_total: number }).qtd_exames_total ?? 0
+            )}
+            valorTotalSigtap={Number(relatorio.valor_total_sigtap ?? 0)}
+            valorTotalContrato={Number(
+              relatorio.valor_aprovado ?? relatorio.valor_total_contrato ?? relatorio.valor_total ?? 0
+            )}
+          />
+          <div className="space-y-6 print:hidden">
           {/* Card de Homologação */}
           <div className="rounded-2xl border border-teal/30 bg-teal/5 p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -354,7 +382,8 @@ export default function PortalLaboratorio() {
               </table>
             </div>
           </Card>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

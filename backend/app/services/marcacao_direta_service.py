@@ -676,15 +676,17 @@ def validar_acesso_tipo_usuario(
             )
         return
 
-    unidade_id = getattr(user, "unidade_saude_id", None)
+    from app.services.users import ids_unidades_autorizadas_usuario
+
     restrito = bool(getattr(user, "restringir_psf_unidade_medico", False))
-    if not restrito or not unidade_id:
+    unidades_aut = ids_unidades_autorizadas_usuario(db, user) if restrito else []
+    if not restrito or not unidades_aut:
         return
     vinculados = [
         int(r)
         for r in db.exec(
             select(LabTipoMarcacaoDireta.id).where(
-                LabTipoMarcacaoDireta.unidade_saude_id == unidade_id,
+                LabTipoMarcacaoDireta.unidade_saude_id.in_(unidades_aut),
                 LabTipoMarcacaoDireta.ativo == True,  # noqa: E712
             )
         ).all()
@@ -979,18 +981,22 @@ def contexto_usuario(db: Session, user: User | None, competencia: str) -> dict[s
         tipos_autorizados = set(
             ids_tipos_marcacao_usuario(db, getattr(user, "id", None))
         )
+    from app.services.users import ids_unidades_autorizadas_usuario
+
+    unidades_aut = ids_unidades_autorizadas_usuario(db, user) if user else []
     restrito = bool(
         user
         and not getattr(user, "is_superuser", False)
         and tipos_autorizados is None
         and getattr(user, "restringir_psf_unidade_medico", False)
-        and unidade_id
+        and unidades_aut
     )
     if tipos_autorizados is not None:
         # Lista explícita da conta governa os tipos disponíveis.
         tipos = [t for t in tipos if int(t.id) in tipos_autorizados]
     elif restrito:
-        vinculados = [t for t in tipos if t.unidade_saude_id == unidade_id]
+        set_u = set(unidades_aut)
+        vinculados = [t for t in tipos if t.unidade_saude_id in set_u]
         # Com verbas configuradas, a unidade só enxerga as suas; se nenhuma
         # estiver vinculada, a tela orienta a Secretaria em vez de liberar tudo.
         tipos = vinculados

@@ -28,6 +28,7 @@ class UserCreate(BaseModel):
     medico_id: int | None = None
     unidade_saude_id: int | None = None
     restringir_psf_unidade_medico: bool = False
+    unidades_autorizadas_ids: list[int] = Field(default_factory=list)
     restringir_medicos_especificos: bool = False
     medicos_especificos_ids: list[int] = Field(default_factory=list)
     restringir_cbos: bool = False
@@ -54,6 +55,7 @@ class UserUpdate(BaseModel):
     medico_id: int | None = None
     unidade_saude_id: int | None = None
     restringir_psf_unidade_medico: bool | None = None
+    unidades_autorizadas_ids: list[int] | None = None
     restringir_medicos_especificos: bool | None = None
     medicos_especificos_ids: list[int] | None = None
     restringir_cbos: bool | None = None
@@ -91,6 +93,8 @@ class UserOut(BaseModel):
     unidade_saude_medico_id: int | None = None
     unidade_saude_medico_nome: str | None = None
     restringir_psf_unidade_medico: bool = False
+    unidades_autorizadas_ids: list[int] = Field(default_factory=list)
+    unidades_autorizadas_nomes: list[str] = Field(default_factory=list)
     restringir_medicos_especificos: bool = False
     medicos_especificos_ids: list[int] = Field(default_factory=list)
     medicos_especificos_nomes: list[str] = Field(default_factory=list)
@@ -129,6 +133,8 @@ class UsuarioConfigBaseOut(BaseModel):
     permite_retroativo: bool = True
     gerenciar_lancamentos_terceiros: bool = False
     restringir_psf_unidade_medico: bool = False
+    unidades_autorizadas_ids: list[int] = Field(default_factory=list)
+    unidades_autorizadas_nomes: list[str] = Field(default_factory=list)
     restringir_medicos_especificos: bool = False
     medicos_autorizados_ids: list[int] = Field(default_factory=list)
     restringir_cbos: bool = False

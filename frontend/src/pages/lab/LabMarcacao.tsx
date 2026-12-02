@@ -67,7 +67,7 @@ type ItemLote = { sigtap: SigtapProc; quantidade: number };
 export default function LabMarcacao() {
   const { confirmar } = useConfirm();
   const { notificarUndo } = useUndo();
-  const { user, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos } = useAuth();
+  const { user, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos } = useAuth();
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
@@ -389,15 +389,15 @@ export default function LabMarcacao() {
 
   const opcoesUnidades = useMemo<ComboOption[]>(() => {
     const lista =
-      isBloqueadoPsfUnidadeMedico && user?.unidade_saude_id
-        ? unidades.filter((u) => u.id === user.unidade_saude_id)
+      isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length > 0
+        ? unidades.filter((u) => unidadesPermitidasIds.includes(u.id))
         : unidades;
     return lista.map((u) => ({
       value: String(u.id),
       label: u.nome,
       sub: u.cnes ? `CNES: ${u.cnes}` : undefined,
     }));
-  }, [unidades, isBloqueadoPsfUnidadeMedico, user?.unidade_saude_id]);
+  }, [unidades, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds]);
 
   const opcoesMedicos = useMemo<ComboOption[]>(() => {
     const opts: ComboOption[] = [
@@ -1141,7 +1141,7 @@ export default function LabMarcacao() {
                         searchPlaceholder="Digite o nome da unidade…"
                         emptyText="Nenhuma unidade encontrada"
                         showAll={false}
-                        disabled={isBloqueadoPsfUnidadeMedico}
+                        disabled={isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length <= 1}
                       />
                       <p className="mt-1.5 text-[11px] text-ink/50">
                         {isBloqueadoPsfUnidadeMedico
@@ -1649,7 +1649,7 @@ export default function LabMarcacao() {
                     <Combobox
                       value={unidadeIdEdicao}
                       onChange={(v) => {
-                        if (isBloqueadoPsfUnidadeMedico) return;
+                        if (isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length <= 1) return;
                         setUnidadeIdEdicao(v);
                       }}
                       options={opcoesUnidades}
@@ -1657,7 +1657,7 @@ export default function LabMarcacao() {
                       searchPlaceholder="Buscar PSF..."
                       emptyText="Nenhum PSF encontrado"
                       showAll={false}
-                      disabled={isBloqueadoPsfUnidadeMedico}
+                      disabled={isBloqueadoPsfUnidadeMedico && unidadesPermitidasIds.length <= 1}
                     />
                   </div>
 

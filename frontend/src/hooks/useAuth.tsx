@@ -25,8 +25,10 @@ type AuthCtx = {
   isTfdCentral: boolean;
   /** Perfil PSF (restrito à sua unidade e data de hoje). */
   isPsf: boolean;
-  /** Usuário PSF com trava explícita para lançar somente na própria unidade (sem restringir médicos). */
+  /** Usuário PSF com trava explícita para lançar somente na(s) própria(s) unidade(s) autorizada(s). */
   isBloqueadoPsfUnidadeMedico: boolean;
+  /** IDs das unidades/PSFs autorizados para o usuário quando travado por PSF. */
+  unidadesPermitidasIds: number[];
   /** Usuário com trava explícita para lançar somente com médicos autorizados na conta. */
   isRestritoMedicosEspecificos: boolean;
   /** Trava de lançamentos retroativos (data < hoje), salvo flag ou superuser. */
@@ -102,7 +104,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** Perfil PSF: lotado em unidade de saúde e não pertencente à central TFD. */
   const isPsf = !!user && !isTfdCentral && !!user.unidade_saude_id;
 
-  const isBloqueadoPsfUnidadeMedico = !!user && !user.is_superuser && !!user.restringir_psf_unidade_medico && !!user.unidade_saude_id;
+  const unidadesPermitidasIds = useMemo<number[]>(() => {
+    if (!user || user.is_superuser || !user.restringir_psf_unidade_medico) return [];
+    const lista = (user.unidades_autorizadas_ids ?? []).map(Number).filter((n) => n > 0);
+    if (lista.length > 0) return lista;
+    return user.unidade_saude_id ? [Number(user.unidade_saude_id)] : [];
+  }, [user]);
+
+  const isBloqueadoPsfUnidadeMedico =
+    !!user && !user.is_superuser && !!user.restringir_psf_unidade_medico && unidadesPermitidasIds.length > 0;
 
   const isRestritoMedicosEspecificos = !!user && !user.is_superuser && !!user.restringir_medicos_especificos;
 
@@ -125,8 +135,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
-    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha]
+    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
+    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

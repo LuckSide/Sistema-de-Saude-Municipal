@@ -108,6 +108,9 @@ def apurar_faturamento_competencia(
         itens = db.exec(
             select(ItemSolic).where(ItemSolic.solicitacao_id.in_(solic_ids_concluidas))
         ).all()
+        from app.services.sigtap_competencia_service import carregar_mapa_sigtap_competencia
+
+        sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
 
         for it in itens:
             if it.status_auditoria == "removido_laboratorio":
@@ -118,7 +121,12 @@ def apurar_faturamento_competencia(
             if v_un == 0.0 and it.sigtap_id:
                 # Fallback dinâmico se item antigo não tinha snapshot gravado
                 v_un, _, _ = resolver_preco_procedimento(
-                    db, laboratorio_id, it.sigtap_id, data_inicio
+                    db,
+                    laboratorio_id,
+                    it.sigtap_id,
+                    data_inicio,
+                    sigtap_comp_map=sigtap_comp_map,
+                    competencia=competencia,
                 )
             subtotal = round(v_un * qtd, 2)
             if it.status_auditoria in ("divergente", "rejeitado", "glosado"):
@@ -242,6 +250,12 @@ def obter_relatorio_prestador(
         itens_todos = db.exec(
             select(ItemSolic).where(ItemSolic.solicitacao_id.in_(list(ids_projetadas)))
         ).all()
+        from app.services.sigtap_competencia_service import (
+            carregar_mapa_sigtap_competencia,
+            resolver_valor_sigtap_competencia,
+        )
+
+        sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
 
         for it in itens_todos:
             if it.status_auditoria == "removido_laboratorio":
@@ -251,12 +265,21 @@ def obter_relatorio_prestador(
                 continue
 
             proc = db.get(SigtapProcedimento, sid)
-            v_sigtap = float(getattr(proc, "valor_sa", 0.0) or getattr(proc, "valor_sp", 0.0) or 0.0) if proc else 0.0
+            v_sa_comp, v_sp_comp, _ = resolver_valor_sigtap_competencia(
+                db, proc, competencia, mapa_comp=sigtap_comp_map
+            )
+            v_sigtap = float(v_sa_comp or v_sp_comp or 0.0) if proc else 0.0
             v_contrato = float(it.valor_unitario_aplicado or 0.0)
             origem = it.origem_preco or "sigtap_padrao"
             if v_contrato == 0.0 and proc:
                 v_contrato, origem, _ = resolver_preco_procedimento(
-                    db, laboratorio_id, sid, data_inicio, proc_padrao=proc
+                    db,
+                    laboratorio_id,
+                    sid,
+                    data_inicio,
+                    proc_padrao=proc,
+                    sigtap_comp_map=sigtap_comp_map,
+                    competencia=competencia,
                 )
 
             qtd = it.quantidade or 1
@@ -375,6 +398,117 @@ def aprovar_faturamento_secretaria(
     db.commit()
     db.refresh(fechamento)
     return fechamento
+
+
+def recalcular_precos_competencia(
+    db: Session,
+    laboratorio_id: int,
+    competencia: str,
+) -> dict:
+    """Recalcula `valor_unitario_aplicado`, `origem_preco` e `contrato_id` dos itens da competência.
+
+    Usa:
+    1. O contrato vigente do laboratório na `data_agendada` de cada solicitação (preços customizados).
+    2. `valor_combinado` local, se configurado no procedimento.
+    3. A Tabela SIGTAP vigente na competência alvo (`<= competencia`), garantindo que uma
+       eventual importação de tabela SIGTAP de mês posterior (ex.: mês 12) não afete a
+       apuração de competências anteriores (ex.: mês 11).
+    """
+    lab = db.get(Laboratorio, laboratorio_id)
+    if not lab:
+        raise HTTPException(404, "Laboratório não encontrado.")
+
+    ano, mes = map(int, competencia.split("-"))
+    data_inicio = date(ano, mes, 1)
+    data_fim = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+
+    solics = db.exec(
+        select(SolicitacaoMestre)
+        .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
+        .where(
+            SolicitacaoMestre.laboratorio_id == laboratorio_id,
+            SolicitacaoMestre.data_agendada >= data_inicio,
+            SolicitacaoMestre.data_agendada < data_fim,
+            SolicitacaoMestre.status != "cancelado",
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
+        )
+    ).all()
+
+    if not solics:
+        fech = apurar_faturamento_competencia(db, laboratorio_id, competencia)
+        return {
+            "ok": True,
+            "laboratorio_id": laboratorio_id,
+            "competencia": competencia,
+            "itens_analisados": 0,
+            "itens_atualizados": 0,
+            "valor_total_anterior": 0.0,
+            "valor_total_novo": float(fech.valor_total_apurado or 0.0),
+        }
+
+    from app.services.sigtap_competencia_service import carregar_mapa_sigtap_competencia
+
+    sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
+    solic_data_map = {s.id: s.data_agendada for s in solics if s.id is not None}
+    solic_ids = list(solic_data_map.keys())
+
+    itens = db.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id.in_(solic_ids))
+    ).all()
+
+    procs_cache: dict[int, Optional[SigtapProcedimento]] = {}
+    itens_analisados = 0
+    itens_atualizados = 0
+    valor_anterior = 0.0
+    valor_novo = 0.0
+
+    for it in itens:
+        if it.status_auditoria == "removido_laboratorio" or not it.sigtap_id:
+            continue
+        itens_analisados += 1
+        qtd = it.quantidade or 1
+        v_ant = float(it.valor_unitario_aplicado or 0.0)
+        valor_anterior += round(v_ant * qtd, 2)
+
+        if it.sigtap_id not in procs_cache:
+            procs_cache[it.sigtap_id] = db.get(SigtapProcedimento, it.sigtap_id)
+        proc = procs_cache[it.sigtap_id]
+
+        data_ref = solic_data_map.get(it.solicitacao_id) or data_inicio
+        v_novo, origem_nova, contrato_id_novo = resolver_preco_procedimento(
+            db,
+            laboratorio_id,
+            it.sigtap_id,
+            data_ref,
+            proc_padrao=proc,
+            sigtap_comp_map=sigtap_comp_map,
+            competencia=competencia,
+        )
+        valor_novo += round(v_novo * qtd, 2)
+
+        if (
+            round(v_ant, 2) != round(v_novo, 2)
+            or (it.origem_preco or "") != origem_nova
+            or it.contrato_id != contrato_id_novo
+        ):
+            it.valor_unitario_aplicado = round(v_novo, 2)
+            it.origem_preco = origem_nova
+            it.contrato_id = contrato_id_novo
+            db.add(it)
+            itens_atualizados += 1
+
+    db.commit()
+    fech = apurar_faturamento_competencia(db, laboratorio_id, competencia)
+    return {
+        "ok": True,
+        "laboratorio_id": laboratorio_id,
+        "competencia": competencia,
+        "itens_analisados": itens_analisados,
+        "itens_atualizados": itens_atualizados,
+        "valor_total_anterior": round(valor_anterior, 2),
+        "valor_total_novo": round(valor_novo, 2),
+        "valor_total_apurado": round(float(fech.valor_total_apurado or 0.0), 2),
+    }
 
 
 # ==============================================================================

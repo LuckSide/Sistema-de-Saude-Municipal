@@ -62,6 +62,19 @@ class UsuarioCboBloqueado(SQLModel, table=True):
     cbo_codigo: str = Field(max_length=10, index=True)
 
 
+class UsuarioUnidade(SQLModel, table=True):
+    """Vínculo N:N entre contas de usuário e unidades/PSFs autorizados para lançamento."""
+
+    __tablename__ = "usuarios_unidades"
+    __table_args__ = (
+        UniqueConstraint("usuario_id", "unidade_saude_id", name="uq_usuario_unidade"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    usuario_id: int = Field(foreign_key="usuarios.id", index=True)
+    unidade_saude_id: int = Field(foreign_key="unidades_saude.id", index=True)
+
+
 class UsuarioTipoMarcacaoDireta(SQLModel, table=True):
     """Vínculo N:N entre contas de usuário e tipos de marcação direta autorizados."""
 

@@ -550,6 +550,12 @@ def gerar_bpa_completo_municipio(
     """
     aaaamm, yyyy_mm, dt_inicio, dt_fim = normalizar_competencia(competencia)
     cfg = _carregar_parametros_institucionais_bpa(db)
+    from app.services.sigtap_competencia_service import (
+        carregar_mapa_sigtap_competencia,
+        resolver_valor_sigtap_competencia,
+    )
+
+    sigtap_comp_map = carregar_mapa_sigtap_competencia(db, yyyy_mm)
 
     # 0. Verificação Prévia de Críticas Preventivas (Bloqueantes no SIA-SUS)
     if verificar_criticas and not forcar:
@@ -717,9 +723,10 @@ def gerar_bpa_completo_municipio(
         qtd = p_amb.quantidade or 1
         total_ambulatorial_count += qtd
 
+        v_sa_comp = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map)[0] if proc else 0.0
         vl_unit = float(
             p_amb.valor_unitario
-            or (getattr(proc, "valor_sa", 0.0) if proc else 0.0)
+            or v_sa_comp
             or (getattr(proc, "valor_combinado", 0.0) if proc else 0.0)
             or 0.0
         )
@@ -821,9 +828,10 @@ def gerar_bpa_completo_municipio(
                 continue
             total_exames_count += qtd
 
+            v_sa_comp = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map)[0] if proc else 0.0
             vl_unit = float(
                 getattr(proc, "valor_combinado", 0.0)
-                or getattr(proc, "valor_sa", 0.0)
+                or v_sa_comp
                 or getattr(proc, "vl_sa", 0.0)
                 or getattr(proc, "valor_ambulatorial", 0.0)
                 or 0.0
@@ -1218,6 +1226,12 @@ def obter_demonstrativo_faturamento(
     """
     aaaamm, yyyy_mm, dt_inicio, dt_fim = normalizar_competencia(competencia)
     cfg = _carregar_parametros_institucionais_bpa(db)
+    from app.services.sigtap_competencia_service import (
+        carregar_mapa_sigtap_competencia,
+        resolver_valor_sigtap_competencia,
+    )
+
+    sigtap_comp_map = carregar_mapa_sigtap_competencia(db, yyyy_mm)
 
     unidade_selecionada = db.get(UnidadeSaude, unidade_saude_id) if unidade_saude_id else None
     cnes_filtro = limpar_numeros(unidade_selecionada.cnes) if unidade_selecionada and unidade_selecionada.cnes else None
@@ -1243,6 +1257,12 @@ def obter_demonstrativo_faturamento(
 
     # Cache de procedimento SIGTAP
     sigtap_cache: dict[str, SigtapProcedimento | None] = {}
+    from app.services.sigtap_competencia_service import (
+        carregar_mapa_sigtap_competencia,
+        resolver_valor_sigtap_competencia,
+    )
+
+    sigtap_comp_map_demo = carregar_mapa_sigtap_competencia(db, yyyy_mm)
 
     def get_sigtap(cod: str) -> SigtapProcedimento | None:
         c_limpo = limpar_numeros(cod).zfill(10)
@@ -1277,13 +1297,14 @@ def obter_demonstrativo_faturamento(
         cod = _resolver_codigo_sigtap_efetivo(cod_orig, proc_orig)
         proc = get_sigtap(cod) or proc_orig
 
+        v_sa_c, _, v_sh_c = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map_demo) if proc else (0.0, 0.0, 0.0)
         vl_sa = float(
             p.valor_unitario
-            or (getattr(proc, "valor_sa", 0.0) if proc else 0.0)
+            or v_sa_c
             or (getattr(proc, "valor_combinado", 0.0) if proc else 0.0)
             or 0.0
         )
-        vl_sh = float(getattr(proc, "valor_sh", 0.0) if proc else 0.0)
+        vl_sh = float(v_sh_c or 0.0)
 
         chave = (cnes_u, cod)
         if chave not in agregado:
@@ -1323,13 +1344,14 @@ def obter_demonstrativo_faturamento(
                 continue
 
             cod = _resolver_codigo_sigtap_efetivo(limpar_numeros(proc.codigo).zfill(10), proc)
+            v_sa_c, _, v_sh_c = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map_demo)
             vl_sa = float(
                 getattr(proc, "valor_combinado", 0.0)
-                or getattr(proc, "valor_sa", 0.0)
+                or v_sa_c
                 or getattr(proc, "vl_sa", 0.0)
                 or 0.0
             )
-            vl_sh = float(getattr(proc, "valor_sh", 0.0) or 0.0)
+            vl_sh = float(v_sh_c or 0.0)
 
             chave = (cnes_u, cod)
             if chave not in agregado:

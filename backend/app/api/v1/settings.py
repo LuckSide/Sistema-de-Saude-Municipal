@@ -1,8 +1,9 @@
 """Settings globais (cidade/favicon/título) — leitura pública p/ título, escrita só admin."""
 
 import re
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
@@ -10,6 +11,19 @@ from app.core.deps import get_current_user_senha_ok as get_user_ok, get_db
 from app.db.session import engine
 from app.models.settings import SystemSettings
 from app.models.user import User
+from app.services.cnes_parser_connector import (
+    MAX_CNES_UPLOAD_BYTES,
+    CnesArquivoInvalidoError,
+    CnesIntegracaoError,
+    CnesUnsupportedBckError,
+    buscar_dados_cnes_demas,
+    parsear_arquivo_cnes,
+)
+from app.services.cnes_sync_service import (
+    executar_upsert_cnes,
+    obter_status_cnes,
+    registrar_erro_cnes,
+)
 from app.services.permissoes import need_any_perm, need_perm
 
 router = APIRouter()
@@ -381,4 +395,130 @@ def salvar_exames_permitidos(
         "exames_por_tipo_fila": clean_por_fila,
         "valores_combinados": clean_val_comb,
     }
+
+
+# ---------- Sincronização & Importação CNES (DATASUS / DEMAS / SCNES) ----------
+
+
+@router.get("/settings/cnes/status")
+def obter_status_integracao_cnes(
+    db: Session = Depends(get_db),
+    user: User = Depends(need_perm("cfg_geral")),
+):
+    """Retorna o histórico da última sincronização/importação do CNES."""
+    _ = user
+    return obter_status_cnes(db)
+
+
+@router.post("/settings/cnes/sincronizar")
+async def sincronizar_cnes_demas(
+    dry_run: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(need_perm("cfg_geral", "editar")),
+):
+    """Consulta a API Pública DEMAS (DATASUS) pelo código IBGE configurado e aplica upsert seguro."""
+    _ = user
+    s = get_settings(db)
+    codigo_ibge = re.sub(r"\D", "", getattr(s, "codigo_ibge", "") or "")
+    if len(codigo_ibge) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Código IBGE do município não configurado nas Configurações Gerais.",
+        )
+
+    try:
+        payload = await buscar_dados_cnes_demas(codigo_ibge)
+        return executar_upsert_cnes(
+            db,
+            payload,
+            origem="api_demas",
+            codigo_ibge=codigo_ibge,
+            dry_run=dry_run,
+        )
+    except CnesIntegracaoError as exc:
+        if not dry_run:
+            try:
+                registrar_erro_cnes(db, origem="api_demas", codigo_ibge=codigo_ibge, erro=str(exc))
+            except Exception:
+                pass
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+    except HTTPException:
+        raise
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        msg_erro = "Falha inesperada ao sincronizar os dados do CNES."
+        if not dry_run:
+            try:
+                registrar_erro_cnes(db, origem="api_demas", codigo_ibge=codigo_ibge, erro=msg_erro)
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=msg_erro)
+
+
+@router.post("/settings/cnes/importar")
+async def importar_arquivo_cnes(
+    file: UploadFile = File(...),
+    dry_run: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    user: User = Depends(need_perm("cfg_geral", "editar")),
+):
+    """Importa arquivo local do CNES (.zip, .xml ou .bck) e aplica upsert seguro."""
+    _ = user
+    nome_arquivo = (file.filename or "").strip()
+    ext = Path(nome_arquivo).suffix.lower()
+    if ext not in (".zip", ".xml", ".bck"):
+        raise HTTPException(
+            status_code=400,
+            detail="Formato de arquivo não suportado. Envie um arquivo .zip, .xml ou .bck.",
+        )
+
+    conteudo = await file.read(MAX_CNES_UPLOAD_BYTES + 1)
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="O arquivo enviado está vazio.")
+    if len(conteudo) > MAX_CNES_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="O arquivo excede o limite máximo permitido de 150 MB.",
+        )
+
+    s = get_settings(db)
+    codigo_ibge = re.sub(r"\D", "", getattr(s, "codigo_ibge", "") or "")
+
+    try:
+        payload, origem = parsear_arquivo_cnes(
+            nome_arquivo,
+            conteudo,
+            codigo_ibge=codigo_ibge,
+        )
+    except CnesUnsupportedBckError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except CnesArquivoInvalidoError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    try:
+        return executar_upsert_cnes(
+            db,
+            payload,
+            origem=origem,
+            codigo_ibge=codigo_ibge,
+            dry_run=dry_run,
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        msg_erro = "Falha inesperada ao processar a importação do arquivo CNES."
+        if not dry_run:
+            try:
+                registrar_erro_cnes(db, origem=origem, codigo_ibge=codigo_ibge, erro=msg_erro)
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=msg_erro)
+
 

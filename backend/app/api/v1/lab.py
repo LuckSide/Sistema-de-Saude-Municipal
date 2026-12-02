@@ -1416,6 +1416,19 @@ def api_aprovar_faturamento_secretaria(
     }
 
 
+@router.post("/faturamento/recalcular-precos", response_model=dict)
+def api_recalcular_precos_faturamento(
+    laboratorio_id: int = Query(...),
+    competencia: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "usuarios", acoes=("editar", "criar"))),
+):
+    """Recalcula os valores unitários dos itens da competência usando o contrato vigente e a Tabela SIGTAP da competência."""
+    from app.services.lab_faturamento_service import recalcular_precos_competencia
+
+    return recalcular_precos_competencia(db, laboratorio_id=laboratorio_id, competencia=competencia)
+
+
 @router.get("/fpo/competencias", response_model=list[LabFPOCompetenciaOut])
 def api_listar_fpo_competencias(
     competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),

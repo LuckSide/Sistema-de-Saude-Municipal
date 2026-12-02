@@ -498,24 +498,33 @@ def importar_sigtap(db, arquivos: list[tuple[str, bytes]], competencia: str, usu
         existentes = {p.codigo: p for p in db.exec(
             _select(SigtapProcedimento)
         ).all()} if pend_proc else {}
+        if pend_proc:
+            from app.services.sigtap_competencia_service import (
+                deve_atualizar_mestre_sigtap,
+                registrar_competencia_sigtap,
+            )
+
+            registrar_competencia_sigtap(db, competencia, pend_proc, existentes)
+
         for cod, dados in pend_proc.items():
             obj = existentes.get(cod)
             if obj:
-                v_comb = getattr(obj, "valor_combinado", 0.0)
-                tp_perm = getattr(obj, "tipos_fila_permitidos", "")
-                exige_cpf_prev = bool(getattr(obj, "exige_cpf", False))
-                exige_idade_prev = bool(getattr(obj, "exige_idade_bpa", False))
-                for k, v in dados.items():
-                    setattr(obj, k, v)
-                if v_comb and v_comb > 0:
-                    obj.valor_combinado = v_comb
-                if tp_perm:
-                    obj.tipos_fila_permitidos = tp_perm
-                if exige_cpf_prev:
-                    obj.exige_cpf = True
-                if exige_idade_prev:
-                    obj.exige_idade_bpa = True
-                db.add(obj)
+                if deve_atualizar_mestre_sigtap(getattr(obj, "competencia", ""), competencia):
+                    v_comb = getattr(obj, "valor_combinado", 0.0)
+                    tp_perm = getattr(obj, "tipos_fila_permitidos", "")
+                    exige_cpf_prev = bool(getattr(obj, "exige_cpf", False))
+                    exige_idade_prev = bool(getattr(obj, "exige_idade_bpa", False))
+                    for k, v in dados.items():
+                        setattr(obj, k, v)
+                    if v_comb and v_comb > 0:
+                        obj.valor_combinado = v_comb
+                    if tp_perm:
+                        obj.tipos_fila_permitidos = tp_perm
+                    if exige_cpf_prev:
+                        obj.exige_cpf = True
+                    if exige_idade_prev:
+                        obj.exige_idade_bpa = True
+                    db.add(obj)
                 stats["atualizados"] += 1
             else:
                 db.add(SigtapProcedimento(**dados))

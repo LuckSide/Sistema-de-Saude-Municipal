@@ -21,9 +21,11 @@ from app.models.lab_fase6 import Laboratorio, VagaLab
 from app.models.settings import SystemSettings
 from app.models.tfd import Paciente, TipoFila
 from app.models.user import User
+from app.schemas import UserCreate, UserUpdate
 from app.schemas.lab_fase6 import FilaPsfIn, FilaPsfUpdateIn, LabTipoMarcacaoDiretaIn
 from app.services.lab_fase6 import criar_solicitacao_mestre, editar_pedido_exames
 from app.services.marcacao_direta_service import criar_tipo, validar_codigo_exame_autorizado_fila_tfd
+from app.services.users import create_user, to_out, update_user, validar_trava_psf_usuario
 
 
 @pytest.fixture(name="db")
@@ -304,3 +306,52 @@ def test_usuario_travado_psf_lista_apenas_sua_unidade(db: Session):
     # Admin enxerga todas as 3 unidades
     unidades_admin = listar_unidades(q="", somente_ativas=True, db=db, _ator=admin)
     assert len(unidades_admin) == 3
+
+
+def test_usuario_travado_para_multiplos_psf_autorizados(db: Session):
+    u1 = UnidadeSaude(nome="PSF Central", cnes="1111111", ativo=True)
+    u2 = UnidadeSaude(nome="PSF Rural", cnes="2222222", ativo=True)
+    u3 = UnidadeSaude(nome="PSF Aparecida", cnes="3333333", ativo=True)
+    db.add_all([u1, u2, u3])
+    db.commit()
+    db.refresh(u1)
+    db.refresh(u2)
+    db.refresh(u3)
+
+    # Cria usuário travado apenas para u1 e u3 (u2 fica bloqueada)
+    user, _ = create_user(
+        db,
+        UserCreate(
+            username="multi_psf",
+            nome="Operador Multi PSF",
+            telas=["tfd_exames", "lab_fila"],
+            restringir_psf_unidade_medico=True,
+            unidades_autorizadas_ids=[u1.id, u3.id],
+        ),
+    )
+    out = to_out(user, db)
+    assert out["restringir_psf_unidade_medico"] is True
+    assert sorted(out["unidades_autorizadas_ids"]) == sorted([u1.id, u3.id])
+
+    # Listagem de unidades retorna apenas u1 e u3
+    visiveis = listar_unidades(q="", somente_ativas=True, db=db, _ator=user)
+    assert sorted([u.id for u in visiveis]) == sorted([u1.id, u3.id])
+
+    # Lançamento por u1 ou u3 é permitido; por u2 é bloqueado com 403
+    uid1, _, _ = validar_trava_psf_usuario(db, user, unidade_id_req=u1.id)
+    uid3, _, _ = validar_trava_psf_usuario(db, user, unidade_id_req=u3.id)
+    assert uid1 == u1.id
+    assert uid3 == u3.id
+
+    with pytest.raises(HTTPException) as exc:
+        validar_trava_psf_usuario(db, user, unidade_id_req=u2.id)
+    assert exc.value.status_code == 403
+
+    # Atualizando para apenas u2
+    user_upd = update_user(
+        db,
+        user,
+        UserUpdate(unidades_autorizadas_ids=[u2.id]),
+    )
+    visiveis_upd = listar_unidades(q="", somente_ativas=True, db=db, _ator=user_upd)
+    assert [u.id for u in visiveis_upd] == [u2.id]

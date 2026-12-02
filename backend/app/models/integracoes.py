@@ -64,6 +64,20 @@ class IntegrationSettings(SQLModel, table=True):
     sia_sync_ultima_competencia: str = Field(default="", max_length=10)
     sia_sync_ultimo_erro: str = Field(default="", max_length=500)
 
+    # --- Sincronização CNES / DATASUS ---
+    cnes_sync_ultima_execucao: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=False)),
+    )
+    cnes_sync_origem: str = Field(default="", max_length=30)
+    cnes_sync_ultimo_status: str = Field(default="", max_length=30)
+    cnes_sync_codigo_ibge: str = Field(default="", max_length=10)
+    cnes_sync_ultimo_resumo_json: str = Field(
+        default="{}",
+        sa_column=Column(Text, default="{}"),
+    )
+    cnes_sync_ultimo_erro: str = Field(default="", max_length=500)
+
     # --- RNDS ---
     rnds_ambiente: str = Field(default="homologacao", max_length=20)  # homologacao|producao
     rnds_client_id: str = Field(default="", max_length=120)

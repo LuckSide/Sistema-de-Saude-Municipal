@@ -53,6 +53,7 @@ from app.models.lab_exames import (
     SigtapGrupo,
     SigtapOcupacao,
     SigtapProcedimento,
+    SigtapProcedimentoCompetencia,
     SigtapSubgrupo,
     SigtapVersao,
 )
@@ -183,6 +184,7 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     PerfilUsuarioTemplate,
     PacienteDocumento,
     LabPedidoAjuste,
+    SigtapProcedimentoCompetencia,
     FaixaNumeracaoAPAC,
     SolicitacaoAPAC,
     ProcedimentoSecundarioAPAC,

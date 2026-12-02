@@ -396,8 +396,18 @@ def importar_tabela_sia(
         "preservados_tipos_fila": 0,
     }
 
-    # 4. Upsert com preservação de customizações do município
+    # 4. Upsert com preservação de customizações do município e histórico por competência
     existentes = {p.codigo: p for p in db.exec(select(SigtapProcedimento)).all()}
+    if not simular and pend_proc:
+        from app.services.sigtap_competencia_service import (
+            deve_atualizar_mestre_sigtap,
+            registrar_competencia_sigtap,
+        )
+
+        registrar_competencia_sigtap(db, competencia[:7], pend_proc, existentes)
+    else:
+        from app.services.sigtap_competencia_service import deve_atualizar_mestre_sigtap
+
     for cod, dados in pend_proc.items():
         obj = existentes.get(cod)
         if obj:
@@ -407,24 +417,30 @@ def importar_tabela_sia(
             ex_srv_prev = bool(getattr(obj, "exige_servico", False))
             srvs_prev = getattr(obj, "servicos_permitidos_json", "[]") or "[]"
 
-            for k, v in dados.items():
-                setattr(obj, k, v)
+            if deve_atualizar_mestre_sigtap(getattr(obj, "competencia", ""), competencia[:7]):
+                for k, v in dados.items():
+                    setattr(obj, k, v)
 
-            # Preserva customizações locais e metadados de DBFs auxiliares ausentes neste pacote
-            if v_comb and v_comb > 0:
-                obj.valor_combinado = v_comb
-                stats["preservados_valor_combinado"] += 1
-            if tp_perm:
-                obj.tipos_fila_permitidos = tp_perm
-                stats["preservados_tipos_fila"] += 1
-            if not cids_pa9 and ex_cid_prev:
-                obj.exige_cid = True
-            if not srv_por_pa and ex_srv_prev:
-                obj.exige_servico = True
-                obj.servicos_permitidos_json = srvs_prev
+                # Preserva customizações locais e metadados de DBFs auxiliares ausentes neste pacote
+                if v_comb and v_comb > 0:
+                    obj.valor_combinado = v_comb
+                    stats["preservados_valor_combinado"] += 1
+                if tp_perm:
+                    obj.tipos_fila_permitidos = tp_perm
+                    stats["preservados_tipos_fila"] += 1
+                if not cids_pa9 and ex_cid_prev:
+                    obj.exige_cid = True
+                if not srv_por_pa and ex_srv_prev:
+                    obj.exige_servico = True
+                    obj.servicos_permitidos_json = srvs_prev
 
-            if not simular:
-                db.add(obj)
+                if not simular:
+                    db.add(obj)
+            else:
+                if v_comb and v_comb > 0:
+                    stats["preservados_valor_combinado"] += 1
+                if tp_perm:
+                    stats["preservados_tipos_fila"] += 1
             stats["atualizados"] += 1
         else:
             if not simular:

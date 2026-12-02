@@ -19,6 +19,7 @@ from app.models.user import (
     UsuarioMedico,
     UsuarioTipoFila,
     UsuarioTipoMarcacaoDireta,
+    UsuarioUnidade,
 )
 from app.schemas import (
     PerfilTemplateCreate,
@@ -205,6 +206,54 @@ def _sincronizar_medicos_usuario(db: Session, usuario_id: int, ids: list[int]) -
     db.flush()
     for medico_id in sorted({int(i) for i in ids}):
         db.add(UsuarioMedico(usuario_id=int(usuario_id), medico_id=medico_id))
+
+
+def ids_unidades_autorizadas_usuario(db: Session, user_or_id) -> list[int]:
+    """IDs das unidades/PSFs autorizados para o usuário (N:N usuarios_unidades com fallback para unidade_saude_id)."""
+    if user_or_id is None:
+        return []
+    uid_usuario = getattr(user_or_id, "id", None) if not isinstance(user_or_id, int) else user_or_id
+    fallback_uid = None if isinstance(user_or_id, int) else getattr(user_or_id, "unidade_saude_id", None)
+    if uid_usuario:
+        try:
+            vinculos = db.exec(
+                select(UsuarioUnidade).where(UsuarioUnidade.usuario_id == int(uid_usuario))
+            ).all()
+            ids = sorted({int(v.unidade_saude_id) for v in vinculos if v.unidade_saude_id})
+            if ids:
+                return ids
+        except Exception:
+            pass
+    return [int(fallback_uid)] if fallback_uid else []
+
+
+def _validar_unidades_autorizadas_ids(db: Session, ids: list[int] | None) -> list[int]:
+    if not ids:
+        return []
+    from app.models.cadastros_saude import UnidadeSaude
+
+    limpos = sorted({int(i) for i in ids if i is not None})
+    if not limpos:
+        return []
+    existentes = {
+        int(u.id)
+        for u in db.exec(select(UnidadeSaude).where(UnidadeSaude.id.in_(limpos))).all()
+    }
+    faltantes = [i for i in limpos if i not in existentes]
+    if faltantes:
+        raise ValueError("unidade de saúde autorizada não encontrada")
+    return limpos
+
+
+def _sincronizar_unidades_usuario(db: Session, usuario_id: int, ids: list[int]) -> None:
+    atuais = db.exec(
+        select(UsuarioUnidade).where(UsuarioUnidade.usuario_id == int(usuario_id))
+    ).all()
+    for vinculo in atuais:
+        db.delete(vinculo)
+    db.flush()
+    for unidade_id in sorted({int(i) for i in ids}):
+        db.add(UsuarioUnidade(usuario_id=int(usuario_id), unidade_saude_id=unidade_id))
 
 
 def ids_tipos_marcacao_usuario(db: Session, usuario_id: int | None) -> list[int]:
@@ -528,17 +577,24 @@ def validar_trava_psf_usuario(
     mid_eff = medico_id_req
     nome_eff = medico_nome_req
 
-    # Trava Unidade/PSF: apenas a unidade do usuário (não restringe o médico).
-    if getattr(ator, "restringir_psf_unidade_medico", False) and getattr(
-        ator, "unidade_saude_id", None
-    ):
-        uid_ator = int(ator.unidade_saude_id)
-        if unidade_id_req is not None and int(unidade_id_req) != uid_ator:
+    # Trava Unidade/PSF: apenas as unidades autorizadas para o usuário (suporta 1 ou múltiplos PSFs).
+    if getattr(ator, "restringir_psf_unidade_medico", False):
+        permitidas = ids_unidades_autorizadas_usuario(db, ator)
+        if not permitidas:
             raise HTTPException(
                 403,
-                "Usuário bloqueado para lançar solicitações somente na sua unidade de saúde.",
+                "Usuário bloqueado para lançar solicitações sem unidade de saúde autorizada. Contate o administrador.",
             )
-        uid_eff = uid_ator
+        if unidade_id_req is not None:
+            if int(unidade_id_req) not in permitidas:
+                raise HTTPException(
+                    403,
+                    "Usuário bloqueado para lançar solicitações somente nas unidades de saúde (PSF) autorizadas.",
+                )
+            uid_eff = int(unidade_id_req)
+        else:
+            uid_ator = getattr(ator, "unidade_saude_id", None)
+            uid_eff = int(uid_ator) if uid_ator and int(uid_ator) in permitidas else permitidas[0]
         if mid_eff is not None:
             med = db.get(Medico, int(mid_eff))
             if med and med.nome:
@@ -630,6 +686,8 @@ def _montar_user_out(
     perfil_profissional: dict | None = None,
     medicos_especificos_ids: list[int] | None = None,
     medicos_especificos_nomes: list[str] | None = None,
+    unidades_autorizadas_ids: list[int] | None = None,
+    unidades_autorizadas_nomes: list[str] | None = None,
     cbos_bloqueados: list[str] | None = None,
     tipos_marcacao_direta_ids: list[int] | None = None,
     tipos_marcacao_direta_nomes: list[str] | None = None,
@@ -658,6 +716,8 @@ def _montar_user_out(
         "unidade_saude_medico_id": unidade_medico_id,
         "unidade_saude_medico_nome": unidade_medico_nome,
         "restringir_psf_unidade_medico": bool(getattr(user, "restringir_psf_unidade_medico", False)),
+        "unidades_autorizadas_ids": list(unidades_autorizadas_ids or []),
+        "unidades_autorizadas_nomes": list(unidades_autorizadas_nomes or []),
         "restringir_medicos_especificos": bool(getattr(user, "restringir_medicos_especificos", False)),
         "medicos_especificos_ids": list(medicos_especificos_ids or []),
         "medicos_especificos_nomes": list(medicos_especificos_nomes or []),
@@ -743,6 +803,22 @@ def to_out(user: User, db: Session | None = None) -> dict:
                 perfil_profissional = perfil_obj.to_dict()
         except Exception:
             perfil_profissional = None
+    unidades_aut_ids = ids_unidades_autorizadas_usuario(db, user) if db else (
+        [int(user.unidade_saude_id)] if getattr(user, "unidade_saude_id", None) else []
+    )
+    unidades_aut_nomes: list[str] = []
+    if unidades_aut_ids and db:
+        try:
+            from app.models.cadastros_saude import UnidadeSaude
+
+            u_nomes_map = {
+                int(u.id): u.nome
+                for u in db.exec(select(UnidadeSaude).where(UnidadeSaude.id.in_(unidades_aut_ids))).all()
+                if u.id is not None
+            }
+            unidades_aut_nomes = [u_nomes_map[i] for i in unidades_aut_ids if i in u_nomes_map]
+        except Exception:
+            unidades_aut_nomes = []
     medicos_ids = ids_medicos_especificos_usuario(db, getattr(user, "id", None)) if db else []
     medicos_nomes: list[str] = []
     if medicos_ids and db:
@@ -803,6 +879,8 @@ def to_out(user: User, db: Session | None = None) -> dict:
         perfil_profissional=perfil_profissional,
         medicos_especificos_ids=medicos_ids,
         medicos_especificos_nomes=medicos_nomes,
+        unidades_autorizadas_ids=unidades_aut_ids,
+        unidades_autorizadas_nomes=unidades_aut_nomes,
         cbos_bloqueados=cbos_ids,
         tipos_marcacao_direta_ids=tipos_ids,
         tipos_marcacao_direta_nomes=tipos_nomes,
@@ -886,6 +964,34 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
             for m in db.exec(select(Medico).where(Medico.id.in_(med_esp_ids))).all()
         }
         if med_esp_ids
+        else {}
+    )
+
+    # Unidades/PSFs autorizados (N:N), resolvidos em lote.
+    vinculos_unids = (
+        list(
+            db.exec(
+                select(UsuarioUnidade).where(
+                    UsuarioUnidade.usuario_id.in_(usuarios_ids)
+                )
+            ).all()
+        )
+        if usuarios_ids
+        else []
+    )
+    unids_por_usuario: dict[int, list[int]] = {}
+    for v in vinculos_unids:
+        unids_por_usuario.setdefault(int(v.usuario_id), []).append(int(v.unidade_saude_id))
+    for ids in unids_por_usuario.values():
+        ids.sort()
+    unids_aut_ids_all = {uid for ids in unids_por_usuario.values() for uid in ids}
+    unids_aut_nomes_map = (
+        {
+            int(u.id): u.nome
+            for u in db.exec(select(UnidadeSaude).where(UnidadeSaude.id.in_(unids_aut_ids_all))).all()
+            if u.id is not None
+        }
+        if unids_aut_ids_all
         else {}
     )
 
@@ -973,6 +1079,9 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
         u_obj = unidades_objs.get(getattr(u, "unidade_saude_id", None))
         u_med_id = getattr(u_obj, "medico_id", None) if u_obj else None
         ids_esp = med_esp_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        ids_unids_aut = unids_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
+        if not ids_unids_aut and getattr(u, "unidade_saude_id", None):
+            ids_unids_aut = [int(u.unidade_saude_id)]
         ids_cbos = cbos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         ids_tipos = tipos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         raw_filas = filas_raw_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
@@ -989,6 +1098,12 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
                 medicos_especificos_ids=ids_esp,
                 medicos_especificos_nomes=[
                     med_esp_nomes_map[i] for i in ids_esp if i in med_esp_nomes_map
+                ],
+                unidades_autorizadas_ids=ids_unids_aut,
+                unidades_autorizadas_nomes=[
+                    unids_aut_nomes_map.get(i) or (unidades_objs[i].nome if i in unidades_objs else "")
+                    for i in ids_unids_aut
+                    if (i in unids_aut_nomes_map or i in unidades_objs)
                 ],
                 cbos_bloqueados=ids_cbos,
                 tipos_marcacao_direta_ids=ids_tipos,
@@ -1124,9 +1239,16 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
         pwd_hash = hash_password(data.password)
     pid, pac_vinculado = _validar_paciente_id(db, getattr(data, "paciente_id", None))
     uid_val = _validar_unidade_id(db, data.unidade_saude_id)
+    unidades_autorizadas = _validar_unidades_autorizadas_ids(
+        db, getattr(data, "unidades_autorizadas_ids", None)
+    )
+    if not unidades_autorizadas and uid_val:
+        unidades_autorizadas = [uid_val]
+    if unidades_autorizadas and not uid_val:
+        uid_val = unidades_autorizadas[0]
     restringir_psf = bool(getattr(data, "restringir_psf_unidade_medico", False))
-    if restringir_psf and not uid_val:
-        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
+    if restringir_psf and not unidades_autorizadas and not uid_val:
+        raise ValueError("Selecione ao menos uma Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
     restringir_medicos = bool(getattr(data, "restringir_medicos_especificos", False))
     medicos_especificos = _validar_medicos_especificos_ids(
         db, getattr(data, "medicos_especificos_ids", None)
@@ -1192,6 +1314,8 @@ def create_user(db: Session, data: UserCreate) -> tuple[User, str | None]:
     db.add(user)
     try:
         db.flush()
+        if unidades_autorizadas:
+            _sincronizar_unidades_usuario(db, int(user.id), unidades_autorizadas)
         if medicos_especificos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos)
         if cbos_bloqueados:
@@ -1229,12 +1353,25 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
         user.telas = telas_to_str(patch.pop("telas"))
     if "medico_id" in patch:
         user.medico_id = _validar_medico_id(db, patch.pop("medico_id"))
+    unidades_autorizadas_providas = "unidades_autorizadas_ids" in patch
+    unidades_autorizadas = (
+        _validar_unidades_autorizadas_ids(db, patch.pop("unidades_autorizadas_ids"))
+        if unidades_autorizadas_providas
+        else None
+    )
     if "unidade_saude_id" in patch:
         user.unidade_saude_id = _validar_unidade_id(db, patch.pop("unidade_saude_id"))
+    if unidades_autorizadas_providas and unidades_autorizadas and not user.unidade_saude_id:
+        user.unidade_saude_id = unidades_autorizadas[0]
     if "restringir_psf_unidade_medico" in patch and patch["restringir_psf_unidade_medico"] is not None:
         user.restringir_psf_unidade_medico = bool(patch.pop("restringir_psf_unidade_medico"))
-    if bool(getattr(user, "restringir_psf_unidade_medico", False)) and not user.unidade_saude_id:
-        raise ValueError("Selecione a Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
+    unids_finais = (
+        unidades_autorizadas
+        if unidades_autorizadas_providas
+        else ids_unidades_autorizadas_usuario(db, user)
+    )
+    if bool(getattr(user, "restringir_psf_unidade_medico", False)) and not unids_finais and not user.unidade_saude_id:
+        raise ValueError("Selecione ao menos uma Unidade de Saúde / PSF para bloquear o lançamento por unidade/PSF.")
     medicos_especificos_providos = "medicos_especificos_ids" in patch
     medicos_especificos = (
         _validar_medicos_especificos_ids(db, patch.pop("medicos_especificos_ids"))
@@ -1356,6 +1493,8 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     db.add(user)
     try:
         db.flush()
+        if unidades_autorizadas_providas:
+            _sincronizar_unidades_usuario(db, int(user.id), unidades_autorizadas or [])
         if medicos_especificos_providos:
             _sincronizar_medicos_usuario(db, int(user.id), medicos_especificos or [])
         if cbos_providos:

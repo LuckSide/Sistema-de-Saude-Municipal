@@ -5,6 +5,8 @@ import {
   Archive,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Database,
   Download,
@@ -46,6 +48,7 @@ import GerenciamentoDados from "./GerenciamentoDados";
 import ImportacaoMassaDocumentos from "../components/ImportacaoMassaDocumentos";
 import {
   exportarBackup,
+  fetchCnesStatus,
   fetchExamesPermitidos,
   fetchIntegracoes,
   fetchPecResetPreview,
@@ -54,6 +57,7 @@ import {
   fetchSettings,
   diagnosticarConflitosCodigos,
   resolverConflitosCodigos,
+  importarArquivoCnes,
   importarFilas,
   importarViagensCarro,
   labSigtap,
@@ -67,6 +71,7 @@ import {
   savePec,
   saveRnds,
   saveSettings,
+  sincronizarCnesOnline,
   sincronizarPecPacientes,
   testarPec,
   updateStatus,
@@ -75,6 +80,8 @@ import {
   whatsappObterConfig,
   whatsappSalvarConfig,
   whatsappTestar,
+  type CnesSyncResumo,
+  type CnesSyncStatus,
   type ExamePermitidoItem,
   type DiagnosticoConflitosCodigos,
   type ImportFilasOut,
@@ -201,8 +208,40 @@ export default function Configuracoes() {
   );
 }
 
+function formatarOrigemCnes(origem?: string | null): string {
+  const o = (origem || "").trim().toUpperCase();
+  if (!o) return "—";
+  if (o.includes("DEMAS") || o.includes("API") || o.includes("ONLINE")) return "API DEMAS";
+  if (o.includes("ZIP")) return "Arquivo ZIP";
+  if (o.includes("XML")) return "Arquivo XML";
+  if (o.includes("BCK")) return "Arquivo BCK";
+  return origem || "—";
+}
+
+function badgeStatusCnes(status?: string | null) {
+  const s = (status || "").trim().toUpperCase();
+  if (s === "SUCESSO" || s === "OK") {
+    return (
+      <Badge variant="success" className="gap-1">
+        <CheckCircle2 className="h-3 w-3" />
+        SUCESSO
+      </Badge>
+    );
+  }
+  if (s === "ERRO") {
+    return (
+      <Badge variant="danger" className="gap-1">
+        <AlertTriangle className="h-3 w-3" />
+        ERRO
+      </Badge>
+    );
+  }
+  return <Badge variant="outline">Nunca sincronizado</Badge>;
+}
+
 // ---------- Geral: município + marca + BPA/SIA + versão ----------
 function AbaGeral() {
+  const { confirmar } = useConfirm();
   const [cidade, setCidade] = useState("Guapé");
   const [uf, setUf] = useState("MG");
   const [subtitulo, setSubtitulo] = useState("Secretaria Municipal");
@@ -211,6 +250,7 @@ function AbaGeral() {
 
   // Parâmetros Institucionais BPA / SIA (DATASUS)
   const [codigoIbge, setCodigoIbge] = useState("312810");
+  const [ibgeSalvo, setIbgeSalvo] = useState("312810");
   const [cepPadrao, setCepPadrao] = useState("37177000");
   const [cnpjOrgaoGestor, setCnpjOrgaoGestor] = useState("18239616000185");
   const [nomeOrgaoGestor, setNomeOrgaoGestor] = useState("SMS GUAPE");
@@ -235,15 +275,42 @@ function AbaGeral() {
   const [conflitosErro, setConflitosErro] = useState("");
   const [conflitosOk, setConflitosOk] = useState("");
 
+  // Integração CNES
+  const [cnesStatus, setCnesStatus] = useState<CnesSyncStatus | null>(null);
+  const [cnesStatusLoading, setCnesStatusLoading] = useState(true);
+  const [cnesSyncBusy, setCnesSyncBusy] = useState(false);
+  const [cnesImportBusy, setCnesImportBusy] = useState(false);
+  const [cnesArquivo, setCnesArquivo] = useState<File | null>(null);
+  const [cnesDryRun, setCnesDryRun] = useState(false);
+  const [cnesResumo, setCnesResumo] = useState<CnesSyncResumo | null>(null);
+  const [cnesErro, setCnesErro] = useState("");
+  const [cnesOk, setCnesOk] = useState("");
+  const [cnesAvisosAbertos, setCnesAvisosAbertos] = useState(false);
+  const cnesInputRef = useRef<HTMLInputElement>(null);
+
+  async function carregarCnesStatus() {
+    setCnesStatusLoading(true);
+    try {
+      const st = await fetchCnesStatus();
+      setCnesStatus(st);
+    } catch {
+      // Mantém estado atual caso status ainda não esteja disponível
+    } finally {
+      setCnesStatusLoading(false);
+    }
+  }
+
   useEffect(() => {
     fetchSettings()
       .then((s) => {
+        const ibgeCarregado = (s.codigo_ibge || "").trim() || "312810";
         setCidade((s.cidade || "").trim() || "Guapé");
         setUf(((s.uf || "").trim().toUpperCase() || "MG").slice(0, 2));
         setSubtitulo((s.subtitulo || "").trim() || "Secretaria Municipal");
         setBrasao((s.brasao_url || "").trim());
         setIcone((s.icone_url || "").trim());
-        setCodigoIbge((s.codigo_ibge || "").trim() || "312810");
+        setCodigoIbge(ibgeCarregado);
+        setIbgeSalvo(ibgeCarregado);
         setCepPadrao((s.cep_padrao || "").trim() || "37177000");
         setCnpjOrgaoGestor((s.cnpj_orgao_gestor || "").trim() || "18239616000185");
         setNomeOrgaoGestor((s.nome_orgao_gestor || "").trim() || "SMS GUAPE");
@@ -265,6 +332,7 @@ function AbaGeral() {
       })
       .finally(() => setLoading(false));
     updateStatus(false).then(setUpd).catch(() => {});
+    carregarCnesStatus();
   }, []);
 
   async function salvar() {
@@ -296,12 +364,14 @@ function AbaGeral() {
         cns_responsavel_lab: cnsResponsavelLab.replace(/\D/g, "").slice(0, 15) || "700508575563459",
         cbo_responsavel_lab: cboResponsavelLab.replace(/\D/g, "").slice(0, 6) || "223415",
       });
+      const ibgeAtualizado = s.codigo_ibge || "312810";
       setCidade(s.cidade);
       setUf(s.uf);
       setSubtitulo(s.subtitulo);
       setBrasao(s.brasao_url || "");
       setIcone(s.icone_url || "");
-      setCodigoIbge(s.codigo_ibge || "312810");
+      setCodigoIbge(ibgeAtualizado);
+      setIbgeSalvo(ibgeAtualizado);
       setCepPadrao(s.cep_padrao || "37177000");
       setCnpjOrgaoGestor(s.cnpj_orgao_gestor || "18239616000185");
       setNomeOrgaoGestor(s.nome_orgao_gestor || "SMS GUAPE");
@@ -315,10 +385,116 @@ function AbaGeral() {
       setCnsResponsavelLab(s.cns_responsavel_lab || "700508575563459");
       setCboResponsavelLab(s.cbo_responsavel_lab || "223415");
       setOk(`Configurações de ${s.cidade} (${s.uf}) e parâmetros BPA/SIA atualizados com sucesso.`);
+      await carregarCnesStatus();
     } catch (e: unknown) {
       setErro(msgErro(e, "Erro ao salvar. Confira os campos e tente de novo."));
     } finally {
       setBusy(false);
+    }
+  }
+
+  const ibgeFormLimpo = codigoIbge.replace(/\D/g, "");
+  const ibgeSalvoLimpo = (cnesStatus?.codigo_ibge || ibgeSalvo || "").replace(/\D/g, "");
+  const ibgeIncompleto = ibgeFormLimpo.length < 6;
+  const ibgeAlteradoNaoSalvo = ibgeFormLimpo !== (ibgeSalvo || "").replace(/\D/g, "");
+  const resumoSalvoValido =
+    cnesStatus?.ultimo_resumo && typeof cnesStatus.ultimo_resumo.unidades_criadas === "number"
+      ? cnesStatus.ultimo_resumo
+      : null;
+  const resumoExibido = cnesResumo ?? resumoSalvoValido;
+
+  async function handleSincronizarCnes() {
+    setCnesErro("");
+    setCnesOk("");
+    if (ibgeSalvoLimpo.length < 6) {
+      setCnesErro("Configure e salve um Código IBGE válido (6 ou 7 dígitos) antes de sincronizar com o CNES.");
+      return;
+    }
+    const confirmado = await confirmar({
+      titulo: "Sincronizar cadastros com o CNES (DEMAS)?",
+      descricao: (
+        <div className="space-y-2">
+          <p>
+            Os dados oficiais do município (IBGE <strong className="font-mono">{ibgeSalvoLimpo}</strong>) serão consultados no CNES (DEMAS).
+          </p>
+          <p>
+            Unidades de saúde, profissionais, CBOs, serviços e equipes (INE) existentes serão enriquecidos e atualizados{" "}
+            <strong>sem duplicar cadastros</strong>.
+          </p>
+        </div>
+      ),
+      textoConfirmar: "Sim, sincronizar com o CNES",
+      variante: "primary",
+    });
+    if (!confirmado) return;
+
+    setCnesSyncBusy(true);
+    try {
+      const res = await sincronizarCnesOnline(false);
+      setCnesResumo(res);
+      setCnesAvisosAbertos(false);
+      setCnesOk(
+        `Sincronização CNES concluída (${formatarOrigemCnes(res.origem)} · IBGE ${res.codigo_ibge}).`
+      );
+      await carregarCnesStatus();
+    } catch (e: unknown) {
+      setCnesErro(msgErro(e, "Falha ao sincronizar com o CNES (DEMAS)."));
+      await carregarCnesStatus();
+    } finally {
+      setCnesSyncBusy(false);
+    }
+  }
+
+  async function handleImportarCnes() {
+    setCnesErro("");
+    setCnesOk("");
+    if (!cnesArquivo) {
+      setCnesErro("Selecione um arquivo CNES (.zip, .xml ou .bck) antes de importar.");
+      return;
+    }
+    if (!cnesDryRun) {
+      const confirmado = await confirmar({
+        titulo: "Importar arquivo CNES para o banco?",
+        descricao: (
+          <div className="space-y-2">
+            <p>
+              O arquivo <strong className="font-mono">{cnesArquivo.name}</strong> será importado e gravado no banco de dados.
+            </p>
+            <p>
+              Unidades, profissionais e serviços existentes serão enriquecidos e atualizados{" "}
+              <strong>sem duplicar cadastros</strong>. Para simular antes sem gravar, marque o{" "}
+              <em>Modo Prévia</em>.
+            </p>
+          </div>
+        ),
+        textoConfirmar: "Sim, importar e gravar",
+        variante: "warning",
+      });
+      if (!confirmado) return;
+    }
+
+    setCnesImportBusy(true);
+    try {
+      const res = await importarArquivoCnes(cnesArquivo, cnesDryRun);
+      setCnesResumo(res);
+      setCnesAvisosAbertos(false);
+      if (res.dry_run ?? cnesDryRun) {
+        setCnesOk(
+          `Prévia concluída para ${cnesArquivo.name} — nenhuma alteração foi gravada no banco.`
+        );
+      } else {
+        setCnesOk(
+          `Arquivo CNES ${cnesArquivo.name} importado com sucesso (${formatarOrigemCnes(res.origem)}).`
+        );
+        await carregarCnesStatus();
+      }
+    } catch (e: unknown) {
+      setCnesErro(msgErro(e, "Falha ao importar arquivo CNES."));
+      if (!cnesDryRun) {
+        await carregarCnesStatus();
+      }
+    } finally {
+      setCnesImportBusy(false);
     }
   }
 
@@ -604,6 +780,245 @@ function AbaGeral() {
               </Button>
             </div>
           )}
+        </Card>
+
+        <Card className="p-6">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-sus-900/10 pb-4">
+            <div>
+              <p className="flex items-center gap-2 font-display text-base font-bold text-sus-950">
+                <Database className="h-5 w-5 text-teal" /> Integração CNES
+              </p>
+              <p className="mt-1 text-xs text-ink/55">
+                Sincronize unidades, profissionais, CBOs, serviços e equipes (INE) com o CNES oficial (DEMAS) ou importe arquivo local do SCNES.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {cnesStatus?.origem && (
+                <Badge variant="outline">{formatarOrigemCnes(cnesStatus.origem)}</Badge>
+              )}
+              {badgeStatusCnes(cnesStatus?.ultimo_status)}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {/* Status e Código IBGE */}
+            <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-sus-900/10 bg-sand/40 p-3.5 sm:grid-cols-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-ink/50">
+                  IBGE ativo para sincronização
+                </p>
+                <p className="mt-0.5 font-mono text-sm font-bold text-sus-950">
+                  {ibgeSalvoLimpo || "Não configurado"}
+                  {cnesStatus?.cidade ? ` · ${cnesStatus.cidade}${cnesStatus.uf ? `/${cnesStatus.uf}` : ""}` : ""}
+                </p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-ink/50">
+                  Última sincronização / importação
+                </p>
+                <p className="mt-0.5 text-xs font-semibold text-sus-950">
+                  {cnesStatusLoading
+                    ? "Carregando…"
+                    : cnesStatus?.ultima_execucao
+                    ? new Date(cnesStatus.ultima_execucao).toLocaleString("pt-BR")
+                    : "Nunca sincronizado"}
+                </p>
+              </div>
+            </div>
+
+            {ibgeIncompleto && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  O campo <strong>Código IBGE</strong> está vazio ou com menos de 6 dígitos. Preencha em{" "}
+                  <em>Município e Identidade Visual</em> e salve antes de sincronizar online.
+                </span>
+              </div>
+            )}
+
+            {!ibgeIncompleto && ibgeAlteradoNaoSalvo && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>
+                  O Código IBGE no formulário (<strong className="font-mono">{ibgeFormLimpo}</strong>) foi alterado e ainda não foi salvo. Clique em{" "}
+                  <strong>Salvar Configurações Gerais e BPA</strong> para aplicá-lo na sincronização.
+                </span>
+              </div>
+            )}
+
+            {cnesStatus?.ultimo_status === "ERRO" && cnesStatus?.ultimo_erro && !cnesErro && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 whitespace-pre-line">
+                <span className="font-bold">Último erro registrado: </span>
+                {cnesStatus.ultimo_erro}
+              </div>
+            )}
+
+            {/* Sincronização Online */}
+            <div className="rounded-xl border border-sus-900/10 bg-sus-50/50 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900">
+                  Sincronização Online (API DEMAS)
+                </p>
+              </div>
+              <p className="text-xs text-ink/60">
+                Consulta diretamente os dados públicos do CNES para o município configurado sem duplicar unidades ou profissionais já cadastrados.
+              </p>
+              <Button
+                type="button"
+                onClick={handleSincronizarCnes}
+                disabled={cnesSyncBusy || cnesImportBusy || ibgeSalvoLimpo.length < 6}
+                className="w-full"
+              >
+                <RefreshCw className={`h-4 w-4 ${cnesSyncBusy ? "animate-spin" : ""}`} />
+                {cnesSyncBusy ? "Sincronizando com o CNES…" : "Sincronizar com o CNES"}
+              </Button>
+            </div>
+
+            {/* Importação de Arquivo Local */}
+            <div className="rounded-xl border border-sus-900/10 bg-white p-3.5 space-y-3">
+              <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900">
+                Importar Arquivo (ZIP / XML / BCK)
+              </p>
+              <div>
+                <Label>Arquivo do CNES / SCNES (.zip, .xml ou .bck)</Label>
+                <input
+                  ref={cnesInputRef}
+                  type="file"
+                  accept=".zip,.xml,.bck"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] ?? null;
+                    setCnesArquivo(file);
+                    setCnesErro("");
+                    setCnesOk("");
+                  }}
+                  className="w-full rounded-xl border border-sus-900/15 bg-white px-3.5 py-2.5 text-sm text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-sus-900 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+                />
+                {cnesArquivo && (
+                  <p className="mt-1 text-xs text-ink/55">
+                    {cnesArquivo.name} ·{" "}
+                    {cnesArquivo.size >= 1024 * 1024
+                      ? `${(cnesArquivo.size / (1024 * 1024)).toFixed(2)} MB`
+                      : `${Math.max(1, Math.round(cnesArquivo.size / 1024))} KB`}
+                  </p>
+                )}
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-ink/75 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cnesDryRun}
+                  onChange={(e) => setCnesDryRun(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-teal"
+                />
+                <span>
+                  <strong className="text-sus-950">Modo Prévia (simular sem gravar no banco)</strong>
+                  <span className="block text-[11px] text-ink/55">
+                    Analisa o arquivo e exibe quantos registros seriam criados ou atualizados antes de gravar definitivamente.
+                  </span>
+                </span>
+              </label>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleImportarCnes}
+                disabled={cnesImportBusy || cnesSyncBusy || !cnesArquivo}
+                className="w-full"
+              >
+                {cnesImportBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <UploadCloud className="h-4 w-4" />
+                )}
+                {cnesImportBusy ? "Importando arquivo CNES…" : "Importar Arquivo CNES"}
+              </Button>
+            </div>
+
+            {cnesErro && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium leading-relaxed text-red-800 whitespace-pre-line">
+                {cnesErro}
+              </div>
+            )}
+
+            {cnesOk && (
+              <div className="rounded-xl border border-teal/25 bg-teal/10 px-3.5 py-2.5 text-xs font-medium text-teal">
+                {cnesOk}
+              </div>
+            )}
+
+            {/* Relatório detalhado */}
+            {resumoExibido && (
+              <div className="space-y-3 rounded-xl border border-sus-900/10 bg-sand/30 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {resumoExibido.dry_run ? (
+                      <Badge variant="warning">PRÉVIA — nada gravado no banco</Badge>
+                    ) : (
+                      <Badge variant="success">
+                        {cnesResumo ? "Relatório da sincronização" : "Último relatório registrado"}
+                      </Badge>
+                    )}
+                    <Badge variant="outline">{formatarOrigemCnes(resumoExibido.origem)}</Badge>
+                  </div>
+                  <span className="font-mono text-[11px] text-ink/60">
+                    IBGE {resumoExibido.codigo_ibge}
+                    {resumoExibido.executado_em
+                      ? ` · ${new Date(resumoExibido.executado_em).toLocaleString("pt-BR")}`
+                      : ""}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {[
+                    ["Unidades atualizadas", resumoExibido.unidades_atualizadas, "bg-emerald-50 text-emerald-900"],
+                    ["Unidades criadas", resumoExibido.unidades_criadas, "bg-teal-50 text-teal-900"],
+                    ...(typeof resumoExibido.unidades_inalteradas === "number"
+                      ? [["Unidades inalteradas", resumoExibido.unidades_inalteradas, "bg-white text-sus-950"]]
+                      : []),
+                    ["Profissionais atualizados", resumoExibido.profissionais_atualizados, "bg-emerald-50 text-emerald-900"],
+                    ["Profissionais criados", resumoExibido.profissionais_criados, "bg-teal-50 text-teal-900"],
+                    ...(typeof resumoExibido.profissionais_inalterados === "number"
+                      ? [["Profissionais inalterados", resumoExibido.profissionais_inalterados, "bg-white text-sus-950"]]
+                      : []),
+                    ["Serviços sincronizados", resumoExibido.servicos_sincronizados, "bg-sky-50 text-sky-900"],
+                    ["Equipes (INE) sincronizadas", resumoExibido.equipes_ine_sincronizadas, "bg-sky-50 text-sky-900"],
+                  ].map(([rotulo, valor, cls]) => (
+                    <div key={rotulo as string} className={`rounded-xl border border-sus-900/10 px-3 py-2 ${cls}`}>
+                      <p className="text-[10px] font-bold uppercase tracking-wide opacity-65">{rotulo}</p>
+                      <p className="font-display text-lg font-extrabold">{valor}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {resumoExibido.avisos && resumoExibido.avisos.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setCnesAvisosAbertos((v) => !v)}
+                      className="flex w-full items-center justify-between text-xs font-bold text-amber-900"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-700" />
+                        Avisos ({resumoExibido.avisos.length})
+                      </span>
+                      {cnesAvisosAbertos ? (
+                        <ChevronUp className="h-4 w-4 text-amber-800" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-amber-800" />
+                      )}
+                    </button>
+                    {cnesAvisosAbertos && (
+                      <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-amber-200 bg-white p-2 font-mono text-[11px] text-amber-950">
+                        {resumoExibido.avisos.map((aviso, idx) => (
+                          <li key={idx}>{aviso}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </Card>
       </div>
     </div>
