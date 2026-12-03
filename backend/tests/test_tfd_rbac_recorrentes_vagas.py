@@ -391,7 +391,12 @@ def test_remover_passageiro_volta_ou_cancela_fila(session: Session):
     assert f1.status == "aguardando"
 
     tfd_api.remover_passageiro(
-        viagem.id, p2.id, acao="remover_fila", db=session, ator=admin
+        viagem.id,
+        p2.id,
+        acao="remover_fila",
+        motivo="Desistência do paciente",
+        db=session,
+        ator=admin,
     )
     session.refresh(f2)
     assert f2.status == "cancelado"

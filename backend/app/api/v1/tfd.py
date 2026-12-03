@@ -48,6 +48,7 @@ from app.schemas.tfd import (
     ExameLoteOut,
     ExameOut,
     ExamePublicoOut,
+    ExameUpdateIn,
     FaturaIn,
     FaturaOut,
     FiltrosOpcoesOut,
@@ -2235,6 +2236,7 @@ def remover_passageiro(
         pattern="^(voltar_fila|remover_fila)$",
         description="voltar_fila devolve o pedido à fila; remover_fila cancela o pedido.",
     ),
+    motivo: str = "",
     db: Session = Depends(get_db),
     ator: User = Depends(need_perm("tfd_viagens", "excluir")),
 ):
@@ -2245,23 +2247,64 @@ def remover_passageiro(
     obj = db.get(ViagemPaciente, vpid)
     if not obj or obj.viagem_id != vid:
         raise HTTPException(404, "Passageiro não encontrado")
+    motivo_limpo = (motivo or "").strip()
+    if acao == "remover_fila" and not motivo_limpo:
+        raise HTTPException(400, "Informe a justificativa para remover o pedido da fila.")
     if obj.viagem_fila_id:
         fila = db.get(ViagemFila, obj.viagem_fila_id)
         if fila and fila.status == "alocado":
             if acao == "remover_fila":
+                import json as _json
+                from app.models.audit import AuditLog
+
                 fila.status = "cancelado"
-                motivo = (
+                fila.motivo_cancelamento = motivo_limpo[:500]
+                obs_extra = (
                     f"[Removido da viagem #{vid} em {date.today().strftime('%d/%m/%Y')} "
-                    f"por {(getattr(ator, 'nome', '') or getattr(ator, 'username', '') or 'operador')}]"
+                    f"por {(getattr(ator, 'nome', '') or getattr(ator, 'username', '') or 'operador')}: "
+                    f"{motivo_limpo}]"
                 )
                 fila.observacoes = (
-                    f"{fila.observacoes} {motivo}".strip()
+                    f"{fila.observacoes} {obs_extra}".strip()
                     if fila.observacoes
-                    else motivo
+                    else obs_extra
                 )[:500]
+                db.add(AuditLog(
+                    user_id=ator.id,
+                    user_name=(getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador")[:120],
+                    action="TFD_VIAGEM_FILA_CANCEL",
+                    entity="TFD_VIAGEM_FILA",
+                    entity_id=fila.id,
+                    details=_json.dumps({
+                        "evento": "remocao_fila_viagem_por_passageiro",
+                        "motivo": motivo_limpo[:500],
+                        "viagem_id": vid,
+                        "viagem_paciente_id": vpid,
+                        "paciente_id": obj.paciente_id,
+                    }, ensure_ascii=False)[:2000],
+                    timestamp=datetime.now(),
+                ))
             else:
                 fila.status = "aguardando"
             db.add(fila)
+    elif acao == "remover_fila":
+        import json as _json
+        from app.models.audit import AuditLog
+
+        db.add(AuditLog(
+            user_id=ator.id,
+            user_name=(getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador")[:120],
+            action="TFD_VIAGEM_PASSAGEIRO_CANCEL",
+            entity="TFD_VIAGEM_PACIENTE",
+            entity_id=vpid,
+            details=_json.dumps({
+                "evento": "remocao_passageiro_sem_fila",
+                "motivo": motivo_limpo[:500],
+                "viagem_id": vid,
+                "paciente_id": obj.paciente_id,
+            }, ensure_ascii=False)[:2000],
+            timestamp=datetime.now(),
+        ))
     db.delete(obj)
     db.commit()
 
@@ -4615,6 +4658,9 @@ def atualizar_exames_lote(
 ):
     """Atualiza vários pedidos de uma vez — só campos enviados são aplicados."""
     _exigir_perm_editar_exame_tfd(ator)
+    motivo_cancel = (data.motivo_cancelamento or "").strip()
+    if data.status == "cancelado" and not motivo_cancel:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     ids = sorted(set(data.ids))
     objs = {o.id: o for o in db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all()}  # noqa: E712
     from app.services.users import validar_acesso_tipo_fila_tfd
@@ -4673,7 +4719,31 @@ def atualizar_exames_lote(
                 medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
             )
         if data.status:
+            status_anterior = obj.status or ""
             obj.status = data.status
+            if data.status == "cancelado":
+                import json as _json
+                from app.models.audit import AuditLog
+
+                agora = datetime.now()
+                usuario_nome = (ator.nome or ator.username or "Operador")[:120]
+                obj.status_anterior = status_anterior
+                obj.motivo_remocao = motivo_cancel[:500]
+                obj.removido_em = agora
+                obj.removido_por = usuario_nome
+                db.add(AuditLog(
+                    user_id=ator.id,
+                    user_name=usuario_nome,
+                    action="EXAM_CANCEL",
+                    entity="EXAM",
+                    entity_id=obj.id,
+                    details=_json.dumps({
+                        "evento": "cancelamento_agendamento_lote",
+                        "motivo": motivo_cancel[:500],
+                        "exame": (obj.exame or "")[:80],
+                    }, ensure_ascii=False)[:2000],
+                    timestamp=agora,
+                ))
         if data.limpar_data_agendada:
             obj.data_agendada = None
         elif data.data_agendada is not None:
@@ -5371,9 +5441,12 @@ def alterar_prioridade(
 
 @router.put("/exames/{eid}", response_model=ExameOut)
 def atualizar_exame(
-    eid: int, data: ExameIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
+    eid: int, data: ExameUpdateIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
 ):
     _exigir_perm_editar_exame_tfd(ator)
+    motivo_cancel = (data.motivo_cancelamento or "").strip()
+    if data.status == "cancelado" and not motivo_cancel:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     obj = db.get(ExameFila, eid)
     if not obj or not obj.ativo:
         raise HTTPException(404, "Exame não encontrado")
@@ -5399,7 +5472,13 @@ def atualizar_exame(
         exige_ator_prioridade(db, ator, obj)
         obj.justificativa_prioridade = valida_justificativa(data.justificativa_prioridade)
     for k, v in data.model_dump().items():
-        if k in ("prioridade", "justificativa_prioridade", "medico_id", "unidade_saude_id"):
+        if k in (
+            "prioridade",
+            "justificativa_prioridade",
+            "medico_id",
+            "unidade_saude_id",
+            "motivo_cancelamento",
+        ):
             continue
         setattr(obj, k, v)
     if not str(obj.tipo_fila or "").strip():
@@ -5458,6 +5537,28 @@ def atualizar_exame(
         obj.codigo_curto = data.codigo_curto.strip().upper()  # type: ignore[attr-defined]
     if getattr(data, "numero_pedido", ""):
         obj.numero_pedido = str(data.numero_pedido).strip().upper()[:30]
+    if data.status == "cancelado":
+        import json as _json
+        from app.models.audit import AuditLog
+
+        agora = datetime.now()
+        usuario_nome = (ator.nome or ator.username or "Operador")[:120]
+        obj.motivo_remocao = motivo_cancel[:500]
+        obj.removido_em = agora
+        obj.removido_por = usuario_nome
+        db.add(AuditLog(
+            user_id=ator.id,
+            user_name=usuario_nome,
+            action="EXAM_CANCEL",
+            entity="EXAM",
+            entity_id=obj.id,
+            details=_json.dumps({
+                "evento": "cancelamento_agendamento",
+                "motivo": motivo_cancel[:500],
+                "exame": (obj.exame or "")[:80],
+            }, ensure_ascii=False)[:2000],
+            timestamp=agora,
+        ))
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -5566,6 +5667,7 @@ def estornar_recepcao_exame(
 class AtendimentoStatusIn(BaseModel):
     status: str
     resultado: str = ""
+    motivo_cancelamento: str = Field(default="", max_length=500)
 
 
 @router.post("/exames/{eid}/atendimento-status", response_model=ExameOut)
@@ -5576,13 +5678,16 @@ def definir_status_atendimento(
     """Gestão do atendimento: faltou | realizado (+resultado) | cancelado | desistiu.
 
     Aceita a partir de agendado/recepcionado. Resultado obrigatório
-    ao marcar realizado.
+    ao marcar realizado e motivo obrigatório ao cancelar.
     """
     alvo = (data.status or "").strip().lower()
     if alvo in ("desistencia", "desistir"):
         alvo = "desistiu"
     if alvo not in ("faltou", "realizado", "cancelado", "desistiu"):
         raise HTTPException(400, "Status inválido (use faltou, realizado, cancelado ou desistiu).")
+    motivo_cancel = (data.motivo_cancelamento or "").strip()
+    if alvo == "cancelado" and not motivo_cancel:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
     if not obj or not obj.ativo:
         raise HTTPException(404, "Agendamento não encontrado")
@@ -5596,6 +5701,29 @@ def definir_status_atendimento(
         obj.resultado = texto[:2000] if texto else ""
     obj.status_anterior = obj.status or ""
     obj.status = alvo
+    if alvo == "cancelado":
+        import json as _json
+        from app.models.audit import AuditLog
+
+        agora = datetime.now()
+        usuario_nome = (ator.nome or ator.username or "Operador")[:120]
+        obj.motivo_remocao = motivo_cancel[:500]
+        obj.removido_em = agora
+        obj.removido_por = usuario_nome
+        db.add(AuditLog(
+            user_id=ator.id,
+            user_name=usuario_nome,
+            action="EXAM_CANCEL",
+            entity="EXAM",
+            entity_id=obj.id,
+            details=_json.dumps({
+                "evento": "cancelamento_agendamento",
+                "motivo": motivo_cancel[:500],
+                "status_anterior": obj.status_anterior,
+                "exame": (obj.exame or "")[:80],
+            }, ensure_ascii=False)[:2000],
+            timestamp=agora,
+        ))
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -5618,6 +5746,7 @@ class AtendimentoStatusLoteIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=500)
     status: str
     resultado: str = ""
+    motivo_cancelamento: str = Field(default="", max_length=500)
 
 
 @router.post("/exames/recepcionar-lote")
@@ -5697,14 +5826,41 @@ def definir_status_atendimento_lote(
         alvo = "desistiu"
     if alvo not in ("realizado", "faltou", "cancelado", "desistiu"):
         raise HTTPException(400, "Status inválido (use realizado, faltou, cancelado ou desistiu).")
+    motivo_cancel = (data.motivo_cancelamento or "").strip()
+    if alvo == "cancelado" and not motivo_cancel:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     ids = sorted(set(data.ids))
     objs = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all())
     atualizados = 0
+    agora = datetime.now() if alvo == "cancelado" else None
+    usuario_nome = (ator.nome or ator.username or "Operador")[:120]
     for obj in objs:
         if (obj.status or "") in ("agendado", "recepcionado"):
+            obj.status_anterior = obj.status or ""
             obj.status = alvo
             if alvo == "realizado" and data.resultado:
                 obj.resultado = data.resultado[:2000]
+            if alvo == "cancelado":
+                import json as _json
+                from app.models.audit import AuditLog
+
+                obj.motivo_remocao = motivo_cancel[:500]
+                obj.removido_em = agora
+                obj.removido_por = usuario_nome
+                db.add(AuditLog(
+                    user_id=ator.id,
+                    user_name=usuario_nome,
+                    action="EXAM_CANCEL",
+                    entity="EXAM",
+                    entity_id=obj.id,
+                    details=_json.dumps({
+                        "evento": "cancelamento_agendamento_lote",
+                        "motivo": motivo_cancel[:500],
+                        "status_anterior": obj.status_anterior,
+                        "exame": (obj.exame or "")[:80],
+                    }, ensure_ascii=False)[:2000],
+                    timestamp=agora,
+                ))
             db.add(obj)
             atualizados += 1
     db.commit()
@@ -8032,13 +8188,43 @@ def atualizar_fila_viagem(
 
 
 @router.delete("/viagens-fila/{fid}", status_code=204)
-def excluir_fila_viagem(fid: int, db: Session = Depends(get_db), _=Depends(need_perm("tfd_viagens", "excluir"))):
+def excluir_fila_viagem(
+    fid: int,
+    motivo: str = "",
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_viagens", "excluir")),
+):
     obj = db.get(ViagemFila, fid)
     if not obj:
         raise HTTPException(404, "Registro não encontrado")
     if obj.status == "alocado":
         raise HTTPException(400, "Devolva o paciente à fila antes de excluir")
-    db.delete(obj)
+    motivo_limpo = (motivo or "").strip()
+    if not motivo_limpo:
+        raise HTTPException(400, "Informe a justificativa para remover o pedido da fila de viagens.")
+    import json as _json
+    from app.models.audit import AuditLog
+
+    usuario_nome = (getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador")[:120]
+    obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
+    obj.status = "cancelado"
+    obj.motivo_cancelamento = motivo_limpo[:500]
+    obj.observacoes = (f"{obj.observacoes} | {obs_extra}" if obj.observacoes else obs_extra)[:500]
+    db.add(obj)
+    db.add(AuditLog(
+        user_id=ator.id,
+        user_name=usuario_nome,
+        action="TFD_VIAGEM_FILA_CANCEL",
+        entity="TFD_VIAGEM_FILA",
+        entity_id=obj.id,
+        details=_json.dumps({
+            "evento": "cancelamento_fila_viagem",
+            "motivo": motivo_limpo[:500],
+            "paciente_id": obj.paciente_id,
+            "destino": obj.destino,
+        }, ensure_ascii=False)[:2000],
+        timestamp=datetime.now(),
+    ))
     db.commit()
 
 

@@ -73,6 +73,10 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useUndo } from "../../components/UndoToast";
 import { useConfirm } from "../../components/ConfirmDialog";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { rotuloPrioridade } from "../../utils/rotulos";
 import { retornoAutomatico, useDisponibilidade } from "../../hooks/useDisponibilidade";
@@ -226,6 +230,14 @@ export default function QuadroViagens() {
   const [trocaMotorista, setTrocaMotorista] = useState("");
   const [trocaMotoristaId, setTrocaMotoristaId] = useState("");
   const [excluirViagem, setExcluirViagem] = useState<DiaViagem | null>(null);
+  const [filaCancelarAlvo, setFilaCancelarAlvo] = useState<ViagemFila | null>(null);
+  const [filaCancelando, setFilaCancelando] = useState(false);
+  const [removerFilaAlvo, setRemoverFilaAlvo] = useState<{
+    vid: number;
+    passId: number;
+    paciente: string;
+  } | null>(null);
+  const [removendoFila, setRemovendoFila] = useState(false);
   const [reagendar, setReagendar] = useState<{
     vid: number; origem: string; destino: string;
     nome: string; passageiros: number;
@@ -647,23 +659,47 @@ export default function QuadroViagens() {
       .flatMap((d) => d.destinos.flatMap((x) => x.viagens))
       .find((v) => v.id === vid)
       ?.passageiros.find((x) => x.id === passId);
-    const okc = await confirmar({
-      titulo: `Remover ${p?.paciente_nome || "paciente"} da viagem e da fila?`,
-      descricao:
-        "O paciente sai da viagem e o pedido é cancelado/removido da fila de viagens. " +
-        "Use esta opção apenas para lançamentos incorretos que não devem voltar a aguardar.",
-      textoConfirmar: "Remover da fila",
-      variante: "danger",
-    });
-    if (!okc) return;
+    setRemoverFilaAlvo({ vid, passId, paciente: p?.paciente_nome || "paciente" });
+  }
+
+  async function confirmarRemocaoDaFila(valor: JustificativaCancelamentoValor) {
+    if (!removerFilaAlvo) return;
+    const { vid, passId } = removerFilaAlvo;
+    setRemovendoFila(true);
     setErro("");
     try {
-      await tfdRemoverPassageiro(vid, passId, "remover_fila");
+      await tfdRemoverPassageiro(
+        vid,
+        passId,
+        "remover_fila",
+        comporJustificativaCancelamento(valor),
+      );
+      setRemoverFilaAlvo(null);
       await recarregar();
       setOk("Paciente removido da viagem e da fila.");
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao remover da fila.";
       setErro(msg);
+    } finally {
+      setRemovendoFila(false);
+    }
+  }
+
+  async function confirmarExclusaoFila(valor: JustificativaCancelamentoValor) {
+    if (!filaCancelarAlvo) return;
+    const alvo = filaCancelarAlvo;
+    setFilaCancelando(true);
+    setErro("");
+    try {
+      await tfdExcluirFilaViagem(alvo.id, comporJustificativaCancelamento(valor));
+      setFilaCancelarAlvo(null);
+      await recarregar();
+      setOk("Solicitação removida da fila de viagens.");
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao excluir da fila.";
+      setErro(msg);
+    } finally {
+      setFilaCancelando(false);
     }
   }
 
@@ -2425,18 +2461,9 @@ export default function QuadroViagens() {
                           <div className="mt-1 flex gap-1">
                             <button onClick={(ev) => { ev.stopPropagation(); abrirFilaModal(f); }} className="rounded-md p-1 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-3 w-3" /></button>
                             <button
-                              onClick={async (ev) => {
+                              onClick={(ev) => {
                                 ev.stopPropagation();
-                                const ok = await confirmar({
-                                  titulo: "Excluir da fila de viagem",
-                                  descricao: `Deseja realmente remover a solicitação de ${f.paciente_nome} da fila de viagem para ${f.destino}?`,
-                                  textoConfirmar: "Sim, Excluir",
-                                  variante: "danger",
-                                });
-                                if (ok) {
-                                  await tfdExcluirFilaViagem(f.id);
-                                  recarregar();
-                                }
+                                setFilaCancelarAlvo(f);
                               }}
                               className="rounded-md p-1 text-red-600 hover:bg-red-50"
                               title="Excluir"
@@ -4113,6 +4140,32 @@ export default function QuadroViagens() {
           </div>
         );
       })()}
+
+      <JustificativaCancelamentoModal
+        aberto={!!filaCancelarAlvo}
+        onClose={() => setFilaCancelarAlvo(null)}
+        onConfirm={confirmarExclusaoFila}
+        titulo="Remover solicitação da fila de viagens"
+        pacienteNome={filaCancelarAlvo?.paciente_nome}
+        identificacao={
+          filaCancelarAlvo
+            ? `${filaCancelarAlvo.destino}${filaCancelarAlvo.unidade ? ` · ${filaCancelarAlvo.unidade}` : ""}`
+            : undefined
+        }
+        textoConfirmar="Remover da fila"
+        processando={filaCancelando}
+      />
+
+      <JustificativaCancelamentoModal
+        aberto={!!removerFilaAlvo}
+        onClose={() => setRemoverFilaAlvo(null)}
+        onConfirm={confirmarRemocaoDaFila}
+        titulo="Remover paciente da viagem e da fila"
+        pacienteNome={removerFilaAlvo?.paciente}
+        identificacao="O pedido será cancelado e não voltará a aguardar na fila."
+        textoConfirmar="Remover da fila"
+        processando={removendoFila}
+      />
     </div>
   );
 }

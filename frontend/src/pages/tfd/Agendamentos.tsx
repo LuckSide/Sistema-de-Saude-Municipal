@@ -49,6 +49,10 @@ import ExportarExcel from "../../components/ExportarExcel";
 import BotaoWhatsApp from "../../components/BotaoWhatsApp";
 import ModalLeituraRapidaQR from "../../components/ModalLeituraRapidaQR";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { Combobox, type ComboOption } from "../../components/ui/combobox";
 import { formatarSubMedico, isMedicoGenericoNome, keywordsMedico } from "../../utils/medicos";
@@ -123,6 +127,10 @@ export default function Agendamentos() {
   const [selMulti, setSelMulti] = useState<number[]>([]);
   const [recepcionandoLote, setRecepcionandoLote] = useState(false);
   const [modalLoteStatus, setModalLoteStatus] = useState<"realizado" | "faltou" | "cancelado" | "desistiu" | null>(null);
+  const [cancelamentoJust, setCancelamentoJust] = useState<
+    { tipo: "individual" } | { tipo: "lote" } | null
+  >(null);
+  const [cancelandoJust, setCancelandoJust] = useState(false);
   const [resultadoLote, setResultadoLote] = useState("");
   const [salvandoLote, setSalvandoLote] = useState(false);
 
@@ -388,13 +396,25 @@ export default function Agendamentos() {
   }
 
   // Ação de Status / Desfecho em Lote
-  async function executarStatusLote(status: "realizado" | "faltou" | "cancelado" | "desistiu") {
+  async function executarStatusLote(
+    status: "realizado" | "faltou" | "cancelado" | "desistiu",
+    motivoCancelamento?: string,
+  ) {
     if (selMulti.length === 0) return;
+    if (status === "cancelado" && !motivoCancelamento) {
+      setCancelamentoJust({ tipo: "lote" });
+      return;
+    }
     setSalvandoLote(true);
     setErro("");
     setOk("");
     try {
-      const res = await tfdAtendimentoStatusLote(selMulti, status, resultadoLote);
+      const res = await tfdAtendimentoStatusLote(
+        selMulti,
+        status,
+        resultadoLote,
+        motivoCancelamento,
+      );
       const rotulo =
         status === "realizado"
           ? "concluído(s) como realizado"
@@ -465,14 +485,26 @@ export default function Agendamentos() {
     }
   }
 
-  async function acaoStatus(status: "faltou" | "realizado" | "cancelado" | "desistiu") {
+  async function acaoStatus(
+    status: "faltou" | "realizado" | "cancelado" | "desistiu",
+    motivoCancelamento?: string,
+  ) {
     if (!sel) return;
+    if (status === "cancelado" && !motivoCancelamento) {
+      setCancelamentoJust({ tipo: "individual" });
+      return;
+    }
     const alvo = sel;
     const statusAntes = alvo.status;
     setAgindo(true);
     setErroModal("");
     try {
-      await tfdAtendimentoStatus(alvo.id, status, status === "realizado" && resultado.trim() ? resultado.trim() : undefined);
+      await tfdAtendimentoStatus(
+        alvo.id,
+        status,
+        status === "realizado" && resultado.trim() ? resultado.trim() : undefined,
+        motivoCancelamento,
+      );
       setSel(null);
       setOk(
         status === "faltou"
@@ -521,6 +553,25 @@ export default function Agendamentos() {
       setErroModal(msg);
     } finally {
       setAgindo(false);
+    }
+  }
+
+  async function confirmarJustificativaCancelamento(
+    valor: JustificativaCancelamentoValor,
+  ) {
+    const modo = cancelamentoJust;
+    if (!modo) return;
+    const motivo = comporJustificativaCancelamento(valor);
+    setCancelandoJust(true);
+    try {
+      if (modo.tipo === "lote") {
+        await executarStatusLote("cancelado", motivo);
+      } else {
+        await acaoStatus("cancelado", motivo);
+      }
+      setCancelamentoJust(null);
+    } finally {
+      setCancelandoJust(false);
     }
   }
 
@@ -2048,6 +2099,29 @@ export default function Agendamentos() {
           </div>
         </div>
       )}
+
+      <JustificativaCancelamentoModal
+        aberto={!!cancelamentoJust}
+        onClose={() => setCancelamentoJust(null)}
+        onConfirm={confirmarJustificativaCancelamento}
+        titulo={
+          cancelamentoJust?.tipo === "lote"
+            ? "Cancelar agendamentos selecionados"
+            : "Cancelar agendamento"
+        }
+        pacienteNome={
+          cancelamentoJust?.tipo === "individual" ? sel?.paciente_nome : undefined
+        }
+        identificacao={
+          cancelamentoJust?.tipo === "individual"
+            ? sel
+              ? `${sel.codigo_curto || `#${sel.id}`} · ${sel.exame}`
+              : undefined
+            : `${selMulti.length} agendamento(s) selecionado(s)`
+        }
+        textoConfirmar="Cancelar agendamento"
+        processando={cancelandoJust}
+      />
     </div>
   );
 }

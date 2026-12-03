@@ -56,10 +56,13 @@ import { Combobox, type ComboOption } from "../../components/ui/combobox";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
-import { useConfirm } from "../../components/ConfirmDialog";
 import { useUndo } from "../../components/UndoToast";
 import ModalPedidosInelegiveis from "../../components/ModalPedidosInelegiveis";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import { acoesEfetivas, filtrarTiposFilaPermitidos, podeCancelarPedido, type Acao } from "../../permissoes";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { copiarTextoClipboard } from "../../utils/clipboard";
@@ -131,7 +134,6 @@ function hojeISO(): string {
 }
 
 export default function FilaPsf() {
-  const { confirmar } = useConfirm();
   const auth = useAuth();
   const { user, can, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, retroativoBloqueado } = auth;
   const { notificarUndo } = useUndo();
@@ -160,6 +162,8 @@ export default function FilaPsf() {
   const [modalInelegiveisAberto, setModalInelegiveisAberto] = useState(false);
   const [itemEditando, setItemEditando] = useState<FilaPsfItem | null>(null);
   const [detalheItem, setDetalheItem] = useState<FilaPsfItem | null>(null);
+  const [cancelarAlvo, setCancelarAlvo] = useState<FilaPsfItem | null>(null);
+  const [cancelando, setCancelando] = useState(false);
   const [pedidoCriado, setPedidoCriado] = useState<FilaPsfItem | null>(null);
   const [pedidoCopiado, setPedidoCopiado] = useState(false);
   const [comprovanteFilaId, setComprovanteFilaId] = useState<number | null>(null);
@@ -718,25 +722,23 @@ export default function FilaPsf() {
     }
   }
 
-  async function excluir(id: number) {
-    const ok = await confirmar({
-      titulo: "Remover pedido da fila",
-      descricao: "Deseja realmente remover este pedido da fila de exames?",
-      textoConfirmar: "Sim, Remover",
-      variante: "danger",
-    });
-    if (!ok) return;
+  async function excluir(valor: JustificativaCancelamentoValor) {
+    if (!cancelarAlvo) return;
+    setCancelando(true);
     try {
-      await filaPsfExcluir(id, "Cancelado pelo usuário na fila de exames");
+      await filaPsfExcluir(cancelarAlvo.id, comporJustificativaCancelamento(valor));
       setOk("Pedido removido da fila.");
       setSelecionados((s) => {
         const n = new Set(s);
-        n.delete(id);
+        n.delete(cancelarAlvo.id);
         return n;
       });
+      setCancelarAlvo(null);
       await carregar();
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Erro ao remover pedido.");
+    } finally {
+      setCancelando(false);
     }
   }
 
@@ -1394,7 +1396,7 @@ export default function FilaPsf() {
                           ) && (
                           <button
                             type="button"
-                            onClick={() => excluir(f.id)}
+                            onClick={() => setCancelarAlvo(f)}
                             className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 transition"
                             title="Remover da fila"
                           >
@@ -2124,6 +2126,14 @@ export default function FilaPsf() {
                   <p className="italic text-ink/70 bg-sand/20 rounded-xl p-2">{detalheItem.obs}</p>
                 </div>
               )}
+              {detalheItem.motivo_cancelamento && (
+                <div className="mt-1">
+                  <span className="text-ink/45 block mb-0.5">Motivo do cancelamento:</span>
+                  <p className="font-medium text-red-700 bg-red-50 border border-red-100 rounded-xl p-2">
+                    {detalheItem.motivo_cancelamento}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Listagem Completa de Exames */}
@@ -2363,6 +2373,23 @@ export default function FilaPsf() {
           titulo="Auditoria & Baixa de Pedidos Inelegíveis (Fila PSF)"
         />
       )}
+
+      <JustificativaCancelamentoModal
+        aberto={!!cancelarAlvo}
+        onClose={() => setCancelarAlvo(null)}
+        onConfirm={excluir}
+        titulo="Remover pedido da fila de exames"
+        pacienteNome={cancelarAlvo?.paciente_nome}
+        identificacao={
+          cancelarAlvo
+            ? `${cancelarAlvo.codigo_solicitacao || `#${cancelarAlvo.id}`}${
+                cancelarAlvo.especialidade ? ` · ${cancelarAlvo.especialidade}` : ""
+              }`
+            : undefined
+        }
+        textoConfirmar="Remover pedido"
+        processando={cancelando}
+      />
     </div>
   );
 }

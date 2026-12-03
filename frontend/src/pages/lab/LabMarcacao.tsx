@@ -54,7 +54,10 @@ import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
 import { podeCancelarPedido } from "../../permissoes";
-import { useConfirm } from "../../components/ConfirmDialog";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import { useUndo } from "../../components/UndoToast";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import {
@@ -67,7 +70,6 @@ import {
 type ItemLote = { sigtap: SigtapProc; quantidade: number };
 
 export default function LabMarcacao() {
-  const { confirmar } = useConfirm();
   const { notificarUndo } = useUndo();
   const { user, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos } = useAuth();
   const [labs, setLabs] = useState<Laboratorio[]>([]);
@@ -105,6 +107,8 @@ export default function LabMarcacao() {
   const [buscando, setBuscando] = useState(false);
   const [pedidosEncontrados, setPedidosEncontrados] = useState<SolicMestre[]>([]);
   const [comprovanteModalId, setComprovanteModalId] = useState<number | null>(null);
+  const [cancelarSolicId, setCancelarSolicId] = useState<number | null>(null);
+  const [cancelandoSolic, setCancelandoSolic] = useState(false);
 
   // Modal e Estados de Edição do Pedido Marcado
   const [modalEditar, setModalEditar] = useState(false);
@@ -670,22 +674,20 @@ export default function LabMarcacao() {
     }
   }
 
-  async function cancelarPedido(id: number) {
-    const ok = await confirmar({
-      titulo: `Cancelar agendamento #${id}`,
-      descricao: `Deseja realmente cancelar o agendamento do pedido #${id}?`,
-      textoConfirmar: "Sim, Cancelar",
-      variante: "danger",
-    });
-    if (!ok) return;
+  async function cancelarPedido(valor: JustificativaCancelamentoValor) {
+    if (cancelarSolicId === null) return;
+    setCancelandoSolic(true);
     try {
-      await labCancelarSolicitacao(id, "Cancelado pelo usuário na marcação");
-      setOk(`Pedido #${id} cancelado com sucesso.`);
+      await labCancelarSolicitacao(cancelarSolicId, comporJustificativaCancelamento(valor));
+      setOk(`Pedido #${cancelarSolicId} cancelado com sucesso.`);
       setPedidosEncontrados((atual) =>
-        atual.map((p) => (p.id === id ? { ...p, status: "cancelado" } : p))
+        atual.map((p) => (p.id === cancelarSolicId ? { ...p, status: "cancelado" } : p))
       );
+      setCancelarSolicId(null);
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Falha ao cancelar agendamento.");
+    } finally {
+      setCancelandoSolic(false);
     }
   }
 
@@ -1014,7 +1016,7 @@ export default function LabMarcacao() {
                         ) && (
                         <Button
                           type="button"
-                          onClick={() => cancelarPedido(m.id)}
+                          onClick={() => setCancelarSolicId(m.id)}
                           className="border border-red-200 bg-white text-red-600 hover:bg-red-50 !h-9 text-xs"
                           title="Cancelar Agendamento"
                         >
@@ -1758,6 +1760,21 @@ export default function LabMarcacao() {
           onClose={() => setComprovanteModalId(null)}
         />
       )}
+
+      <JustificativaCancelamentoModal
+        aberto={cancelarSolicId !== null}
+        onClose={() => setCancelarSolicId(null)}
+        onConfirm={cancelarPedido}
+        titulo="Cancelar agendamento laboratorial"
+        pacienteNome={
+          pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.paciente_nome
+        }
+        identificacao={
+          cancelarSolicId !== null ? `Pedido #${cancelarSolicId}` : undefined
+        }
+        textoConfirmar="Cancelar agendamento"
+        processando={cancelandoSolic}
+      />
     </div>
   );
 }

@@ -1537,6 +1537,9 @@ def _formatar_fila_out(
         data_pedido=o.data_pedido or o.data_solicitacao,
         justificativa=o.justificativa,
         observacoes=o.observacoes,
+        motivo_cancelamento=getattr(o, "motivo_cancelamento", "") or (
+            o.observacoes if (o.status or "").strip().lower() == "cancelado" else ""
+        ),
         status=o.status,
         prioridade=o.prioridade,
         sigtap_ids=sids,
@@ -1993,6 +1996,9 @@ def atualizar_status_fila(
     if data.status == "agendado":
         raise HTTPException(400, "Use a agenda p/ agendar a fila")
     obj.status = data.status
+    motivo_limpo = (getattr(data, "motivo", "") or "").strip()
+    if data.status == "cancelado" and motivo_limpo:
+        obj.motivo_cancelamento = motivo_limpo[:500]
     return _finalizar_retorno_fila_psf(db, obj)
 
 
@@ -2366,10 +2372,13 @@ def excluir_fila(
     )
     if (obj.status or "").strip().lower() not in ("na_fila", "aguardando", "pendente", ""):
         raise HTTPException(400, "Só fila em espera pode ser removida")
-    motivo_limpo = (motivo or "").strip() or "Cancelado pelo usuário"
+    motivo_limpo = (motivo or "").strip()
+    if not motivo_limpo:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120]
     obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
     obj.observacoes = (f"{obj.observacoes} | {obs_extra}" if obj.observacoes else obs_extra)[:500]
+    obj.motivo_cancelamento = motivo_limpo[:500]
     obj.status = "cancelado"
     db.add(obj)
     db.add(AuditLog(
@@ -2747,7 +2756,9 @@ def cancelar_solicitacao(
         status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
     )
 
-    motivo_limpo = (motivo or "").strip() or "Cancelado pelo usuário"
+    motivo_limpo = (motivo or "").strip()
+    if not motivo_limpo:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
     usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120]
 
     # Transição atômica de status no banco para evitar race condition / decremento duplo
@@ -2780,6 +2791,8 @@ def cancelar_solicitacao(
             fila = db.get(FilaPsf, m.origem_fila_id)
             if fila:
                 fila.status = "cancelado"
+                if motivo_limpo:
+                    fila.motivo_cancelamento = motivo_limpo[:500]
                 db.add(fila)
         db.expire(m)
         m_ref = db.get(SolicitacaoMestre, mid)

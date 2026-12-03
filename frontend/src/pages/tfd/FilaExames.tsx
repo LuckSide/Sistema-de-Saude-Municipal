@@ -48,6 +48,10 @@ import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Timeline from "../../components/Timeline";
 import { Combobox, type ComboOption } from "../../components/ui/combobox";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import PerfilPaciente from "../../components/PerfilPaciente";
@@ -284,7 +288,6 @@ export default function FilaExames() {
     return () => window.clearTimeout(t);
   }, [toast]);
   const [removerAlvo, setRemoverAlvo] = useState<Exame | null>(null);
-  const [removerMotivo, setRemoverMotivo] = useState("");
   const [removendo, setRemovendo] = useState(false);
   const [comprovante, setComprovante] = useState<Exame | null>(null);
   const [modalLeituraQR, setModalLeituraQR] = useState(false);
@@ -1239,19 +1242,13 @@ export default function FilaExames() {
     }
   }
 
-  async function excluir() {
+  async function excluir(valor: JustificativaCancelamentoValor) {
     if (!removerAlvo) return;
-    const motivo = removerMotivo.trim();
-    if (!motivo) {
-      setErro("Informe o motivo da remoção da fila.");
-      return;
-    }
     setRemovendo(true);
     try {
-      await tfdExcluirExame(removerAlvo.id, motivo);
+      await tfdExcluirExame(removerAlvo.id, comporJustificativaCancelamento(valor));
       setOk("Removido da fila (registro preservado na linha do tempo).");
       setRemoverAlvo(null);
-      setRemoverMotivo("");
       setSel((ids) => ids.filter((x) => x !== removerAlvo.id));
       await carregar();
       carregarOpcoes().catch(() => {});
@@ -1863,7 +1860,7 @@ export default function FilaExames() {
                   )}
                   <button onClick={() => abrirModal(e.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
                   {podeCancelarPedido(user, e, ["tfd_exames", "tfd_agenda"], ["tfd_fila_lancamento"], ["aguardando", "pendente", "na_fila", ""]) && (
-                    <button onClick={() => { setRemoverAlvo(e); setRemoverMotivo(""); setErro(""); }} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Remover da fila"><Trash2 className="h-4 w-4" /></button>
+                    <button onClick={() => { setRemoverAlvo(e); setErro(""); }} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Remover da fila"><Trash2 className="h-4 w-4" /></button>
                   )}
                 </div></td>
               </tr>
@@ -2093,38 +2090,20 @@ export default function FilaExames() {
           </div>
         </div>
       )}
-      {removerAlvo && (
-        <div className="fixed inset-0 z-[60] grid place-items-center bg-sus-950/50 p-4 print:hidden" onClick={() => setRemoverAlvo(null)}>
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <p className="font-display text-base font-bold text-sus-950">Remover da fila de espera</p>
-              <button onClick={() => setRemoverAlvo(null)} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
-            </div>
-            <p className="mb-3 text-sm text-ink/60">{removerAlvo.paciente_nome} · {removerAlvo.exame}</p>
-            <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              O registro é preservado (soft delete) e a remoção entra na linha do tempo do paciente com responsável, data/hora e motivo.
-            </p>
-            <div>
-              <Label>Motivo/justificativa da remoção *</Label>
-              <textarea
-                value={removerMotivo}
-                onChange={(e) => setRemoverMotivo(e.target.value)}
-                rows={4}
-                maxLength={500}
-                placeholder="Descreva o motivo da remoção…"
-                className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal"
-              />
-            </div>
-            {erro && <p className="mt-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => setRemoverAlvo(null)} className="flex-1 rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-semibold text-sus-900 hover:bg-sand">Cancelar</button>
-              <button onClick={excluir} disabled={removendo} className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white hover:brightness-110 disabled:opacity-50">
-                {removendo ? "Removendo…" : "Confirmar remoção"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <JustificativaCancelamentoModal
+        aberto={!!removerAlvo}
+        onClose={() => setRemoverAlvo(null)}
+        onConfirm={excluir}
+        titulo="Remover pedido da fila de espera"
+        pacienteNome={removerAlvo?.paciente_nome}
+        identificacao={
+          removerAlvo
+            ? `${removerAlvo.codigo_curto || `#${removerAlvo.id}`} · ${removerAlvo.exame}`
+            : undefined
+        }
+        textoConfirmar="Remover pedido"
+        processando={removendo}
+      />
       {modal && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-sus-950/50 p-4 print:hidden" {...modalBackdrop}>
           <div

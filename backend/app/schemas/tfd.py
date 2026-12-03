@@ -443,6 +443,7 @@ class ViagemFilaOut(ViagemFilaIn):
     paciente_nome: str = ""
     paciente_cpf: str = ""
     paciente_nascimento: date | None = None
+    motivo_cancelamento: str = ""
 
 
 class ViagemFilaLoteIn(BaseModel):
@@ -507,11 +508,18 @@ class ExameIn(ExameBase):
         return s
 
 
+class ExameUpdateIn(ExameIn):
+    """Atualização de pedido com motivo opcional de cancelamento (aditivo)."""
+
+    motivo_cancelamento: str = Field(default="", max_length=500)
+
+
 class ExameLoteIn(BaseModel):
     """Atualização em lote: só campos enviados são aplicados."""
 
     ids: list[int] = Field(min_length=1, max_length=200)
     status: str = Field(default="", pattern="^(|aguardando|agendado|recepcionado|realizado|faltou|cancelado|desistiu)$")
+    motivo_cancelamento: str = Field(default="", max_length=500)
     data_agendada: date | None = None
     hora_agendada: str = Field(default="", max_length=5)
     medico_id: int | None = None

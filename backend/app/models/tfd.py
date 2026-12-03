@@ -213,6 +213,8 @@ class ViagemFila(SQLModel, table=True):
     status: str = Field(default="aguardando", max_length=20, index=True)  # aguardando|alocado|cancelado
     exame_fila_id: int | None = Field(default=None, index=True)
     observacoes: str = Field(default="", max_length=500)
+    # Motivo formal do cancelamento/remoção da fila (aditivo).
+    motivo_cancelamento: str = Field(default="", max_length=500)
     criado_por: str = Field(default="", max_length=120)
     created_at: datetime = Field(
         default_factory=datetime.utcnow,

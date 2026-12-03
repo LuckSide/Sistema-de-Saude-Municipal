@@ -1144,6 +1144,7 @@ export type ViagemFila = {
   status: string;
   exame_fila_id: number | null;
   observacoes: string;
+  motivo_cancelamento?: string;
   paciente_nome: string;
   paciente_cpf: string;
   paciente_nascimento: string | null;
@@ -1217,8 +1218,8 @@ export const tfdAtualizarFilaViagemLote = (p: ViagemFilaLoteIn) =>
     "/api/tfd/viagens-fila/lote",
     p,
   ).then((r) => r.data);
-export const tfdExcluirFilaViagem = (id: number) =>
-  api.delete(`/api/tfd/viagens-fila/${id}`);
+export const tfdExcluirFilaViagem = (id: number, motivo?: string) =>
+  api.delete(`/api/tfd/viagens-fila/${id}`, { params: motivo ? { motivo } : undefined });
 export const tfdPuxarAgendados = (data?: string, ids?: number[]) =>
   api.post<{ criados: number; ignorados: number }>(
     "/api/tfd/viagens-fila/puxar-agendados",
@@ -1370,6 +1371,7 @@ export type Exame = {
   criado_por_nome?: string;
   agendado_por?: string;
   agendado_por_nome?: string;
+  motivo_cancelamento?: string;
 };
 
 export type ExamePublico = {
@@ -1551,8 +1553,11 @@ export const tfdRemoverPassageiro = (
   viagemId: number,
   pid: number,
   acao: "voltar_fila" | "remover_fila" = "voltar_fila",
+  motivo?: string,
 ) =>
-  api.delete(`/api/tfd/viagens/${viagemId}/passageiros/${pid}`, { params: { acao } });
+  api.delete(`/api/tfd/viagens/${viagemId}/passageiros/${pid}`, {
+    params: motivo ? { acao, motivo } : { acao },
+  });
 
 export type ViagemRecorrentePaciente = {
   id?: number;
@@ -1880,6 +1885,7 @@ export const tfdAlterarPrioridade = (id: number, p: { prioridade: string; justif
 export type ExameLotePayload = {
   ids: number[];
   status?: string;
+  motivo_cancelamento?: string;
   data_agendada?: string | null;
   hora_agendada?: string;
   medico_id?: number;
@@ -2197,8 +2203,19 @@ export const tfdRecepcionarExame = (id: number, cid_codigo?: string, cid_descric
   api.post<Exame>(`/api/tfd/exames/${id}/recepcionar`, { cid_codigo, cid_descricao }).then((r) => r.data);
 export const tfdEstornarRecepcaoExame = (id: number) =>
   api.post<Exame>(`/api/tfd/exames/${id}/estornar-recepcao`).then((r) => r.data);
-export const tfdAtendimentoStatus = (id: number, status: "faltou" | "realizado" | "cancelado" | "desistiu", resultado?: string) =>
-  api.post<Exame>(`/api/tfd/exames/${id}/atendimento-status`, { status, resultado: resultado ?? "" }).then((r) => r.data);
+export const tfdAtendimentoStatus = (
+  id: number,
+  status: "faltou" | "realizado" | "cancelado" | "desistiu",
+  resultado?: string,
+  motivo_cancelamento?: string,
+) =>
+  api
+    .post<Exame>(`/api/tfd/exames/${id}/atendimento-status`, {
+      status,
+      resultado: resultado ?? "",
+      motivo_cancelamento: motivo_cancelamento ?? "",
+    })
+    .then((r) => r.data);
 export const tfdRecepcionarLote = (
   ids: number[],
   itens?: { id: number; cid_codigo?: string; cid_descricao?: string }[],
@@ -2211,8 +2228,20 @@ export const tfdRecepcionarLote = (
       cids: cids ?? {},
     })
     .then((r) => r.data);
-export const tfdAtendimentoStatusLote = (ids: number[], status: "faltou" | "realizado" | "cancelado" | "desistiu", resultado?: string) =>
-  api.post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/atendimento-status-lote", { ids, status, resultado: resultado ?? "" }).then((r) => r.data);
+export const tfdAtendimentoStatusLote = (
+  ids: number[],
+  status: "faltou" | "realizado" | "cancelado" | "desistiu",
+  resultado?: string,
+  motivo_cancelamento?: string,
+) =>
+  api
+    .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/atendimento-status-lote", {
+      ids,
+      status,
+      resultado: resultado ?? "",
+      motivo_cancelamento: motivo_cancelamento ?? "",
+    })
+    .then((r) => r.data);
 
 export interface MetricasAgendados {
   total: number;
@@ -2734,6 +2763,7 @@ export type FilaPsfItem = {
   posicao_fila?: number | null;
   total_fila?: number | null;
   grupo_fila?: string;
+  motivo_cancelamento?: string;
 };
 
 export function mapFila(o: any): FilaPsfItem {
@@ -2764,6 +2794,7 @@ export function mapFila(o: any): FilaPsfItem {
     obs: o.obs ?? o.observacoes ?? "",
     status: o.status ?? "",
     prioridade: o.prioridade ?? "rotina",
+    motivo_cancelamento: o.motivo_cancelamento ?? "",
     criado_em: o.data_solicitacao ?? "",
     sigtap_ids: o.sigtap_ids ?? [],
     exames_nomes: o.exames_nomes ?? [],

@@ -206,6 +206,7 @@ class FilaPsfOut(FilaPsfIn):
     especialidade: str = ""
     status: str = "na_fila"
     prioridade: str = "rotina"
+    motivo_cancelamento: str = ""
     paciente_nome: str = ""
     paciente_cpf: str = ""
     paciente_cns: str = ""
@@ -262,6 +263,7 @@ class BaixaFilaPsfInelegiveisIn(BaseModel):
 
 class FilaPsfStatusIn(BaseModel):
     status: str = Field(pattern="^(na_fila|agendado|cancelado)$")
+    motivo: str = Field(default="", max_length=500)
 
 
 class FilaPsfUpdateIn(BaseModel):
@@ -421,6 +423,7 @@ class SolicMestreOut(BaseModel):
     origem_fila_id: int | None = None
     status_auditoria: str = "pendente_conferencia"
     observacao_laboratorio: str = ""
+    motivo_cancelamento: str = ""
     medico_id: int | None = None
     medico_solicitante: str = ""
     medico_cbo_codigo: str = ""

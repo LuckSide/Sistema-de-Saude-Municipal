@@ -30,6 +30,10 @@ import { useAuth } from "../../hooks/useAuth";
 import { retornoAutomatico, useDisponibilidade } from "../../hooks/useDisponibilidade";
 import { Button, Card, Input, Label, Badge, Select } from "../../components/ui/primitives";
 import { useConfirm } from "../../components/ConfirmDialog";
+import JustificativaCancelamentoModal, {
+  comporJustificativaCancelamento,
+  type JustificativaCancelamentoValor,
+} from "../../components/JustificativaCancelamentoModal";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import MonthPicker from "../../components/MonthPicker";
@@ -69,6 +73,8 @@ export default function TfdViagens() {
   const [mesFiltro, setMesFiltro] = useState("");
   const [anoFiltro, setAnoFiltro] = useState("");
   const [modal, setModal] = useState(false);
+  const [removerFilaAlvo, setRemoverFilaAlvo] = useState<Passageiro | null>(null);
+  const [removendoFila, setRemovendoFila] = useState(false);
   const [modalImportarWord, setModalImportarWord] = useState(false);
   const [modalRecorrentes, setModalRecorrentes] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
@@ -253,30 +259,46 @@ export default function TfdViagens() {
     acao: "voltar_fila" | "remover_fila",
   ) {
     if (!sel) return;
+    if (acao === "remover_fila") {
+      setRemoverFilaAlvo(p);
+      return;
+    }
     const okc = await confirmar({
-      titulo:
-        acao === "voltar_fila"
-          ? `Devolver ${p.paciente_nome} à fila?`
-          : `Remover ${p.paciente_nome} da fila?`,
+      titulo: `Devolver ${p.paciente_nome} à fila?`,
       descricao:
-        acao === "voltar_fila"
-          ? "O paciente sai desta viagem e o pedido volta ao status aguardando na fila de viagens."
-          : "O paciente sai desta viagem e o pedido é cancelado/removido da fila (não volta a aguardar).",
-      textoConfirmar: acao === "voltar_fila" ? "Devolver à fila" : "Remover da fila",
-      variante: acao === "remover_fila" ? "danger" : "primary",
+        "O paciente sai desta viagem e o pedido volta ao status aguardando na fila de viagens.",
+      textoConfirmar: "Devolver à fila",
+      variante: "primary",
     });
     if (!okc) return;
     try {
       await tfdRemoverPassageiro(sel.id, p.id, acao);
       setPass(await tfdPassageiros(sel.id));
       await carregar();
-      setOk(
-        acao === "voltar_fila"
-          ? "Paciente devolvido à fila de viagens."
-          : "Paciente removido da viagem e da fila.",
-      );
+      setOk("Paciente devolvido à fila de viagens.");
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Falha ao remover passageiro.");
+    }
+  }
+
+  async function confirmarRemocaoDaFila(valor: JustificativaCancelamentoValor) {
+    if (!sel || !removerFilaAlvo) return;
+    setRemovendoFila(true);
+    try {
+      await tfdRemoverPassageiro(
+        sel.id,
+        removerFilaAlvo.id,
+        "remover_fila",
+        comporJustificativaCancelamento(valor),
+      );
+      setRemoverFilaAlvo(null);
+      setPass(await tfdPassageiros(sel.id));
+      await carregar();
+      setOk("Paciente removido da viagem e da fila.");
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Falha ao remover passageiro.");
+    } finally {
+      setRemovendoFila(false);
     }
   }
 
@@ -925,6 +947,19 @@ export default function TfdViagens() {
           carregar(1);
           setOk("Viagem gerada a partir de modelo recorrente.");
         }}
+      />
+
+      <JustificativaCancelamentoModal
+        aberto={!!removerFilaAlvo}
+        onClose={() => setRemoverFilaAlvo(null)}
+        onConfirm={confirmarRemocaoDaFila}
+        titulo="Remover paciente da viagem e da fila"
+        pacienteNome={removerFilaAlvo?.paciente_nome}
+        identificacao={
+          sel ? `Viagem ${sel.destino} · ${sel.data_viagem}` : undefined
+        }
+        textoConfirmar="Remover da fila"
+        processando={removendoFila}
       />
     </div>
   );

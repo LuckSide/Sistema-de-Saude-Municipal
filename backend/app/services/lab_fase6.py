@@ -520,6 +520,9 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "origem_fila_id": m.origem_fila_id,
         "status_auditoria": m.status_auditoria,
         "observacao_laboratorio": m.observacao_laboratorio,
+        "motivo_cancelamento": (
+            m.observacao_laboratorio if (m.status or "").strip().lower() == "cancelado" else ""
+        ),
         "medico_id": getattr(m, "medico_id", None),
         "medico_solicitante": getattr(m, "medico_solicitante", ""),
         "medico_cbo_codigo": getattr(m, "medico_cbo_codigo", "") or "",
@@ -618,6 +621,9 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "origem_fila_id": m.origem_fila_id,
             "status_auditoria": m.status_auditoria,
             "observacao_laboratorio": m.observacao_laboratorio,
+            "motivo_cancelamento": (
+                m.observacao_laboratorio if (m.status or "").strip().lower() == "cancelado" else ""
+            ),
             "medico_id": getattr(m, "medico_id", None),
             "medico_solicitante": getattr(m, "medico_solicitante", ""),
             "medico_cbo_codigo": getattr(m, "medico_cbo_codigo", "") or "",

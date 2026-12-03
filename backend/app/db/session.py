@@ -658,6 +658,11 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE lab_fila_psf ADD COLUMN justificativa VARCHAR(500) DEFAULT '' NOT NULL"))
             except Exception:
                 pass
+        if "motivo_cancelamento" not in cols_fila:
+            try:
+                conn.execute(text("ALTER TABLE lab_fila_psf ADD COLUMN motivo_cancelamento VARCHAR(500) DEFAULT '' NOT NULL"))
+            except Exception:
+                pass
         try:
             cols_mestre = [c["name"] for c in inspect(conn).get_columns("lab_solic_mestre")]
         except Exception:
@@ -1025,6 +1030,7 @@ def _init_db_impl() -> None:
             "acompanhante_nome": "VARCHAR(150) DEFAULT '' NOT NULL",
             "acompanhante_cpf": "VARCHAR(14) DEFAULT '' NOT NULL",
             "criado_por": "VARCHAR(120) DEFAULT '' NOT NULL",
+            "motivo_cancelamento": "VARCHAR(500) DEFAULT '' NOT NULL",
         }.items():
             if col not in cols_vf:
                 try:

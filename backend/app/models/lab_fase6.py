@@ -80,6 +80,8 @@ class FilaPsf(SQLModel, table=True):
     prioridade: str = Field(default="rotina", max_length=20, index=True)  # urgente | alta | rotina
     justificativa: str = Field(default="", max_length=500)
     observacoes: str = Field(default="", max_length=500)
+    # Motivo formal do cancelamento/remoção (aditivo; preserva observacoes legadas).
+    motivo_cancelamento: str = Field(default="", max_length=500)
     sigtap_ids_json: str = Field(default="[]")
     lote_id: int | None = Field(default=None, foreign_key="lab_lotes_liberacao.id", index=True)
     fila_id: int | None = Field(default=None, foreign_key="tfd_tipos_fila.id", index=True)
