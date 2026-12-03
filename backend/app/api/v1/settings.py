@@ -2,10 +2,11 @@
 
 import re
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlmodel import Session, select
+from sqlmodel import Session, or_, select
 
 from app.core.deps import get_current_user_senha_ok as get_user_ok, get_db
 from app.db.session import engine
@@ -302,10 +303,14 @@ def obter_exames_permitidos(
             if any(k in nome_upper for k in ("LAB", "SANGUE", "ROTINA")):
                 _anexar_tipo_fila(f, "LABORATORIO")
 
-    # Procedimentos laboratoriais da tabela SIGTAP (Grupo 02, Subgrupo 02 - Diagnóstico Laboratorial Clínico / Sangue)
+    # Procedimentos laboratoriais da tabela SIGTAP (Grupo 02, Subgrupo 02) + códigos com contrato local / habilitação explícita
+    cods_extra = sorted({c for c in (codigos_habilitados + list(valores_combinados.keys())) if c})
+    cond_procs = SigtapProcedimento.codigo.like("0202%")
+    if cods_extra:
+        cond_procs = or_(cond_procs, SigtapProcedimento.codigo.in_(cods_extra))
     procs = db.exec(
         select(SigtapProcedimento)
-        .where(SigtapProcedimento.codigo.like("0202%"))
+        .where(cond_procs)
         .order_by(SigtapProcedimento.descricao)
     ).all()
 
@@ -365,7 +370,11 @@ def salvar_exames_permitidos(
     db.add(s)
 
     # Sincroniza em SigtapProcedimento
-    procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo.like("0202%"))).all()
+    cods_salvar_extra = sorted({c for c in (limpos + list(clean_val_comb.keys())) if c})
+    cond_salvar = SigtapProcedimento.codigo.like("0202%")
+    if cods_salvar_extra:
+        cond_salvar = or_(cond_salvar, SigtapProcedimento.codigo.in_(cods_salvar_extra))
+    procs = db.exec(select(SigtapProcedimento).where(cond_salvar)).all()
     for p in procs:
         alterado = False
         if p.codigo in clean_val_comb:
@@ -520,5 +529,64 @@ async def importar_arquivo_cnes(
             except Exception:
                 pass
         raise HTTPException(status_code=500, detail=msg_erro)
+
+
+# ---------- Importação em Lote de Valor Contrato Local (.doc / .docx / .xlsx / .csv / .pdf) ----------
+
+
+class ContratoLocalItemConfirmarIn(BaseModel):
+    codigo_sigtap: str = Field(..., min_length=1, max_length=20)
+    valor_contrato: float = Field(..., gt=0)
+
+
+class ContratoLocalConfirmarIn(BaseModel):
+    itens: list[ContratoLocalItemConfirmarIn] = Field(default_factory=list)
+    modo: Literal["mesclar", "substituir"] = "mesclar"
+
+
+@router.post("/settings/exames-permitidos/importar-contrato/preview")
+async def preview_importacao_contrato_local(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _user: User = Depends(need_any_perm("cfg_geral", "cfg_exames", acoes=("editar",))),
+):
+    """Lê arquivo contratual (.doc/.docx/.xlsx/.csv/.pdf) e gera prévia cruzada com o SIGTAP sem alterar o banco."""
+    from app.services.contrato_local_import_service import (
+        MAX_CONTRATO_UPLOAD_BYTES,
+        ContratoLocalArquivoError,
+        gerar_previa_importacao_contrato_local,
+    )
+
+    nome_arquivo = (file.filename or "contrato").strip() or "contrato"
+    raw = await file.read(MAX_CONTRATO_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_CONTRATO_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Arquivo excede o limite de {MAX_CONTRATO_UPLOAD_BYTES // (1024 * 1024)} MB.",
+        )
+
+    try:
+        return gerar_previa_importacao_contrato_local(db, nome_arquivo, raw)
+    except ContratoLocalArquivoError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/settings/exames-permitidos/importar-contrato/confirmar")
+def confirmar_importacao_contrato_local_endpoint(
+    payload: ContratoLocalConfirmarIn,
+    db: Session = Depends(get_db),
+    _user: User = Depends(need_any_perm("cfg_geral", "cfg_exames", acoes=("editar",))),
+):
+    """Aplica exclusivamente o Valor Contrato Local (`valor_combinado`), preservando os valores SIGTAP oficiais."""
+    from app.services.contrato_local_import_service import confirmar_importacao_contrato_local
+
+    try:
+        return confirmar_importacao_contrato_local(
+            db,
+            [it.model_dump() for it in payload.itens],
+            modo=payload.modo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 

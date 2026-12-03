@@ -2068,6 +2068,88 @@ export const salvarExamesPermitidos = (dados: string[] | {
     }>("/api/settings/exames-permitidos", payload)
     .then((r) => r.data);
 };
+
+export type ContratoLocalCandidato = {
+  codigo: string;
+  descricao: string;
+  valor_sigtap: number;
+  valor_combinado_atual: number;
+  score: number;
+};
+
+export type ContratoLocalPreviewItem = {
+  linha_id: number;
+  secao: string;
+  item_numero: string;
+  nome_arquivo: string;
+  valor_contrato: number;
+  status: "exato" | "sugerido" | "ambiguo" | "nao_encontrado";
+  confianca: number;
+  codigo_sigtap: string;
+  descricao_sigtap: string;
+  valor_sigtap_atual: number;
+  valor_combinado_atual: number;
+  diferenca_sigtap: number;
+  selecionado_padrao: boolean;
+  conflito_mesmo_sigtap: boolean;
+  candidatos: ContratoLocalCandidato[];
+};
+
+export type ContratoLocalCatalogoOpcao = {
+  codigo: string;
+  descricao: string;
+  valor_sigtap: number;
+  valor_combinado_atual: number;
+};
+
+export type ContratoLocalPreviewOut = {
+  arquivo: string;
+  formato: string;
+  secoes_encontradas: string[];
+  estatisticas: {
+    total_extraidos: number;
+    exatos: number;
+    sugeridos: number;
+    ambiguos: number;
+    nao_encontrados: number;
+    selecionados_padrao: number;
+    conflitos_sigtap: number;
+  };
+  itens: ContratoLocalPreviewItem[];
+  catalogo_opcoes: ContratoLocalCatalogoOpcao[];
+};
+
+export type ContratoLocalConfirmarOut = {
+  ok: boolean;
+  modo: "mesclar" | "substituir";
+  total_recebidos: number;
+  total_atualizados: number;
+  total_valores_combinados_ativos: number;
+  valores_combinados: Record<string, number>;
+};
+
+export const previewImportacaoContratoLocal = (arquivo: File) => {
+  const formData = new FormData();
+  formData.append("file", arquivo);
+  return api
+    .post<ContratoLocalPreviewOut>(
+      "/api/settings/exames-permitidos/importar-contrato/preview",
+      formData,
+      { headers: { "Content-Type": "multipart/form-data" } },
+    )
+    .then((r) => r.data);
+};
+
+export const confirmarImportacaoContratoLocal = (
+  itens: { codigo_sigtap: string; valor_contrato: number }[],
+  modo: "mesclar" | "substituir" = "mesclar",
+) =>
+  api
+    .post<ContratoLocalConfirmarOut>(
+      "/api/settings/exames-permitidos/importar-contrato/confirmar",
+      { itens, modo },
+    )
+    .then((r) => r.data);
 export const tfdRegenerarTokenExame = (id: number) =>
   api.post<Exame>(`/api/tfd/exames/${id}/regenerar-token`).then((r) => r.data);
 export const tfdRecepcionarExame = (id: number, cid_codigo?: string, cid_descricao?: string) =>

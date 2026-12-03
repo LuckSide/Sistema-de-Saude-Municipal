@@ -47,6 +47,7 @@ import GestaoFilas from "./GestaoFilas";
 import GerenciamentoDados from "./GerenciamentoDados";
 import ImportacaoMassaDocumentos from "../components/ImportacaoMassaDocumentos";
 import {
+  confirmarImportacaoContratoLocal,
   exportarBackup,
   fetchCnesStatus,
   fetchExamesPermitidos,
@@ -64,6 +65,7 @@ import {
   labSigtapCriar,
   limparDuplicadosPec,
   pagData,
+  previewImportacaoContratoLocal,
   resetarERessincronizarPec,
   restaurarBackup,
   salvarExamesPermitidos,
@@ -82,6 +84,8 @@ import {
   whatsappTestar,
   type CnesSyncResumo,
   type CnesSyncStatus,
+  type ContratoLocalPreviewItem,
+  type ContratoLocalPreviewOut,
   type ExamePermitidoItem,
   type DiagnosticoConflitosCodigos,
   type ImportFilasOut,
@@ -3160,6 +3164,165 @@ function AbaExamesPermitidos() {
   const [salvandoNovo, setSalvandoNovo] = useState(false);
   const [erroNovo, setErroNovo] = useState("");
 
+  // Importação em lote de Valor Contrato Local (.doc/.docx/.xlsx/.csv/.pdf)
+  type LinhaContratoEditavel = ContratoLocalPreviewItem & {
+    selecionado: boolean;
+    valor_contrato_str: string;
+  };
+  const [modalImportContrato, setModalImportContrato] = useState(false);
+  const [importArquivo, setImportArquivo] = useState<File | null>(null);
+  const [importPrevia, setImportPrevia] = useState<ContratoLocalPreviewOut | null>(null);
+  const [importLinhas, setImportLinhas] = useState<LinhaContratoEditavel[]>([]);
+  const [importCarregando, setImportCarregando] = useState(false);
+  const [importAplicando, setImportAplicando] = useState(false);
+  const [importErro, setImportErro] = useState("");
+  const [importFiltroStatus, setImportFiltroStatus] = useState<
+    "todos" | "selecionados" | "divergentes" | "ambiguo" | "nao_encontrado"
+  >("todos");
+  const [importFiltroSecao, setImportFiltroSecao] = useState<string>("");
+  const [importBusca, setImportBusca] = useState("");
+  const [importModo, setImportModo] = useState<"mesclar" | "substituir">("mesclar");
+  const [importEditandoLinhaId, setImportEditandoLinhaId] = useState<number | null>(null);
+  const [importBuscaCatalogo, setImportBuscaCatalogo] = useState("");
+
+  function abrirModalImportContrato() {
+    setModalImportContrato(true);
+    setImportArquivo(null);
+    setImportPrevia(null);
+    setImportLinhas([]);
+    setImportErro("");
+    setImportFiltroStatus("todos");
+    setImportFiltroSecao("");
+    setImportBusca("");
+    setImportModo("mesclar");
+    setImportEditandoLinhaId(null);
+    setImportBuscaCatalogo("");
+  }
+
+  async function gerarPreviaContrato(fileToParse?: File | null) {
+    const alvo = fileToParse ?? importArquivo;
+    if (!alvo) {
+      setImportErro("Selecione um arquivo (.doc, .docx, .xlsx, .csv ou .pdf) para gerar a prévia.");
+      return;
+    }
+    setImportCarregando(true);
+    setImportErro("");
+    try {
+      const prev = await previewImportacaoContratoLocal(alvo);
+      setImportPrevia(prev);
+      setImportLinhas(
+        prev.itens.map((it) => ({
+          ...it,
+          selecionado: it.selecionado_padrao && Boolean(it.codigo_sigtap),
+          valor_contrato_str: it.valor_contrato.toFixed(2).replace(".", ","),
+        })),
+      );
+      setImportFiltroStatus("todos");
+      setImportFiltroSecao("");
+      setImportEditandoLinhaId(null);
+    } catch (e: unknown) {
+      setImportErro(msgErro(e, "Não foi possível ler os exames/valores deste arquivo."));
+      setImportPrevia(null);
+      setImportLinhas([]);
+    } finally {
+      setImportCarregando(false);
+    }
+  }
+
+  function atualizarVinculoLinha(
+    linhaId: number,
+    codigo: string,
+    descricao: string,
+    valorSigtap: number,
+    valorCombAtual: number,
+  ) {
+    setImportLinhas((prev) =>
+      prev.map((l) => {
+        if (l.linha_id !== linhaId) return l;
+        const vNum = parseFloat(l.valor_contrato_str.replace(/\./g, "").replace(",", ".")) || l.valor_contrato;
+        return {
+          ...l,
+          codigo_sigtap: codigo,
+          descricao_sigtap: descricao,
+          valor_sigtap_atual: valorSigtap,
+          valor_combinado_atual: valorCombAtual,
+          diferenca_sigtap: Math.round((vNum - valorSigtap) * 100) / 100,
+          selecionado: Boolean(codigo),
+        };
+      }),
+    );
+    setImportEditandoLinhaId(null);
+    setImportBuscaCatalogo("");
+  }
+
+  const importLinhasFiltradas = useMemo(() => {
+    const q = importBusca.trim().toLowerCase();
+    return importLinhas.filter((l) => {
+      if (importFiltroSecao && l.secao !== importFiltroSecao) return false;
+      if (importFiltroStatus === "selecionados" && !l.selecionado) return false;
+      if (importFiltroStatus === "divergentes") {
+        if (!l.codigo_sigtap || Math.abs(l.valor_contrato - l.valor_sigtap_atual) < 0.01) return false;
+      }
+      if (importFiltroStatus === "ambiguo" && l.status !== "ambiguo" && !l.conflito_mesmo_sigtap) return false;
+      if (importFiltroStatus === "nao_encontrado" && l.status !== "nao_encontrado") return false;
+      if (q) {
+        const hit =
+          l.nome_arquivo.toLowerCase().includes(q) ||
+          l.codigo_sigtap.toLowerCase().includes(q) ||
+          l.descricao_sigtap.toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      return true;
+    });
+  }, [importLinhas, importFiltroSecao, importFiltroStatus, importBusca]);
+
+  const opcoesCatalogoFiltradas = useMemo(() => {
+    const base = importPrevia?.catalogo_opcoes ?? [];
+    const q = importBuscaCatalogo.trim().toLowerCase();
+    if (!q) return base.slice(0, 30);
+    return base
+      .filter((o) => o.codigo.toLowerCase().includes(q) || o.descricao.toLowerCase().includes(q))
+      .slice(0, 40);
+  }, [importPrevia, importBuscaCatalogo]);
+
+  const codigosSelecionadosMapa = useMemo(() => {
+    const mapa = new Map<string, number>();
+    let duplicadosSelecionados = 0;
+    for (const l of importLinhas) {
+      if (!l.selecionado || !l.codigo_sigtap) continue;
+      const val = parseFloat(l.valor_contrato_str.replace(/\./g, "").replace(",", "."));
+      if (isNaN(val) || val <= 0) continue;
+      if (mapa.has(l.codigo_sigtap)) duplicadosSelecionados += 1;
+      mapa.set(l.codigo_sigtap, Math.round(val * 100) / 100);
+    }
+    return { mapa, duplicadosSelecionados };
+  }, [importLinhas]);
+
+  async function confirmarAplicacaoContratoLocal() {
+    if (codigosSelecionadosMapa.mapa.size === 0) {
+      setImportErro("Selecione ao menos um exame com código SIGTAP vinculado e valor maior que zero.");
+      return;
+    }
+    setImportAplicando(true);
+    setImportErro("");
+    try {
+      const itens = Array.from(codigosSelecionadosMapa.mapa.entries()).map(([codigo_sigtap, valor_contrato]) => ({
+        codigo_sigtap,
+        valor_contrato,
+      }));
+      const resp = await confirmarImportacaoContratoLocal(itens, importModo);
+      setModalImportContrato(false);
+      setOk(
+        `Valor Contrato Local atualizado com sucesso para ${resp.total_recebidos} exame(s) (${resp.total_atualizados} alterado(s), ${resp.total_valores_combinados_ativos} ativo(s) no município). Os valores oficiais SIGTAP/SUS foram preservados.`,
+      );
+      await carregar();
+    } catch (e: unknown) {
+      setImportErro(msgErro(e, "Falha ao aplicar os valores de contrato local."));
+    } finally {
+      setImportAplicando(false);
+    }
+  }
+
   useEffect(() => {
     const termo = buscaSigtapRef.trim();
     if (!modalNovo || !novoSemCodigo || termo.length < 2) {
@@ -3502,6 +3665,15 @@ function AbaExamesPermitidos() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={abrirModalImportContrato}
+              className="gap-1.5 text-xs !h-9 border-teal/40 text-teal hover:bg-teal/10"
+              title="Importa valores negociados de contrato/PPI (.doc, .docx, .xlsx, .csv, .pdf) apenas para o Valor Contrato Local, sem alterar o SIGTAP"
+            >
+              <UploadCloud className="h-4 w-4" />
+              Importar Contrato (.doc / .xlsx / .pdf)
+            </Button>
             <Button
               variant="outline"
               onClick={() => setModalNovo(true)}
@@ -4008,6 +4180,426 @@ function AbaExamesPermitidos() {
               >
                 {salvandoNovo ? "Salvando..." : "Cadastrar no SIGTAP"}
               </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {modalImportContrato && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
+          <Card className="w-full max-w-6xl overflow-hidden bg-white shadow-2xl flex flex-col max-h-[92vh]">
+            <div className="flex items-center justify-between border-b border-sus-900/10 px-6 py-4 bg-sand/40">
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl bg-teal/15 p-2 text-teal">
+                  <UploadCloud className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-bold text-sus-950">
+                    Importar Tabela do Contrato Local (Laboratórios)
+                  </h2>
+                  <p className="text-xs text-ink/65">
+                    Atualiza <strong>exclusivamente o Valor Contrato Local</strong> — os valores oficiais SIGTAP/SUS nunca são alterados.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalImportContrato(false)}
+                disabled={importCarregando || importAplicando}
+                className="rounded-lg p-1.5 text-ink/45 hover:bg-sand hover:text-sus-950"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* Upload + Regras */}
+              <div className="grid gap-3 md:grid-cols-12 md:items-center rounded-xl border border-sus-900/15 bg-sand/25 p-4">
+                <div className="md:col-span-7 space-y-1.5">
+                  <Label className="text-xs font-bold text-sus-950">
+                    Arquivo do Termo de Referência / Contrato (.doc, .docx, .xlsx, .csv ou .pdf)
+                  </Label>
+                  <input
+                    type="file"
+                    accept=".doc,.docx,.xlsx,.csv,.txt,.pdf"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setImportArquivo(f);
+                      if (f) gerarPreviaContrato(f);
+                    }}
+                    className="block w-full text-xs text-ink/80 file:mr-3 file:rounded-lg file:border-0 file:bg-teal file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white hover:file:bg-teal/90 cursor-pointer"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <Label className="text-xs font-bold text-sus-950">Modo de aplicação</Label>
+                  <select
+                    value={importModo}
+                    onChange={(e) => setImportModo(e.target.value as "mesclar" | "substituir")}
+                    className="mt-1 w-full rounded-lg border border-sus-900/20 bg-white px-2.5 py-1.5 text-xs font-semibold text-sus-900 focus:border-teal focus:outline-none"
+                  >
+                    <option value="mesclar">Mesclar (mantém outros já salvos)</option>
+                    <option value="substituir">Substituir todos os contratos locais</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2 flex justify-end pt-4 md:pt-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => gerarPreviaContrato()}
+                    disabled={!importArquivo || importCarregando}
+                    className="gap-1.5 text-xs !h-9"
+                  >
+                    {importCarregando ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Lendo…
+                      </>
+                    ) : (
+                      <>
+                        <Search className="h-3.5 w-3.5" />
+                        Reanalisar
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              {importErro && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-700 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{importErro}</span>
+                </div>
+              )}
+
+              {importCarregando && (
+                <div className="flex items-center justify-center py-10 text-xs text-ink/65">
+                  <Loader2 className="mr-2 h-5 w-5 animate-spin text-teal" />
+                  Extraindo tabelas e cruzando com os exames do SIGTAP…
+                </div>
+              )}
+
+              {importPrevia && !importCarregando && (
+                <>
+                  {/* Resumo e Estatísticas */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="rounded-full bg-sus-900/10 px-2.5 py-1 font-bold text-sus-950">
+                      Extraídos: {importPrevia.estatisticas.total_extraidos} ({importPrevia.formato.toUpperCase()})
+                    </span>
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
+                      Exatos: {importPrevia.estatisticas.exatos}
+                    </span>
+                    <span className="rounded-full bg-teal/15 px-2.5 py-1 font-bold text-teal">
+                      Sugeridos: {importPrevia.estatisticas.sugeridos}
+                    </span>
+                    <span className="rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-800">
+                      Ambíguos / Revisar: {importPrevia.estatisticas.ambiguos}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-1 font-bold text-slate-700">
+                      Não encontrados: {importPrevia.estatisticas.nao_encontrados}
+                    </span>
+                    {importPrevia.estatisticas.conflitos_sigtap > 0 && (
+                      <span className="rounded-full bg-orange-100 px-2.5 py-1 font-bold text-orange-800">
+                        Duplicados no arquivo (PPI vs Lab): {importPrevia.estatisticas.conflitos_sigtap}
+                      </span>
+                    )}
+                    <span className="ml-auto rounded-full bg-teal px-3 py-1 font-bold text-white">
+                      Prontos para gravar: {codigosSelecionadosMapa.mapa.size}
+                    </span>
+                  </div>
+
+                  {/* Filtros */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="w-full sm:w-64">
+                      <Input
+                        placeholder="Filtrar exame ou código SIGTAP..."
+                        value={importBusca}
+                        onChange={(e) => setImportBusca(e.target.value)}
+                        className="text-xs !h-8"
+                      />
+                    </div>
+                    {(
+                      [
+                        ["todos", "Todos"],
+                        ["selecionados", "Selecionados"],
+                        ["divergentes", "Diferentes do SIGTAP"],
+                        ["ambiguo", "Revisar / Conflitos"],
+                        ["nao_encontrado", "Não encontrados"],
+                      ] as const
+                    ).map(([chave, rotulo]) => (
+                      <button
+                        key={chave}
+                        type="button"
+                        onClick={() => setImportFiltroStatus(chave)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                          importFiltroStatus === chave
+                            ? "bg-sus-900 text-white"
+                            : "bg-sand text-sus-900 hover:bg-sand/80"
+                        }`}
+                      >
+                        {rotulo}
+                      </button>
+                    ))}
+                    {importPrevia.secoes_encontradas.length > 1 && (
+                      <select
+                        value={importFiltroSecao}
+                        onChange={(e) => setImportFiltroSecao(e.target.value)}
+                        className="rounded-lg border border-sus-900/20 bg-white px-2.5 py-1 text-[11px] font-bold text-sus-900"
+                      >
+                        <option value="">Todas as seções</option>
+                        {importPrevia.secoes_encontradas.map((sec) => (
+                          <option key={sec} value={sec}>
+                            {sec}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  {/* Tabela de Conferência */}
+                  <div className="max-h-[42vh] overflow-y-auto rounded-xl border border-sus-900/15">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 z-10 border-b border-sus-900/10 bg-sand text-[11px] uppercase text-sus-900/70">
+                        <tr>
+                          <th className="w-10 px-2.5 py-2 text-center">Aplicar</th>
+                          <th className="px-2.5 py-2">Exame no Contrato</th>
+                          <th className="px-2.5 py-2">Vínculo SIGTAP (Somente Valor Contrato Local)</th>
+                          <th className="w-24 px-2.5 py-2 text-right">SIGTAP</th>
+                          <th className="w-32 px-2.5 py-2 text-right">Valor Contrato (R$)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-sus-900/5">
+                        {importLinhasFiltradas.map((l) => {
+                          const semSigtap = !l.codigo_sigtap;
+                          const editando = importEditandoLinhaId === l.linha_id;
+                          return (
+                            <tr
+                              key={l.linha_id}
+                              className={l.selecionado ? "bg-teal/5" : l.conflito_mesmo_sigtap ? "bg-amber-50/40" : ""}
+                            >
+                              <td className="px-2.5 py-2 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={l.selecionado}
+                                  disabled={semSigtap}
+                                  title={semSigtap ? "Vincule um código SIGTAP ao lado para habilitar" : "Incluir na importação"}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setImportLinhas((prev) =>
+                                      prev.map((x) => (x.linha_id === l.linha_id ? { ...x, selecionado: checked } : x)),
+                                    );
+                                  }}
+                                  className="h-4 w-4 accent-teal cursor-pointer disabled:opacity-30"
+                                />
+                              </td>
+                              <td className="px-2.5 py-2 align-top">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="rounded bg-sus-900/10 px-1.5 py-0.5 text-[10px] font-bold text-sus-900">
+                                    {l.secao}{l.item_numero ? ` #${l.item_numero}` : ""}
+                                  </span>
+                                  {l.status === "exato" && (
+                                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                      Exato
+                                    </span>
+                                  )}
+                                  {l.status === "sugerido" && (
+                                    <span className="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-bold text-teal">
+                                      Sugerido ({Math.round(l.confianca * 100)}%)
+                                    </span>
+                                  )}
+                                  {l.status === "ambiguo" && (
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                      Revisar ({Math.round(l.confianca * 100)}%)
+                                    </span>
+                                  )}
+                                  {l.status === "nao_encontrado" && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
+                                      Sem vínculo
+                                    </span>
+                                  )}
+                                  {l.conflito_mesmo_sigtap && (
+                                    <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-800">
+                                      Mesmo SIGTAP em outra seção
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-1 font-medium text-sus-950">{l.nome_arquivo}</div>
+                              </td>
+                              <td className="px-2.5 py-2 align-top">
+                                {!editando ? (
+                                  <div className="space-y-1">
+                                    {l.codigo_sigtap ? (
+                                      <div className="text-ink/85">
+                                        <span className="font-mono font-bold text-sus-950">{l.codigo_sigtap}</span>{" "}
+                                        <span>— {l.descricao_sigtap}</span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-ink/45 italic">Nenhum procedimento vinculado</span>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setImportEditandoLinhaId(l.linha_id);
+                                          setImportBuscaCatalogo("");
+                                        }}
+                                        className="text-[11px] font-bold text-teal hover:underline"
+                                      >
+                                        {l.codigo_sigtap ? "Trocar vínculo SIGTAP" : "+ Vincular SIGTAP"}
+                                      </button>
+                                      {l.candidatos.slice(0, 3).map((c) =>
+                                        c.codigo !== l.codigo_sigtap ? (
+                                          <button
+                                            key={c.codigo}
+                                            type="button"
+                                            onClick={() =>
+                                              atualizarVinculoLinha(
+                                                l.linha_id,
+                                                c.codigo,
+                                                c.descricao,
+                                                c.valor_sigtap,
+                                                c.valor_combinado_atual,
+                                              )
+                                            }
+                                            className="rounded border border-sus-900/15 bg-white px-1.5 py-0.5 text-[10px] text-ink/75 hover:border-teal hover:text-teal"
+                                            title={c.descricao}
+                                          >
+                                            {c.codigo} ({Math.round(c.score * 100)}%)
+                                          </button>
+                                        ) : null,
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-1.5 rounded-lg border border-teal/40 bg-white p-2">
+                                    <div className="flex items-center gap-1.5">
+                                      <Input
+                                        placeholder="Buscar código ou descrição SIGTAP..."
+                                        value={importBuscaCatalogo}
+                                        onChange={(e) => setImportBuscaCatalogo(e.target.value)}
+                                        className="text-xs !h-7 flex-1"
+                                        autoFocus
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setImportEditandoLinhaId(null)}
+                                        className="rounded px-2 py-1 text-[11px] font-bold text-ink/60 hover:bg-sand"
+                                      >
+                                        Fechar
+                                      </button>
+                                    </div>
+                                    <div className="max-h-32 overflow-y-auto divide-y divide-sus-900/5">
+                                      {opcoesCatalogoFiltradas.map((op) => (
+                                        <button
+                                          key={op.codigo}
+                                          type="button"
+                                          onClick={() =>
+                                            atualizarVinculoLinha(
+                                              l.linha_id,
+                                              op.codigo,
+                                              op.descricao,
+                                              op.valor_sigtap,
+                                              op.valor_combinado_atual,
+                                            )
+                                          }
+                                          className="w-full text-left px-2 py-1 text-[11px] hover:bg-teal/10 flex items-center justify-between gap-2"
+                                        >
+                                          <span className="truncate">
+                                            <span className="font-mono font-bold">{op.codigo}</span> — {op.descricao}
+                                          </span>
+                                          <span className="font-mono text-[10px] text-ink/55 shrink-0">
+                                            R$ {op.valor_sigtap.toFixed(2)}
+                                          </span>
+                                        </button>
+                                      ))}
+                                      {opcoesCatalogoFiltradas.length === 0 && (
+                                        <p className="p-2 text-[11px] text-ink/45">Nenhum procedimento encontrado.</p>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2 text-right font-mono text-ink/65 align-top">
+                                {l.codigo_sigtap ? `R$ ${l.valor_sigtap_atual.toFixed(2)}` : "—"}
+                              </td>
+                              <td className="px-2.5 py-2 text-right align-top">
+                                <div className="flex items-center justify-end gap-1">
+                                  <span className="text-[11px] text-ink/45">R$</span>
+                                  <input
+                                    type="text"
+                                    value={l.valor_contrato_str}
+                                    onChange={(e) => {
+                                      const valStr = e.target.value;
+                                      setImportLinhas((prev) =>
+                                        prev.map((x) => (x.linha_id === l.linha_id ? { ...x, valor_contrato_str: valStr } : x)),
+                                      );
+                                    }}
+                                    className="w-20 rounded border border-sus-900/20 bg-white px-2 py-1 text-right font-mono text-xs font-bold text-sus-950 focus:border-teal focus:outline-none"
+                                  />
+                                </div>
+                                {l.valor_combinado_atual > 0 && (
+                                  <div className="mt-0.5 text-[10px] text-ink/50">
+                                    Atual: R$ {l.valor_combinado_atual.toFixed(2)}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {importLinhasFiltradas.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-8 text-center text-xs text-ink/45">
+                              Nenhum item exibido com o filtro atual.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {codigosSelecionadosMapa.duplicadosSelecionados > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                      Há {codigosSelecionadosMapa.duplicadosSelecionados} código(s) SIGTAP selecionado(s) em mais de uma linha (ex.: PPI e Laboratorial). Revise ou desmarque a linha repetida antes de confirmar.
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sus-900/10 bg-sand/30 px-6 py-4">
+              <span className="text-xs text-ink/65">
+                {importPrevia
+                  ? `${codigosSelecionadosMapa.mapa.size} código(s) SIGTAP único(s) serão atualizados apenas no Valor Contrato Local.`
+                  : "Envie o arquivo para conferir os valores antes de gravar."}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setModalImportContrato(false)}
+                  disabled={importAplicando}
+                  className="text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  onClick={confirmarAplicacaoContratoLocal}
+                  disabled={!importPrevia || importAplicando || codigosSelecionadosMapa.mapa.size === 0}
+                  className="bg-teal text-white hover:bg-teal/90 text-xs gap-1.5"
+                >
+                  {importAplicando ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Aplicando…
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Aplicar Valor Contrato Local ({codigosSelecionadosMapa.mapa.size})
+                    </>
+                  )}
+                </Button>
+              </div>
             </div>
           </Card>
         </div>
