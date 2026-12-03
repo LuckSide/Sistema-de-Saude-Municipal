@@ -102,7 +102,9 @@ def test_comprovante_unificado_multiplos_exames_mesmo_pedido(session: Session):
 
     # QR Code gerado
     assert "qr_code_url" in comp
-    assert "api.qrserver.com" in comp["qr_code_url"]
+    # QR Code aponta para o portal público interno de acompanhamento
+    assert comp["qr_code_url"] == comp["acompanhar_path"]
+    assert comp["qr_code_url"].startswith("/acompanhar/")
     # Jejum e preparo clínico computados automaticamente
     assert comp["jejum_horas"] != ""
 
@@ -253,15 +255,26 @@ def test_fila_psf_com_exames_sigtap_e_data_solicitacao(session: Session):
     session.commit()
 
     # 1. Cria item na fila com exames selecionados e data do pedido
+    user_teste = User(
+        username="operador_fila",
+        nome="Operador Fila",
+        password_hash="x",
+        is_superuser=True,
+        is_active=True,
+        telas="lab,lab_fila,lab_marcacao",
+    )
+    session.add(user_teste)
+    session.commit()
     payload = FilaPsfIn(
         paciente_id=pac.id,
+        especialidade="Clínica Geral",
         unidade_psf="PSF Bela Vista",
         medico_solicitante="Dr. Roberto",
         data_solicitacao=date.today() - timedelta(days=5),
         justificativa="Investigação de anemia e controle glicêmico de rotina",
         sigtap_ids=[sig1.id, sig2.id],
     )
-    fila_item = criar_fila(payload, db=session)
+    fila_item = criar_fila(payload, db=session, user=user_teste)
     assert fila_item.id is not None
     assert fila_item.sigtap_ids == [sig1.id, sig2.id]
     assert len(fila_item.exames_nomes) == 2

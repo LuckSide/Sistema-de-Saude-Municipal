@@ -332,8 +332,8 @@ class ExameFila(SQLModel, table=True):
     criado_por: str = Field(default="", max_length=120)
     status_anterior: str = Field(default="", max_length=20)  # p/ estornar recepção
     public_token: str = Field(default="", max_length=64, index=True)
-    codigo_curto: str = Field(default="", max_length=20, index=True)  # ID único e imutável (ex: SL-000123)
-    numero_pedido: str = Field(default="", max_length=30, index=True)  # identificação operacional
+    codigo_curto: str = Field(default="", max_length=30, index=True)  # espelho legado do numero_pedido
+    numero_pedido: str = Field(default="", max_length=30, index=True)  # identificador canônico do pedido
     created_at: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False)),

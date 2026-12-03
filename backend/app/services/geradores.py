@@ -125,14 +125,20 @@ def gerar_numero_pedido_aleatorio(
                 continue
             if db is not None:
                 from app.models.tfd import ExameFila
-                if db.exec(select(ExameFila.id).where(ExameFila.numero_pedido == cod)).first():
+                if db.exec(
+                    select(ExameFila.id).where(
+                        (ExameFila.numero_pedido == cod) | (ExameFila.codigo_curto == cod)
+                    )
+                ).first():
                     if usados is not None:
                         usados.add(cod)
                     continue
                 try:
-                    from app.models.lab_fase6 import SolicitacaoMestre
+                    from app.models.lab_fase6 import FilaPsf, SolicitacaoMestre
                     if db.exec(
                         select(SolicitacaoMestre.id).where(SolicitacaoMestre.codigo_solicitacao == cod)
+                    ).first() or db.exec(
+                        select(FilaPsf.id).where(FilaPsf.codigo_solicitacao == cod)
                     ).first():
                         if usados is not None:
                             usados.add(cod)

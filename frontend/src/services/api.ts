@@ -3065,6 +3065,8 @@ export const labFeriadoExcluir = (id: number) =>
 
 export type SolicMestre = {
   id: number;
+  codigo_solicitacao?: string;
+  numero_pedido?: string;
   paciente_id: number;
   paciente_nome: string;
   paciente_cpf?: string;

@@ -1907,22 +1907,17 @@ export default function NovaSolicitacao() {
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-700">
-                        Identificador do pedido
+                        Número do Pedido
                       </p>
                       <p className="mt-1 break-all font-mono text-2xl sm:text-3xl font-black tracking-wider text-emerald-950">
-                        {criado.codigo_curto || `EX-${criado.id}`}
+                        {criado.numero_pedido || criado.codigo_curto || `EX-${criado.id}`}
                       </p>
-                      {criado.numero_pedido && (
-                        <p className="mt-1 text-xs text-emerald-700">
-                          Nº do pedido: <span className="font-mono font-semibold">{criado.numero_pedido}</span>
-                        </p>
-                      )}
                     </div>
                     <Button
                       type="button"
                       variant="outline"
                       onClick={async () => {
-                        const ok = await copiarTextoClipboard(criado.codigo_curto || `EX-${criado.id}`);
+                        const ok = await copiarTextoClipboard(criado.numero_pedido || criado.codigo_curto || `EX-${criado.id}`);
                         if (ok) setIdCopiado(true);
                       }}
                       className="border-emerald-600 text-emerald-800 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1.5 shrink-0"
@@ -2684,7 +2679,7 @@ export default function NovaSolicitacao() {
                     </div>
                     <div>
                       <div className="min-h-[20px] flex items-center mb-1">
-                        <Label className="!mb-0 text-[11px] text-ink/70">Nº do Pedido / Guia</Label>
+                        <Label className="!mb-0 text-[11px] text-ink/70">Número do Pedido</Label>
                       </div>
                       <Input
                         value={numeroPedido}
@@ -2880,7 +2875,7 @@ export default function NovaSolicitacao() {
                 </p>
               </div>
               <div className="flex justify-between pt-1">
-                <span className="text-ink/60 font-medium">Nº do Pedido:</span>
+                <span className="text-ink/60 font-medium">Número do Pedido:</span>
                 <span className="font-mono text-ink/80">
                   {numeroPedido.trim() || "Gerado automaticamente em segundo plano"}
                 </span>
@@ -3013,7 +3008,7 @@ export default function NovaSolicitacao() {
                         <tr key={item.id} className="hover:bg-emerald-50/40">
                           <td className="py-2.5 px-3">
                             <span className="inline-flex rounded-lg border border-emerald-300 bg-emerald-100 px-2 py-1 font-mono text-sm font-black tracking-wide text-emerald-950">
-                              {item.codigo_curto || item.numero_pedido || `EX-${item.id}`}
+                              {item.numero_pedido || item.codigo_curto || `EX-${item.id}`}
                             </span>
                           </td>
                           <td className="py-2.5 px-3">

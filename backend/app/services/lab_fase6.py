@@ -367,6 +367,11 @@ def criar_solicitacao_mestre(
         cod_solic = (getattr(fila, "codigo_solicitacao", "") or "").strip() if fila else ""
         if not cod_solic:
             cod_solic = gerar_protocolo_lab_aleatorio(data_agendada=data_agendada, db=db)
+        # Pedido originado da fila: o código nasce/reaproveita na FilaPsf e é o
+        # MESMO no mestre. Nunca criar um segundo número no agendamento.
+        if fila is not None and (fila.codigo_solicitacao or "").strip() != cod_solic:
+            fila.codigo_solicitacao = cod_solic
+            db.add(fila)
         pub_tok = (getattr(fila, "public_token", "") or "").strip() if fila else ""
         if not pub_tok:
             pub_tok = _secrets.token_urlsafe(24)
@@ -498,8 +503,11 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         ),
         2,
     )
+    numero_pedido = (getattr(m, "codigo_solicitacao", "") or "").strip()
     return {
         "id": m.id,
+        "codigo_solicitacao": numero_pedido,
+        "numero_pedido": numero_pedido,
         "paciente_id": m.paciente_id,
         "paciente_nome": pac.nome if pac else "?",
         "paciente_cpf": getattr(pac, "cpf", "") or "",
@@ -601,8 +609,11 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
         ]
         nomes_procs = [it["procedimento_descricao"] for it in itens_out]
         _, prep, _ = determinar_preparo(nomes_procs)
+        numero_pedido = (getattr(m, "codigo_solicitacao", "") or "").strip()
         out.append({
             "id": m.id,
+            "codigo_solicitacao": numero_pedido,
+            "numero_pedido": numero_pedido,
             "paciente_id": m.paciente_id,
             "paciente_nome": pac.nome if pac else "?",
             "paciente_cpf": getattr(pac, "cpf", "") or "",
@@ -701,6 +712,16 @@ def gerar_comprovante_agendamento(db: Session, mestre_id: int) -> dict:
     pac = db.get(Paciente, m.paciente_id)
     lab = db.get(Laboratorio, m.laboratorio_id)
     protocolo = (getattr(m, "codigo_solicitacao", "") or getattr(m, "protocolo", "") or "").strip()
+    if not protocolo and getattr(m, "origem_fila_id", None):
+        # Comprovante de pedido oriundo da fila: herda o código oficial da
+        # FilaPsf de origem, sem gerar um segundo número.
+        fila_origem = db.get(FilaPsf, m.origem_fila_id)
+        if fila_origem is not None:
+            protocolo = (getattr(fila_origem, "codigo_solicitacao", "") or "").strip()
+            if protocolo:
+                m.codigo_solicitacao = protocolo
+                db.add(m)
+                db.commit()
     if not protocolo:
         protocolo = gerar_protocolo_lab_aleatorio(m.data_agendada, db=db)
         m.codigo_solicitacao = protocolo
@@ -867,7 +888,20 @@ def gerar_comprovante_fila_psf(db: Session, fila_id: int) -> dict:
 
     protocolo = (getattr(fila, "codigo_solicitacao", "") or "").strip()
     if not protocolo:
-        protocolo = gerar_codigo_fila_psf_unico(db, fila.data_pedido or fila.data_solicitacao)
+        # Herda o código oficial da solicitação mestre vinculada, se existir;
+        # apenas gera quando o pedido realmente ainda não tem identificador.
+        mestre_vinculado = db.exec(
+            select(SolicitacaoMestre)
+            .where(
+                SolicitacaoMestre.origem_fila_id == fila.id,
+                SolicitacaoMestre.codigo_solicitacao != "",
+            )
+            .order_by(SolicitacaoMestre.id)
+        ).first()
+        if mestre_vinculado and (mestre_vinculado.codigo_solicitacao or "").strip():
+            protocolo = mestre_vinculado.codigo_solicitacao
+        else:
+            protocolo = gerar_codigo_fila_psf_unico(db, fila.data_pedido or fila.data_solicitacao)
         fila.codigo_solicitacao = protocolo
         db.add(fila)
         db.commit()
@@ -1105,6 +1139,19 @@ def recepcionar_coleta(db: Session, mestre_id: int, user_nome: str) -> Solicitac
         raise HTTPException(404, "Solicitação não encontrada")
     if m.status == "cancelado":
         raise HTTPException(400, "Exame cancelado não pode ser recepcionado")
+    # Recepção nunca gera código novo: apenas herda/sincroniza o número do
+    # pedido já criado na fila de origem (ou mantém o da marcação direta).
+    if getattr(m, "origem_fila_id", None):
+        fila_origem = db.get(FilaPsf, m.origem_fila_id)
+        if fila_origem is not None:
+            cod_fila = (getattr(fila_origem, "codigo_solicitacao", "") or "").strip()
+            cod_mestre = (getattr(m, "codigo_solicitacao", "") or "").strip()
+            if not cod_mestre and cod_fila:
+                m.codigo_solicitacao = cod_fila
+                db.add(m)
+            elif cod_mestre and not cod_fila:
+                fila_origem.codigo_solicitacao = cod_mestre
+                db.add(fila_origem)
     m.status = "coletado"
     m.coletado_em = datetime.utcnow()
     m.coletado_por = user_nome

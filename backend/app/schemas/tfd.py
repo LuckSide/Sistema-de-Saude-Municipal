@@ -486,13 +486,15 @@ class ExameBase(BaseModel):
     justificativa: str = Field(default="", max_length=500)
     resultado: str = Field(default="", max_length=2000)
     criado_por: str = Field(default="", max_length=120)
-    codigo_curto: str = Field(default="", max_length=20)  # ID único e imutável (ex: SL-000123)
-    numero_pedido: str = Field(default="", max_length=30)  # identificação operacional
+    codigo_curto: str = Field(default="", max_length=30)  # espelho do numero_pedido (legado)
+    numero_pedido: str = Field(default="", max_length=30)  # identificador canônico do pedido
 
 
 class ExameIn(ExameBase):
     exame: str = Field(min_length=2, max_length=1000)
-    especialidade: str = Field(min_length=2, max_length=120, description="Especialidade requisitante obrigatória")
+    # Compatibilidade com payloads antigos: especialidade pode ser preenchida
+    # pelo tipo de fila/catálogo, portanto não é obrigatória no corpo.
+    especialidade: str = Field(default="", max_length=120, description="Especialidade requisitante")
     prioridade: str = Field(default="rotina", pattern="^(rotina|urgente)$")
     status: str = Field(
         default="aguardando",

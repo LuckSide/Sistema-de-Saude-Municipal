@@ -169,7 +169,11 @@ class FilaPsfIn(BaseModel):
     paciente_id: int
     # Especialidade deixou de ser exigida no lançamento da fila: a categorização
     # usa o TipoFila/fila selecionada. Mantido na saída p/ compatibilidade.
-    especialidade: str = Field(default="", max_length=120)
+    especialidade: str = Field(
+        default="",
+        max_length=120,
+        description="Especialidade requisitante",
+    )
     unidade_psf: str = Field(min_length=1, max_length=120)
     # O lançamento da fila não exige vínculo de médico; o campo é opcional.
     medico_solicitante: str = Field(default="", max_length=120)
@@ -405,6 +409,8 @@ class ItemOut(BaseModel):
 
 class SolicMestreOut(BaseModel):
     id: int
+    codigo_solicitacao: str = ""
+    numero_pedido: str = ""
     paciente_id: int
     paciente_nome: str = ""
     paciente_cpf: str = ""

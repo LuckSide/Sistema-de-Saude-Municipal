@@ -143,8 +143,8 @@ export default function ComprovanteExameModal({
   );
 
   const codigoDocumento = (
-    comprovante?.codigo_solicitacao ||
     comprovante?.numero_pedido ||
+    comprovante?.codigo_solicitacao ||
     comprovante?.protocolo ||
     comprovante?.codigo_curto ||
     (comprovante?.id ? `Solicitacao-${comprovante.id}` : "")
@@ -350,19 +350,11 @@ export default function ComprovanteExameModal({
             <div className="mt-4 print:mt-2 flex flex-col sm:flex-row items-center justify-between gap-4 print:gap-2 rounded-2xl print:rounded-xl bg-sand/30 p-4 print:p-2 text-xs border border-sus-900/10">
               <div className="space-y-1.5 print:space-y-0.5 flex-1 w-full sm:w-auto">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-ink/60">
-                    {isSolicitacao ? "Número da Solicitação: " : "Protocolo do Pedido: "}
-                  </span>
+                  <span className="text-ink/60">Número do Pedido: </span>
                   <span className="font-mono font-bold text-sm print:text-xs text-sus-950">
                     {codigoDocumento}
                   </span>
                 </div>
-                {comprovante.codigo_curto && comprovante.codigo_curto !== codigoDocumento && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-ink/60">Código de Referência: </span>
-                    <span className="font-mono font-bold text-teal">{comprovante.codigo_curto}</span>
-                  </div>
-                )}
                 <div className="flex flex-wrap items-center gap-3 pt-0.5">
                   <div>
                     <span className="text-ink/60">Situação: </span>

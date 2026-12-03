@@ -927,6 +927,10 @@ def consolidar_lote_atomico(
             # Cria SolicitacaoMestre com código de solicitação aleatório persistido
             import secrets as _secrets
             cod_solic = (getattr(f, "codigo_solicitacao", "") or "").strip() or gerar_protocolo_lab_aleatorio(dt_agenda, db=db)
+            # Reflete no cadastro da fila o MESMO número usado na solicitação.
+            if not (getattr(f, "codigo_solicitacao", "") or "").strip():
+                f.codigo_solicitacao = cod_solic
+                db.add(f)
             pub_tok = (getattr(f, "public_token", "") or "").strip() or _secrets.token_urlsafe(24)
             mestre = SolicitacaoMestre(
                 codigo_solicitacao=cod_solic,

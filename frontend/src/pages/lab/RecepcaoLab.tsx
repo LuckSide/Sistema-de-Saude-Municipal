@@ -677,7 +677,9 @@ export default function RecepcaoLab() {
                       </div>
                     </div>
                     <div className="text-right shrink-0">
-                      <span className="font-mono text-xs font-bold text-ink/50">#{item.id}</span>
+                      <span className="font-mono text-xs font-bold text-ink/50">
+                        {item.numero_pedido || item.codigo_solicitacao || `#${item.id}`}
+                      </span>
                       <div>
                         {isCancelado ? (
                           <span className="mt-0.5 inline-block rounded px-1.5 py-0.5 text-[9px] font-bold uppercase bg-red-100 text-red-800 border border-red-300">
@@ -1015,7 +1017,7 @@ export default function RecepcaoLab() {
                   Conferência Automatizada de Laudo (Upload ou Reenvio de PDF)
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemUpload.paciente_nome}</strong> · Pedido #{itemUpload.id}
+                  Paciente: <strong>{itemUpload.paciente_nome}</strong> · Número do Pedido: {itemUpload.numero_pedido || itemUpload.codigo_solicitacao || `#${itemUpload.id}`}
                 </p>
               </div>
               <button
@@ -1145,7 +1147,7 @@ export default function RecepcaoLab() {
                   Inconsistência Detectada no Laudo
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemInconsistencia.paciente_nome}</strong> · Pedido #{itemInconsistencia.id}
+                  Paciente: <strong>{itemInconsistencia.paciente_nome}</strong> · Número do Pedido: {itemInconsistencia.numero_pedido || itemInconsistencia.codigo_solicitacao || `#${itemInconsistencia.id}`}
                 </p>
               </div>
               <button
@@ -1327,7 +1329,7 @@ export default function RecepcaoLab() {
                   Solicitar Ajuste / Pedido de Correção
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemAjuste.paciente_nome}</strong> (Pedido #{itemAjuste.id})
+                  Paciente: <strong>{itemAjuste.paciente_nome}</strong> (Número do Pedido: {itemAjuste.numero_pedido || itemAjuste.codigo_solicitacao || `#${itemAjuste.id}`})
                 </p>
               </div>
               <button
@@ -1412,7 +1414,7 @@ export default function RecepcaoLab() {
                   Cancelar Atendimento Laboratorial
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemCancelar.paciente_nome}</strong> · Pedido #{itemCancelar.id}
+                  Paciente: <strong>{itemCancelar.paciente_nome}</strong> · Número do Pedido: {itemCancelar.numero_pedido || itemCancelar.codigo_solicitacao || `#${itemCancelar.id}`}
                 </p>
               </div>
               <button
@@ -1502,7 +1504,7 @@ export default function RecepcaoLab() {
                   Remover Exame do Pedido
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemRemoverMestre.paciente_nome}</strong> (Pedido #{itemRemoverMestre.id})
+                  Paciente: <strong>{itemRemoverMestre.paciente_nome}</strong> (Número do Pedido: {itemRemoverMestre.numero_pedido || itemRemoverMestre.codigo_solicitacao || `#${itemRemoverMestre.id}`})
                 </p>
               </div>
               <button

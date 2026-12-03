@@ -208,6 +208,281 @@ def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
     return stats
 
 
+def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[str, int]:
+    """Sincroniza os identificadores legados de pedidos de forma idempotente.
+
+    Regras (sem DDL destrutivo e sem apagar colunas):
+    * ``tfd_exames_fila``: ``numero_pedido`` é o canônico. Quando ambos existem
+      e divergem, ``codigo_curto`` recebe o valor de ``numero_pedido``. Quando
+      apenas um existe, ele preenche o outro. Somente linhas com os dois vazios
+      recebem um código novo (o mesmo nos dois campos).
+    * ``lab_fila_psf`` / ``lab_solic_mestre``: ``codigo_solicitacao`` é herdado
+      da fila de origem (``origem_fila_id``) quando vazio, nos dois sentidos.
+      Códigos oficiais já preenchidos são preservados.
+
+    Tolerante a bancos sem as tabelas/colunas e seguro para rodar a cada boot.
+    ``force`` permite executar em SQLite nos testes; em produção roda apenas
+    no PostgreSQL, dentro do ``advisory_lock`` de ``init_db``.
+    """
+    import secrets as _sec
+    from datetime import datetime as _dt
+
+    stats = {
+        "tfd_exames_fila": 0,
+        "lab_fila_psf": 0,
+        "lab_solic_mestre": 0,
+    }
+    try:
+        if not force and conn.dialect.name != "postgresql":
+            return stats
+        insp = inspect(conn)
+        tabelas = set(insp.get_table_names())
+    except Exception:
+        return stats
+
+    colunas: dict[str, set[str]] = {}
+
+    def _cols(tabela: str) -> set[str]:
+        if tabela not in colunas:
+            try:
+                colunas[tabela] = {c["name"] for c in insp.get_columns(tabela)}
+            except Exception:
+                colunas[tabela] = set()
+        return colunas[tabela]
+
+    def _tem(tabela: str, *cols: str) -> bool:
+        return tabela in tabelas and all(c in _cols(tabela) for c in cols)
+
+    def _exec(sql: str, params: dict | None = None) -> int:
+        try:
+            with conn.begin_nested():
+                res = conn.execute(text(sql), params or {})
+            return max(int(res.rowcount or 0), 0)
+        except Exception as exc:
+            _session_log.warning("Aviso na sincronização de identificadores: %s", exc)
+            return 0
+
+    # ---------- TFD: numero_pedido é o canônico ----------
+    if _tem("tfd_exames_fila", "numero_pedido", "codigo_curto"):
+        # Só um dos campos preenchido: replica para o outro.
+        stats["tfd_exames_fila"] += _exec(
+            "UPDATE tfd_exames_fila "
+            "SET numero_pedido = UPPER(TRIM(codigo_curto)) "
+            "WHERE (numero_pedido IS NULL OR TRIM(numero_pedido) = '') "
+            "AND codigo_curto IS NOT NULL AND TRIM(codigo_curto) != ''"
+        )
+        stats["tfd_exames_fila"] += _exec(
+            "UPDATE tfd_exames_fila "
+            "SET codigo_curto = UPPER(TRIM(numero_pedido)) "
+            "WHERE (codigo_curto IS NULL OR TRIM(codigo_curto) = '') "
+            "AND numero_pedido IS NOT NULL AND TRIM(numero_pedido) != ''"
+        )
+        # Ambos preenchidos e divergentes: preserva o canônico numero_pedido.
+        stats["tfd_exames_fila"] += _exec(
+            "UPDATE tfd_exames_fila "
+            "SET codigo_curto = UPPER(TRIM(numero_pedido)) "
+            "WHERE numero_pedido IS NOT NULL AND TRIM(numero_pedido) != '' "
+            "AND (codigo_curto IS NULL OR TRIM(codigo_curto) = '' "
+            "OR UPPER(TRIM(codigo_curto)) != UPPER(TRIM(numero_pedido)))"
+        )
+
+        # Ambos vazios: gera UM código e grava nos dois campos.
+        try:
+            usados = {
+                str(r[0]).strip().upper()
+                for r in conn.execute(
+                    text(
+                        "SELECT numero_pedido FROM tfd_exames_fila "
+                        "WHERE numero_pedido IS NOT NULL AND TRIM(numero_pedido) != ''"
+                    )
+                ).all()
+                if r[0]
+            }
+            usados.update(
+                {
+                    str(r[0]).strip().upper()
+                    for r in conn.execute(
+                        text(
+                            "SELECT codigo_curto FROM tfd_exames_fila "
+                            "WHERE codigo_curto IS NOT NULL AND TRIM(codigo_curto) != ''"
+                        )
+                    ).all()
+                    if r[0]
+                }
+            )
+            ym = _dt.now().strftime("%y%m")
+            pendentes = conn.execute(
+                text(
+                    "SELECT id FROM tfd_exames_fila "
+                    "WHERE (numero_pedido IS NULL OR TRIM(numero_pedido) = '') "
+                    "AND (codigo_curto IS NULL OR TRIM(codigo_curto) = '') "
+                    "AND id IS NOT NULL LIMIT 10000"
+                )
+            ).all()
+            for (eid,) in pendentes:
+                cod = ""
+                for _ in range(40):
+                    cand = f"SL-{ym}-{100000 + _sec.randbelow(900000)}"
+                    if cand not in usados:
+                        cod = cand
+                        break
+                if not cod:
+                    cod = f"SL-{ym}-{_sec.token_hex(4).upper()}"
+                usados.add(cod)
+                stats["tfd_exames_fila"] += _exec(
+                    "UPDATE tfd_exames_fila SET numero_pedido = :cod, codigo_curto = :cod "
+                    "WHERE id = :eid "
+                    "AND (numero_pedido IS NULL OR TRIM(numero_pedido) = '') "
+                    "AND (codigo_curto IS NULL OR TRIM(codigo_curto) = '')",
+                    {"cod": cod, "eid": int(eid)},
+                )
+        except Exception as exc:
+            _session_log.warning("Aviso ao gerar identificadores TFD: %s", exc)
+
+    # ---------- Laboratório: fila PSF e solicitação mestre ----------
+    tem_fila = _tem("lab_fila_psf", "codigo_solicitacao")
+    tem_mestre = _tem(
+        "lab_solic_mestre", "codigo_solicitacao", "origem_fila_id"
+    )
+
+    if tem_fila and tem_mestre:
+        # Mestre vazio herda o código da fila de origem.
+        stats["lab_solic_mestre"] += _exec(
+            "UPDATE lab_solic_mestre SET codigo_solicitacao = ("
+            "  SELECT f.codigo_solicitacao FROM lab_fila_psf f "
+            "  WHERE f.id = lab_solic_mestre.origem_fila_id "
+            "  AND f.codigo_solicitacao IS NOT NULL AND TRIM(f.codigo_solicitacao) != ''"
+            ") WHERE (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '') "
+            "AND origem_fila_id IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM lab_fila_psf f "
+            "  WHERE f.id = lab_solic_mestre.origem_fila_id "
+            "  AND f.codigo_solicitacao IS NOT NULL AND TRIM(f.codigo_solicitacao) != '')"
+        )
+        # Fila vazia herda um código já oficial do mestre vinculado.
+        stats["lab_fila_psf"] += _exec(
+            "UPDATE lab_fila_psf SET codigo_solicitacao = ("
+            "  SELECT m.codigo_solicitacao FROM lab_solic_mestre m "
+            "  WHERE m.origem_fila_id = lab_fila_psf.id "
+            "  AND m.codigo_solicitacao IS NOT NULL AND TRIM(m.codigo_solicitacao) != '' "
+            "  LIMIT 1"
+            ") WHERE (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '') "
+            "AND EXISTS (SELECT 1 FROM lab_solic_mestre m "
+            "  WHERE m.origem_fila_id = lab_fila_psf.id "
+            "  AND m.codigo_solicitacao IS NOT NULL AND TRIM(m.codigo_solicitacao) != '')"
+        )
+    elif tem_fila:
+        # Banco antigo sem lab_solic_mestre: apenas não gera aqui; o backfill
+        # específico da fila (backfill_codigos_fila_psf) continua responsável.
+        pass
+
+    if tem_fila:
+        # Gera para fila sem código e sem mestre de origem com código.
+        try:
+            usados_lab = set()
+            for tabela_lab in ("lab_fila_psf", "lab_solic_mestre"):
+                if not _tem(tabela_lab, "codigo_solicitacao"):
+                    continue
+                usados_lab.update(
+                    {
+                        str(r[0]).strip().upper()
+                        for r in conn.execute(
+                            text(
+                                f"SELECT codigo_solicitacao FROM {tabela_lab} "
+                                "WHERE codigo_solicitacao IS NOT NULL "
+                                "AND TRIM(codigo_solicitacao) != ''"
+                            )
+                        ).all()
+                        if r[0]
+                    }
+                )
+            pend_fila = conn.execute(
+                text(
+                    "SELECT id FROM lab_fila_psf "
+                    "WHERE (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '') "
+                    "AND id IS NOT NULL LIMIT 10000"
+                )
+            ).all()
+            for (fid,) in pend_fila:
+                cod = ""
+                for _ in range(40):
+                    cand = f"SL-{100000 + _sec.randbelow(900000)}"
+                    if cand not in usados_lab:
+                        cod = cand
+                        break
+                if not cod:
+                    cod = f"SL-{_sec.token_hex(4).upper()}"
+                usados_lab.add(cod)
+                stats["lab_fila_psf"] += _exec(
+                    "UPDATE lab_fila_psf SET codigo_solicitacao = :cod "
+                    "WHERE id = :fid "
+                    "AND (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '')",
+                    {"cod": cod, "fid": int(fid)},
+                )
+        except Exception as exc:
+            _session_log.warning("Aviso ao gerar identificadores da fila PSF: %s", exc)
+
+    if tem_fila and tem_mestre:
+        # Propaga o código recém-gerado/confirmado da fila para o mestre vazio.
+        stats["lab_solic_mestre"] += _exec(
+            "UPDATE lab_solic_mestre SET codigo_solicitacao = ("
+            "  SELECT f.codigo_solicitacao FROM lab_fila_psf f "
+            "  WHERE f.id = lab_solic_mestre.origem_fila_id"
+            ") WHERE (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '') "
+            "AND origem_fila_id IS NOT NULL "
+            "AND EXISTS (SELECT 1 FROM lab_fila_psf f "
+            "  WHERE f.id = lab_solic_mestre.origem_fila_id "
+            "  AND f.codigo_solicitacao IS NOT NULL AND TRIM(f.codigo_solicitacao) != '')"
+        )
+
+    if tem_mestre:
+        # Marcação direta sem fila de origem: gera um único código.
+        try:
+            usados_m = set()
+            for tabela_lab in ("lab_fila_psf", "lab_solic_mestre"):
+                if not _tem(tabela_lab, "codigo_solicitacao"):
+                    continue
+                usados_m.update(
+                    {
+                        str(r[0]).strip().upper()
+                        for r in conn.execute(
+                            text(
+                                f"SELECT codigo_solicitacao FROM {tabela_lab} "
+                                "WHERE codigo_solicitacao IS NOT NULL "
+                                "AND TRIM(codigo_solicitacao) != ''"
+                            )
+                        ).all()
+                        if r[0]
+                    }
+                )
+            pend_mestre = conn.execute(
+                text(
+                    "SELECT id FROM lab_solic_mestre "
+                    "WHERE (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '') "
+                    "AND id IS NOT NULL LIMIT 10000"
+                )
+            ).all()
+            for (mid,) in pend_mestre:
+                cod = ""
+                for _ in range(40):
+                    cand = f"SL-{100000 + _sec.randbelow(900000)}"
+                    if cand not in usados_m:
+                        cod = cand
+                        break
+                if not cod:
+                    cod = f"SL-{_sec.token_hex(4).upper()}"
+                usados_m.add(cod)
+                stats["lab_solic_mestre"] += _exec(
+                    "UPDATE lab_solic_mestre SET codigo_solicitacao = :cod "
+                    "WHERE id = :mid "
+                    "AND (codigo_solicitacao IS NULL OR TRIM(codigo_solicitacao) = '')",
+                    {"cod": cod, "mid": int(mid)},
+                )
+        except Exception as exc:
+            _session_log.warning("Aviso ao gerar identificadores de solicitações: %s", exc)
+
+    return stats
+
+
 def init_db() -> None:
     # Lock distribuído entre workers Gunicorn no PostgreSQL para evitar corrida em DDL/seeds.
     # A conexão que adquire o lock fica dedicada até o fim (ver app.db.advisory).
@@ -418,13 +693,13 @@ def _init_db_impl() -> None:
             cols_ex = ["codigo_curto"]
         if "codigo_curto" not in cols_ex:
             conn.execute(
-                text("ALTER TABLE tfd_exames_fila ADD COLUMN codigo_curto VARCHAR(20) DEFAULT '' NOT NULL")
+                text("ALTER TABLE tfd_exames_fila ADD COLUMN codigo_curto VARCHAR(30) DEFAULT '' NOT NULL")
             )
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_tfd_exames_fila_codigo_curto ON tfd_exames_fila (codigo_curto)"))
         else:
             try:
                 if conn.dialect.name == "postgresql":
-                    conn.execute(text("ALTER TABLE tfd_exames_fila ALTER COLUMN codigo_curto TYPE VARCHAR(20)"))
+                    conn.execute(text("ALTER TABLE tfd_exames_fila ALTER COLUMN codigo_curto TYPE VARCHAR(30)"))
             except Exception:
                 pass
 
@@ -2180,6 +2455,15 @@ def _init_db_impl() -> None:
                 backfill_codigos_fila_psf(conn)
         except Exception as exc_backfill_lab:
             _session_log.warning("Aviso em backfill_codigos_fila_psf: %s", exc_backfill_lab)
+
+        # Unificação dos identificadores de pedido (numero_pedido canônico,
+        # codigo_curto/codigo_solicitacao legados sincronizados). Idempotente,
+        # sem DDL destrutivo; roda sob o advisory_lock de init_db.
+        try:
+            with conn.begin_nested():
+                _sincronizar_identificadores_legados(conn)
+        except Exception as exc_ident:
+            _session_log.warning("Aviso na sincronização de identificadores: %s", exc_ident)
 
         # Migrações aditivas: medicos_permitidos/unidades_permitidas em tfd_tipos_fila e public_token em filas/solicitações lab
         for col_sql in [

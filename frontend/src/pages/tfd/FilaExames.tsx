@@ -95,7 +95,7 @@ function novoForm(unidadePadraoId?: string | number | null, medicoPadraoId?: str
     exame: "",
     codigo_curto: "",
     justificativa: "",
-    // Número do Pedido (identificação operacional; o nº oficial segue sendo o id).
+    // Número do Pedido (identificador único mantido do lançamento à conclusão).
     numero_pedido: "",
     especialidade: "",
     tipo_fila: "ELETIVO",
@@ -351,7 +351,7 @@ export default function FilaExames() {
   const [exportarApenasSel, setExportarApenasSel] = useState(false);
   const exportBackdrop = useBackdropClose(() => setExportModal(false), exportModal);
   const COLUNAS_EXPORTACAO = [
-    { id: "codigo_curto", label: "ID do Pedido", padrao: true },
+    { id: "codigo_curto", label: "Número do Pedido", padrao: true },
     { id: "posicao", label: "Posição", padrao: true },
     { id: "posicao_tipo", label: "Posição Geral da Fila SUS", padrao: true },
     { id: "posicao_especialidade", label: "Posição Especialidade", padrao: true },
@@ -377,7 +377,6 @@ export default function FilaExames() {
     { id: "data_agendada", label: "Data Agendada", padrao: false },
     { id: "destino", label: "Destino/Unidade", padrao: false },
     { id: "observacoes", label: "Observações", padrao: false },
-    { id: "numero_pedido", label: "Nº do Pedido", padrao: false },
     { id: "justificativa", label: "Justificativa", padrao: false },
   ];
   const [colunasExport, setColunasExport] = useState<string[]>(
@@ -557,7 +556,6 @@ export default function FilaExames() {
                 unidade_saude_id: a.unidade_saude_id ?? null,
                 destino: a.destino ?? "",
                 observacoes: a.observacoes ?? "",
-                codigo_curto: a.codigo_curto ?? "",
               }).catch(() => null);
             }
             await carregar();
@@ -1028,11 +1026,13 @@ export default function FilaExames() {
     if (id) {
       const e = lista.find((x) => x.id === id);
       if (e) {
+        const procCod = e.codigo_procedimento ?? sigtapDe(e.exame);
+        const siglaCat = catalogo.find((c) => (c.codigo_procedimento || "") === procCod)?.codigo_curto ?? "";
         setEditId(e.id);
         setForm({
           paciente_id: String(e.paciente_id),
           exame: e.exame,
-          codigo_curto: e.codigo_curto ?? "",
+          codigo_curto: siglaCat,
           justificativa: e.justificativa ?? "",
           numero_pedido: e.numero_pedido ?? "",
           especialidade: e.especialidade,
@@ -1201,15 +1201,18 @@ export default function FilaExames() {
       : form.medico_id
       ? Number(form.medico_id)
       : null;
+    // `codigo_curto` do formulário é a sigla do procedimento (ex.: MAMO/USG-TV),
+    // NÃO o identificador do pedido. Ele não deve ser enviado como
+    // ExameFila.codigo_curto: o identificador é sempre numero_pedido.
+    const { codigo_curto: _siglaProcedimento, ...formSemSigla } = form;
     const payload: Record<string, unknown> = {
-      ...form,
+      ...formSemSigla,
       exame: form.exame.trim(),
       especialidade: espFinal || tipoFinal,
       tipo_fila: tipoFinal,
       codigo_procedimento: (form.codigo_procedimento || sigtapDe(form.exame) || "").trim(),
       codigo_especialidade: (form.codigo_especialidade || "").replace(/\D/g, "").slice(0, 6),
       nome_especialidade: espFinal,
-      codigo_curto: form.codigo_curto.trim().toUpperCase(),
       numero_pedido: form.numero_pedido.trim().toUpperCase(),
       justificativa: form.justificativa.trim(),
       paciente_id: pid,
@@ -1801,7 +1804,7 @@ export default function FilaExames() {
                       className="inline-flex items-center rounded bg-sus-900/10 px-1.5 py-0.5 text-[11px] font-mono font-bold text-sus-900"
                       title="Identificador Único e Imutável do Pedido na Fila"
                     >
-                      {e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
+                      {e.numero_pedido || e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
                     </span>
                     {e.paciente_obito_ou_mudanca && (
                       <span
@@ -2442,7 +2445,7 @@ export default function FilaExames() {
                 <div>
                   <Label>Número do Pedido</Label>
                   <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: SL-2611-123456" />
-                  <p className="mt-1 text-xs text-ink/50">Identificação operacional do pedido (o nº oficial segue sendo o #{editId ?? "novo"}).</p>
+                  <p className="mt-1 text-xs text-ink/50">Gerado automaticamente se vazio e mantido do lançamento até a conclusão.</p>
                 </div>
               </div>
 
@@ -2942,7 +2945,7 @@ export default function FilaExames() {
                 <p className="mt-1 font-display text-base font-bold text-sus-950">{nomeLimpo(detalhe.exame)}</p>
                 <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 text-xs md:grid-cols-3">
                   <div><dt className="text-ink/45">Código SIGTAP</dt><dd className="font-semibold">{sigtapDe(detalhe.exame) || detalhe.codigo_procedimento || "—"}</dd></div>
-                  <div><dt className="text-ink/45">Código curto</dt><dd className="font-semibold">{detalhe.codigo_curto || "—"}</dd></div>
+                  <div><dt className="text-ink/45">Número do Pedido</dt><dd className="font-mono font-semibold">{detalhe.numero_pedido || detalhe.codigo_curto || "—"}</dd></div>
                   <div><dt className="text-ink/45">Tipo de fila</dt><dd className="font-semibold">{detalhe.tipo_fila || "—"}</dd></div>
                   <div><dt className="text-ink/45">Tipo / especialidade</dt><dd className="font-semibold">{detalhe.especialidade || "—"}</dd></div>
                   <div><dt className="text-ink/45">Especialidade</dt><dd className="font-semibold">{detalhe.nome_especialidade || "—"}{detalhe.codigo_especialidade ? ` · ${detalhe.codigo_especialidade}` : ""}</dd></div>

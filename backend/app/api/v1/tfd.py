@@ -97,6 +97,11 @@ from app.services.geradores import (
     gerar_numero_pedido_aleatorio,
     gerar_protocolo_lab_aleatorio,
 )
+from app.services.identificador import (
+    aplicar_numero_pedido,
+    escolher_numero_pedido,
+    garantir_numero_pedido,
+)
 
 router = APIRouter()
 
@@ -3176,8 +3181,10 @@ def _com_posicao(
             pos_leg, tot_leg, rot_leg = pos_esp, tot_esp, rot_esp
 
         dump = e.model_dump()
-        if not dump.get("codigo_curto") and e.id:
-            dump["codigo_curto"] = gerar_exame_curto_aleatorio(None, e.id)
+        if not dump.get("numero_pedido"):
+            dump["numero_pedido"] = dump.get("codigo_curto") or (gerar_exame_curto_aleatorio(None, e.id) if e.id else "")
+        if not dump.get("codigo_curto"):
+            dump["codigo_curto"] = dump.get("numero_pedido") or ""
 
         sit_cad = (getattr(pac, "situacao_cadastral", None) or ("obito" if getattr(pac, "data_obito", None) else "ativo")).strip().lower()
         mot_cad = getattr(pac, "motivo_situacao", "") or ""
@@ -3580,6 +3587,7 @@ def _filtrar_exames_lista(
                 f"EX-{e.id:06d}",
                 str(e.id).zfill(6),
                 e.codigo_curto or "",
+                e.numero_pedido or "",
                 str(e.paciente_id),
                 pront,
                 pront_num,
@@ -3598,7 +3606,7 @@ def _filtrar_exames_lista(
 
 
 COLS_FILA = [
-    {"chave": "codigo_curto", "rotulo": "ID do Pedido", "largura": 16},
+    {"chave": "codigo_curto", "rotulo": "Número do Pedido", "largura": 16},
     {"chave": "posicao", "rotulo": "Posição", "largura": 10},
     {"chave": "posicao_tipo", "rotulo": "Posição Geral da Fila SUS", "largura": 24},
     {"chave": "posicao_especialidade", "rotulo": "Posição Especialidade", "largura": 22},
@@ -3625,7 +3633,6 @@ COLS_FILA = [
     {"chave": "hora", "rotulo": "Hora", "largura": 10},
     {"chave": "medico", "rotulo": "Médico", "largura": 28},
     {"chave": "unidade", "rotulo": "Unidade / destino", "largura": 28},
-    {"chave": "numero_pedido", "rotulo": "Nº do Pedido", "largura": 16},
     {"chave": "justificativa", "rotulo": "Justificativa", "largura": 35},
     {"chave": "observacoes", "rotulo": "Observações", "largura": 35},
 ]
@@ -3704,7 +3711,7 @@ def _linha_fila(
     cns = "".join(c for c in (pac.cns if pac else "") if c.isdigit())
     pec = cache.get("pec") or {}
     comp = pec.get(f"cpf:{cpf}") or pec.get(f"cns:{cns}") or {}
-    cod_curto = getattr(e, "codigo_curto", "") or (gerar_exame_curto_aleatorio(None, getattr(e, "id", None)) if getattr(e, "id", None) else "")
+    cod_curto = getattr(e, "numero_pedido", "") or getattr(e, "codigo_curto", "") or (gerar_exame_curto_aleatorio(None, getattr(e, "id", None)) if getattr(e, "id", None) else "")
     prontuario = getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(None, getattr(pac, "id", None)) if pac and getattr(pac, "id", None) else "")
 
     nome_exame = (e.exame or "").strip()
@@ -3742,7 +3749,7 @@ def _linha_fila(
         "hora": e.hora_agendada or "",
         "medico": e.medico_nome or "",
         "unidade": e.unidade_nome or e.destino or "",
-        "numero_pedido": e.numero_pedido or "",
+        "numero_pedido": cod_curto,
         "justificativa": e.justificativa or (e.justificativa_prioridade if e.justificativa_prioridade != "P1 - Médico ESF" else "") or "",
         "observacoes": e.observacoes or "",
     }
@@ -4217,7 +4224,7 @@ def verificar_duplicidade_exame(
         return {"duplicado": False, "pedido": None}
 
     p = pedido_duplicado
-    codigo_curto_final = p.codigo_curto or f"EX-{str(p.id).zfill(6)}"
+    codigo_curto_final = p.numero_pedido or p.codigo_curto or f"EX-{str(p.id).zfill(6)}"
 
     rotulo_status = "Aguardando na Fila"
     if p.status == "agendado":
@@ -4232,7 +4239,7 @@ def verificar_duplicidade_exame(
         "pedido": {
             "id": p.id,
             "codigo_curto": codigo_curto_final,
-            "numero_pedido": p.numero_pedido or "",
+            "numero_pedido": codigo_curto_final,
             "data_pedido": p.data_pedido.strftime("%d/%m/%Y") if p.data_pedido else "",
             "exame": p.exame or "",
             "codigo_procedimento": p.codigo_procedimento or "",
@@ -4339,12 +4346,18 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
     elif (payload.get("medico_nome") or "").strip() and not payload.get("data_agendada"):
         payload["medico_nome"] = str(payload["medico_nome"]).strip()[:150]
 
-    if payload.get("codigo_curto"):
-        payload["codigo_curto"] = str(payload["codigo_curto"]).strip().upper()
-    if payload.get("numero_pedido"):
-        payload["numero_pedido"] = str(payload["numero_pedido"]).strip().upper()[:30]
-    else:
-        payload["numero_pedido"] = gerar_numero_pedido_aleatorio(db)
+    # Identificador único do pedido: gera UMA vez e replica em numero_pedido
+    # (canônico) e codigo_curto (legado). Payloads antigos com apenas um dos
+    # campos são reaproveitados, sem criar um segundo número.
+    numero_pedido_unico = garantir_numero_pedido(
+        payload.get("numero_pedido"),
+        payload.get("codigo_curto"),
+        db=db,
+        gerar=True,
+    )
+    payload["numero_pedido"] = numero_pedido_unico
+    payload["codigo_curto"] = numero_pedido_unico
+
     if not str(payload.get("tipo_fila") or "").strip():
         payload["tipo_fila"] = "ELETIVO"
     if payload.get("data_agendada"):
@@ -4401,10 +4414,7 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
     if obj.data_agendada and obj.status in ("aguardando",):
         obj.status = "agendado"
     _garantir_token(obj)
-    if not obj.codigo_curto:
-        obj.codigo_curto = gerar_exame_curto_aleatorio(db)
-    if not obj.numero_pedido:
-        obj.numero_pedido = gerar_numero_pedido_aleatorio(db)
+    aplicar_numero_pedido(obj, db=db, gerar=True)
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -4536,9 +4546,9 @@ def criar_exames_lote(
         if not is_central:
             data_ped = hoje
 
-        num_pedido = item.numero_pedido
-        if not num_pedido:
-            num_pedido = gerar_numero_pedido_aleatorio(db)
+        # Identificador único do pedido no lote: reaproveita número informado
+        # (inclusive payloads antigos) ou gera UMA vez, replicando nos dois campos.
+        num_pedido = garantir_numero_pedido(item.numero_pedido, None, db=db, gerar=True)
 
         payload_obj = {
             "paciente_id": pac.id,
@@ -4555,6 +4565,7 @@ def criar_exames_lote(
             "observacoes": obs_item or "",
             "data_pedido": data_ped,
             "numero_pedido": num_pedido,
+            "codigo_curto": num_pedido,
             "criado_por": (ator.nome or ator.username or "")[:120],
         }
 
@@ -4612,10 +4623,7 @@ def criar_exames_lote(
 
         obj = ExameFila(**payload_obj)
         _garantir_token(obj)
-        if not obj.codigo_curto:
-            obj.codigo_curto = gerar_exame_curto_aleatorio(db)
-        if not obj.numero_pedido:
-            obj.numero_pedido = gerar_numero_pedido_aleatorio(db)
+        aplicar_numero_pedido(obj, db=db, gerar=True)
 
         db.add(obj)
         criados.append(obj)
@@ -5478,6 +5486,8 @@ def atualizar_exame(
             "medico_id",
             "unidade_saude_id",
             "motivo_cancelamento",
+            "codigo_curto",
+            "numero_pedido",
         ):
             continue
         setattr(obj, k, v)
@@ -5533,10 +5543,19 @@ def atualizar_exame(
             aplicar_medico_unidade_agendamento(db, obj, data.medico_id if nome_livre else mid, nome_livre, uid)
     obj.public_token = token_atual
     _garantir_token(obj)
-    if hasattr(data, "codigo_curto") and getattr(data, "codigo_curto"):
-        obj.codigo_curto = data.codigo_curto.strip().upper()  # type: ignore[attr-defined]
-    if getattr(data, "numero_pedido", ""):
-        obj.numero_pedido = str(data.numero_pedido).strip().upper()[:30]
+    # Edição nunca cria um segundo número: se qualquer um dos campos vier no
+    # payload (inclusive apenas codigo_curto, em clientes antigos), o mesmo
+    # valor é replicado; sem payload, preserva o identificador já existente.
+    codigo_payload = escolher_numero_pedido(
+        getattr(data, "numero_pedido", ""),
+        getattr(data, "codigo_curto", ""),
+    )
+    aplicar_numero_pedido(
+        obj,
+        numero_pedido=codigo_payload or None,
+        db=db,
+        gerar=True,
+    )
     if data.status == "cancelado":
         import json as _json
         from app.models.audit import AuditLog
@@ -6291,8 +6310,8 @@ def gerar_dados_comprovante_tfd(db: Session, exame: ExameFila) -> dict:
             it["preparo_especifico"] = ""
 
     prontuario = getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(None, pac.id) if pac and pac.id else "—")
-    cod_curto = exame.codigo_curto or gerar_exame_curto_aleatorio(None, exame.id)
-    num_pedido = exame.numero_pedido or cod_curto
+    num_pedido = exame.numero_pedido or exame.codigo_curto or gerar_exame_curto_aleatorio(None, exame.id)
+    cod_curto = num_pedido
 
     if not (exame.public_token or "").strip():
         exame.public_token = secrets.token_urlsafe(24)
@@ -6333,8 +6352,8 @@ def gerar_dados_comprovante_tfd(db: Session, exame: ExameFila) -> dict:
         "origem_modulo": "solicitacao",
         "protocolo": num_pedido,
         "codigo_curto": cod_curto,
-        "numero_pedido": exame.numero_pedido or num_pedido,
-        "codigo_solicitacao": exame.numero_pedido or num_pedido,
+        "numero_pedido": num_pedido,
+        "codigo_solicitacao": num_pedido,
         "public_token": exame.public_token or "",
         "acompanhar_path": acompanhar_path,
         "paciente_id": exame.paciente_id,
@@ -6503,8 +6522,8 @@ def leitura_rapida_qr(
 
         jejum_h, prep_itens, orient_gerais = determinar_preparo(nomes_procs)
         prontuario = getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(None, pac.id) if pac and pac.id else "—")
-        cod_curto = exame.codigo_curto or gerar_exame_curto_aleatorio(None, exame.id)
-        num_pedido = exame.numero_pedido or cod_curto
+        cod_curto = exame.numero_pedido or exame.codigo_curto or gerar_exame_curto_aleatorio(None, exame.id)
+        num_pedido = cod_curto
 
         from app.services.whatsapp import buscar_transporte_vinculado
         data_busca = exame.data_agendada or exame.data_pedido

@@ -599,6 +599,9 @@ def sanear_historico_fila_legada(db: Session, dias_limite: int = 180) -> dict:
                         db.add(lab_p)
                         db.flush()
                 cod_s = f.codigo_solicitacao or gerar_protocolo_lab_aleatorio(dt_ref, db=None)
+                if not (f.codigo_solicitacao or "").strip():
+                    f.codigo_solicitacao = cod_s
+                    db.add(f)
                 sm = SolicitacaoMestre(
                     codigo_solicitacao=cod_s,
                     paciente_id=f.paciente_id,
@@ -898,7 +901,6 @@ def processar_linhas(
     }
 
     from app.services.geradores import (
-        gerar_exame_curto_aleatorio,
         gerar_numero_pedido_aleatorio,
         gerar_prontuario_aleatorio,
         gerar_protocolo_lab_aleatorio,
@@ -1588,6 +1590,11 @@ def processar_linhas(
                 obs_tfd_lin = (r.get("observacao") or "")
                 if tag_alerta_inelegivel and tag_alerta_inelegivel not in obs_tfd_lin:
                     obs_tfd_lin = f"{tag_alerta_inelegivel} {obs_tfd_lin}".strip()
+                # Identificador único do pedido: gera UMA vez e usa nos dois campos.
+                num_pedido_importado = gerar_numero_pedido_aleatorio(
+                    db=None, usados=numeros_pedido_usados
+                )
+                codigos_curtos_usados.add(num_pedido_importado)
                 novo_ef = ExameFila(
                     paciente_id=pac.id, exame=exame_nome_ef,
                     especialidade=tipo[:80],
@@ -1604,8 +1611,8 @@ def processar_linhas(
                     unidade_nome=unidade_nome[:150],
                     unidade_cnes=unidade_cnes[:20],
                     observacoes=obs_tfd_lin[:500],
-                    codigo_curto=gerar_exame_curto_aleatorio(db=None, usados=codigos_curtos_usados),
-                    numero_pedido=gerar_numero_pedido_aleatorio(db=None, usados=numeros_pedido_usados),
+                    codigo_curto=num_pedido_importado,
+                    numero_pedido=num_pedido_importado,
                     public_token=secrets.token_urlsafe(24),
                 )
                 db.add(novo_ef)
@@ -1776,6 +1783,10 @@ def processar_linhas(
                     cod_solic_lab = (getattr(ja_lab, "codigo_solicitacao", "") or "").strip() if ja_lab else ""
                     if not cod_solic_lab:
                         cod_solic_lab = gerar_protocolo_lab_aleatorio(dt_solic_mestre, db=None, usados=codigos_solic_usados)
+                        if ja_lab is not None:
+                            ja_lab.codigo_solicitacao = cod_solic_lab
+                            codigos_solic_usados.add(cod_solic_lab)
+                            db.add(ja_lab)
                     solic_obj = SolicitacaoMestre(
                         codigo_solicitacao=cod_solic_lab,
                         paciente_id=pac.id,

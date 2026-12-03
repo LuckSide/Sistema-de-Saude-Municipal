@@ -1935,7 +1935,20 @@ def emitir_comprovante_fila_psf(
 def _finalizar_retorno_fila_psf(db: Session, obj: FilaPsf) -> FilaPsfOut:
     """Persiste alterações em FilaPsf garantindo código de solicitação, notificação e mapa SIGTAP."""
     if not (obj.codigo_solicitacao or "").strip():
-        obj.codigo_solicitacao = gerar_codigo_fila_psf_unico(db, obj.data_pedido or obj.data_solicitacao)
+        # Reaproveita o código já oficial da solicitação mestre vinculada antes
+        # de gerar um novo (nunca cria um segundo número para o mesmo pedido).
+        mestre_vinculado = db.exec(
+            select(SolicitacaoMestre)
+            .where(
+                SolicitacaoMestre.origem_fila_id == obj.id,
+                SolicitacaoMestre.codigo_solicitacao != "",
+            )
+            .order_by(SolicitacaoMestre.id)
+        ).first()
+        if mestre_vinculado and (mestre_vinculado.codigo_solicitacao or "").strip():
+            obj.codigo_solicitacao = mestre_vinculado.codigo_solicitacao
+        else:
+            obj.codigo_solicitacao = gerar_codigo_fila_psf_unico(db, obj.data_pedido or obj.data_solicitacao)
 
     sigtap_dados_map: dict[int, tuple[str, str]] = {}
     sids_atuais = _extrair_sigtap_ids_fila(obj)

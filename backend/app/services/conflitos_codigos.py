@@ -79,15 +79,15 @@ def analisar_e_resolver_codigos(db: Session, aplicar: bool = False) -> dict:
     # 1. Verifica TFD (ExameFila.codigo_curto único por solicitação)
     vistos_tfd_curto: set[str] = set()
     for ex in exames:
-        cod = (ex.codigo_curto or "").strip().upper()
+        # numero_pedido é canônico; codigo_curto é o espelho legado.
+        cod = (getattr(ex, "numero_pedido", "") or ex.codigo_curto or "").strip().upper()
         if not cod:
             vazios_tfd += 1
             novo = gerar_exame_curto_aleatorio(db=None, usados=usados)
             registrar_exemplo("tfd_exames_fila", ex.id or 0, "sem_codigo", cod, novo)
             if aplicar:
                 ex.codigo_curto = novo
-                if not (ex.numero_pedido or "").strip():
-                    ex.numero_pedido = novo
+                ex.numero_pedido = novo
                 db.add(ex)
                 atualizados_tfd += 1
             else:
@@ -100,6 +100,7 @@ def analisar_e_resolver_codigos(db: Session, aplicar: bool = False) -> dict:
             registrar_exemplo("tfd_exames_fila", ex.id or 0, "duplicado_tfd", cod, novo)
             if aplicar:
                 ex.codigo_curto = novo
+                ex.numero_pedido = novo
                 db.add(ex)
                 atualizados_tfd += 1
         else:

@@ -261,7 +261,7 @@ export default function Agendamentos() {
       if (termo) {
         const matchPac = (e.paciente_nome || "").toLowerCase().includes(termo);
         const matchProc = (e.exame || "").toLowerCase().includes(termo);
-        const matchCod = (e.codigo_curto || "").toLowerCase().includes(termo);
+        const matchCod = `${e.numero_pedido || ""} ${e.codigo_curto || ""}`.toLowerCase().includes(termo);
         if (!matchPac && !matchProc && !matchCod) return false;
       }
       return true;
@@ -1107,7 +1107,7 @@ export default function Agendamentos() {
                         </span>
                       </td>
                       <td className="px-3.5 py-3 font-mono text-xs text-ink/70">
-                        {it.codigo_curto || `EX-${String(it.id).padStart(6, "0")}`}
+                        {it.numero_pedido || it.codigo_curto || `EX-${String(it.id).padStart(6, "0")}`}
                       </td>
                       <td className="px-3.5 py-3">
                         <div className="flex items-center gap-2">
@@ -1349,7 +1349,7 @@ export default function Agendamentos() {
                             </span>
                           </p>
                           <span className="shrink-0 rounded bg-sus-900/10 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sus-900">
-                            {e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
+                            {e.numero_pedido || e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
                           </span>
                         </div>
 
@@ -2046,7 +2046,7 @@ export default function Agendamentos() {
                           {it.paciente_nome}
                         </span>
                         <span className="rounded bg-sus-900/10 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sus-900">
-                          {it.codigo_curto || `EX-${String(it.id).padStart(6, "0")}`}
+                          {it.numero_pedido || it.codigo_curto || `EX-${String(it.id).padStart(6, "0")}`}
                         </span>
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${

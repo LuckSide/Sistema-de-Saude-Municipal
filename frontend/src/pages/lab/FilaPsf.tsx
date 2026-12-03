@@ -700,13 +700,13 @@ export default function FilaPsf() {
           fila_id: filaIdNum,
           tipo_fila: tipoFilaNome,
         });
-        setOk(`Pedido ${criado.codigo_solicitacao || `#${criado.id}`} incluído na fila de exames com sucesso.`);
+        setOk(`Pedido ${criado.numero_pedido || criado.codigo_solicitacao || `#${criado.id}`} incluído na fila de exames com sucesso.`);
         fecharModal();
         await carregar();
         setPedidoCopiado(false);
         setPedidoCriado(criado);
         notificarUndo({
-          titulo: `Pedido ${criado.codigo_solicitacao || `#${criado.id}`} lançado na fila`,
+          titulo: `Pedido ${criado.numero_pedido || criado.codigo_solicitacao || `#${criado.id}`} lançado na fila`,
           descricao: "Clique em Desfazer para cancelar este pedido.",
           onUndo: async () => {
             await filaPsfExcluir(criado.id, "Lançamento desfeito pelo usuário");
@@ -1197,7 +1197,7 @@ export default function FilaPsf() {
                     title="Selecionar todos os pedidos desta página"
                   />
                 </th>
-                <th className="px-4 py-3 font-semibold">Nº Pedido</th>
+                <th className="px-4 py-3 font-semibold">Número do Pedido</th>
                 <th className="px-4 py-3 font-semibold text-center">Posição</th>
                 <th className="px-4 py-3 font-semibold">Data Pedido</th>
                 <th className="px-4 py-3 font-semibold">Paciente</th>
@@ -1212,7 +1212,7 @@ export default function FilaPsf() {
             <tbody>
               {lista.map((f) => {
                 const isSelected = selecionados.has(f.id);
-                const numPedido = f.codigo_solicitacao || f.numero_pedido || `#${f.id}`;
+                const numPedido = f.numero_pedido || f.codigo_solicitacao || `#${f.id}`;
                 const espera = tempoEspera(f.data_pedido || f.data_solicitacao);
                 const endResumo = [f.paciente_endereco, f.paciente_numero ? `nº ${f.paciente_numero}` : "", f.paciente_bairro].filter(Boolean).join(" · ");
                 return (
@@ -2009,7 +2009,7 @@ export default function FilaPsf() {
                     {detalheItem.paciente_nome}
                   </h3>
                   <span className="inline-flex items-center rounded bg-sus-900/10 px-2 py-0.5 text-xs font-mono font-bold text-sus-900">
-                    {detalheItem.codigo_solicitacao || detalheItem.numero_pedido || `#${detalheItem.id}`}
+                    {detalheItem.numero_pedido || detalheItem.codigo_solicitacao || `#${detalheItem.id}`}
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold ${
@@ -2250,14 +2250,14 @@ export default function FilaPsf() {
                 Número do Pedido Gerado
               </span>
               <p className="mt-1 break-all font-mono text-2xl sm:text-3xl font-black tracking-wider text-sus-950">
-                {pedidoCriado.codigo_solicitacao || pedidoCriado.numero_pedido || `#${pedidoCriado.id}`}
+                {pedidoCriado.numero_pedido || pedidoCriado.codigo_solicitacao || `#${pedidoCriado.id}`}
               </p>
               <Button
                 type="button"
                 variant="outline"
                 onClick={async () => {
                   const ok = await copiarTextoClipboard(
-                    pedidoCriado.codigo_solicitacao || pedidoCriado.numero_pedido || `#${pedidoCriado.id}`,
+                    pedidoCriado.numero_pedido || pedidoCriado.codigo_solicitacao || `#${pedidoCriado.id}`,
                   );
                   if (ok) setPedidoCopiado(true);
                 }}
