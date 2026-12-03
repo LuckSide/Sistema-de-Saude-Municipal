@@ -15,10 +15,12 @@ import re
 import shutil
 import socket
 import ssl
+import struct
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -1563,7 +1565,405 @@ def _descomprimir_gzip_seguro(conteudo: bytes) -> bytes:
     return buf.getvalue()
 
 
+_SCNES_CONSELHO_MAP: dict[str, str] = {
+    "15": "CRBM",
+    "17": "CRFa",
+    "19": "CREF",
+    "26": "CRTR",
+    "62": "CRESS",
+    "66": "COREN",
+    "69": "CRF",
+    "70": "CREFITO",
+    "71": "CRM",
+    "72": "CRMV",
+    "74": "CRN",
+    "75": "CRO",
+    "77": "CRP",
+}
+
+_SCNES_TIPO_EQUIPE_DESC: dict[str, str] = {
+    "70": "70 - Equipe de Saúde da Família (eSF)",
+    "71": "71 - Equipe de Atenção Primária (eAP)",
+    "72": "72 - Equipe de Saúde Bucal (eSB)",
+    "73": "73 - Equipe de Consultório na Rua (eCR)",
+    "74": "74 - Equipe de Saúde Prisional (eESP)",
+    "76": "76 - Equipe Multiprofissional (eMulti)",
+}
+
+_SCNES_SERVICO_DESC: dict[str, str] = {
+    "101": "SERVICO DE ATENCAO BASICA / ESTRATEGIA DE SAUDE DA FAMILIA",
+    "106": "SERVICO DE APOIO DIAGNOSTICO",
+    "111": "SERVICO DE ATENCAO AO PARTO E NASCIMENTO",
+    "112": "SERVICO DE ATENCAO AO PRE-NATAL, PARTO E NASCIMENTO",
+    "114": "SERVICO DE SAUDE BUCAL",
+    "115": "SERVICO DE ATENCAO A SAUDE DA MULHER",
+    "119": "SERVICO DE CONTROLE DE TABAGISMO",
+    "120": "SERVICO DE ATENCAO FARMACEUTICA",
+    "121": "SERVICO DE VIGILANCIA EM SAUDE",
+    "126": "SERVICO DE FISIOTERAPIA",
+    "135": "SERVICO DE REABILITACAO",
+    "145": "SERVICO DE DIAGNOSTICO DE LABORATORIO CLINICO",
+    "159": "SERVICO DE ATENCAO PSICOSSOCIAL",
+}
+
+
+def _zlib_decompress_limitado(comp_bytes: bytes, max_bytes: int) -> bytes:
+    decomp = zlib.decompressobj()
+    out = decomp.decompress(comp_bytes, max_bytes + 1)
+    if len(out) > max_bytes:
+        raise CnesArquivoInvalidoError(
+            "Arquivo .bck SCNES excede o limite seguro de descompressão."
+        )
+    rest = decomp.flush(max_bytes - len(out) + 1)
+    if len(out) + len(rest) > max_bytes:
+        raise CnesArquivoInvalidoError(
+            "Arquivo .bck SCNES excede o limite seguro de descompressão."
+        )
+    return out + rest
+
+
+def _extrair_tabelas_scnes_cn(conteudo: bytes) -> dict[str, list[dict[str, str]]]:
+    """Decodifica container nativo de exportação do SCNES (assinatura `*CN` + XMLs DATAPACKET)."""
+    pos = conteudo.find(b"*CN", 0, 512)
+    if pos < 0:
+        raise CnesArquivoInvalidoError("Assinatura *CN não encontrada no arquivo .bck.")
+    off = pos + 3
+    if off + 8 > len(conteudo):
+        raise CnesArquivoInvalidoError("Cabeçalho *CN truncado no arquivo .bck.")
+
+    _val1, num_files = struct.unpack_from("<II", conteudo, off)
+    off += 8
+    if num_files <= 0 or num_files > 500:
+        raise CnesArquivoInvalidoError("Quantidade inválida de tabelas internas no arquivo .bck SCNES.")
+
+    tabelas: dict[str, list[dict[str, str]]] = {}
+    total_dec = 0
+
+    for _ in range(num_files):
+        if off + 4 > len(conteudo):
+            raise CnesArquivoInvalidoError("Estrutura de tabela truncada no arquivo .bck SCNES.")
+        name_len = struct.unpack_from("<I", conteudo, off)[0]
+        off += 4
+        if name_len > 2048 or off + name_len + 8 > len(conteudo):
+            raise CnesArquivoInvalidoError("Nome de entrada inválido no arquivo .bck SCNES.")
+        name = conteudo[off : off + name_len].decode("latin-1", errors="replace")
+        off += name_len + 8  # pula 8 bytes de metadados do registro
+
+        partes: list[bytes] = []
+        arq_dec = 0
+        while True:
+            if off + 4 > len(conteudo):
+                raise CnesArquivoInvalidoError("Bloco comprimido truncado no arquivo .bck SCNES.")
+            csize = struct.unpack_from("<I", conteudo, off)[0]
+            off += 4
+            if csize == 0:
+                break
+            if off + csize > len(conteudo):
+                raise CnesArquivoInvalidoError("Payload zlib truncado no arquivo .bck SCNES.")
+            bloco = _zlib_decompress_limitado(
+                conteudo[off : off + csize],
+                MAX_UNCOMPRESSED_ENTRY_BYTES - arq_dec,
+            )
+            off += csize
+            arq_dec += len(bloco)
+            total_dec += len(bloco)
+            if total_dec > MAX_TOTAL_UNCOMPRESSED_BYTES:
+                raise CnesArquivoInvalidoError(
+                    "Arquivo .bck SCNES excede o limite total seguro de descompressão."
+                )
+            partes.append(bloco)
+
+        dec = b"".join(partes)
+        short = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+        stripped = dec.lstrip(b"\xef\xbb\xbf \t\r\n")
+        if stripped.startswith(b"<?xml") or stripped.startswith(b"<DATAPACKET"):
+            cab = stripped[:4096].upper()
+            if b"<!DOCTYPE" in cab or b"<!ENTITY" in cab:
+                raise CnesArquivoInvalidoError("XML interno do .bck com DOCTYPE/ENTITY não permitido.")
+            try:
+                root = ET.fromstring(dec)
+                tabelas[short] = [dict(r.attrib) for r in root.findall("./ROWDATA/ROW")]
+            except Exception as exc:
+                raise CnesArquivoInvalidoError(
+                    f"Tabela XML interna '{short}' corrompida no arquivo .bck: {exc}"
+                ) from exc
+
+    return tabelas
+
+
+def _parsear_bck_scnes_cn(conteudo: bytes, *, codigo_ibge: str = "") -> dict[str, Any]:
+    """Converte as tabelas `lfces*.xml` extraídas de um `.bck` SCNES (`*CN`) no payload padrão."""
+    tabelas = _extrair_tabelas_scnes_cn(conteudo)
+    ibge6 = _norm_ibge(codigo_ibge)
+    payload = _empty_payload()
+
+    estabs = tabelas.get("lfces004.xml", [])
+    profs = tabelas.get("lfces018.xml", [])
+    lotacoes = tabelas.get("lfces021.xml", [])
+    servicos = tabelas.get("lfces032.xml", [])
+    equipes = tabelas.get("lfces037.xml", [])
+    equipes_profs = tabelas.get("lfces038.xml", [])
+
+    if not estabs and not profs and not servicos and not equipes:
+        raise CnesArquivoInvalidoError(
+            "O arquivo .bck SCNES não contém tabelas reconhecíveis de estabelecimentos, profissionais ou serviços."
+        )
+
+    # Índice de profissionais por PROF_ID e CPF (para cruzar com Diretor Clínico e lotações)
+    profs_by_id: dict[str, dict[str, str]] = {}
+    profs_by_cpf: dict[str, dict[str, str]] = {}
+    for pr in profs:
+        pid = _clean_str(pr.get("PROF_ID"))
+        cpf = so_digitos(_clean_str(pr.get("CPF_PROF")))
+        if pid:
+            profs_by_id[pid] = pr
+        if cpf:
+            profs_by_cpf[cpf] = pr
+
+    # Conselho por (UNIDADE_ID, PROF_ID) / PROF_ID vindo de lfces021
+    conselho_por_prof: dict[str, tuple[str, str, str]] = {}
+    for lot in lotacoes:
+        pid = _clean_str(lot.get("PROF_ID"))
+        cid = _clean_str(lot.get("CONSELHOID"))
+        reg = _clean_str(lot.get("N_REGISTRO"))
+        uf = _clean_str(lot.get("SG_UF_CRM")).upper()[:2]
+        tipo = _SCNES_CONSELHO_MAP.get(cid, "")
+        if pid and reg and pid not in conselho_por_prof:
+            conselho_por_prof[pid] = (tipo or "CRM", uf, reg)
+
+    # 1) Estabelecimentos (lfces004.xml)
+    unidade_to_cnes: dict[str, str] = {}
+    for u in estabs:
+        mun = _norm_ibge(_first(u, "CODMUNGEST", "COD_MUN", "CO_MUNICIPIO_GESTOR"))
+        if ibge6 and mun and mun != ibge6:
+            continue
+        cnes = _norm_cnes(u.get("CNES") or u.get("UNIDADE_ID"), from_codigo_estab=not u.get("CNES"))
+        if not cnes:
+            continue
+        uid_scnes = _clean_str(u.get("UNIDADE_ID"))
+        if uid_scnes:
+            unidade_to_cnes[uid_scnes] = cnes
+
+        rt_cpf = so_digitos(_clean_str(u.get("CPFDIRETORCLINICO")))
+        rt_reg = _clean_str(u.get("REGDIRETORCLINICO"))
+        rt_prof = profs_by_cpf.get(rt_cpf) if rt_cpf else None
+        rt_nome = _clean_str(rt_prof.get("NOME_PROF"))[:150] if rt_prof else ""
+        rt_cns = _limpar_doc_lgpd(rt_prof.get("COD_CNS"), max_len=15) if rt_prof else ""
+        rt_conselho = ""
+        if rt_prof:
+            c_tipo, c_uf, c_reg = conselho_por_prof.get(_clean_str(rt_prof.get("PROF_ID")), ("", "", rt_reg))
+            reg_final = c_reg or rt_reg
+            if c_tipo and c_uf and reg_final:
+                rt_conselho = f"{c_tipo}/{c_uf} {reg_final}"[:50]
+            elif reg_final:
+                rt_conselho = reg_final[:50]
+        elif rt_reg:
+            rt_conselho = rt_reg[:50]
+
+        payload["unidades"].append(
+            {
+                "cnes": cnes,
+                "nome": (_clean_str(u.get("NOME_FANTA")) or _clean_str(u.get("R_SOCIAL")) or f"ESTABELECIMENTO {cnes}")[:150],
+                "tipo_estabelecimento": _norm_tipo_estab(u.get("TP_UNID_ID")),
+                "codigo_ibge": mun or ibge6,
+                "cnpj": so_digitos(_clean_str(u.get("CNPJ") or u.get("CNPJ_MANT")))[:14],
+                "responsavel_tecnico_nome": rt_nome,
+                "responsavel_tecnico_cns": rt_cns,
+                "responsavel_tecnico_conselho": rt_conselho,
+                "endereco": _clean_str(u.get("LOGRADOURO"))[:200],
+                "numero": _clean_str(u.get("NUMERO"))[:20],
+                "bairro": _clean_str(u.get("BAIRRO"))[:100],
+                "municipio": "",
+                "cep": so_digitos(_clean_str(u.get("COD_CEP")))[:8],
+                "telefone": _clean_str(u.get("TELEFONE"))[:30],
+                "ativo": _norm_ativo(
+                    u.get("STATUS"),
+                    motivo_desab=u.get("CD_MOTIVO_DESAB"),
+                    default=True,
+                ),
+            }
+        )
+
+    def _resolver_cnes_uid(uid_raw: str) -> tuple[str, bool]:
+        uid_s = _clean_str(uid_raw)
+        if uid_s and uid_s in unidade_to_cnes:
+            return unidade_to_cnes[uid_s], True
+        if estabs and unidade_to_cnes:
+            return "", False
+        if len(uid_s) >= 7:
+            return _norm_cnes(uid_s[-7:]), True
+        return "", False
+
+    # 2) Profissionais + lotações (lfces018.xml + lfces021.xml)
+    profs_vistos: set[str] = set()
+    for lot in lotacoes:
+        cnes_u, ok = _resolver_cnes_uid(lot.get("UNIDADE_ID", ""))
+        if not ok:
+            continue
+        pid = _clean_str(lot.get("PROF_ID"))
+        pr = profs_by_id.get(pid, {})
+        if pid:
+            profs_vistos.add(pid)
+
+        ch_amb = _to_int(lot.get("CG_HORAAMB"))
+        ch_hosp = _to_int(lot.get("CGHORAHOSP"))
+        ch_out = _to_int(lot.get("CGHORAOUTR"))
+        ch_tot = ch_amb + ch_hosp + ch_out
+        cid = _clean_str(lot.get("CONSELHOID"))
+        c_tipo = _SCNES_CONSELHO_MAP.get(cid, "")
+        c_uf = _clean_str(lot.get("SG_UF_CRM")).upper()[:2]
+        c_num = _clean_str(lot.get("N_REGISTRO"))[:40]
+        crm_fmt = f"{c_tipo}/{c_uf} {c_num}".strip() if (c_tipo and c_uf and c_num) else c_num
+
+        nome_p = _clean_str(pr.get("NOME_PROF"))[:150]
+        cns_p = _limpar_doc_lgpd(pr.get("COD_CNS"), max_len=15)
+        cpf_p = _limpar_doc_lgpd(pr.get("CPF_PROF"), max_len=11)
+        if not (nome_p or cns_p or cpf_p):
+            continue
+
+        payload["profissionais"].append(
+            {
+                "cns": cns_p,
+                "cpf": cpf_p,
+                "nome": nome_p,
+                "crm": crm_fmt[:40],
+                "conselho_tipo": c_tipo or "CRM",
+                "conselho_uf": c_uf,
+                "cbo_codigo": _norm_cbo(lot.get("COD_CBO")),
+                "cbo_descricao": "",
+                "especialidade": "",
+                "vinculo": _clean_str(lot.get("IND_VINC")).upper()[:50],
+                "chs_total": ch_tot,
+                "chs_ambulatorial": ch_amb,
+                "chs_hospitalar": ch_hosp,
+                "chs_outros": ch_out,
+                "telefone": _clean_str(pr.get("TELEFONE"))[:30],
+                "email": _clean_str(pr.get("NO_EMAIL"))[:120],
+                "cnes_unidade": cnes_u,
+                "ativo": _norm_ativo(lot.get("STATUS") or pr.get("STATUS"), default=True),
+            }
+        )
+
+    # Profissionais sem lotação ativa em lfces021
+    for pid, pr in profs_by_id.items():
+        if pid in profs_vistos:
+            continue
+        mun_p = _norm_ibge(_first(pr, "COD_MUN_RES", "COD_MUN"))
+        if ibge6 and mun_p and mun_p != ibge6:
+            continue
+        nome_p = _clean_str(pr.get("NOME_PROF"))[:150]
+        cns_p = _limpar_doc_lgpd(pr.get("COD_CNS"), max_len=15)
+        cpf_p = _limpar_doc_lgpd(pr.get("CPF_PROF"), max_len=11)
+        if not (nome_p or cns_p or cpf_p):
+            continue
+        payload["profissionais"].append(
+            {
+                "cns": cns_p,
+                "cpf": cpf_p,
+                "nome": nome_p,
+                "crm": "",
+                "conselho_tipo": "CRM",
+                "conselho_uf": "",
+                "cbo_codigo": "",
+                "cbo_descricao": "",
+                "especialidade": "",
+                "vinculo": "",
+                "chs_total": 0,
+                "chs_ambulatorial": 0,
+                "chs_hospitalar": 0,
+                "chs_outros": 0,
+                "telefone": _clean_str(pr.get("TELEFONE"))[:30],
+                "email": _clean_str(pr.get("NO_EMAIL"))[:120],
+                "cnes_unidade": "",
+                "ativo": _norm_ativo(pr.get("STATUS"), default=True),
+            }
+        )
+
+    # 3) Serviços Especializados (lfces032.xml)
+    for srv in servicos:
+        cnes_u, ok = _resolver_cnes_uid(srv.get("UNIDADE_ID", ""))
+        if not ok:
+            continue
+        cod_s = _clean_str(srv.get("CODSERVICO"))[:10]
+        if not cod_s:
+            continue
+        if cod_s.isdigit() and len(cod_s) < 3:
+            cod_s = cod_s.zfill(3)
+        cod_c = _clean_str(srv.get("COD_CLASS"))[:10]
+        if cod_c.isdigit() and len(cod_c) < 3:
+            cod_c = cod_c.zfill(3)
+
+        caract = _norm_caracteristica(srv.get("COD_CARACT"))
+        terc_raw = _clean_str(srv.get("CNPJCPF"))
+        cnes_terc = _norm_cnes(terc_raw) if (terc_raw and so_digitos(terc_raw) and len(so_digitos(terc_raw)) <= 7) else ""
+
+        payload["servicos"].append(
+            {
+                "cnes_unidade": cnes_u,
+                "servico_codigo": cod_s,
+                "servico_descricao": _SCNES_SERVICO_DESC.get(cod_s, ""),
+                "classificacao_codigo": cod_c,
+                "classificacao_descricao": "",
+                "caracteristica": caract,
+                "cnes_terceiro": cnes_terc,
+                "ativo": _norm_ativo(srv.get("STATUS") or srv.get("ST_ATIVO_SN"), default=True),
+            }
+        )
+
+    # 4) Equipes INE (lfces037.xml) + Membros (lfces038.xml)
+    membros_por_seq: dict[str, list[dict[str, Any]]] = {}
+    for ep in equipes_profs:
+        seq = _clean_str(ep.get("SEQ_EQUIPE"))
+        pid = _clean_str(ep.get("PROF_ID"))
+        if not seq or not pid:
+            continue
+        if _clean_str(ep.get("DT_DESLIGAMENTO")):
+            continue
+        pr = profs_by_id.get(pid, {})
+        membros_por_seq.setdefault(seq, []).append(
+            {
+                "cns": _limpar_doc_lgpd(pr.get("COD_CNS"), max_len=15),
+                "cpf": _limpar_doc_lgpd(pr.get("CPF_PROF"), max_len=11),
+                "nome": _clean_str(pr.get("NOME_PROF"))[:150],
+                "cbo_codigo": _norm_cbo(ep.get("COD_CBO")),
+                "funcao": "PROFISSIONAL",
+                "chs": 40,
+            }
+        )
+
+    for eq in equipes:
+        mun_eq = _norm_ibge(eq.get("COD_MUN"))
+        if ibge6 and mun_eq and mun_eq != ibge6:
+            continue
+        cnes_u, ok = _resolver_cnes_uid(eq.get("UNIDADE_ID", ""))
+        if not ok:
+            continue
+        ine_dig = so_digitos(_clean_str(eq.get("CO_EQUIPE") or eq.get("SEQ_EQUIPE")))[:10]
+        if not ine_dig or set(ine_dig) == {"0"}:
+            continue
+        ine = ine_dig.zfill(10)
+        tp_eq = _clean_str(eq.get("TP_EQUIPE"))
+        seq_eq = _clean_str(eq.get("SEQ_EQUIPE"))
+        payload["equipes"].append(
+            {
+                "ine": ine,
+                "cnes_unidade": cnes_u,
+                "nome_equipe": (_clean_str(eq.get("NM_REFERENCIA")) or f"EQUIPE {ine}")[:150],
+                "tipo_equipe": _SCNES_TIPO_EQUIPE_DESC.get(tp_eq, tp_eq)[:100],
+                "area": _clean_str(eq.get("COD_AREA"))[:50],
+                "ativo": _norm_ativo(None, dt_desativacao=eq.get("DT_DESATIVACAO"), default=True),
+                "profissionais": membros_por_seq.get(seq_eq, []),
+            }
+        )
+
+    return payload
+
+
 def _parsear_bck_cnes(filename: str, conteudo: bytes, *, codigo_ibge: str = "") -> dict[str, Any]:
+    # 0) Container nativo de exportação do SCNES (*CN com XMLs DATAPACKET em zlib)
+    if conteudo.find(b"*CN", 0, 512) != -1:
+        return _parsear_bck_scnes_cn(conteudo, codigo_ibge=codigo_ibge)
+
     # 1) ZIP renomeado para .bck
     if conteudo.startswith((b"PK\x03\x04", b"PK\x05\x06")):
         return _parsear_zip_cnes(conteudo, codigo_ibge=codigo_ibge)

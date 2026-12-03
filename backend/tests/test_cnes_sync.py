@@ -728,3 +728,141 @@ def test_demas_servicos_especializados_paginacao_offset_e_xml_serv_espec(monkeyp
             ).first() is not None
         finally:
             app.dependency_overrides.clear()
+
+
+def _montar_bck_scnes_cn_sintetico(tabelas: dict[str, bytes]) -> bytes:
+    """Empacota tabelas DATAPACKET XML no formato binário SCNES (*CN + chunks zlib)."""
+    import struct
+    import zlib
+
+    msg = b"Backup sintetico SCNES Teste"
+    out = bytearray()
+    out += struct.pack("<I", len(msg))
+    out += msg
+    out += b"*CN"
+    out += struct.pack("<II", 0, len(tabelas))
+    for nome, xml_bytes in tabelas.items():
+        nome_b = nome.encode("latin-1")
+        out += struct.pack("<I", len(nome_b))
+        out += nome_b
+        out += b"\x00" * 8
+        comp = zlib.compress(xml_bytes)
+        out += struct.pack("<I", len(comp))
+        out += comp
+        out += struct.pack("<I", 0)
+    return bytes(out)
+
+
+def test_importacao_bck_scnes_nativo_cn_com_datapacket():
+    """Backup .bck nativo SCNES (*CN) importa unidade, RT, CNS/CPF, serviços e equipes sem duplicar."""
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        admin, _, _ = _seed_usuarios_e_settings(db, codigo_ibge="312810")
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user_senha_ok] = lambda: admin
+        client = TestClient(app)
+        try:
+            cns_rt = _gerar_cns_valido("70100280686")
+            cns_prof2 = _gerar_cns_valido("70200380686")
+
+            lfces004 = f"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW UNIDADE_ID="3128102172909" CNES="2172909" NOME_FANTA="CENTRO DIAG WELLINGTON A VILELA"
+       TP_UNID_ID="39" CODMUNGEST="312810" CPFDIRETORCLINICO="52998224725" REGDIRETORCLINICO="4500"
+       LOGRADOURO="AV BRASIL" NUMERO="100" BAIRRO="CENTRO" COD_CEP="37177000" STATUS="1" />
+  <ROW UNIDADE_ID="9999990000001" CNES="9999991" NOME_FANTA="OUTRO MUNICIPIO"
+       TP_UNID_ID="02" CODMUNGEST="310000" STATUS="1" />
+</ROWDATA></DATAPACKET>""".encode("latin-1")
+
+            lfces018 = f"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW PROF_ID="P01" NOME_PROF="LAYSA AMARAL CASTRO" CPF_PROF="52998224725" COD_CNS="{cns_rt}" STATUS="1" />
+  <ROW PROF_ID="P02" NOME_PROF="TACIANE ALVES SILVA" CPF_PROF="11144477735" COD_CNS="{cns_prof2}" STATUS="1" />
+</ROWDATA></DATAPACKET>""".encode("latin-1")
+
+            lfces021 = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW UNIDADE_ID="3128102172909" PROF_ID="P01" COD_CBO="221205" CG_HORAAMB="40" CGHORAHOSP="0" CGHORAOUTR="0" CONSELHOID="15" N_REGISTRO="4500" SG_UF_CRM="MG" STATUS="1" />
+  <ROW UNIDADE_ID="3128102172909" PROF_ID="P02" COD_CBO="223605" CG_HORAAMB="30" CGHORAHOSP="0" CGHORAOUTR="0" CONSELHOID="70" N_REGISTRO="98765" SG_UF_CRM="MG" STATUS="1" />
+</ROWDATA></DATAPACKET>"""
+
+            lfces032 = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW UNIDADE_ID="3128102172909" CODSERVICO="126" COD_CLASS="004" COD_CARACT="1" STATUS="1" />
+  <ROW UNIDADE_ID="3128102172909" CODSERVICO="145" COD_CLASS="001" COD_CARACT="2" CNPJCPF="7644892" STATUS="1" />
+</ROWDATA></DATAPACKET>"""
+
+            lfces037 = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW UNIDADE_ID="3128102172909" COD_MUN="312810" COD_AREA="0001" SEQ_EQUIPE="77" CO_EQUIPE="0002588781" TP_EQUIPE="70" NM_REFERENCIA="PSF NASCENTE DAS AGUAS" />
+</ROWDATA></DATAPACKET>"""
+
+            lfces038 = b"""<?xml version="1.0" encoding="ISO-8859-1"?>
+<DATAPACKET Version="2.0"><ROWDATA>
+  <ROW SEQ_EQUIPE="77" PROF_ID="P02" COD_CBO="223605" />
+</ROWDATA></DATAPACKET>"""
+
+            bck_bytes = _montar_bck_scnes_cn_sintetico(
+                {
+                    "lfces004.xml": lfces004,
+                    "lfces018.xml": lfces018,
+                    "lfces021.xml": lfces021,
+                    "lfces032.xml": lfces032,
+                    "lfces037.xml": lfces037,
+                    "lfces038.xml": lfces038,
+                }
+            )
+
+            res1 = client.post(
+                "/api/settings/cnes/importar",
+                files={"file": ("CNES312810.bck", bck_bytes, "application/octet-stream")},
+            )
+            assert res1.status_code == 200, res1.text
+            d1 = res1.json()
+            assert d1["origem"] == "arquivo_bck"
+            assert d1["unidades_criadas"] == 1
+            assert d1["profissionais_criados"] == 2
+            assert d1["servicos_sincronizados"] == 2
+            assert d1["equipes_ine_sincronizadas"] == 1
+
+            unidade = db.exec(
+                select(UnidadeSaude).where(UnidadeSaude.cnes == "2172909")
+            ).first()
+            assert unidade is not None
+            assert unidade.responsavel_tecnico_nome == "LAYSA AMARAL CASTRO"
+            assert unidade.responsavel_tecnico_cns == cns_rt
+            assert unidade.responsavel_tecnico_conselho == "CRBM/MG 4500"
+
+            prof1 = db.exec(select(Medico).where(Medico.cns == cns_rt)).first()
+            assert prof1 is not None
+            assert prof1.cpf == "52998224725"
+
+            serv_terc = db.exec(
+                select(UnidadeServicoEspecializado).where(
+                    UnidadeServicoEspecializado.unidade_saude_id == unidade.id,
+                    UnidadeServicoEspecializado.servico_codigo == "145",
+                    UnidadeServicoEspecializado.classificacao_codigo == "001",
+                )
+            ).first()
+            assert serv_terc is not None
+            assert serv_terc.caracteristica == "TERCEIRIZADO"
+            assert serv_terc.cnes_terceiro == "7644892"
+
+            eq = db.exec(select(EquipeSaude).where(EquipeSaude.ine == "0002588781")).first()
+            assert eq is not None
+            assert eq.nome_equipe == "PSF NASCENTE DAS AGUAS"
+            assert len(db.exec(select(EquipeProfissional).where(EquipeProfissional.equipe_id == eq.id)).all()) == 1
+
+            # Segunda execução do mesmo .bck é idempotente
+            res2 = client.post(
+                "/api/settings/cnes/importar",
+                files={"file": ("CNES312810.bck", bck_bytes, "application/octet-stream")},
+            )
+            assert res2.status_code == 200, res2.text
+            d2 = res2.json()
+            assert d2["unidades_criadas"] == 0
+            assert d2["unidades_atualizadas"] == 0
+            assert d2["profissionais_criados"] == 0
+            assert d2["profissionais_atualizados"] == 0
+        finally:
+            app.dependency_overrides.clear()
