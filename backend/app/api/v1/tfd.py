@@ -5452,7 +5452,7 @@ def atualizar_exame(
     eid: int, data: ExameUpdateIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
 ):
     _exigir_perm_editar_exame_tfd(ator)
-    motivo_cancel = (data.motivo_cancelamento or "").strip()
+    motivo_cancel = (getattr(data, "motivo_cancelamento", "") or "").strip()
     if data.status == "cancelado" and not motivo_cancel:
         raise HTTPException(400, "Informe a justificativa do cancelamento.")
     obj = db.get(ExameFila, eid)

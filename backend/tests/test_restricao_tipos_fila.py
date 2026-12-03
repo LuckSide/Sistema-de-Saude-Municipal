@@ -356,7 +356,7 @@ def test_restricao_fila_lab_listagem_e_bloqueio_403(session: Session):
         # 6. Operação na fila permitida ROTINA SANGUE (id=200) é autorizada
         res_patch_ok = client.patch(
             "/api/exames/fila-psf/200",
-            json={"status": "cancelado"},
+            json={"status": "cancelado", "motivo": "Pedido duplicado"},
         )
         assert res_patch_ok.status_code == 200
     finally:

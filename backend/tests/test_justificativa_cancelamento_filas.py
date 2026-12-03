@@ -99,6 +99,34 @@ def test_delete_fila_psf_exige_motivo_e_audita(session: Session):
     assert _audit(session, "LAB_FILA_CANCEL", 200)
 
 
+def test_patch_fila_psf_para_cancelado_tambem_exige_motivo(session: Session):
+    client = _client(session)
+    fila = FilaPsf(
+        id=201,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="na_fila",
+        unidade_psf="PSF CENTRO",
+    )
+    session.add(fila)
+    session.commit()
+
+    sem_motivo = client.patch("/api/exames/fila-psf/201", json={"status": "cancelado"})
+    assert sem_motivo.status_code == 400, sem_motivo.text
+    session.expire_all()
+    assert session.get(FilaPsf, 201).status == "na_fila"
+
+    com_motivo = client.patch(
+        "/api/exames/fila-psf/201",
+        json={"status": "cancelado", "motivo": "Desistência"},
+    )
+    assert com_motivo.status_code == 200, com_motivo.text
+    session.expire_all()
+    salva = session.get(FilaPsf, 201)
+    assert salva.status == "cancelado"
+    assert salva.motivo_cancelamento == "Desistência"
+
+
 def test_delete_solicitacao_lab_exige_motivo_e_persiste(session: Session):
     client = _client(session)
     solicitacao = SolicitacaoMestre(

@@ -370,14 +370,14 @@ def test_exportacao_endereco_ids_imutaveis_e_busca_relevancia(session):
 
 def test_ordem_colunas_exportacao_fila():
     """Garante que a ordem das colunas no Excel segue estritamente o layout solicitado:
-    ID do Pedido, Posição, Posição Geral da Fila SUS, Posição Especialidade,
+    Número do Pedido, Posição, Posição Geral da Fila SUS, Posição Especialidade,
     Prioridade / Classificação de risco, Status, Data do Envio para Fila, Procedimento,
     Especialidade, Prontuário, Paciente, CPF, Cartão SUS / CNS, Logradouro, Número, Bairro.
     """
     from app.api.v1.tfd import COLS_FILA
 
     ordem_esperada = [
-        ("codigo_curto", "ID do Pedido"),
+        ("codigo_curto", "Número do Pedido"),
         ("posicao", "Posição"),
         ("posicao_tipo", "Posição Geral da Fila SUS"),
         ("posicao_especialidade", "Posição Especialidade"),

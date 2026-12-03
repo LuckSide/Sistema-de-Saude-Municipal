@@ -2008,8 +2008,10 @@ def atualizar_status_fila(
         raise HTTPException(400, "Fila já processada não volta p/ espera")
     if data.status == "agendado":
         raise HTTPException(400, "Use a agenda p/ agendar a fila")
-    obj.status = data.status
     motivo_limpo = (getattr(data, "motivo", "") or "").strip()
+    if data.status == "cancelado" and not motivo_limpo:
+        raise HTTPException(400, "Informe a justificativa do cancelamento.")
+    obj.status = data.status
     if data.status == "cancelado" and motivo_limpo:
         obj.motivo_cancelamento = motivo_limpo[:500]
     return _finalizar_retorno_fila_psf(db, obj)
