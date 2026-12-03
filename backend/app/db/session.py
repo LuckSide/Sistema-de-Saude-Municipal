@@ -289,6 +289,10 @@ def _init_db_impl() -> None:
         IntegrationSettings,
         PecIndicadorCache,
         PecSyncLog,
+        RmdsDevolutivaEvento,
+        RmdsEnvioLog,
+        RmdsRemessa,
+        RndsEnvioLog,
         WhatsAppLog,
     )
     from app.models.dashboard_prefs import UserDashboardPrefs  # noqa: F401
@@ -1220,6 +1224,22 @@ def _init_db_impl() -> None:
             )
         except Exception:
             pass
+
+        # RNDS/RMDS: índices das tabelas aditivas (idempotente, zero-downtime lógico)
+        for idx_rnds_rmds in (
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_rnds_envio_logs_enviado ON rnds_envio_logs (bundle_identifier) WHERE status = 'ENVIADO'",
+            "CREATE INDEX IF NOT EXISTS ix_rnds_envio_logs_status_created ON rnds_envio_logs (status, criado_em DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_rnds_envio_logs_recurso ON rnds_envio_logs (tipo_recurso, recurso_id)",
+            "CREATE INDEX IF NOT EXISTS ix_rmds_remessas_competencia ON rmds_remessas (competencia, status)",
+            "CREATE INDEX IF NOT EXISTS ix_rmds_devolutiva_paciente_data ON rmds_devolutiva_eventos (paciente_id, data_evento DESC)",
+            "CREATE INDEX IF NOT EXISTS ix_rmds_devolutiva_cpf_cns ON rmds_devolutiva_eventos (cpf, cns)",
+            "CREATE INDEX IF NOT EXISTS ix_rmds_envio_logs_competencia ON rmds_envio_logs (competencia, status)",
+        ):
+            try:
+                with conn.begin_nested():
+                    conn.execute(text(idx_rnds_rmds))
+            except Exception:
+                pass
 
     _sincronizar_colunas_faltantes(engine)
 

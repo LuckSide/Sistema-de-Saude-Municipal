@@ -163,6 +163,7 @@ function ConfigGuard({ children }: { children: ReactElement }) {
     "cfg_importar",
     "cfg_pec",
     "cfg_rnds",
+    "cfg_rmds",
     "cfg_whatsapp",
     "cfg_exames",
     "cfg_medicos",

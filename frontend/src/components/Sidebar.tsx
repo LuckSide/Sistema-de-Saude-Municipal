@@ -186,7 +186,7 @@ const MODULOS_NAV: ModuloNav[] = [
         label: "Configurações",
         icon: SlidersHorizontal,
         tela: "cfg_geral",
-        ou: ["integracoes", "cfg_filas", "cfg_importar", "cfg_pec", "cfg_rnds", "cfg_whatsapp", "cfg_exames", "cfg_medicos", "cfg_unidades", "cfg_dados", "cfg_backup"],
+        ou: ["integracoes", "cfg_filas", "cfg_importar", "cfg_pec", "cfg_rnds", "cfg_rmds", "cfg_whatsapp", "cfg_exames", "cfg_medicos", "cfg_unidades", "cfg_dados", "cfg_backup"],
       },
       { to: "/auditoria", label: "Auditoria / Logs", icon: History, tela: "auditoria" },
     ],

@@ -26,8 +26,11 @@ import {
   labBiGastosPaciente,
   type PacienteGastosResumo,
   labAbrirLaudoPdf,
+  fetchPacienteLinhaTempoRmds,
+  type RmdsLinhaTempo,
 } from "../services/api";
 import ExportarExcel from "./ExportarExcel";
+import { Badge } from "./ui/primitives";
 
 function fmtNasc(s: string | null): string {
   if (!s || typeof s !== "string") return "—";
@@ -71,10 +74,12 @@ export default function PerfilPaciente({
   const navigate = useNavigate();
   const [perfil, setPerfil] = useState<PacientePerfil | null>(null);
   const [erro, setErro] = useState("");
-  const [abaDemanda, setAbaDemanda] = useState<"espera" | "realizados" | "historico" | "financeiro">("espera");
+  const [abaDemanda, setAbaDemanda] = useState<"espera" | "realizados" | "historico" | "financeiro" | "rede">("espera");
   const [modoVisao, setModoVisao] = useState<"geral" | "procedimento">("geral");
   const [gastos, setGastos] = useState<PacienteGastosResumo | null>(null);
   const [carregandoGastos, setCarregandoGastos] = useState(false);
+  const [linhaTempoRede, setLinhaTempoRede] = useState<RmdsLinhaTempo | null>(null);
+  const [carregandoRede, setCarregandoRede] = useState(false);
   const [familia, setFamilia] = useState<{
     disponivel: boolean;
     fonte: string;
@@ -117,6 +122,7 @@ export default function PerfilPaciente({
     setErro("");
     setGastos(null);
     setFamilia(null);
+    setLinhaTempoRede(null);
     tfdPerfilPaciente(pid).then(setPerfil).catch(() => setErro("Falha ao carregar perfil."));
     setCarregandoFamilia(true);
     tfdPacienteFamilia(pid)
@@ -134,6 +140,16 @@ export default function PerfilPaciente({
         .finally(() => setCarregandoGastos(false));
     }
   }, [abaDemanda, pid, gastos]);
+
+  useEffect(() => {
+    if (abaDemanda === "rede" && pid && !linhaTempoRede) {
+      setCarregandoRede(true);
+      fetchPacienteLinhaTempoRmds(pid)
+        .then(setLinhaTempoRede)
+        .catch(() => setLinhaTempoRede({ paciente_id: pid, paciente_nome: "", fonte: "RMDS / SES-MG", total: 0, eventos: [] }))
+        .finally(() => setCarregandoRede(false));
+    }
+  }, [abaDemanda, pid, linhaTempoRede]);
 
   if (erro) return <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>;
   if (!perfil) return <p className="py-6 text-center text-sm text-ink/50">Carregando perfil…</p>;
@@ -365,6 +381,26 @@ export default function PerfilPaciente({
             >
               <DollarSign className="h-4 w-4" />
               <span>Extrato Financeiro</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAbaDemanda("rede")}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition shadow-xs ${
+                abaDemanda === "rede"
+                  ? "bg-sus-900 text-white shadow-sus-900/20"
+                  : "bg-sand/60 text-sus-900/70 hover:bg-sand hover:text-sus-950 border border-sus-900/10"
+              }`}
+            >
+              <History className="h-4 w-4" />
+              <span>Linha do Tempo na Rede (RMDS)</span>
+              {linhaTempoRede && (
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  abaDemanda === "rede" ? "bg-white/20 text-white" : "bg-sus-900/10 text-sus-900"
+                }`}>
+                  {linhaTempoRede.total}
+                </span>
+              )}
             </button>
           </div>
 
@@ -936,6 +972,64 @@ export default function PerfilPaciente({
                   </table>
                 </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {abaDemanda === "rede" && (
+          <div className="mt-3 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sus-900/10 bg-sus-50 px-4 py-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sus-900/60">Devolutiva da Rede — RMDS / SES-MG</p>
+                <p className="text-sm font-medium text-sus-950">
+                  Atendimentos, exames e internações realizados em outros municípios da rede.
+                </p>
+              </div>
+              <Badge variant="outline">{linhaTempoRede?.fonte || "RMDS / SES-MG"}</Badge>
+            </div>
+            {carregandoRede ? (
+              <p className="rounded-xl border border-sus-900/10 bg-sand/30 px-4 py-8 text-center text-xs text-ink/55">
+                Carregando linha do tempo da rede…
+              </p>
+            ) : !linhaTempoRede || linhaTempoRede.eventos.length === 0 ? (
+              <p className="rounded-xl border border-sus-900/10 bg-sand/30 px-4 py-8 text-center text-xs text-ink/55">
+                Nenhum evento externo recebido da RMDS para este paciente. Os dados aparecem aqui
+                quando a SES-MG devolve atendimentos, exames ou internações da rede.
+              </p>
+            ) : (
+              <ol className="relative space-y-3 border-l border-sus-900/15 pl-4">
+                {linhaTempoRede.eventos.map((ev) => (
+                  <li key={ev.id} className="relative">
+                    <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-teal ring-4 ring-white" />
+                    <div className="rounded-xl border border-sus-900/10 bg-white p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="font-display text-sm font-bold text-sus-950">
+                          {ev.tipo_evento.replace(/_/g, " ")}
+                        </p>
+                        <span className="text-xs font-mono text-ink/55">
+                          {ev.data_evento ? ev.data_evento.slice(0, 10).split("-").reverse().join("/") : "—"}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-ink/65">
+                        {ev.estabelecimento || "Estabelecimento não informado"}
+                        {ev.municipio ? ` · ${ev.municipio}` : ""}
+                      </p>
+                      {ev.profissional && (
+                        <p className="mt-0.5 text-xs text-ink/55">
+                          Profissional: {ev.profissional}{ev.cbo_codigo ? ` (CBO ${ev.cbo_codigo})` : ""}
+                        </p>
+                      )}
+                      {ev.descricao && <p className="mt-2 text-xs text-ink/70">{ev.descricao}</p>}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Badge variant={ev.status === "vinculado" ? "success" : "outline"}>{ev.status}</Badge>
+                        <span className="text-[10px] font-mono text-ink/40" title={ev.hash_integridade}>
+                          SHA-256 {ev.hash_integridade ? `${ev.hash_integridade.slice(0, 12)}…` : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
           </div>
         )}

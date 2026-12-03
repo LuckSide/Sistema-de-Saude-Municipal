@@ -554,10 +554,39 @@ export type Integracoes = {
   pec_sync_em_execucao?: boolean;
   rnds_ambiente: string;
   rnds_client_id: string;
+  rnds_auth_url?: string;
+  rnds_services_url?: string;
   rnds_secret_configurado: boolean;
   rnds_cert_configurado: boolean;
   rnds_cert_resumo: string;
   rnds_key_configurada: boolean;
+  rnds_enviar_resultados_automatico?: boolean;
+  rnds_sync_intervalo_minutos?: number;
+  rnds_ultima_execucao?: string | null;
+  rnds_ultimo_status?: string;
+  rmds_habilitado?: boolean;
+  rmds_adesao_status?: string;
+  rmds_termo_adesao?: string;
+  rmds_ponto_focal_titular?: string;
+  rmds_ponto_focal_suplente?: string;
+  rmds_unidade_regional?: string;
+  rmds_ambiente?: string;
+  rmds_endpoint_url?: string;
+  rmds_auth_url?: string;
+  rmds_auth_tipo?: string;
+  rmds_client_id?: string;
+  rmds_secret_configurado?: boolean;
+  rmds_cert_configurado?: boolean;
+  rmds_cert_resumo?: string;
+  rmds_key_configurada?: boolean;
+  rmds_dominios_json?: string;
+  rmds_envio_automatico?: boolean;
+  rmds_intervalo_horas?: number;
+  rmds_ultima_execucao?: string | null;
+  rmds_ultimo_status?: string;
+  rmds_ultima_competencia?: string;
+  rmds_ultimo_erro?: string;
+  rmds_ignorar_ja_enviado_rnds?: boolean;
 };
 export const fetchIntegracoes = () =>
   api.get<Integracoes>("/api/integracoes").then((r) => r.data);
@@ -6616,3 +6645,262 @@ export async function abrirDocumentoPacienteAutenticado(downloadUrl: string, nom
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+
+// ---------- RNDS (FHIR R4 / mTLS) e RMDS (SES-MG) ----------
+export type RndsProntidaoItem = {
+  chave: string;
+  rotulo: string;
+  ok: boolean;
+  detalhe: string;
+};
+
+export type RndsCertificadoInfo = {
+  configurado: boolean;
+  subject?: string;
+  issuer?: string;
+  valido_de?: string;
+  valido_ate?: string;
+  dias_restantes?: number;
+  expirado?: boolean;
+  ilegivel?: boolean;
+};
+
+export type RndsProntidao = {
+  ok: boolean;
+  ambiente: string;
+  link: string;
+  certificado: RndsCertificadoInfo;
+  chave_configurada: boolean;
+  itens: RndsProntidaoItem[];
+  pendencias: string[];
+};
+
+export type RndsTesteConexao = {
+  ok: boolean;
+  ambiente: string;
+  link: string;
+  detalhe?: string;
+  pendencias: string[];
+  certificado: RndsCertificadoInfo;
+  chave_configurada: boolean;
+  token_obtido?: boolean;
+  latencia_ms?: number | null;
+};
+
+export type RndsOperationOutcome = {
+  resourceType?: string;
+  issue?: { severity?: string; code?: string; diagnostics?: string; expression?: string[] }[];
+  raw?: string;
+};
+
+export type RndsEnvioLog = {
+  id: number;
+  criado_em: string;
+  enviado_em?: string | null;
+  finalizado_em?: string | null;
+  tipo_recurso: "REL" | "RAC" | "RIRA" | string;
+  recurso_id?: number | null;
+  paciente_id?: number | null;
+  bundle_identifier: string;
+  ambiente: string;
+  status: string;
+  http_status?: number | null;
+  operation_outcome?: RndsOperationOutcome | null;
+  resposta_resumo: string;
+  erro: string;
+  tentativas: number;
+  hash_payload: string;
+  criado_por: string;
+};
+
+export type RndsStatus = {
+  pronto: boolean;
+  ambiente: string;
+  total_envios: number;
+  por_status: Record<string, number>;
+  ultimo_envio?: RndsEnvioLog | null;
+};
+
+export const fetchRndsProntidao = () =>
+  api.get<RndsProntidao>("/api/integracoes/rnds/prontidao").then((r) => r.data);
+
+export const testarRndsConexao = () =>
+  api.post<RndsTesteConexao>("/api/integracoes/rnds/testar").then((r) => r.data);
+
+export const fetchRndsEnvios = (params?: { status?: string; tipo_recurso?: string; limite?: number }) =>
+  api.get<RndsEnvioLog[]>("/api/integracoes/rnds/envios", { params }).then((r) => r.data);
+
+export const fetchRndsEnvio = (id: number) =>
+  api.get<RndsEnvioLog>(`/api/integracoes/rnds/envios/${id}`).then((r) => r.data);
+
+export const reprocessarRndsEnvio = (id: number) =>
+  api.post<{ ok: boolean; envio: RndsEnvioLog }>(`/api/integracoes/rnds/envios/${id}/reprocessar`).then((r) => r.data);
+
+export const enviarRndsSolicitacao = (solicitacaoId: number) =>
+  api
+    .post<{ ok: boolean; envio: RndsEnvioLog }>("/api/integracoes/rnds/enviar", {
+      solicitacao_id: solicitacaoId,
+      tipo_recurso: "REL",
+    })
+    .then((r) => r.data);
+
+export const fetchRndsStatus = () =>
+  api.get<RndsStatus>("/api/integracoes/rnds/status").then((r) => r.data);
+
+export type RmdsDominios = {
+  regulacao_tfd: boolean;
+  farmacia: boolean;
+  encaminhamentos: boolean;
+  devolutiva: boolean;
+};
+
+export type RmdsConfig = {
+  rmds_habilitado: boolean;
+  rmds_adesao_status: "nao_aderido" | "em_plano_de_trabalho" | "ativo" | string;
+  rmds_termo_adesao: string;
+  rmds_ponto_focal_titular: string;
+  rmds_ponto_focal_suplente: string;
+  rmds_unidade_regional: string;
+  rmds_ambiente: string;
+  rmds_endpoint_url: string;
+  rmds_auth_url: string;
+  rmds_auth_tipo: string;
+  rmds_client_id: string;
+  rmds_secret_configurado: boolean;
+  rmds_cert_configurado: boolean;
+  rmds_cert_resumo: string;
+  rmds_key_configurada: boolean;
+  rmds_dominios: RmdsDominios;
+  rmds_envio_automatico: boolean;
+  rmds_intervalo_horas: number;
+  rmds_ultima_execucao?: string | null;
+  rmds_ultimo_status: string;
+  rmds_ultima_competencia: string;
+  rmds_ultimo_erro: string;
+  rmds_ignorar_ja_enviado_rnds: boolean;
+  validacao?: RmdsValidacao;
+};
+
+export type RmdsValidacao = {
+  ok: boolean;
+  habilitado: boolean;
+  adesao_status: string;
+  ambiente: string;
+  dominios: RmdsDominios;
+  itens: RndsProntidaoItem[];
+  pendencias: string[];
+  certificado: RndsCertificadoInfo;
+  chave_ok: boolean;
+};
+
+export type RmdsTeste = {
+  ok: boolean;
+  ambiente: string;
+  link: string;
+  adesao_status: string;
+  detalhe: string;
+  pendencias: string[];
+  latencia_ms?: number;
+  auth_tipo?: string;
+};
+
+export type RmdsRemessa = {
+  id: number;
+  competencia: string;
+  dominios: string[];
+  nome_arquivo: string;
+  sha256: string;
+  tamanho_bytes: number;
+  total_registros: number;
+  status: string;
+  criado_em: string;
+  criado_por: string;
+};
+
+export type RmdsDevolutivaEvento = {
+  id: number;
+  tipo_evento: string;
+  data_evento?: string | null;
+  estabelecimento: string;
+  municipio: string;
+  profissional: string;
+  cbo_codigo: string;
+  descricao: string;
+  origem: string;
+  status: string;
+  hash_integridade: string;
+  recebido_em?: string | null;
+};
+
+export type RmdsLinhaTempo = {
+  paciente_id: number;
+  paciente_nome: string;
+  fonte: string;
+  total: number;
+  eventos: RmdsDevolutivaEvento[];
+};
+
+export const fetchRmds = () => api.get<RmdsConfig>("/api/integracoes/rmds").then((r) => r.data);
+
+export const saveRmds = (p: Record<string, unknown>) =>
+  api.put<RmdsConfig>("/api/integracoes/rmds", p).then((r) => r.data);
+
+export const testarRmdsConexao = () =>
+  api.post<RmdsTeste>("/api/integracoes/rmds/testar").then((r) => r.data);
+
+export async function gerarRemessaRmds(competencia?: string, dominios?: string[]) {
+  const resp = await api.post("/api/integracoes/rmds/remessa/gerar", null, {
+    params: { competencia, dominios: dominios?.join(",") },
+    responseType: "blob",
+  });
+  const disposicao = String(resp.headers["content-disposition"] || "");
+  const match = disposicao.match(/filename="?([^";]+)"?/i);
+  return {
+    blob: resp.data as Blob,
+    nomeArquivo: match?.[1] || `RMDS_${competencia || "competencia"}.zip`,
+    sha256: String(resp.headers["x-rmds-sha256"] || ""),
+    totalRegistros: Number(resp.headers["x-rmds-total-registros"] || 0),
+    remessaId: Number(resp.headers["x-rmds-remessa-id"] || 0),
+  };
+}
+
+export const fetchRmdsRemessas = (limite = 30) =>
+  api.get<RmdsRemessa[]>("/api/integracoes/rmds/remessas", { params: { limite } }).then((r) => r.data);
+
+export async function baixarRemessaRmds(id: number): Promise<Blob> {
+  const r = await api.get(`/api/integracoes/rmds/remessas/${id}/download`, { responseType: "blob" });
+  return r.data as Blob;
+}
+
+export const enviarRemessaRmds = (id: number) =>
+  api.post<{ ok: boolean; status: string; detalhe: string }>(`/api/integracoes/rmds/remessas/${id}/enviar`).then((r) => r.data);
+
+export const receberDevolutivaRmds = (payload: Record<string, unknown>) =>
+  api
+    .post<{ ok: boolean; total: number; vinculados: number; nao_vinculados: number }>(
+      "/api/integracoes/rmds/devolutiva",
+      payload
+    )
+    .then((r) => r.data);
+
+export const fetchRmdsStatus = () =>
+  api
+    .get<{
+      validacao: RmdsValidacao;
+      total_remessas: number;
+      total_eventos_devolutiva: number;
+      eventos_nao_vinculados: number;
+    }>("/api/integracoes/rmds/status")
+    .then((r) => r.data);
+
+export const fetchPacienteLinhaTempoRmds = (pacienteId: number) =>
+  api.get<RmdsLinhaTempo>(`/api/tfd/pacientes/${pacienteId}/rmds/linha-tempo`).then((r) => r.data);
+
+export function baixarBlob(blob: Blob, nomeArquivo: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nomeArquivo;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

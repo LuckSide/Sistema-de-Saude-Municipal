@@ -128,10 +128,41 @@ class IntegracoesOut(BaseModel):
 
     rnds_ambiente: str = "homologacao"
     rnds_client_id: str = ""
+    rnds_auth_url: str = ""
+    rnds_services_url: str = ""
     rnds_secret_configurado: bool = False
     rnds_cert_configurado: bool = False
     rnds_cert_resumo: str = ""
     rnds_key_configurada: bool = False
+    rnds_enviar_resultados_automatico: bool = False
+    rnds_sync_intervalo_minutos: int = 15
+    rnds_ultima_execucao: datetime | None = None
+    rnds_ultimo_status: str = ""
+
+    # --- RMDS (SES-MG / Res. 11.569/2026) ---
+    rmds_habilitado: bool = False
+    rmds_adesao_status: str = "nao_aderido"
+    rmds_termo_adesao: str = ""
+    rmds_ponto_focal_titular: str = ""
+    rmds_ponto_focal_suplente: str = ""
+    rmds_unidade_regional: str = "SRS Passos"
+    rmds_ambiente: str = "homologacao"
+    rmds_endpoint_url: str = ""
+    rmds_auth_url: str = ""
+    rmds_auth_tipo: str = "oauth2_mtls"
+    rmds_client_id: str = ""
+    rmds_secret_configurado: bool = False
+    rmds_cert_configurado: bool = False
+    rmds_cert_resumo: str = ""
+    rmds_key_configurada: bool = False
+    rmds_dominios_json: str = "{}"
+    rmds_envio_automatico: bool = False
+    rmds_intervalo_horas: int = 24
+    rmds_ultima_execucao: datetime | None = None
+    rmds_ultimo_status: str = ""
+    rmds_ultima_competencia: str = ""
+    rmds_ultimo_erro: str = ""
+    rmds_ignorar_ja_enviado_rnds: bool = True
 
 
 class PecIn(BaseModel):
@@ -165,9 +196,13 @@ class RndsIn(BaseModel):
 
     rnds_ambiente: str | None = Field(default=None, pattern="^(homologacao|producao)$")
     rnds_client_id: str | None = Field(default=None, max_length=120)
+    rnds_auth_url: str | None = Field(default=None, max_length=500)
+    rnds_services_url: str | None = Field(default=None, max_length=500)
     rnds_secret: str | None = Field(default=None, max_length=255)
     rnds_cert_pem: str | None = Field(default=None, max_length=8000)
     rnds_key_pem: str | None = Field(default=None, max_length=8000)
+    rnds_enviar_resultados_automatico: bool | None = None
+    rnds_sync_intervalo_minutos: int | None = Field(default=None, ge=1, le=1440)
 
 
 def _out(c: IntegrationSettings) -> IntegracoesOut:
@@ -210,10 +245,39 @@ def _out(c: IntegrationSettings) -> IntegracoesOut:
         pec_sync_em_execucao=is_sync_running(),
         rnds_ambiente=c.rnds_ambiente or "homologacao",
         rnds_client_id=c.rnds_client_id or "",
+        rnds_auth_url=c.rnds_auth_url or "",
+        rnds_services_url=c.rnds_services_url or "",
         rnds_secret_configurado=bool((c.rnds_secret or "").strip()),
         rnds_cert_configurado=bool((c.rnds_cert_pem or "").strip()),
         rnds_cert_resumo=resumo_cert(c.rnds_cert_pem or "") if (c.rnds_cert_pem or "").strip() else "",
         rnds_key_configurada=bool((c.rnds_key_pem or "").strip()),
+        rnds_enviar_resultados_automatico=bool(c.rnds_enviar_resultados_automatico),
+        rnds_sync_intervalo_minutos=c.rnds_sync_intervalo_minutos or 15,
+        rnds_ultima_execucao=c.rnds_ultima_execucao,
+        rnds_ultimo_status=c.rnds_ultimo_status or "",
+        rmds_habilitado=bool(c.rmds_habilitado),
+        rmds_adesao_status=c.rmds_adesao_status or "nao_aderido",
+        rmds_termo_adesao=c.rmds_termo_adesao or "",
+        rmds_ponto_focal_titular=c.rmds_ponto_focal_titular or "",
+        rmds_ponto_focal_suplente=c.rmds_ponto_focal_suplente or "",
+        rmds_unidade_regional=c.rmds_unidade_regional or "SRS Passos",
+        rmds_ambiente=c.rmds_ambiente or "homologacao",
+        rmds_endpoint_url=c.rmds_endpoint_url or "",
+        rmds_auth_url=c.rmds_auth_url or "",
+        rmds_auth_tipo=c.rmds_auth_tipo or "oauth2_mtls",
+        rmds_client_id=c.rmds_client_id or "",
+        rmds_secret_configurado=bool((c.rmds_secret or "").strip()),
+        rmds_cert_configurado=bool((c.rmds_cert_pem or "").strip()),
+        rmds_cert_resumo=resumo_cert(c.rmds_cert_pem or "") if (c.rmds_cert_pem or "").strip() else "",
+        rmds_key_configurada=bool((c.rmds_key_pem or "").strip()),
+        rmds_dominios_json=c.rmds_dominios_json or "{}",
+        rmds_envio_automatico=bool(c.rmds_envio_automatico),
+        rmds_intervalo_horas=c.rmds_intervalo_horas or 24,
+        rmds_ultima_execucao=c.rmds_ultima_execucao,
+        rmds_ultimo_status=c.rmds_ultimo_status or "",
+        rmds_ultima_competencia=c.rmds_ultima_competencia or "",
+        rmds_ultimo_erro=c.rmds_ultimo_erro or "",
+        rmds_ignorar_ja_enviado_rnds=bool(c.rmds_ignorar_ja_enviado_rnds),
     )
 
 
@@ -283,6 +347,24 @@ def salvar_rnds(data: RndsIn, db: Session = Depends(get_db), user: User = Depend
         c.rnds_ambiente = data.rnds_ambiente
     if data.rnds_client_id is not None:
         c.rnds_client_id = data.rnds_client_id.strip()
+    if data.rnds_auth_url is not None:
+        url = data.rnds_auth_url.strip()
+        if url:
+            from app.core.security import validar_url_externa_segura
+            try:
+                url = validar_url_externa_segura(url, exigir_https=True)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=f"Auth URL RNDS bloqueada: {e}")
+        c.rnds_auth_url = url
+    if data.rnds_services_url is not None:
+        url = data.rnds_services_url.strip()
+        if url:
+            from app.core.security import validar_url_externa_segura
+            try:
+                url = validar_url_externa_segura(url, exigir_https=True)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=f"Services URL RNDS bloqueada: {e}")
+        c.rnds_services_url = url
     if data.rnds_secret is not None:
         c.rnds_secret = data.rnds_secret
     if data.rnds_cert_pem is not None:
@@ -295,6 +377,10 @@ def salvar_rnds(data: RndsIn, db: Session = Depends(get_db), user: User = Depend
         if key and "PRIVATE KEY" not in key:
             raise HTTPException(status_code=400, detail="Chave privada inválida (esperado PEM com PRIVATE KEY)")
         c.rnds_key_pem = key
+    if data.rnds_enviar_resultados_automatico is not None:
+        c.rnds_enviar_resultados_automatico = data.rnds_enviar_resultados_automatico
+    if data.rnds_sync_intervalo_minutos is not None:
+        c.rnds_sync_intervalo_minutos = data.rnds_sync_intervalo_minutos
     db.add(c)
     db.commit()
     db.refresh(c)

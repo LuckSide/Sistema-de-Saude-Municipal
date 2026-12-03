@@ -43,6 +43,10 @@ from app.models.integracoes import (  # noqa: F401
     IntegrationSettings,
     PecIndicadorCache,
     PecSyncLog,
+    RmdsDevolutivaEvento,
+    RmdsEnvioLog,
+    RmdsRemessa,
+    RndsEnvioLog,
     WhatsAppLog,
 )
 from app.models.lab_exames import (
@@ -122,6 +126,7 @@ from app.models.user import (
     UsuarioMedico,
     UsuarioTipoFila,
     UsuarioTipoMarcacaoDireta,
+    UsuarioUnidade,
 )
 
 logger = logging.getLogger("backup")
@@ -181,6 +186,7 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     UsuarioCboBloqueado,
     UsuarioTipoMarcacaoDireta,
     UsuarioTipoFila,
+    UsuarioUnidade,
     PerfilUsuarioTemplate,
     PacienteDocumento,
     LabPedidoAjuste,
@@ -207,6 +213,10 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     PecSyncLog,
     PecIndicadorCache,
     WhatsAppLog,
+    RndsEnvioLog,
+    RmdsRemessa,
+    RmdsEnvioLog,
+    RmdsDevolutivaEvento,
     PacienteHistorico,
     SigtapGrupo,
     SigtapSubgrupo,

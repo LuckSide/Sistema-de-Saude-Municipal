@@ -21,6 +21,8 @@ from app.api.v1.farmacia import router as farmacia_router
 from app.api.v1.faturamento_bpa import router as faturamento_bpa_router
 from app.api.v1.producao_ambulatorial import router as producao_ambulatorial_router
 from app.api.v1.pec import router as pec_router
+from app.api.v1.rmds import router as rmds_router
+from app.api.v1.rnds import router as rnds_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.tfd import router as tfd_router
 from app.api.v1.update import router as update_router
@@ -32,6 +34,10 @@ from app.core.audit import AuditMiddleware
 from app.db.session import engine, init_db
 from app.services.users import ensure_first_superuser
 from app.services.pec_worker import iniciar_worker_pec, parar_worker_pec
+from app.services.rnds_rmds_worker import (
+    iniciar_worker_rnds_rmds,
+    parar_worker_rnds_rmds,
+)
 from app.services.sigtap_worker import iniciar_worker_sigtap, parar_worker_sigtap
 from app.services.startup_hygiene import iniciar_higienizacao_startup
 from app.services.whatsapp_reminder_worker import (
@@ -87,6 +93,7 @@ async def lifespan(app: FastAPI):
         iniciar_worker_pec()
         iniciar_worker_sigtap()
         iniciar_worker_lembretes_whatsapp()
+        iniciar_worker_rnds_rmds()
         iniciar_higienizacao_startup()
     try:
         yield
@@ -95,6 +102,7 @@ async def lifespan(app: FastAPI):
             parar_worker_pec()
             parar_worker_sigtap()
             parar_worker_lembretes_whatsapp()
+            parar_worker_rnds_rmds()
         try:
             from app.services.pec_tunnel import parar_tunel
             parar_tunel()
@@ -155,6 +163,8 @@ app.include_router(lab_router, prefix="/api/lab", tags=["lab"])
 app.include_router(lab_fase6_router, prefix="/api", tags=["fase6"])
 app.include_router(indicadores_router, prefix="/api", tags=["indicadores"])
 app.include_router(integracoes_router, prefix="/api", tags=["integracoes"])
+app.include_router(rnds_router, prefix="/api", tags=["rnds"])
+app.include_router(rmds_router, prefix="/api", tags=["rmds"])
 app.include_router(pec_router, prefix="/api", tags=["pec"])
 app.include_router(settings_router, prefix="/api", tags=["settings"])
 app.include_router(update_router, prefix="/api/update", tags=["update"])

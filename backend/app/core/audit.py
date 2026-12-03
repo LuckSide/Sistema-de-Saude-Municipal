@@ -20,6 +20,7 @@ SEGREDOS = {
     "secret", "client_secret", "token", "access_token", "refresh_token",
     "pec_senha", "pec_database_url", "pec_ssh_senha", "pec_ssh_chave_privada",
     "rnds_secret", "rnds_key_pem", "rnds_cert_pem", "database_url", "dsn",
+    "rmds_secret", "rmds_key_pem", "rmds_cert_pem", "cert_pem", "key_pem",
     "authorization", "chave_privada", "private_key", "ssh_key", "api_key",
 }
 

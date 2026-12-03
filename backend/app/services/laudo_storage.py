@@ -162,6 +162,19 @@ def vincular_laudo_prontuario(
     db.add(evento_historico)
     db.commit()
     db.refresh(solicitacao)
+
+    # RNDS: enfileira o REL automaticamente quando a automação está habilitada.
+    # Falhas de integração nunca revertem a homologação do laudo.
+    try:
+        from app.services.rnds_service import enfileirar_resultado_laboratorial
+
+        if solicitacao.id:
+            enfileirar_resultado_laboratorial(
+                db, solicitacao.id, usuario=usuario_nome or "sistema"
+            )
+    except Exception:
+        pass
+
     logger.info(
         "Solicitação %s marcada como realizada e vinculada ao prontuário %s do paciente #%d.",
         cod_solic,

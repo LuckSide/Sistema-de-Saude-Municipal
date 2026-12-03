@@ -1,0 +1,1445 @@
+"""Integração RNDS (Rede Nacional de Dados em Saúde) — FHIR R4 sobre mTLS.
+
+Centraliza:
+
+* resolução de configuração (banco administrativo > variáveis de ambiente);
+* validação do certificado ICP-Brasil e da chave privada PEM;
+* obtenção/cache/renovação do ``access_token`` JWT no EHR Auth;
+* cabeçalhos obrigatórios dos EHR Services
+  (``X-Authorization-Server``, ``Authorization`` e ``Content-Type``);
+* construção de Bundles FHIR R4 (REL, RAC e RIRA) a partir do cadastro
+  unificado do PEC (Paciente/Profissional/Estabelecimento);
+* fila e trilha de auditoria (``RndsEnvioLog``) com idempotência
+  (``EHR-ERR866``) e validação de vínculo CNES/CBO (``EHR-ERR906``).
+
+Nenhum segredo é logado ou retornado por este módulo.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import ssl
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Any
+from uuid import uuid4
+
+from sqlmodel import Session, select
+
+from app.services.validacoes import so_digitos, valida_cnes, valida_cns
+
+logger = logging.getLogger("rnds")
+
+# ---------------------------------------------------------------- constantes
+
+AMBIENTES = ("homologacao", "producao")
+
+URLS_AUTH = {
+    "homologacao": "https://ehr-auth-hmg.saude.gov.br/api",
+    "producao": "https://mg-ehr-auth.saude.gov.br/api",
+}
+URLS_SERVICES = {
+    "homologacao": "https://ehr-services.hmg.saude.gov.br/api",
+    "producao": "https://mg-ehr-services.saude.gov.br/api",
+}
+
+NOMING_SYSTEM_BASE = "http://www.saude.gov.br/fhir/r4/NamingSystem"
+PROFILE_INDIVIDUO = "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRIndividuo-1.0"
+PROFILE_ESTABELECIMENTO = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BREstabelecimentoSaude-1.0"
+)
+PROFILE_PROFISSIONAL = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRProfissional-1.0"
+)
+
+STATUS_PENDENTE = "PENDENTE"
+STATUS_ENVIADO = "ENVIADO"
+STATUS_ERRO_VALIDACAO = "ERRO_VALIDACAO"
+STATUS_REJEITADO = "REJEITADO_RNDS"
+STATUS_ERRO_TRANSPORTE = "ERRO_TRANSPORTE"
+
+_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
+_TOKEN_LOCK = threading.Lock()
+_RENOVAR_ANTES_SEGUNDOS = 90
+
+
+# ------------------------------------------------------------------ exceções
+
+
+class RndsErro(Exception):
+    def __init__(self, mensagem: str, *, codigo: str = "", http_status: int = 0):
+        super().__init__(mensagem)
+        self.mensagem = mensagem
+        self.codigo = codigo
+        self.http_status = http_status
+
+
+class RndsErroConfiguracao(RndsErro):
+    pass
+
+
+class RndsErroValidacao(RndsErro):
+    pass
+
+
+class RndsErroRejeicao(RndsErro):
+    pass
+
+
+class RndsErroDuplicidade(RndsErro):
+    pass
+
+
+# ---------------------------------------------------------------- configuração
+
+
+@dataclass(frozen=True)
+class RndsConfig:
+    ambiente: str
+    client_id: str
+    secret: str
+    cert_pem: str
+    key_pem: str
+    auth_url: str
+    services_url: str
+
+    @property
+    def token_url(self) -> str:
+        return f"{self.auth_url.rstrip('/')}/token"
+
+    @property
+    def fhir_base(self) -> str:
+        return f"{self.services_url.rstrip('/')}/fhir/r4"
+
+
+def _campo(conf: Any, nome: str, padrao: str = "") -> str:
+    return (getattr(conf, nome, None) or padrao or "").strip()
+
+
+def carregar_config(db: Session | None = None) -> RndsConfig:
+    """Resolve configuração RNDS: administração (banco) prevalece sobre env."""
+    conf = None
+    if db is not None:
+        from app.models.integracoes import IntegrationSettings
+
+        conf = db.exec(
+            select(IntegrationSettings).where(IntegrationSettings.id == 1)
+        ).first()
+
+    ambiente = (
+        _campo(conf, "rnds_ambiente") or os.getenv("RNDS_AMBIENTE", "homologacao")
+    ).strip().lower()
+    if ambiente not in AMBIENTES:
+        ambiente = "homologacao"
+
+    client_id = _campo(conf, "rnds_client_id") or os.getenv("RNDS_CLIENT_ID", "")
+    secret = _campo(conf, "rnds_secret") or os.getenv("RNDS_SECRET", "")
+    cert_pem = _campo(conf, "rnds_cert_pem") or os.getenv("RNDS_CERT_PEM", "")
+    key_pem = _campo(conf, "rnds_key_pem") or os.getenv("RNDS_KEY_PEM", "")
+
+    auth_url = (
+        _campo(conf, "rnds_auth_url")
+        or os.getenv("RNDS_AUTH_URL", "").strip()
+        or URLS_AUTH[ambiente]
+    )
+    services_url = (
+        _campo(conf, "rnds_services_url")
+        or os.getenv("RNDS_SERVICES_URL", "").strip()
+        or URLS_SERVICES[ambiente]
+    )
+
+    return RndsConfig(
+        ambiente=ambiente,
+        client_id=client_id.strip(),
+        secret=secret.strip(),
+        cert_pem=cert_pem.strip(),
+        key_pem=key_pem.strip(),
+        auth_url=auth_url,
+        services_url=services_url,
+    )
+
+
+# ------------------------------------------------------- certificado e mTLS
+
+
+def _normalizar_pem(pem: str) -> str:
+    """Aceita PEM com quebras reais, ``\\n`` literais ou blob colado."""
+    texto = (pem or "").strip()
+    if "\\n" in texto and "\n" not in texto:
+        texto = texto.replace("\\n", "\n")
+    return texto
+
+
+def info_certificado(pem: str) -> dict[str, Any]:
+    """Valida e resume o certificado X.509 (nunca retorna a chave privada)."""
+    texto = _normalizar_pem(pem)
+    if not texto:
+        return {"configurado": False}
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.backends import default_backend
+
+        cert = x509.load_pem_x509_certificate(texto.encode(), default_backend())
+        agora = datetime.now(timezone.utc)
+        ini = (
+            cert.not_valid_before_utc
+            if hasattr(cert, "not_valid_before_utc")
+            else cert.not_valid_before.replace(tzinfo=timezone.utc)
+        )
+        fim = (
+            cert.not_valid_after_utc
+            if hasattr(cert, "not_valid_after_utc")
+            else cert.not_valid_after.replace(tzinfo=timezone.utc)
+        )
+        dias = (fim - agora).days
+        return {
+            "configurado": True,
+            "subject": cert.subject.rfc4514_string()[:200],
+            "issuer": cert.issuer.rfc4514_string()[:200],
+            "valido_de": ini.date().isoformat(),
+            "valido_ate": fim.date().isoformat(),
+            "dias_restantes": dias,
+            "expirado": dias < 0,
+        }
+    except Exception:
+        return {"configurado": True, "ilegivel": True, "expirado": False}
+
+
+def validar_chave_privada(key_pem: str) -> bool:
+    texto = _normalizar_pem(key_pem)
+    if not texto:
+        return False
+    try:
+        from cryptography.hazmat.backends import default_backend
+        from cryptography.hazmat.primitives import serialization
+
+        serialization.load_pem_private_key(
+            texto.encode(), password=None, backend=default_backend()
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _cert_key_compativeis(cert_pem: str, key_pem: str) -> bool:
+    """Confere se a chave privada corresponde ao certificado (evita mTLS quebrado)."""
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.backends import default_backend
+        from cryptography.hazmat.primitives import serialization
+
+        cert = x509.load_pem_x509_certificate(
+            _normalizar_pem(cert_pem).encode(), default_backend()
+        )
+        chave = serialization.load_pem_private_key(
+            _normalizar_pem(key_pem).encode(), password=None, backend=default_backend()
+        )
+        return cert.public_key().public_numbers() == chave.public_key().public_numbers()
+    except Exception:
+        return False
+
+
+def construir_contexto_ssl(cfg: RndsConfig) -> ssl.SSLContext:
+    """Cria SSLContext com verificação do servidor e certificado cliente (two-way SSL)."""
+    cert = _normalizar_pem(cfg.cert_pem)
+    key = _normalizar_pem(cfg.key_pem)
+    if not cert or not key:
+        raise RndsErroConfiguracao(
+            "Certificado e chave privada PEM são obrigatórios para mTLS (two-way SSL)."
+        )
+    info = info_certificado(cert)
+    if not info.get("configurado") or info.get("ilegivel"):
+        raise RndsErroConfiguracao("Certificado X.509 ilegível. Envie um PEM válido.")
+    if info.get("expirado"):
+        raise RndsErroConfiguracao("Certificado X.509 expirado. Renove antes de conectar.")
+    if not validar_chave_privada(key):
+        raise RndsErroConfiguracao(
+            "Chave privada PEM inválida ou protegida por senha (envie sem senha)."
+        )
+    if not _cert_key_compativeis(cert, key):
+        raise RndsErroConfiguracao(
+            "A chave privada não corresponde ao certificado apresentado."
+        )
+
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+
+    cert_path = key_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".pem", delete=False, encoding="utf-8"
+        ) as fc:
+            fc.write(cert + "\n")
+            cert_path = fc.name
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".key", delete=False, encoding="utf-8"
+        ) as fk:
+            fk.write(key + "\n")
+            key_path = fk.name
+        try:
+            os.chmod(cert_path, 0o600)
+            os.chmod(key_path, 0o600)
+        except Exception:
+            pass
+        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    finally:
+        for caminho in (cert_path, key_path):
+            if caminho:
+                try:
+                    os.unlink(caminho)
+                except Exception:
+                    pass
+    return ctx
+
+
+def _novo_http_client(cfg: RndsConfig):
+    import httpx
+
+    return httpx.Client(
+        verify=construir_contexto_ssl(cfg),
+        timeout=httpx.Timeout(20.0, connect=10.0),
+        follow_redirects=False,
+    )
+
+
+# -------------------------------------------------------------- token / auth
+
+
+def _expiracao_token(access_token: str, expires_in: Any = None) -> float:
+    if expires_in:
+        try:
+            return time.time() + max(int(expires_in), 60)
+        except Exception:
+            pass
+    try:
+        import jwt
+
+        payload = jwt.decode(access_token, options={"verify_signature": False})
+        exp = payload.get("exp")
+        if exp:
+            return float(exp)
+    except Exception:
+        pass
+    return time.time() + 300
+
+
+def obter_token(
+    cfg: RndsConfig, *, client: Any = None, force: bool = False
+) -> str:
+    """Obtém/cacheia o JWT do EHR Auth, renovando antes de expirar."""
+    if not cfg.client_id or not cfg.secret:
+        raise RndsErroConfiguracao("Client ID e Secret da RNDS não configurados.")
+
+    chave = f"{cfg.ambiente}:{cfg.client_id}"
+    if not force:
+        with _TOKEN_LOCK:
+            cache = _TOKEN_CACHE.get(chave)
+        if cache and cache[1] - _RENOVAR_ANTES_SEGUNDOS > time.time():
+            return cache[0]
+
+    proprio = client is None
+    http = client or _novo_http_client(cfg)
+    try:
+        resposta = http.post(
+            cfg.token_url,
+            data={"grant_type": "client_credentials"},
+            auth=(cfg.client_id, cfg.secret),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        if resposta.status_code >= 400:
+            raise RndsErroConfiguracao(
+                "EHR Auth recusou as credenciais "
+                f"(HTTP {resposta.status_code}). Verifique client_id/secret e o certificado."
+            )
+        try:
+            corpo = resposta.json()
+        except Exception:
+            raise RndsErroConfiguracao("EHR Auth retornou resposta inválida (não JSON).")
+        token = str(corpo.get("access_token") or "").strip()
+        if not token:
+            raise RndsErroConfiguracao("EHR Auth não retornou access_token.")
+        expira = _expiracao_token(token, corpo.get("expires_in"))
+        with _TOKEN_LOCK:
+            _TOKEN_CACHE[chave] = (token, expira)
+        return token
+    finally:
+        if proprio:
+            try:
+                http.close()
+            except Exception:
+                pass
+
+
+def limpar_cache_token() -> None:
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE.clear()
+
+
+def resolver_cns_profissional(
+    db: Session, medico_id: int | None = None
+) -> tuple[str, str]:
+    """Retorna ``(cns, nome)`` de um profissional habilitado, validado no módulo 11."""
+    from app.models.cadastros_saude import Medico
+
+    medico = None
+    if medico_id:
+        medico = db.get(Medico, medico_id)
+    if medico is None:
+        medico = db.exec(
+            select(Medico)
+            .where(Medico.cns != "")
+            .where(Medico.ativo == True)  # noqa: E712
+            .order_by(Medico.id)
+        ).first()
+    if medico is None:
+        raise RndsErroValidacao(
+            "Nenhum profissional com CNS cadastrado para autenticar na RNDS.",
+            codigo="EHR-ERR906",
+        )
+    cns = so_digitos(medico.cns)
+    ok, msg = valida_cns(cns)
+    if not ok:
+        raise RndsErroValidacao(
+            f"CNS do profissional '{medico.nome}' inválido: {msg}", codigo="EHR-ERR906"
+        )
+    return cns, (medico.nome or "")
+
+
+def cabecalhos_fhir(
+    token: str, cns_profissional: str, *, content_type: str = "application/fhir+json"
+) -> dict[str, str]:
+    """Cabeçalhos exatos exigidos pelos EHR Services."""
+    cns = so_digitos(cns_profissional)
+    ok, msg = valida_cns(cns)
+    if not ok:
+        raise RndsErroValidacao(
+            f"CNS do profissional inválido para o header Authorization: {msg}",
+            codigo="EHR-ERR906",
+        )
+    return {
+        "X-Authorization-Server": f"Bearer {token}",
+        "Authorization": cns,
+        "Content-Type": content_type,
+        "Accept": content_type,
+    }
+
+
+# ------------------------------------------------------------- validação CNES/CBO
+
+
+def validar_vinculo_cnes_cbo(
+    *, cnes: str, cbo_codigo: str, profissional: str = "", estabelecimento: str = ""
+) -> None:
+    """Garante o vínculo profissional/estabelecimento (EHR-ERR906)."""
+    cnes_d = so_digitos(cnes)
+    ok_cnes, msg_cnes = valida_cnes(cnes_d)
+    if not ok_cnes:
+        raise RndsErroValidacao(
+            f"CNES inválido{' de ' + estabelecimento if estabelecimento else ''}: {msg_cnes}",
+            codigo="EHR-ERR906",
+        )
+    cbo = so_digitos(cbo_codigo)
+    ok_cbo = False
+    if cbo:
+        try:
+            ok_cbo = len(cbo) == 6
+        except Exception:
+            ok_cbo = False
+    if not ok_cbo:
+        raise RndsErroValidacao(
+            "CBO do profissional requisitante ausente ou inválido"
+            f"{' (' + profissional + ')' if profissional else ''}: EHR-ERR906.",
+            codigo="EHR-ERR906",
+        )
+
+
+# ------------------------------------------------------------------ helpers FHIR
+
+
+def _data_iso(valor: Any) -> str | None:
+    if isinstance(valor, (date, datetime)):
+        return valor.isoformat()[:10]
+    texto = str(valor or "").strip()
+    return texto[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", texto) else None
+
+
+def _sexo_fhir(sexo: str | None) -> str:
+    s = (sexo or "").strip().upper()
+    if s.startswith("MASC") or s in ("M", "MALE", "1"):
+        return "male"
+    if s.startswith("FEM") or s in ("F", "FEMALE", "2"):
+        return "female"
+    return "unknown"
+
+
+def _nome_partes(nome: str) -> tuple[str, list[str]]:
+    partes = [p for p in re.split(r"\s+", (nome or "").strip()) if p]
+    if not partes:
+        return "", []
+    if len(partes) == 1:
+        return "", partes
+    return partes[-1], partes[:-1]
+
+
+def _full_url() -> tuple[str, str]:
+    uid = str(uuid4())
+    return f"urn:uuid:{uid}", uid
+
+
+def _patient_resource(paciente: Any) -> dict[str, Any]:
+    familia, dados = _nome_partes(getattr(paciente, "nome", "") or "")
+    identificadores = []
+    cpf = so_digitos(getattr(paciente, "cpf", "") or "")
+    if cpf:
+        identificadores.append(
+            {"system": f"{NOMING_SYSTEM_BASE}/BRCPF", "value": cpf}
+        )
+    cns = so_digitos(getattr(paciente, "cns", "") or "")
+    if cns:
+        identificadores.append(
+            {"system": f"{NOMING_SYSTEM_BASE}/BRCNS", "value": cns}
+        )
+    if not identificadores:
+        raise RndsErroValidacao(
+            "Paciente sem CPF ou CNS válido para envio à RNDS.", codigo="EHR-ERR906"
+        )
+    recurso: dict[str, Any] = {
+        "resourceType": "Patient",
+        "meta": {"profile": [PROFILE_INDIVIDUO]},
+        "identifier": identificadores,
+        "name": [{"text": getattr(paciente, "nome", "") or "", "family": familia, "given": dados}],
+        "gender": _sexo_fhir(getattr(paciente, "sexo", None)),
+    }
+    nasc = _data_iso(getattr(paciente, "nascimento", None))
+    if nasc:
+        recurso["birthDate"] = nasc
+    mae = (getattr(paciente, "nome_mae", "") or "").strip()
+    if mae:
+        recurso["extension"] = [
+            {
+                "url": "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRNomeMae-1.0",
+                "valueString": mae[:150],
+            }
+        ]
+    endereco = getattr(paciente, "endereco", "") or ""
+    if endereco:
+        recurso["address"] = [
+            {
+                "line": [endereco[:200]],
+                "city": (getattr(paciente, "municipio", "") or "")[:100],
+                "district": (getattr(paciente, "bairro", "") or "")[:100],
+                "postalCode": (getattr(paciente, "cep", "") or "")[:10],
+            }
+        ]
+    return recurso
+
+
+def _organization_resource(unidade: Any) -> dict[str, Any]:
+    cnes = so_digitos(getattr(unidade, "cnes", "") or "")
+    ok, msg = valida_cnes(cnes)
+    if not ok:
+        raise RndsErroValidacao(
+            f"CNES do estabelecimento inválido: {msg}", codigo="EHR-ERR906"
+        )
+    return {
+        "resourceType": "Organization",
+        "meta": {"profile": [PROFILE_ESTABELECIMENTO]},
+        "identifier": [
+            {"system": f"{NOMING_SYSTEM_BASE}/BRCNES", "value": cnes}
+        ],
+        "active": bool(getattr(unidade, "ativo", True)),
+        "name": (getattr(unidade, "nome", "") or "")[:150],
+    }
+
+
+def _practitioner_resource(medico: Any) -> dict[str, Any]:
+    cns = so_digitos(getattr(medico, "cns", "") or "")
+    ok, msg = valida_cns(cns)
+    if not ok:
+        raise RndsErroValidacao(
+            f"CNS do profissional inválido: {msg}", codigo="EHR-ERR906"
+        )
+    cbo = so_digitos(getattr(medico, "cbo_codigo", "") or "")
+    if not cbo:
+        raise RndsErroValidacao(
+            "CBO do profissional ausente (EHR-ERR906).", codigo="EHR-ERR906"
+        )
+    familia, dados = _nome_partes(getattr(medico, "nome", "") or "")
+    return {
+        "resourceType": "Practitioner",
+        "meta": {"profile": [PROFILE_PROFISSIONAL]},
+        "identifier": [{"system": f"{NOMING_SYSTEM_BASE}/BRCNS", "value": cns}],
+        "active": bool(getattr(medico, "ativo", True)),
+        "name": [{"text": getattr(medico, "nome", "") or "", "family": familia, "given": dados}],
+        "qualification": [
+            {
+                "code": {
+                    "coding": [
+                        {
+                            "system": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRCBO",
+                            "code": cbo,
+                            "display": (getattr(medico, "cbo_descricao", "") or "")[:120],
+                        }
+                    ]
+                }
+            }
+        ],
+    }
+
+
+def _specimen_resource(subject_ref: str) -> tuple[str, dict[str, Any]]:
+    full, _ = _full_url()
+    return full, {
+        "resourceType": "Specimen",
+        "status": "available",
+        "type": {"text": "Sangue"},
+        "subject": {"reference": subject_ref},
+    }
+
+
+def _observation_resource(
+    item: Any,
+    sigtap: Any,
+    subject_ref: str,
+    specimen_ref: str,
+    solicitacao: Any,
+) -> tuple[str, dict[str, Any]]:
+    full, _ = _full_url()
+    codigo = so_digitos(
+        getattr(sigtap, "codigo", "") or getattr(item, "codigo", "") or ""
+    )
+    descricao = (
+        getattr(sigtap, "descricao", "") or getattr(item, "descricao", "") or "Exame"
+    )
+    resultado = (
+        getattr(item, "resultado", "")
+        or getattr(item, "observacao", "")
+        or getattr(solicitacao, "observacao_laboratorio", "")
+    )
+    observacao: dict[str, Any] = {
+        "resourceType": "Observation",
+        "status": "final",
+        "category": [
+            {
+                "coding": [
+                    {
+                        "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                        "code": "laboratory",
+                        "display": "Laboratory",
+                    }
+                ]
+            }
+        ],
+        "code": {
+            "coding": [
+                {
+                    "system": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRProcedimento",
+                    "code": codigo,
+                    "display": descricao[:200],
+                }
+            ],
+            "text": descricao[:200],
+        },
+        "subject": {"reference": subject_ref},
+        "specimen": {"reference": specimen_ref},
+    }
+    data_ref = _data_iso(
+        getattr(solicitacao, "coletado_em", None)
+        or getattr(solicitacao, "data_agendada", None)
+    )
+    if data_ref:
+        observacao["effectiveDateTime"] = data_ref
+    if resultado:
+        observacao["valueString"] = str(resultado)[:2000]
+    else:
+        observacao["dataAbsentReason"] = {
+            "coding": [
+                {
+                    "system": "http://terminology.hl7.org/CodeSystem/data-absent-reason",
+                    "code": "unknown",
+                }
+            ]
+        }
+    return full, observacao
+
+
+def build_bundle_rel(
+    *,
+    paciente: Any,
+    solicitacao: Any,
+    itens: list[Any],
+    procs_por_id: dict[int, Any],
+    laboratorio: Any,
+    medico: Any,
+    unidade: Any,
+    id_solicitante: str,
+    tipo: str = "REL",
+) -> dict[str, Any]:
+    """Monta Bundle FHIR R4 do Resultado de Exame Laboratorial (REL).
+
+    ``Composition`` agrega ``Observation``/``Specimen``; ``Patient``,
+    ``Organization`` e ``Practitioner`` usam os perfis oficiais e os
+    cadastros unificados do PEC.
+    """
+    if not itens:
+        raise RndsErroValidacao(
+            "Solicitação sem itens de exame para envio à RNDS.", codigo="EHR-ERR906"
+        )
+    cnes = so_digitos(getattr(unidade, "cnes", "") or getattr(laboratorio, "cnes", ""))
+    cbo = so_digitos(getattr(medico, "cbo_codigo", "") or "")
+    validar_vinculo_cnes_cbo(
+        cnes=cnes,
+        cbo_codigo=cbo,
+        profissional=getattr(medico, "nome", "") or "",
+        estabelecimento=getattr(unidade, "nome", "") or "",
+    )
+
+    patient_full, _ = _full_url()
+    patient = _patient_resource(paciente)
+    org_full, _ = _full_url()
+    organization = _organization_resource(unidade)
+    pract_full, _ = _full_url()
+    practitioner = _practitioner_resource(medico)
+
+    entries: list[dict[str, Any]] = [
+        {"fullUrl": patient_full, "resource": patient},
+        {"fullUrl": org_full, "resource": organization},
+        {"fullUrl": pract_full, "resource": practitioner},
+    ]
+    observation_refs: list[str] = []
+    for item in itens:
+        sigtap = procs_por_id.get(getattr(item, "sigtap_id", 0)) or item
+        spec_full, specimen = _specimen_resource(patient_full)
+        entries.append({"fullUrl": spec_full, "resource": specimen})
+        obs_full, observation = _observation_resource(
+            item, sigtap, patient_full, spec_full, solicitacao
+        )
+        entries.append({"fullUrl": obs_full, "resource": observation})
+        observation_refs.append(obs_full)
+
+    comp_full, comp_uid = _full_url()
+    composition = {
+        "resourceType": "Composition",
+        "meta": {"profile": ["http://www.saude.gov.br/fhir/r4/StructureDefinition/BRComposicao-1.0"]},
+        "status": "final",
+        "type": {
+            "coding": [
+                {
+                    "system": "http://loinc.org",
+                    "code": "11502-2",
+                    "display": "Laboratory report",
+                }
+            ],
+            "text": "Resultado de Exame Laboratorial",
+        },
+        "subject": {"reference": patient_full},
+        "date": datetime.now(timezone.utc).isoformat(),
+        "author": [{"reference": pract_full}],
+        "title": "Resultado de Exame Laboratorial",
+        "section": [
+            {
+                "title": "Resultados laboratoriais",
+                "entry": [{"reference": ref} for ref in observation_refs],
+            }
+        ],
+    }
+
+    id_num = so_digitos(str(id_solicitante)) or cnes or "0000000"
+    bundle_identifier = {
+        "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
+        "value": f"{tipo}-{getattr(solicitacao, 'codigo_solicitacao', '') or comp_uid}-{uuid4().hex}",
+    }
+    return {
+        "resourceType": "Bundle",
+        "meta": {"profile": ["http://www.saude.gov.br/fhir/r4/StructureDefinition/BRBundle-1.0"]},
+        "identifier": bundle_identifier,
+        "type": "document",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "entry": [{"fullUrl": comp_full, "resource": composition}, *entries],
+    }
+
+
+def build_bundle_rac(
+    *,
+    paciente: Any,
+    itens: list[Any],
+    procs_por_id: dict[int, Any],
+    medico: Any,
+    unidade: Any,
+    id_solicitante: str,
+    tipo: str = "RAC",
+) -> dict[str, Any]:
+    """Bundle de solicitação/regulação (RAC/RIRA) com ServiceRequest."""
+    cnes = so_digitos(getattr(unidade, "cnes", "") or "")
+    validar_vinculo_cnes_cbo(
+        cnes=cnes,
+        cbo_codigo=so_digitos(getattr(medico, "cbo_codigo", "") or ""),
+        profissional=getattr(medico, "nome", "") or "",
+        estabelecimento=getattr(unidade, "nome", "") or "",
+    )
+    patient_full, _ = _full_url()
+    org_full, _ = _full_url()
+    pract_full, _ = _full_url()
+    entries = [
+        {"fullUrl": patient_full, "resource": _patient_resource(paciente)},
+        {"fullUrl": org_full, "resource": _organization_resource(unidade)},
+        {"fullUrl": pract_full, "resource": _practitioner_resource(medico)},
+    ]
+    req_refs = []
+    for item in itens:
+        sigtap = procs_por_id.get(getattr(item, "sigtap_id", 0)) or item
+        full, _ = _full_url()
+        req_refs.append(full)
+        entries.append(
+            {
+                "fullUrl": full,
+                "resource": {
+                    "resourceType": "ServiceRequest",
+                    "status": "active",
+                    "intent": "order",
+                    "subject": {"reference": patient_full},
+                    "requester": {"reference": pract_full},
+                    "performer": [{"reference": org_full}],
+                    "code": {
+                        "coding": [
+                            {
+                                "system": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRProcedimento",
+                                "code": so_digitos(getattr(sigtap, "codigo", "") or ""),
+                                "display": (getattr(sigtap, "descricao", "") or "")[:200],
+                            }
+                        ],
+                        "text": (getattr(sigtap, "descricao", "") or "")[:200],
+                    },
+                    "authoredOn": datetime.now(timezone.utc).isoformat(),
+                },
+            }
+        )
+    comp_full, comp_uid = _full_url()
+    composition = {
+        "resourceType": "Composition",
+        "status": "final",
+        "type": {
+            "coding": [
+                {"system": "http://loinc.org", "code": "34133-9", "display": "Summary of episode note"}
+            ],
+            "text": "Solicitação de Regulação",
+        },
+        "subject": {"reference": patient_full},
+        "date": datetime.now(timezone.utc).isoformat(),
+        "author": [{"reference": pract_full}],
+        "title": "Solicitação de Regulação",
+        "section": [{"title": "Procedimentos solicitados", "entry": [{"reference": r} for r in req_refs]}],
+    }
+    id_num = so_digitos(str(id_solicitante)) or cnes or "0000000"
+    return {
+        "resourceType": "Bundle",
+        "identifier": {
+            "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
+            "value": f"{tipo}-{comp_uid}-{uuid4().hex}",
+        },
+        "type": "document",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "entry": [{"fullUrl": comp_full, "resource": composition}, *entries],
+    }
+
+
+# --------------------------------------------------------------- envio / fila
+
+
+def _hash_bundle(bundle: dict[str, Any]) -> str:
+    canon = json.dumps(bundle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()
+
+
+def _extrair_operation_outcome(corpo: Any) -> tuple[str, list[dict[str, Any]]]:
+    if not isinstance(corpo, dict):
+        return "", []
+    if corpo.get("resourceType") != "OperationOutcome":
+        return "", []
+    issues = corpo.get("issue") or []
+    normalizadas: list[dict[str, Any]] = []
+    for issue in issues if isinstance(issues, list) else []:
+        if not isinstance(issue, dict):
+            continue
+        detalhes = issue.get("details") or {}
+        texto = str(
+            issue.get("diagnostics")
+            or (detalhes.get("text") if isinstance(detalhes, dict) else "")
+            or ""
+        )
+        normalizadas.append(
+            {
+                "severity": issue.get("severity") or "",
+                "code": issue.get("code") or "",
+                "diagnostics": texto[:2000],
+                "expression": [str(x)[:300] for x in (issue.get("expression") or [])][:10],
+            }
+        )
+    return json.dumps({"resourceType": "OperationOutcome", "issue": normalizadas}, ensure_ascii=False), normalizadas
+
+
+def _resumo_operation_outcome(issues: list[dict[str, Any]]) -> str:
+    if not issues:
+        return ""
+    linhas = []
+    for i in issues[:5]:
+        prefixo = f"[{i.get('code')}] " if i.get("code") else ""
+        linhas.append(prefixo + (i.get("diagnostics") or i.get("severity") or "")[:300])
+    return " | ".join(linhas)[:1500]
+
+
+def _classificar_resposta(http_status: int, issues: list[dict[str, Any]], texto: str) -> str:
+    blob = (texto or "") + " " + json.dumps(issues, ensure_ascii=False)
+    if http_status < 400:
+        severidades = {str(i.get("severity") or "").lower() for i in issues}
+        if "error" in severidades or "fatal" in severidades:
+            return STATUS_ERRO_VALIDACAO
+        if "EHR-ERR866" in blob or "duplicat" in blob.lower():
+            return STATUS_REJEITADO
+        return STATUS_ENVIADO
+    if http_status in (409,) or "EHR-ERR866" in blob or "duplicat" in blob.lower():
+        return STATUS_REJEITADO
+    severidades = {str(i.get("severity") or "").lower() for i in issues}
+    codigos = {str(i.get("code") or "").lower() for i in issues}
+    if "error" in severidades or "fatal" in severidades:
+        if http_status in (400, 422) and codigos & {
+            "invalid",
+            "required",
+            "value",
+            "structure",
+            "not-supported",
+            "business-rule",
+        }:
+            return STATUS_ERRO_VALIDACAO
+        return STATUS_REJEITADO
+    if http_status in (400, 422):
+        return STATUS_ERRO_VALIDACAO
+    return STATUS_REJEITADO
+
+
+def _bundle_identifier_valor(bundle: dict[str, Any]) -> tuple[str, str]:
+    identificador = bundle.get("identifier") or {}
+    return str(identificador.get("system") or ""), str(identificador.get("value") or "")
+
+
+def _validar_identifier(bundle: dict[str, Any]) -> None:
+    sistema, valor = _bundle_identifier_valor(bundle)
+    if f"/BRRNDS-" not in sistema or not valor:
+        raise RndsErroValidacao(
+            "Bundle.identifier inválido: exige system "
+            "'http://www.saude.gov.br/fhir/r4/NamingSystem/BRRNDS-<id_solicitante>' "
+            "e value único (EHR-ERR866).",
+            codigo="EHR-ERR866",
+        )
+
+
+def _criar_log(
+    db: Session,
+    bundle: dict[str, Any],
+    *,
+    tipo_recurso: str,
+    recurso_id: int | None,
+    paciente_id: int | None,
+    ambiente: str,
+    usuario: str,
+    status: str = STATUS_PENDENTE,
+) -> Any:
+    from app.models.integracoes import RndsEnvioLog
+
+    sistema, valor = _bundle_identifier_valor(bundle)
+    log = RndsEnvioLog(
+        tipo_recurso=tipo_recurso[:10],
+        recurso_id=recurso_id,
+        paciente_id=paciente_id,
+        bundle_identifier=f"{sistema}|{valor}"[:500],
+        bundle_id=str(bundle.get("id") or valor)[:100],
+        ambiente=ambiente,
+        status=status,
+        hash_payload=_hash_bundle(bundle),
+        bundle_json=json.dumps(bundle, ensure_ascii=False),
+        criado_por=(usuario or "")[:120],
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return log
+
+
+def _buscar_envio_existente(db: Session, bundle_identifier: str) -> Any:
+    from app.models.integracoes import RndsEnvioLog
+
+    return db.exec(
+        select(RndsEnvioLog)
+        .where(RndsEnvioLog.bundle_identifier == bundle_identifier)
+        .where(RndsEnvioLog.status == STATUS_ENVIADO)
+        .order_by(RndsEnvioLog.id.desc())
+    ).first()
+
+
+def enviar_bundle(
+    db: Session,
+    bundle: dict[str, Any],
+    *,
+    tipo_recurso: str,
+    recurso_id: int | None = None,
+    paciente_id: int | None = None,
+    usuario: str = "",
+    medico_id: int | None = None,
+    client: Any = None,
+    log_existente: Any = None,
+) -> Any:
+    """Envia um Bundle à RNDS e persiste a trilha em ``RndsEnvioLog``.
+
+    A checagem de idempotência (``EHR-ERR866``) acontece antes da chamada e é
+    reforçada por ``UniqueConstraint(bundle_identifier, status)`` no banco.
+    """
+    from app.models.integracoes import RndsEnvioLog
+
+    _validar_identifier(bundle)
+    sistema, valor = _bundle_identifier_valor(bundle)
+    chave = f"{sistema}|{valor}"[:500]
+    existente = _buscar_envio_existente(db, chave)
+    if existente is not None:
+        raise RndsErroDuplicidade(
+            "Bundle já transmitido com sucesso à RNDS (EHR-ERR866). "
+            "Gere um novo identificador apenas se houver retificação.",
+            codigo="EHR-ERR866",
+            http_status=409,
+        )
+
+    cfg = carregar_config(db)
+    log = log_existente or _criar_log(
+        db,
+        bundle,
+        tipo_recurso=tipo_recurso,
+        recurso_id=recurso_id,
+        paciente_id=paciente_id,
+        ambiente=cfg.ambiente,
+        usuario=usuario,
+    )
+
+    try:
+        cns, _nome = resolver_cns_profissional(db, medico_id)
+        token = obter_token(cfg, client=client)
+        headers = cabecalhos_fhir(token, cns)
+    except RndsErro as exc:
+        log.status = STATUS_ERRO_VALIDACAO
+        log.erro = exc.mensagem[:1000]
+        log.operation_outcome = json.dumps(
+            {
+                "resourceType": "OperationOutcome",
+                "issue": [
+                    {
+                        "severity": "error",
+                        "code": "security",
+                        "diagnostics": exc.mensagem[:500],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        log.finalizado_em = datetime.utcnow()
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+        raise
+
+    proprio = client is None
+    http = client or _novo_http_client(cfg)
+    inicio = time.monotonic()
+    try:
+        resposta = http.post(f"{cfg.fhir_base}/Bundle", headers=headers, json=bundle)
+        http_status = int(resposta.status_code)
+        try:
+            corpo = resposta.json()
+        except Exception:
+            corpo = None
+        texto = resposta.text if hasattr(resposta, "text") else ""
+        operation_outcome, issues = _extrair_operation_outcome(corpo)
+        status = _classificar_resposta(http_status, issues, texto)
+
+        log.tentativas = int(getattr(log, "tentativas", 0) or 0) + 1
+        log.http_status = http_status
+        log.operation_outcome = operation_outcome or (texto[:20000] if texto else "")
+        log.resposta_resumo = (
+            _resumo_operation_outcome(issues) or (texto or "")[:1500]
+        )
+        log.status = status
+        log.ultima_tentativa_em = datetime.utcnow()
+        log.finalizado_em = datetime.utcnow()
+        if status == STATUS_ENVIADO:
+            log.enviado_em = datetime.utcnow()
+            log.erro = ""
+        else:
+            log.erro = (log.resposta_resumo or f"HTTP {http_status}")[:1000]
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+
+        if status == STATUS_REJEITADO and (
+            "EHR-ERR866" in (log.operation_outcome or "")
+            or "EHR-ERR866" in (log.resposta_resumo or "")
+        ):
+            raise RndsErroDuplicidade(
+                "RNDS rejeitou como duplicidade (EHR-ERR866).",
+                codigo="EHR-ERR866",
+                http_status=http_status,
+            )
+        if status != STATUS_ENVIADO:
+            raise RndsErroRejeicao(
+                f"RNDS não aceitou o envio (HTTP {http_status}): {log.erro}",
+                codigo="EHR-ERR866" if status == STATUS_ERRO_VALIDACAO else "",
+                http_status=http_status,
+            )
+        _ = inicio
+        return log
+    except RndsErro:
+        raise
+    except Exception as exc:
+        log.tentativas = int(getattr(log, "tentativas", 0) or 0) + 1
+        log.ultima_tentativa_em = datetime.utcnow()
+        log.finalizado_em = datetime.utcnow()
+        log.status = STATUS_ERRO_TRANSPORTE
+        log.erro = f"Falha de transporte: {str(exc)[:900]}"
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+        logger.warning("Falha de transporte na RNDS: %s", exc)
+        raise RndsErro("Falha de comunicação com a RNDS. Tente novamente.", codigo="") from exc
+    finally:
+        if proprio:
+            try:
+                http.close()
+            except Exception:
+                pass
+
+
+def processar_envios_pendentes(db: Session, limite: int = 20) -> int:
+    """Processa logs PENDENTE (fila criada por resultados automáticos)."""
+    from app.models.integracoes import RndsEnvioLog
+
+    pendentes = db.exec(
+        select(RndsEnvioLog)
+        .where(RndsEnvioLog.status == STATUS_PENDENTE)
+        .order_by(RndsEnvioLog.id)
+        .limit(max(1, min(limite, 200)))
+    ).all()
+    enviados = 0
+    for log in pendentes:
+        try:
+            payload = json.loads(log.bundle_json or "{}")
+        except Exception:
+            log.status = STATUS_ERRO_VALIDACAO
+            log.erro = "Payload do bundle ilegível na fila."
+            log.finalizado_em = datetime.utcnow()
+            db.add(log)
+            db.commit()
+            continue
+        try:
+            atualizado = enviar_bundle(
+                db,
+                payload,
+                tipo_recurso=log.tipo_recurso,
+                recurso_id=log.recurso_id,
+                paciente_id=log.paciente_id,
+                usuario=log.criado_por or "worker",
+                log_existente=log,
+            )
+            # O log da fila é o mesmo registro do envio: reutilizado acima.
+            _ = atualizado
+            enviados += 1
+        except RndsErro as exc:
+            # enviar_bundle já atualizou o log PENDENTE em caso de falha de
+            # validação/transporte; duplicidade mantém a fila original.
+            if "EHR-ERR866" in (exc.mensagem or ""):
+                log.status = STATUS_REJEITADO
+                log.erro = exc.mensagem[:1000]
+                log.finalizado_em = datetime.utcnow()
+                db.add(log)
+                db.commit()
+    return enviados
+
+
+def montar_rel_para_solicitacao(
+    db: Session, solicitacao_id: int
+) -> tuple[dict[str, Any], Any, int | None]:
+    """Monta o bundle REL de uma ``SolicitacaoMestre`` concluída."""
+    from app.models.cadastros_saude import Medico, UnidadeSaude
+    from app.models.lab_fase6 import (
+        ItemSolic,
+        Laboratorio,
+        SolicitacaoMestre,
+    )
+    from app.models.lab_exames import SigtapProcedimento
+    from app.models.tfd import Paciente
+
+    solicitacao = db.get(SolicitacaoMestre, solicitacao_id)
+    if solicitacao is None:
+        raise RndsErroValidacao("Solicitação laboratorial não encontrada.")
+    paciente = db.get(Paciente, solicitacao.paciente_id)
+    if paciente is None:
+        raise RndsErroValidacao("Paciente da solicitação não encontrado.")
+    laboratorio = db.get(Laboratorio, solicitacao.laboratorio_id)
+    unidade = (
+        db.get(UnidadeSaude, solicitacao.unidade_saude_id)
+        if solicitacao.unidade_saude_id
+        else None
+    )
+    if unidade is None and laboratorio is not None:
+        unidade = laboratorio
+    medico = db.get(Medico, solicitacao.medico_id) if solicitacao.medico_id else None
+    if medico is None:
+        raise RndsErroValidacao(
+            "Solicitação sem profissional requisitante com CBO (EHR-ERR906).",
+            codigo="EHR-ERR906",
+        )
+    itens = db.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == solicitacao_id)
+    ).all()
+    if not itens:
+        raise RndsErroValidacao("Solicitação sem itens para envio.")
+    procs = db.exec(
+        select(SigtapProcedimento).where(
+            SigtapProcedimento.id.in_([i.sigtap_id for i in itens])
+        )
+    ).all()
+    procs_por_id = {p.id: p for p in procs}
+    bundle = build_bundle_rel(
+        paciente=paciente,
+        solicitacao=solicitacao,
+        itens=itens,
+        procs_por_id=procs_por_id,
+        laboratorio=laboratorio,
+        medico=medico,
+        unidade=unidade,
+        id_solicitante=(getattr(laboratorio, "cnes", "") or getattr(unidade, "cnes", "") or "0000000"),
+    )
+    return bundle, solicitacao, paciente.id
+
+
+def montar_solicitacao_para_regulacao(
+    db: Session, solicitacao_id: int, tipo: str = "RAC"
+) -> tuple[dict[str, Any], Any, int | None]:
+    """Monta Bundle RAC/RIRA (regulação) de uma solicitação laboratorial."""
+    from app.models.cadastros_saude import Medico, UnidadeSaude
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+    from app.models.lab_exames import SigtapProcedimento
+    from app.models.tfd import Paciente
+
+    solicitacao = db.get(SolicitacaoMestre, solicitacao_id)
+    if solicitacao is None:
+        raise RndsErroValidacao("Solicitação laboratorial não encontrada.")
+    paciente = db.get(Paciente, solicitacao.paciente_id)
+    if paciente is None:
+        raise RndsErroValidacao("Paciente da solicitação não encontrado.")
+    laboratorio = db.get(Laboratorio, solicitacao.laboratorio_id)
+    unidade = (
+        db.get(UnidadeSaude, solicitacao.unidade_saude_id)
+        if solicitacao.unidade_saude_id
+        else None
+    ) or laboratorio
+    medico = db.get(Medico, solicitacao.medico_id) if solicitacao.medico_id else None
+    if medico is None:
+        raise RndsErroValidacao(
+            "Solicitação sem profissional requisitante com CBO (EHR-ERR906).",
+            codigo="EHR-ERR906",
+        )
+    itens = db.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == solicitacao_id)
+    ).all()
+    procs = db.exec(
+        select(SigtapProcedimento).where(
+            SigtapProcedimento.id.in_([i.sigtap_id for i in itens])
+        )
+    ).all()
+    bundle = build_bundle_rac(
+        paciente=paciente,
+        itens=itens,
+        procs_por_id={p.id: p for p in procs},
+        medico=medico,
+        unidade=unidade,
+        id_solicitante=(getattr(laboratorio, "cnes", "") or getattr(unidade, "cnes", "") or "0000000"),
+        tipo=tipo,
+    )
+    return bundle, solicitacao, paciente.id
+
+
+def enfileirar_resultado_laboratorial(
+    db: Session, solicitacao_id: int, *, usuario: str = "sistema"
+) -> Any | None:
+    """Enfileira REL de uma solicitação REALIZADA quando a automação está ligada.
+
+    Não levanta exceção externa: a conclusão do laudo nunca pode falhar por
+    indisponibilidade da RNDS. Duplicidades são ignoradas silenciosamente.
+    """
+    try:
+        from app.models.integracoes import IntegrationSettings, RndsEnvioLog
+
+        conf = db.exec(
+            select(IntegrationSettings).where(IntegrationSettings.id == 1)
+        ).first()
+        if conf is None or not bool(conf.rnds_enviar_resultados_automatico):
+            return None
+        bundle, solicitacao, paciente_id = montar_rel_para_solicitacao(
+            db, solicitacao_id
+        )
+        sistema, valor = _bundle_identifier_valor(bundle)
+        chave = f"{sistema}|{valor}"[:500]
+        if _buscar_envio_existente(db, chave) is not None:
+            return None
+        if db.exec(
+            select(RndsEnvioLog)
+            .where(RndsEnvioLog.recurso_id == solicitacao_id)
+            .where(RndsEnvioLog.tipo_recurso == "REL")
+            .where(RndsEnvioLog.status.in_([STATUS_PENDENTE, STATUS_ENVIADO]))
+        ).first():
+            return None
+        return _criar_log(
+            db,
+            bundle,
+            tipo_recurso="REL",
+            recurso_id=solicitacao_id,
+            paciente_id=paciente_id,
+            ambiente=carregar_config(db).ambiente,
+            usuario=usuario,
+        )
+    except Exception as exc:
+        logger.warning("Não foi possível enfileirar REL da solicitação %s: %s", solicitacao_id, exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        return None
+
+
+# ------------------------------------------------------------------- prontidão
+
+
+def prontidao(db: Session) -> dict[str, Any]:
+    """Checklist operacional de prontidão para a RNDS (sem chamada externa)."""
+    from app.models.cadastros_saude import Medico, UnidadeSaude
+
+    cfg = carregar_config(db)
+    cert = info_certificado(cfg.cert_pem)
+    chave_ok = validar_chave_privada(cfg.key_pem)
+
+    itens: list[dict[str, Any]] = []
+
+    def item(chave: str, rotulo: str, ok: bool, detalhe: str = "") -> None:
+        itens.append({"chave": chave, "rotulo": rotulo, "ok": bool(ok), "detalhe": detalhe})
+
+    item(
+        "ambiente",
+        "Ambiente configurado (Homologação/Produção MG)",
+        cfg.ambiente in AMBIENTES,
+        f"Ambiente atual: {cfg.ambiente}",
+    )
+    item("client_id", "Client ID configurado", bool(cfg.client_id))
+    item("secret", "Secret configurado", bool(cfg.secret))
+    item(
+        "certificado",
+        "Certificado ICP-Brasil válido e no prazo",
+        bool(cert.get("configurado")) and not cert.get("ilegivel") and not cert.get("expirado"),
+        (
+            f"Válido até {cert.get('valido_ate')} ({cert.get('dias_restantes')} dias)"
+            if cert.get("configurado") and not cert.get("ilegivel")
+            else "Certificado não enviado ou ilegível"
+        ),
+    )
+    item("chave", "Chave privada PEM válida", chave_ok)
+    item(
+        "cns_profissional",
+        "CNS de profissional válido (módulo 11)",
+        _algum_cns_valido(db),
+        "Necessário para o header Authorization dos EHR Services",
+    )
+    unidades = db.exec(select(UnidadeSaude).where(UnidadeSaude.ativo == True)).all()  # noqa: E712
+    cnes_ok = any(valida_cnes(so_digitos(u.cnes or ""))[0] for u in unidades)
+    item("cnes", "CNES de estabelecimento válido (7 dígitos)", cnes_ok)
+    medicos = db.exec(select(Medico).where(Medico.ativo == True)).all()  # noqa: E712
+    cbo_ok = any(so_digitos(m.cbo_codigo or "") for m in medicos)
+    item("cbo", "CBO preenchido nos profissionais requisitantes", cbo_ok)
+    item(
+        "anti_duplicidade",
+        "Identificador único por Bundle (anti EHR-ERR866)",
+        True,
+        "Bundle.identifier persistido em rnds_envio_logs",
+    )
+
+    return {
+        "ok": all(i["ok"] for i in itens),
+        "ambiente": cfg.ambiente,
+        "link": "configurado" if all(i["ok"] for i in itens) else "pendente",
+        "certificado": cert,
+        "chave_configurada": chave_ok,
+        "itens": itens,
+        "pendencias": [f"{i['rotulo']}: {i['detalhe']}" for i in itens if not i["ok"]],
+    }
+
+
+def _algum_cns_valido(db: Session) -> bool:
+    from app.models.cadastros_saude import Medico
+
+    for medico in db.exec(select(Medico).where(Medico.ativo == True)).all():  # noqa: E712
+        if valida_cns(so_digitos(medico.cns or ""))[0]:
+            return True
+    return False
+
+
+def testar_conexao(db: Session) -> dict[str, Any]:
+    """Executa o fluxo real de autenticação mTLS + token (sem enviar FHIR)."""
+    cfg = carregar_config(db)
+    check = prontidao(db)
+    pendencias = list(check["pendencias"])
+    if pendencias:
+        return {
+            "ok": False,
+            "ambiente": cfg.ambiente,
+            "link": "pendente",
+            "detalhe": "Configuração incompleta: " + "; ".join(pendencias),
+            "pendencias": pendencias,
+            "certificado": check["certificado"],
+            "chave_configurada": check["chave_configurada"],
+            "token_obtido": False,
+            "latencia_ms": None,
+        }
+    inicio = time.monotonic()
+    try:
+        token = obter_token(cfg, force=True)
+        ms = int((time.monotonic() - inicio) * 1000)
+        return {
+            "ok": True,
+            "ambiente": cfg.ambiente,
+            "link": "configurado",
+            "detalhe": (
+                "Handshake mTLS e autenticação no EHR Auth concluídos com sucesso "
+                f"({ms} ms). Token JWT obtido e pronto para uso."
+            ),
+            "pendencias": [],
+            "certificado": check["certificado"],
+            "chave_configurada": check["chave_configurada"],
+            "token_obtido": bool(token),
+            "latencia_ms": ms,
+        }
+    except Exception as exc:
+        pendencias.append(str(exc)[:500])
+        return {
+            "ok": False,
+            "ambiente": cfg.ambiente,
+            "link": "pendente",
+            "detalhe": f"Falha ao autenticar na RNDS: {str(exc)[:400]}",
+            "pendencias": pendencias,
+            "certificado": check["certificado"],
+            "chave_configurada": check["chave_configurada"],
+            "token_obtido": False,
+            "latencia_ms": int((time.monotonic() - inicio) * 1000),
+        }

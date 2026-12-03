@@ -55,8 +55,22 @@ import {
   fetchPecResetPreview,
   fetchPecSyncLogs,
   fetchPecSyncStatus,
+  fetchRndsEnvios,
+  fetchRndsProntidao,
+  fetchRndsStatus,
+  fetchRmds,
+  fetchRmdsRemessas,
+  fetchRmdsStatus,
   fetchSettings,
   diagnosticarConflitosCodigos,
+  gerarRemessaRmds,
+  baixarBlob,
+  baixarRemessaRmds,
+  reprocessarRndsEnvio,
+  saveRmds,
+  testarRmdsConexao,
+  testarRndsConexao,
+  enviarRemessaRmds,
   resolverConflitosCodigos,
   importarArquivoCnes,
   importarFilas,
@@ -94,19 +108,27 @@ import {
   type PecResetPreview,
   type PecSyncLogItem,
   type PecSyncStatus,
+  type RndsEnvioLog,
+  type RndsProntidao,
+  type RndsStatus,
+  type RndsTesteConexao,
+  type RmdsConfig,
+  type RmdsRemessa,
+  type RmdsTeste,
   type SigtapProc,
   type UpdateStatus,
   type WhatsAppConfig,
   type WhatsAppLogItem,
 } from "../services/api";
 
-type Aba = "geral" | "gestao_filas" | "filas" | "pec" | "rnds" | "whatsapp" | "exames" | "medicos" | "unidades" | "dados" | "backup";
+type Aba = "geral" | "gestao_filas" | "filas" | "pec" | "rnds" | "rmds" | "whatsapp" | "exames" | "medicos" | "unidades" | "dados" | "backup";
 const ABAS: { id: Aba; rotulo: string }[] = [
   { id: "geral", rotulo: "Geral" },
   { id: "gestao_filas", rotulo: "Tipos de Serviço & Regras CBO" },
   { id: "filas", rotulo: "Importar dados" },
   { id: "pec", rotulo: "PEC / e-SUS APS" },
   { id: "rnds", rotulo: "RNDS" },
+  { id: "rmds", rotulo: "RMDS (SES-MG)" },
   { id: "whatsapp", rotulo: "WhatsApp / Notificações" },
   { id: "exames", rotulo: "Procedimentos / Exames Permitidos" },
   { id: "medicos", rotulo: "Profissionais de Saúde" },
@@ -141,6 +163,7 @@ export default function Configuracoes() {
     if (a.id === "gestao_filas") return can("cfg_filas");
     if (a.id === "filas") return can("cfg_importar") || can("cfg_filas");
     if (a.id === "pec") return can("cfg_pec");
+    if (a.id === "rmds") return can("cfg_rmds") || can("cfg_rnds");
     if (a.id === "whatsapp") return can("cfg_whatsapp");
     if (a.id === "exames") return can("cfg_exames");
     if (a.id === "medicos") return can("cfg_medicos");
@@ -202,6 +225,7 @@ export default function Configuracoes() {
       {aba === "filas" && <AbaFilas />}
       {aba === "pec" && <AbaPec />}
       {aba === "rnds" && <AbaRnds />}
+      {aba === "rmds" && <AbaRmds />}
       {aba === "whatsapp" && <AbaWhatsApp />}
       {aba === "exames" && <AbaExamesPermitidos />}
       {aba === "medicos" && <Medicos />}
@@ -2514,6 +2538,8 @@ function AbaRnds() {
   const [loading, setLoading] = useState(true);
   const [amb, setAmb] = useState("homologacao");
   const [clientId, setClientId] = useState("");
+  const [authUrl, setAuthUrl] = useState("");
+  const [servicesUrl, setServicesUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [cert, setCert] = useState("");
   const [key, setKey] = useState("");
@@ -2521,12 +2547,29 @@ function AbaRnds() {
   const [validando, setValidando] = useState(false);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [val, setVal] = useState<{
-    ok: boolean; ambiente: string; link: string;
-    certificado: { configurado: boolean; subject?: string; dias_restantes?: number; valido_ate?: string; expirado?: boolean };
-    chave_configurada: boolean; pendencias: string[];
-  } | null>(null);
+  const [val, setVal] = useState<RndsTesteConexao | null>(null);
   const certRef = useRef<HTMLInputElement>(null);
+  const [prontidao, setProntidao] = useState<RndsProntidao | null>(null);
+  const [teste, setTeste] = useState<RndsTesteConexao | null>(null);
+  const [envios, setEnvios] = useState<RndsEnvioLog[]>([]);
+  const [status, setStatus] = useState<RndsStatus | null>(null);
+  const [filtroStatus, setFiltroStatus] = useState("");
+  const [carregandoEnvios, setCarregandoEnvios] = useState(false);
+  const [reprocessando, setReprocessando] = useState<number | null>(null);
+
+  const recarregarFila = () => {
+    setCarregandoEnvios(true);
+    Promise.all([
+      fetchRndsEnvios({ status: filtroStatus || undefined, limite: 50 }),
+      fetchRndsStatus(),
+    ])
+      .then(([lista, st]) => {
+        setEnvios(lista);
+        setStatus(st);
+      })
+      .catch(() => {})
+      .finally(() => setCarregandoEnvios(false));
+  };
 
   useEffect(() => {
     fetchIntegracoes()
@@ -2534,9 +2577,14 @@ function AbaRnds() {
         setCfg(c);
         setAmb(c.rnds_ambiente);
         setClientId(c.rnds_client_id);
+        setAuthUrl(c.rnds_auth_url || "");
+        setServicesUrl(c.rnds_services_url || "");
       })
       .catch((e: unknown) => setErro(msgErro(e, "Falha ao carregar.")))
       .finally(() => setLoading(false));
+    fetchRndsProntidao().then(setProntidao).catch(() => {});
+    fetchRndsEnvios({ limite: 50 }).then(setEnvios).catch(() => {});
+    fetchRndsStatus().then(setStatus).catch(() => {});
   }, []);
 
   function lerArquivo(e: React.ChangeEvent<HTMLInputElement>) {
@@ -2552,7 +2600,12 @@ function AbaRnds() {
     setOk("");
     setBusy(true);
     try {
-      const payload: Record<string, unknown> = { rnds_ambiente: amb, rnds_client_id: clientId.trim() };
+      const payload: Record<string, unknown> = {
+        rnds_ambiente: amb,
+        rnds_client_id: clientId.trim(),
+        rnds_auth_url: authUrl.trim(),
+        rnds_services_url: servicesUrl.trim(),
+      };
       if (secret) payload.rnds_secret = secret;
       if (cert.trim()) payload.rnds_cert_pem = cert.trim();
       if (key.trim()) payload.rnds_key_pem = key.trim();
@@ -2576,6 +2629,36 @@ function AbaRnds() {
       setErro(msgErro(e, "Falha ao validar."));
     } finally {
       setValidando(false);
+    }
+  }
+
+  async function testarConexao() {
+    setTeste(null);
+    setErro("");
+    setOk("");
+    try {
+      const r = await testarRndsConexao();
+      setTeste(r);
+      setProntidao(await fetchRndsProntidao());
+      if (r.ok) setOk(r.detalhe || "Operação concluída.");
+      else setErro(r.detalhe || "Falha na operação.");
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha no teste de conexão mTLS."));
+    }
+  }
+
+  async function reprocessar(id: number) {
+    setReprocessando(id);
+    setErro("");
+    setOk("");
+    try {
+      const r = await reprocessarRndsEnvio(id);
+      setOk(`Envio #${r.envio.id} reprocessado: ${r.envio.status}.`);
+      recarregarFila();
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao reprocessar envio."));
+    } finally {
+      setReprocessando(null);
     }
   }
 
@@ -2606,6 +2689,16 @@ function AbaRnds() {
             <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="••••••" autoComplete="new-password" />
           </div>
         </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <Label>Auth URL (opcional)</Label>
+            <Input value={authUrl} onChange={(e) => setAuthUrl(e.target.value)} placeholder="https://ehr-auth-hmg.saude.gov.br/api" />
+          </div>
+          <div>
+            <Label>Services URL (opcional)</Label>
+            <Input value={servicesUrl} onChange={(e) => setServicesUrl(e.target.value)} placeholder="https://ehr-services.hmg.saude.gov.br/api" />
+          </div>
+        </div>
         <div>
           <Label>Certificado digital X.509 (PEM)</Label>
           <textarea
@@ -2628,7 +2721,40 @@ function AbaRnds() {
           <button onClick={validar} disabled={validando} className="rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-bold text-sus-900 hover:bg-sand disabled:opacity-50">
             {validando ? "Validando…" : "Validar e ver status"}
           </button>
+          <button onClick={testarConexao} className="inline-flex items-center gap-1.5 rounded-xl bg-sus-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-sus-800 disabled:opacity-50">
+            <ShieldCheck className="h-4 w-4" />
+            Testar Conexão e Autenticação (mTLS)
+          </button>
         </div>
+        {teste && (
+          <div className={`rounded-xl px-3 py-2 text-sm font-medium ${teste.ok ? "bg-teal/10 text-teal" : "bg-red-50 text-red-700"}`}>
+            {teste.detalhe}
+            {teste.token_obtido && <Badge variant="success" className="ml-2">token JWT obtido</Badge>}
+            {typeof teste.latencia_ms === "number" && <span className="ml-2 text-xs opacity-70">{teste.latencia_ms} ms</span>}
+          </div>
+        )}
+        {prontidao && (
+          <div className="rounded-xl border border-sus-900/10 bg-sand/40 p-3">
+            <p className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-sus-900/60">
+              <ShieldCheck className="h-3.5 w-3.5" /> Checklist de prontidão RNDS
+            </p>
+            <ul className="space-y-1.5">
+              {prontidao.itens.map((it) => (
+                <li key={it.chave} className="flex items-start gap-2 text-xs">
+                  {it.ok ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal" />
+                  ) : (
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  )}
+                  <span className={it.ok ? "text-ink/70" : "font-medium text-amber-900"}>
+                    {it.rotulo}
+                    {it.detalhe ? <span className="text-ink/45"> — {it.detalhe}</span> : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {val && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -2648,8 +2774,470 @@ function AbaRnds() {
             )}
           </div>
         )}
+
+        {/* Fila e histórico de envios RNDS */}
+        <div className="rounded-xl border border-sus-900/10">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 px-3 py-2.5">
+            <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-sus-900/60">
+              <Layers className="h-3.5 w-3.5" /> Fila e histórico de envios RNDS
+              {status && <span className="rounded-full bg-sand px-2 py-0.5 text-[10px] text-sus-900">{status.total_envios}</span>}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <Select
+                value={filtroStatus}
+                onChange={(e) => {
+                  setFiltroStatus(e.target.value);
+                  setCarregandoEnvios(true);
+                  fetchRndsEnvios({ status: e.target.value || undefined, limite: 50 })
+                    .then(setEnvios)
+                    .catch(() => {})
+                    .finally(() => setCarregandoEnvios(false));
+                }}
+                className="!py-1.5 !text-xs"
+              >
+                <option value="">Todos</option>
+                <option value="PENDENTE">Pendente</option>
+                <option value="ENVIADO">Enviado</option>
+                <option value="ERRO_VALIDACAO">Erro de validação</option>
+                <option value="REJEITADO_RNDS">Rejeitado pela RNDS</option>
+                <option value="ERRO_TRANSPORTE">Erro de transporte</option>
+              </Select>
+              <button onClick={recarregarFila} disabled={carregandoEnvios} className="rounded-lg border border-sus-900/15 p-1.5 text-sus-900 hover:bg-sand disabled:opacity-50" title="Recarregar">
+                <RefreshCw className={`h-3.5 w-3.5 ${carregandoEnvios ? "animate-spin" : ""}`} />
+              </button>
+            </div>
+          </div>
+          {envios.length === 0 ? (
+            <p className="px-3 py-3 text-xs text-ink/45">Nenhum envio RNDS registrado.</p>
+          ) : (
+            <div className="max-h-72 overflow-auto">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 bg-sand/80 text-left text-[10px] uppercase tracking-wide text-sus-900/50">
+                  <tr>
+                    <th className="px-3 py-1.5">#</th>
+                    <th className="px-3 py-1.5">Tipo/Recurso</th>
+                    <th className="px-3 py-1.5">Status</th>
+                    <th className="px-3 py-1.5">HTTP</th>
+                    <th className="px-3 py-1.5">Detalhe / OperationOutcome</th>
+                    <th className="px-3 py-1.5"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {envios.map((e) => (
+                    <tr key={e.id} className="border-t border-sus-900/5 align-top">
+                      <td className="px-3 py-1.5 font-mono text-ink/60">{e.id}</td>
+                      <td className="px-3 py-1.5 font-medium text-sus-950">{e.tipo_recurso} · {e.recurso_id ?? "—"}</td>
+                      <td className="px-3 py-1.5">
+                        <Badge variant={e.status === "ENVIADO" ? "success" : e.status === "PENDENTE" ? "warning" : "danger"}>{e.status}</Badge>
+                      </td>
+                      <td className="px-3 py-1.5 font-mono text-ink/60">{e.http_status ?? "—"}</td>
+                      <td className="max-w-[18rem] px-3 py-1.5 text-ink/60">
+                        {e.resposta_resumo || e.erro || "—"}
+                        {e.operation_outcome?.issue?.length ? (
+                          <ul className="mt-1 list-disc space-y-0.5 pl-3 text-[10px] text-red-700">
+                            {e.operation_outcome.issue.slice(0, 3).map((i, idx) => (
+                              <li key={idx}>{i.code ? `[${i.code}] ` : ""}{i.diagnostics}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-1.5">
+                        {e.status !== "ENVIADO" && e.status !== "PENDENTE" && (
+                          <button
+                            onClick={() => reprocessar(e.id)}
+                            disabled={reprocessando === e.id}
+                            className="inline-flex items-center gap-1 rounded-lg border border-sus-900/15 px-2 py-1 text-[10px] font-bold text-sus-900 hover:bg-sand disabled:opacity-50"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${reprocessando === e.id ? "animate-spin" : ""}`} /> Reprocessar
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </Card>
+  );
+}
+
+// ---------- RMDS: SES-MG / Resolução SES/MG nº 11.569/2026 ----------
+function AbaRmds() {
+  const [cfg, setCfg] = useState<RmdsConfig | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [teste, setTeste] = useState<RmdsTeste | null>(null);
+  const [remessas, setRemessas] = useState<RmdsRemessa[]>([]);
+  const [competencia, setCompetencia] = useState(new Date().toISOString().slice(0, 7));
+  const [gerando, setGerando] = useState(false);
+  const [enviando, setEnviando] = useState<number | null>(null);
+  const [form, setForm] = useState({
+    rmds_habilitado: false,
+    rmds_adesao_status: "nao_aderido",
+    rmds_termo_adesao: "",
+    rmds_ponto_focal_titular: "",
+    rmds_ponto_focal_suplente: "",
+    rmds_unidade_regional: "SRS Passos",
+    rmds_ambiente: "homologacao",
+    rmds_endpoint_url: "",
+    rmds_auth_url: "",
+    rmds_auth_tipo: "oauth2_mtls",
+    rmds_client_id: "",
+    rmds_dominios: { regulacao_tfd: true, farmacia: true, encaminhamentos: true, devolutiva: true },
+    rmds_envio_automatico: false,
+    rmds_intervalo_horas: 24,
+    rmds_ignorar_ja_enviado_rnds: true,
+  });
+  const [secret, setSecret] = useState("");
+  const [cert, setCert] = useState("");
+  const [key, setKey] = useState("");
+
+  const carregar = () =>
+    Promise.all([fetchRmds(), fetchRmdsRemessas()])
+      .then(([c, lista]) => {
+        setCfg(c);
+        setForm({
+          rmds_habilitado: c.rmds_habilitado,
+          rmds_adesao_status: c.rmds_adesao_status,
+          rmds_termo_adesao: c.rmds_termo_adesao,
+          rmds_ponto_focal_titular: c.rmds_ponto_focal_titular,
+          rmds_ponto_focal_suplente: c.rmds_ponto_focal_suplente,
+          rmds_unidade_regional: c.rmds_unidade_regional,
+          rmds_ambiente: c.rmds_ambiente,
+          rmds_endpoint_url: c.rmds_endpoint_url,
+          rmds_auth_url: c.rmds_auth_url,
+          rmds_auth_tipo: c.rmds_auth_tipo,
+          rmds_client_id: c.rmds_client_id,
+          rmds_dominios: c.rmds_dominios,
+          rmds_envio_automatico: c.rmds_envio_automatico,
+          rmds_intervalo_horas: c.rmds_intervalo_horas,
+          rmds_ignorar_ja_enviado_rnds: c.rmds_ignorar_ja_enviado_rnds,
+        });
+        setRemessas(lista);
+      })
+      .catch((e: unknown) => setErro(msgErro(e, "Falha ao carregar RMDS.")))
+      .finally(() => setLoading(false));
+
+  useEffect(() => {
+    carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function salvar() {
+    setErro("");
+    setOk("");
+    setBusy(true);
+    try {
+      const payload: Record<string, unknown> = { ...form };
+      if (secret) payload.rmds_secret = secret;
+      if (cert.trim()) payload.rmds_cert_pem = cert.trim();
+      if (key.trim()) payload.rmds_key_pem = key.trim();
+      const atualizado = await saveRmds(payload);
+      setCfg(atualizado);
+      setSecret("");
+      setKey("");
+      setCert("");
+      setOk("Configuração RMDS salva.");
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Erro ao salvar RMDS."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testar() {
+    setTeste(null);
+    setErro("");
+    setOk("");
+    try {
+      const r = await testarRmdsConexao();
+      setTeste(r);
+      if (r.ok) setOk(r.detalhe || "Operação concluída.");
+      else setErro(r.detalhe || "Falha na operação.");
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao testar RMDS."));
+    }
+  }
+
+  async function gerar() {
+    setGerando(true);
+    setErro("");
+    setOk("");
+    try {
+      const dominios = Object.entries(form.rmds_dominios)
+        .filter(([, ativo]) => ativo)
+        .map(([d]) => d);
+      const r = await gerarRemessaRmds(competencia, dominios);
+      baixarBlob(r.blob, r.nomeArquivo);
+      setOk(
+        `Arquivo ${r.nomeArquivo} gerado (${r.totalRegistros} registros, SHA-256 ${r.sha256.slice(0, 12)}…).`
+      );
+      setRemessas(await fetchRmdsRemessas());
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao gerar arquivo de remessa RMDS."));
+    } finally {
+      setGerando(false);
+    }
+  }
+
+  async function enviar(id: number) {
+    setEnviando(id);
+    setErro("");
+    setOk("");
+    try {
+      const r = await enviarRemessaRmds(id);
+      if (r.ok) setOk(r.detalhe || "Operação concluída.");
+      else setErro(r.detalhe || "Falha na operação.");
+      setRemessas(await fetchRmdsRemessas());
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao enviar remessa RMDS."));
+    } finally {
+      setEnviando(null);
+    }
+  }
+
+  if (loading) return <p className="text-sm text-ink/50">Carregando…</p>;
+
+  const corAdesao =
+    form.rmds_adesao_status === "ativo"
+      ? "success"
+      : form.rmds_adesao_status === "em_plano_de_trabalho"
+      ? "warning"
+      : "danger";
+
+  return (
+    <div className="max-w-3xl space-y-4">
+      <Card className="p-6">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <p className="font-display text-base font-bold text-sus-950">RMDS — Rede Mineira de Dados em Saúde</p>
+          <Badge variant={corAdesao as "success" | "warning" | "danger"}>
+            {form.rmds_adesao_status === "ativo"
+              ? "ATIVO"
+              : form.rmds_adesao_status === "em_plano_de_trabalho"
+              ? "EM PLANO DE TRABALHO"
+              : "NÃO ADERIDO"}
+          </Badge>
+          <Badge variant={form.rmds_ambiente === "producao" ? "danger" : "warning"}>
+            {form.rmds_ambiente === "producao" ? "PRODUÇÃO" : "HOMOLOGAÇÃO"}
+          </Badge>
+          {cfg?.rmds_cert_configurado ? <Badge variant="success">certificado enviado</Badge> : <Badge variant="warning">sem certificado</Badge>}
+        </div>
+        <p className="mb-4 rounded-xl bg-sus-50 px-3 py-2 text-xs text-sus-900/70">
+          Resolução SES/MG nº 11.569/2026 · Unidade Regional padrão <strong>SRS Passos</strong>.
+          A RMDS é complementar à RNDS: resultados laboratoriais já aceitos pela RNDS
+          <strong> não são reenviados</strong> ao estado.
+        </p>
+
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Status de adesão municipal</Label>
+              <Select value={form.rmds_adesao_status} onChange={(e) => setForm({ ...form, rmds_adesao_status: e.target.value })}>
+                <option value="nao_aderido">Não aderido</option>
+                <option value="em_plano_de_trabalho">Em Plano de Trabalho</option>
+                <option value="ativo">Ativo</option>
+              </Select>
+            </div>
+            <div>
+              <Label>Número do Termo de Adesão</Label>
+              <Input value={form.rmds_termo_adesao} onChange={(e) => setForm({ ...form, rmds_termo_adesao: e.target.value })} placeholder="TERMO-2026/001" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Ponto Focal Municipal (titular)</Label>
+              <Input value={form.rmds_ponto_focal_titular} onChange={(e) => setForm({ ...form, rmds_ponto_focal_titular: e.target.value })} placeholder="Nome e cargo" />
+            </div>
+            <div>
+              <Label>Ponto Focal Municipal (suplente)</Label>
+              <Input value={form.rmds_ponto_focal_suplente} onChange={(e) => setForm({ ...form, rmds_ponto_focal_suplente: e.target.value })} placeholder="Nome e cargo" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Unidade Regional de Saúde</Label>
+              <Input value={form.rmds_unidade_regional} onChange={(e) => setForm({ ...form, rmds_unidade_regional: e.target.value })} placeholder="SRS Passos" />
+            </div>
+            <div>
+              <Label>Ambiente</Label>
+              <Select value={form.rmds_ambiente} onChange={(e) => setForm({ ...form, rmds_ambiente: e.target.value })}>
+                <option value="homologacao">Homologação</option>
+                <option value="producao">Produção</option>
+              </Select>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-sus-900/10 p-3">
+            <p className="mb-2 text-xs font-bold uppercase tracking-wide text-sus-900/60">Chaves seletoras por domínio</p>
+            <div className="grid grid-cols-2 gap-2">
+              {([
+                ["regulacao_tfd", "Regulação e TFD"],
+                ["farmacia", "Assistência Farmacêutica"],
+                ["encaminhamentos", "Encaminhamentos / Teleconsultoria"],
+                ["devolutiva", "Receber Devolutiva da Rede"],
+              ] as const).map(([chave, rotulo]) => (
+                <label key={chave} className="flex items-center gap-2 rounded-lg bg-sand/40 px-2.5 py-1.5 text-xs font-medium text-sus-900">
+                  <input
+                    type="checkbox"
+                    checked={form.rmds_dominios[chave]}
+                    onChange={(e) => setForm({ ...form, rmds_dominios: { ...form.rmds_dominios, [chave]: e.target.checked } })}
+                    className="h-3.5 w-3.5 accent-sus-900"
+                  />
+                  {rotulo}
+                </label>
+              ))}
+            </div>
+            <div className="mt-2 flex items-center gap-2 rounded-lg bg-teal/5 px-2.5 py-1.5 text-[11px] font-medium text-teal">
+              <ShieldCheck className="h-3.5 w-3.5" /> Política anti-duplicidade com a RNDS ativa
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Endpoint RMDS (SES-MG)</Label>
+              <Input value={form.rmds_endpoint_url} onChange={(e) => setForm({ ...form, rmds_endpoint_url: e.target.value })} placeholder="https://..." />
+            </div>
+            <div>
+              <Label>Auth URL / Token</Label>
+              <Input value={form.rmds_auth_url} onChange={(e) => setForm({ ...form, rmds_auth_url: e.target.value })} placeholder="https://..." />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Tipo de autenticação</Label>
+              <Select value={form.rmds_auth_tipo} onChange={(e) => setForm({ ...form, rmds_auth_tipo: e.target.value })}>
+                <option value="oauth2_mtls">OAuth2 + mTLS</option>
+                <option value="oauth2">OAuth2</option>
+                <option value="token">Token</option>
+              </Select>
+            </div>
+            <div>
+              <Label>Client ID SES-MG</Label>
+              <Input value={form.rmds_client_id} onChange={(e) => setForm({ ...form, rmds_client_id: e.target.value })} placeholder="client-id-rmds" autoComplete="off" />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <Label>Secret {cfg?.rmds_secret_configurado ? "(configurado — preencha p/ trocar)" : ""}</Label>
+              <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="••••••" autoComplete="new-password" />
+            </div>
+            <div>
+              <Label>Intervalo do envio automático (horas)</Label>
+              <Input type="number" min={1} max={168} value={form.rmds_intervalo_horas} onChange={(e) => setForm({ ...form, rmds_intervalo_horas: Number(e.target.value) })} />
+            </div>
+          </div>
+          <div>
+            <Label>Certificado digital X.509 (PEM)</Label>
+            <textarea
+              value={cert}
+              onChange={(e) => setCert(e.target.value)}
+              placeholder={cfg?.rmds_cert_resumo ? `Atual: ${cfg.rmds_cert_resumo} (cole novo p/ trocar)` : "Cole o certificado digital PEM..."}
+              rows={3}
+              className="w-full rounded-xl border border-sus-900/15 bg-white px-3.5 py-2.5 font-mono text-xs text-ink outline-none placeholder:text-ink/35 focus:border-sus-700"
+            />
+          </div>
+          <div>
+            <Label>Chave privada (PEM, opcional — nunca exibida)</Label>
+            <Input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={cfg?.rmds_key_configurada ? "Configurada — preencha p/ trocar" : "Cole a chave privada..."} autoComplete="new-password" />
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium text-sus-900">
+            <input type="checkbox" checked={form.rmds_habilitado} onChange={(e) => setForm({ ...form, rmds_habilitado: e.target.checked })} className="h-3.5 w-3.5 accent-sus-900" />
+            Habilitar conector RMDS
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-sus-900">
+            <input type="checkbox" checked={form.rmds_envio_automatico} onChange={(e) => setForm({ ...form, rmds_envio_automatico: e.target.checked })} className="h-3.5 w-3.5 accent-sus-900" />
+            Envio automático mensal por competência (worker com advisory lock)
+          </label>
+
+          {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{erro}</p>}
+          {ok && <p className="rounded-xl bg-teal/10 px-3 py-2 text-sm font-medium text-teal">{ok}</p>}
+
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={salvar} disabled={busy}>{busy ? "Salvando…" : "Salvar configuração RMDS"}</Button>
+            <button onClick={testar} className="inline-flex items-center gap-1.5 rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-bold text-sus-900 hover:bg-sand">
+              <Server className="h-4 w-4" /> Testar Conexão RMDS
+            </button>
+            <button onClick={gerar} disabled={gerando} className="inline-flex items-center gap-1.5 rounded-xl bg-sus-900 px-4 py-2.5 text-sm font-bold text-white hover:bg-sus-800 disabled:opacity-50">
+              {gerando ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileArchive className="h-4 w-4" />}
+              {gerando ? "Gerando…" : "Gerar Arquivo de Remessa RMDS (ZIP)"}
+            </button>
+          </div>
+          {teste && (
+            <div className={`rounded-xl px-3 py-2 text-sm font-medium ${teste.ok ? "bg-teal/10 text-teal" : "bg-red-50 text-red-700"}`}>
+              {teste.detalhe}
+              {typeof teste.latencia_ms === "number" && <span className="ml-2 text-xs opacity-70">{teste.latencia_ms} ms</span>}
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card className="p-6">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="font-display text-base font-bold text-sus-950">Remessas RMDS por competência</p>
+          <div className="flex items-center gap-2">
+            <Input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} className="!w-auto !py-1.5 !text-xs" />
+            <button onClick={gerar} disabled={gerando} className="rounded-lg border border-sus-900/15 px-2.5 py-1.5 text-xs font-bold text-sus-900 hover:bg-sand disabled:opacity-50">
+              Gerar ZIP
+            </button>
+          </div>
+        </div>
+        {remessas.length === 0 ? (
+          <p className="rounded-xl bg-sand/60 px-3 py-3 text-xs text-ink/55">Nenhuma remessa gerada ainda.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-[10px] uppercase tracking-wide text-sus-900/50">
+                <tr>
+                  <th className="px-2 py-1.5">Competência</th>
+                  <th className="px-2 py-1.5">Arquivo</th>
+                  <th className="px-2 py-1.5">Registros</th>
+                  <th className="px-2 py-1.5">SHA-256</th>
+                  <th className="px-2 py-1.5">Status</th>
+                  <th className="px-2 py-1.5"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {remessas.map((r) => (
+                  <tr key={r.id} className="border-t border-sus-900/5">
+                    <td className="px-2 py-1.5 font-mono text-sus-900">{r.competencia}</td>
+                    <td className="px-2 py-1.5 text-ink/70">{r.nome_arquivo}</td>
+                    <td className="px-2 py-1.5 font-mono text-ink/70">{r.total_registros}</td>
+                    <td className="px-2 py-1.5 font-mono text-[10px] text-ink/45">{r.sha256.slice(0, 12)}…</td>
+                    <td className="px-2 py-1.5"><Badge variant={r.status === "ENVIADO" ? "success" : "outline"}>{r.status}</Badge></td>
+                    <td className="px-2 py-1.5">
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => baixarRemessaRmds(r.id).then((b) => baixarBlob(b, r.nome_arquivo)).catch(() => {})}
+                          className="rounded-lg border border-sus-900/15 p-1 text-sus-900 hover:bg-sand"
+                          title="Baixar ZIP"
+                        >
+                          <Download className="h-3 w-3" />
+                        </button>
+                        {r.status !== "ENVIADO" && (
+                          <button
+                            onClick={() => enviar(r.id)}
+                            disabled={enviando === r.id}
+                            className="rounded-lg border border-sus-900/15 p-1 text-sus-900 hover:bg-sand disabled:opacity-50"
+                            title="Enviar via API RMDS"
+                          >
+                            {enviando === r.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
   );
 }
 

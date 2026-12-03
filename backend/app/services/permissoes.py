@@ -51,6 +51,7 @@ PAI_DE: dict[str, str] = {
     "cfg_importar": "integracoes",
     "cfg_pec": "integracoes",
     "cfg_rnds": "integracoes",
+    "cfg_rmds": "integracoes",
     "cfg_whatsapp": "integracoes",
     "cfg_exames": "integracoes",
     "cfg_medicos": "integracoes",
