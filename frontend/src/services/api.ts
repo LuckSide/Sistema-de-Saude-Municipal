@@ -2832,9 +2832,7 @@ export const filaPsfCriar = (p: Record<string, unknown>) =>
   api
     .post("/api/exames/fila-psf", {
       paciente_id: p.paciente_id,
-      especialidade: p.especialidade,
       unidade_psf: p.unidade_psf,
-      medico_solicitante: (p as any).medico_solicitante ?? (p as any).medico,
       data_solicitacao:
         (p as any).data_solicitacao ?? new Date().toISOString().slice(0, 10),
       data_pedido: (p as any).data_pedido ?? (p as any).data_solicitacao ?? new Date().toISOString().slice(0, 10),
@@ -2845,18 +2843,13 @@ export const filaPsfCriar = (p: Record<string, unknown>) =>
       fila_id: (p as any).fila_id ?? undefined,
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
-      medico_id: (p as any).medico_id ?? undefined,
-      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? "",
-      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? "",
     })
     .then((r) => mapFila(r.data));
 
 export const filaPsfAtualizar = (id: number, p: Record<string, unknown>) =>
   api
     .put(`/api/exames/fila-psf/${id}`, {
-      especialidade: p.especialidade,
       unidade_psf: p.unidade_psf,
-      medico_solicitante: (p as any).medico_solicitante ?? (p as any).medico,
       data_solicitacao: (p as any).data_solicitacao,
       data_pedido: (p as any).data_pedido ?? (p as any).data_solicitacao,
       prioridade: (p as any).prioridade,
@@ -2866,9 +2859,6 @@ export const filaPsfAtualizar = (id: number, p: Record<string, unknown>) =>
       fila_id: (p as any).fila_id ?? undefined,
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
-      medico_id: (p as any).medico_id ?? undefined,
-      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? "",
-      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? "",
     })
     .then((r) => mapFila(r.data));
 

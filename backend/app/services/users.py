@@ -555,6 +555,8 @@ def validar_trava_psf_usuario(
     unidade_id_req: int | None = None,
     medico_id_req: int | None = None,
     medico_nome_req: str | None = None,
+    *,
+    permitir_sem_medico: bool = False,
 ) -> tuple[int | None, int | None, str | None]:
     """Enforça as travas de lançamento do usuário.
 
@@ -563,6 +565,10 @@ def validar_trava_psf_usuario(
       podendo ser combinada com a trava de unidade.
     - CBO bloqueado: se o médico efetivo tiver CBO na lista bloqueada, rejeita
       o lançamento (vale para TFD, fila de sangue e marcação direta).
+
+    `permitir_sem_medico=True` libera o lançamento sem profissional quando a
+    tela/fluxo não exige médico (ex.: fila de exames de sangue simplificada).
+    A trava de unidade e a validação de CBO (quando houver médico) continuam.
 
     Retorna (unidade_id_efetivo, medico_id_efetivo, medico_nome_efetivo).
     Lança HTTPException(403) se o usuário tentar lançar com unidade/médico não autorizado.
@@ -614,8 +620,13 @@ def validar_trava_psf_usuario(
                 mid_eff = int(med.id)
                 nome_eff = med.nome or nome_eff
 
-    # Trava por médicos específicos autorizados na conta.
-    if getattr(ator, "restringir_medicos_especificos", False):
+    # Trava por médicos específicos autorizados na conta. Em fluxos que aceitam
+    # lançamento sem profissional, a ausência de médico não bloqueia nem
+    # atribui um médico automaticamente.
+    sem_medico_informado = mid_eff is None and not (nome_eff or "").strip()
+    if getattr(ator, "restringir_medicos_especificos", False) and not (
+        permitir_sem_medico and sem_medico_informado
+    ):
         permitidos = ids_medicos_especificos_usuario(db, getattr(ator, "id", None))
         if not permitidos:
             raise HTTPException(

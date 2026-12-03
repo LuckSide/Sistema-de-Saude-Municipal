@@ -1507,7 +1507,7 @@ def _formatar_fila_out(
         paciente_id=o.paciente_id,
         especialidade=getattr(o, "especialidade", "") or "",
         unidade_psf=o.unidade_psf or "PSF",
-        medico_solicitante=o.medico_solicitante or "Médico Solicitante",
+        medico_solicitante=o.medico_solicitante or "",
         medico_cbo_codigo=getattr(o, "medico_cbo_codigo", "") or "",
         medico_cbo_descricao=getattr(o, "medico_cbo_descricao", "") or "",
         data_solicitacao=o.data_solicitacao,
@@ -1749,12 +1749,18 @@ def criar_fila(
         fila_id=getattr(data, "fila_id", None),
         tipo_fila_nome=getattr(data, "tipo_fila", None),
     )
+    medico_informado = bool(
+        data.medico_id or (data.medico_solicitante or "").strip()
+    )
     uid_psf_eff, _mid_psf_eff, mnome_psf_eff = validar_trava_psf_usuario(
         db,
         user,
         data.unidade_saude_id,
         data.medico_id,
         data.medico_solicitante,
+        # A tela de lançamento da fila não exige médico; a trava de unidade
+        # continua valendo, mas sem atribuir um profissional automaticamente.
+        permitir_sem_medico=not medico_informado,
     )
     unidade_psf_eff = data.unidade_psf
     if uid_psf_eff and getattr(user, "restringir_psf_unidade_medico", False):
@@ -1762,8 +1768,12 @@ def criar_fila(
         u_obj_psf = db.get(UnidadeSaude, uid_psf_eff)
         if u_obj_psf:
             unidade_psf_eff = u_obj_psf.nome
-    medico_sol_eff = mnome_psf_eff or data.medico_solicitante
-    medico_id_eff = data.medico_id or _mid_psf_eff
+    if medico_informado:
+        medico_sol_eff = mnome_psf_eff or data.medico_solicitante
+        medico_id_eff = data.medico_id or _mid_psf_eff
+    else:
+        medico_sol_eff = ""
+        medico_id_eff = None
     cbo_codigo_eff, cbo_descricao_eff = _resolver_cbo_medico_fila(
         db,
         medico_id_eff,
@@ -1806,6 +1816,16 @@ def criar_fila(
                 f"O médico selecionado não está liberado para a fila '{fila_cfg.nome}'.",
             )
 
+    # Categorização oficial: nome canônico do TipoFila selecionado. Campos legados
+    # (especialidade/tipo_fila) só são usados quando não há fila vinculada.
+    nome_fila_eff = (
+        (fila_cfg.nome if fila_cfg else "")
+        or (data.tipo_fila or "").strip()
+        or (data.especialidade or "").strip()
+    ).strip()
+    tipo_fila_eff = (data.tipo_fila or "").strip() or nome_fila_eff
+    especialidade_eff = (data.especialidade or "").strip() or nome_fila_eff
+
     obs_final = (data.observacoes or "").strip()
     sigtap_dados_map: dict[int, tuple[str, str]] = {}
     if data.sigtap_ids:
@@ -1813,9 +1833,6 @@ def criar_fila(
             validar_exames_autorizados_tipo_lancamento,
         )
 
-        nome_fila_eff = (
-            fila_cfg.nome if fila_cfg else (data.tipo_fila or data.especialidade or "")
-        ).strip()
         if nome_fila_eff:
             validar_exames_autorizados_tipo_lancamento(
                 db,
@@ -1850,7 +1867,7 @@ def criar_fila(
         codigo_solicitacao=cod_solic,
         public_token=_secrets.token_urlsafe(24),
         paciente_id=data.paciente_id,
-        especialidade=data.especialidade.strip(),
+        especialidade=especialidade_eff,
         unidade_psf=unidade_psf_eff,
         medico_solicitante=medico_sol_eff,
         medico_cbo_codigo=cbo_codigo_eff,
@@ -1863,7 +1880,7 @@ def criar_fila(
         sigtap_ids_json=__import__("json").dumps(data.sigtap_ids or []),
         status="na_fila",
         fila_id=data.fila_id,
-        tipo_fila=data.tipo_fila or data.especialidade.strip(),
+        tipo_fila=tipo_fila_eff,
         unidade_saude_id=uid_psf_eff,
         criado_por=(user.nome or user.username or "")[:120],
     )
@@ -1987,6 +2004,17 @@ def atualizar_fila(
             fila_id=getattr(data, "fila_id", None),
             tipo_fila_nome=getattr(data, "tipo_fila", None),
         )
+    from app.models.tfd import TipoFila
+
+    fila_id_eff = data.fila_id if data.fila_id is not None else obj.fila_id
+    fila_cfg_upd = db.get(TipoFila, fila_id_eff) if fila_id_eff else None
+    nome_fila_upd = (
+        (fila_cfg_upd.nome if fila_cfg_upd else None)
+        or (getattr(data, "tipo_fila", None) or "").strip()
+        or obj.tipo_fila
+        or obj.especialidade
+        or ""
+    ).strip()
     if getattr(data, "especialidade", None) is not None:
         obj.especialidade = (data.especialidade or "").strip()
     if data.unidade_psf is not None:
@@ -2015,20 +2043,10 @@ def atualizar_fila(
     if data.justificativa is not None:
         obj.justificativa = data.justificativa.strip()
     if data.sigtap_ids is not None:
-        from app.models.tfd import TipoFila
         from app.services.marcacao_direta_service import (
             validar_exames_autorizados_tipo_lancamento,
         )
 
-        fila_id_eff = getattr(data, "fila_id", None) or obj.fila_id
-        fila_cfg_upd = db.get(TipoFila, fila_id_eff) if fila_id_eff else None
-        nome_fila_upd = (
-            (fila_cfg_upd.nome if fila_cfg_upd else None)
-            or getattr(data, "tipo_fila", None)
-            or obj.tipo_fila
-            or obj.especialidade
-            or ""
-        ).strip()
         if nome_fila_upd and data.sigtap_ids:
             validar_exames_autorizados_tipo_lancamento(
                 db,
@@ -2065,8 +2083,16 @@ def atualizar_fila(
         obj.observacoes = obs_extra[:500]
     if data.fila_id is not None:
         obj.fila_id = data.fila_id
+    tipo_informado_upd = (data.tipo_fila or "").strip()
     if data.tipo_fila is not None:
-        obj.tipo_fila = data.tipo_fila.strip()
+        obj.tipo_fila = tipo_informado_upd
+    if data.fila_id is not None:
+        # Sem tipo explícito, categoriza pelo TipoFila/fila recém-selecionada.
+        nome_cfg_fila = (fila_cfg_upd.nome if fila_cfg_upd else "").strip()
+        if not tipo_informado_upd and nome_cfg_fila:
+            obj.tipo_fila = nome_cfg_fila
+        if not (obj.especialidade or "").strip() and nome_cfg_fila:
+            obj.especialidade = nome_cfg_fila
     if data.unidade_saude_id is not None:
         obj.unidade_saude_id = data.unidade_saude_id
 

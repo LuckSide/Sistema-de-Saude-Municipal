@@ -167,9 +167,12 @@ class LabFeriadoBloqueioOut(LabFeriadoBloqueioIn):
 # ---------- Fila PSF ----------
 class FilaPsfIn(BaseModel):
     paciente_id: int
-    especialidade: str = Field(min_length=2, max_length=120, description="Especialidade requisitante obrigatória")
+    # Especialidade deixou de ser exigida no lançamento da fila: a categorização
+    # usa o TipoFila/fila selecionada. Mantido na saída p/ compatibilidade.
+    especialidade: str = Field(default="", max_length=120)
     unidade_psf: str = Field(min_length=1, max_length=120)
-    medico_solicitante: str = Field(min_length=1, max_length=120)
+    # O lançamento da fila não exige vínculo de médico; o campo é opcional.
+    medico_solicitante: str = Field(default="", max_length=120)
     medico_cbo_codigo: str = Field(default="", max_length=10)
     medico_cbo_descricao: str = Field(default="", max_length=120)
     data_solicitacao: date | None = None
