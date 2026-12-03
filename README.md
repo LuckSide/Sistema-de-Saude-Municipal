@@ -286,7 +286,7 @@ Acesse o menu **Configurações > Geral** (`/configuracoes?aba=geral`) para para
 Para o pleno funcionamento dos módulos operacionais, siga os passos recomendados:
 1. **Tabela SIGTAP do DATASUS:**
    - Acesse **Laboratório > Tabela SIGTAP** (`/lab/sigtap`) ou **Configurações > Procedimentos**.
-   - O sistema sincroniza automaticamente via worker diário, mas você também pode clicar no botão de sincronização direta ou carregar manualmente o arquivo `.zip` oficial baixado do DATASUS.
+   - O sistema sincroniza automaticamente via FTP oficial do DATASUS/TUP (`ftp://ftp2.datasus.gov.br/pub/sistemas/tup/downloads`), do mesmo modo que a Tabela SIA. Você também pode clicar no botão de sincronização direta ou carregar manualmente o arquivo `.zip` oficial baixado desse FTP.
 2. **Unidades de Saúde (PSFs / UBSs):**
    - Acesse **Configurações > Unidades de Saúde** (`/configuracoes?aba=unidades`) e cadastre as UBSs com código CNES oficial.
 3. **Médicos e Profissionais:**

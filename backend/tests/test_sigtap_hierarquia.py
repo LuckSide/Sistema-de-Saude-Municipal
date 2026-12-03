@@ -381,20 +381,26 @@ def test_catalogo_procedimentos_exames_especializados_aliases_e_busca(session):
     assert any("ARTROPLASTIA" in item["nome_procedimento"].upper() for item in res_cir)
 
 
-def test_buscar_sigtap_automatico_tratamento_excecao(session):
+def test_buscar_sigtap_automatico_tratamento_excecao(session, monkeypatch):
     from fastapi import HTTPException
     from app.api.v1.lab import buscar_sigtap_automatico
+    from app.services import sigtap_sync
     from unittest.mock import MagicMock
 
     ator = MagicMock(nome="Operador Teste", username="admin")
+
+    # Simula FTP/portal indisponível para não depender da rede no teste
+    monkeypatch.setattr(
+        sigtap_sync, "baixar_tabela_unificada_datasus", lambda *a, **k: None
+    )
 
     # Chamada sem conexão / offline deve levantar 503 com mensagem amigável e link oficial
     with pytest.raises(HTTPException) as excinfo:
         buscar_sigtap_automatico(competencia="2026-10", simular=True, db=session, ator=ator)
 
     assert excinfo.value.status_code == 503
-    assert "portal DATASUS/SIGTAP está temporariamente indisponível" in excinfo.value.detail
-    assert "download.jsp" in excinfo.value.detail
+    assert "FTP oficial do DATASUS/TUP está temporariamente indisponível" in excinfo.value.detail
+    assert "ftp://ftp2.datasus.gov.br/pub/sistemas/tup/downloads" in excinfo.value.detail
     assert "importação manual" in excinfo.value.detail
 
 

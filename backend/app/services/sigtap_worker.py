@@ -91,7 +91,7 @@ def _sigtap_sync_loop():
                                 else:
                                     if not is_sigtap_sync_running():
                                         logger.info(
-                                            f"Iniciando sincronização mensal do SIGTAP/DATASUS para competência {comp_mes_atual}..."
+                                            f"Iniciando sincronização mensal do SIGTAP/DATASUS (FTP TUP) para competência {comp_mes_atual}..."
                                         )
                                         res_sync = executar_sync_automatica_sigtap(db)
                                         status = res_sync.get("status")
@@ -105,7 +105,7 @@ def _sigtap_sync_loop():
                                             # Falha de rede ou DATASUS fora do ar: ativa retry persistente
                                             msg_erro = res_sync.get("mensagem", "Sem detalhes")
                                             logger.warning(
-                                                f"DATASUS indisponível ou falha de rede para {comp_mes_atual}: {msg_erro}. "
+                                                f"FTP DATASUS/TUP indisponível ou falha de rede para {comp_mes_atual}: {msg_erro}. "
                                                 f"Entrando em retry persistente em {intervalo_retry_falha // 60} minutos."
                                             )
                                             proximo_wait = intervalo_retry_falha

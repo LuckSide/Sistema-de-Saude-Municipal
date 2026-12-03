@@ -46,6 +46,7 @@ import ExportarExcel from "../../components/ExportarExcel";
 import MonthPicker from "../../components/MonthPicker";
 
 const INSTRUMENTOS = ["BPA-C", "BPA-I", "BPA-F", "AIH", "APAC", "RAAS"];
+const SIGTAP_FTP_URL = "ftp://ftp2.datasus.gov.br/pub/sistemas/tup/downloads";
 
 function brl(v: number | undefined): string {
   return (Number(v) || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -505,9 +506,9 @@ export default function LabSigtap() {
         setAvisoAuto({
           mensagem: String(
             res.mensagem ||
-              "O portal ou FTP do DATASUS/SIGTAP não respondeu no momento. Utilize o link oficial abaixo para download manual.",
+              "O FTP oficial do DATASUS/TUP não respondeu no momento. Utilize o link abaixo para download manual.",
           ),
-          linkOficial: String(res.link_oficial || "http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp"),
+          linkOficial: String(res.link_oficial || SIGTAP_FTP_URL),
         });
       } else {
         setOk(String(res.mensagem || "Sincronização concluída."));
@@ -515,11 +516,11 @@ export default function LabSigtap() {
     } catch (e: unknown) {
       const detalhe = msgErro(
         e,
-        "Não foi possível conectar ao portal do DATASUS no momento para sincronização automática.",
+        "Não foi possível conectar ao FTP do DATASUS no momento para sincronização automática.",
       );
       setAvisoAuto({
         mensagem: detalhe,
-        linkOficial: "http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp",
+        linkOficial: SIGTAP_FTP_URL,
       });
       carregarAutoSync();
     } finally {
@@ -768,7 +769,7 @@ export default function LabSigtap() {
                 <Sparkles className="h-4 w-4 text-teal" /> Sincronização Automática (SIGTAP + Tabela SIA / DATASUS)
               </p>
               <p className="text-xs text-ink/65 mt-0.5">
-                Atualiza os procedimentos, valores e regras oficiais integrando o Portal SIGTAP e o FTP oficial do SIA (<code>ftp://ftp.datasus.gov.br/siasus/SIA/</code>).
+                Baixa o pacote mensal do FTP oficial da TUP/SIGTAP (<code>{SIGTAP_FTP_URL}</code>) e da Tabela SIA (<code>ftp://ftp.datasus.gov.br/siasus/SIA/</code>).
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -862,7 +863,7 @@ export default function LabSigtap() {
                 <div className="space-y-2 flex-1">
                   <div>
                     <p className="font-bold text-sm text-amber-950">
-                      Não foi possível conectar ao portal do DATASUS
+                      Não foi possível conectar ao FTP do DATASUS
                     </p>
                     <p className="leading-relaxed text-amber-900 mt-0.5">
                       {avisoAuto.mensagem}
@@ -870,17 +871,17 @@ export default function LabSigtap() {
                   </div>
                   <div className="pt-1 flex flex-wrap items-center gap-3">
                     <a
-                      href={avisoAuto.linkOficial || "http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp"}
+                      href={avisoAuto.linkOficial || SIGTAP_FTP_URL}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-2 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold px-3.5 py-2 text-xs shadow-sm transition"
                     >
                       <Download className="h-4 w-4" />
-                      Baixar Tabela Oficial no DATASUS (download.jsp)
+                      Abrir FTP oficial do DATASUS (TUP)
                       <ExternalLink className="h-3.5 w-3.5 opacity-80" />
                     </a>
                     <span className="text-[11px] text-amber-900/80">
-                      Após baixar o arquivo <b>.zip</b> no site oficial do DATASUS, utilize o campo de <b>Importação Manual</b> abaixo para carregar a tabela no sistema.
+                      Após baixar o arquivo <b>.zip</b> no FTP oficial do DATASUS, utilize o campo de <b>Importação Manual</b> abaixo para carregar a tabela no sistema.
                     </span>
                   </div>
                 </div>
@@ -893,12 +894,12 @@ export default function LabSigtap() {
             <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50/60 px-3 py-2 text-[11px] text-amber-900">
               <span>Último aviso registrado: {autoSync.sigtap_sync_ultimo_erro}</span>
               <a
-                href="http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp"
+                href={SIGTAP_FTP_URL}
                 target="_blank"
                 rel="noreferrer"
                 className="font-bold text-amber-800 underline hover:text-amber-950 flex items-center gap-1"
               >
-                Link de Download DATASUS <ExternalLink className="h-3 w-3" />
+                Abrir FTP oficial (TUP) <ExternalLink className="h-3 w-3" />
               </a>
             </div>
           )}

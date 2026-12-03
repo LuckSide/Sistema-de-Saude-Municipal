@@ -28,8 +28,13 @@ _SIGTAP_LOCK = threading.Lock()
 _SIGTAP_RUNNING = False
 
 PORTAL_SIGTAP_URL = "http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp"
-FTP_HOST = "ftp.datasus.gov.br"
-FTP_DIR = "/dissemin/publicos/SIASUS/200801_/TabelaUnificada"
+# FTP oficial da Tabela Unificada de Procedimentos (TUP/SIGTAP).
+# Layout: TabelaUnificada_AAAAMM_vAAAAMMDDHHMM.zip
+FTP_HOST = "ftp2.datasus.gov.br"
+FTP_DIR = "/pub/sistemas/tup/downloads"
+SIGTAP_FTP_URL = f"ftp://{FTP_HOST}{FTP_DIR}"
+FTP_LIST_TIMEOUT = 15
+FTP_DOWNLOAD_TIMEOUT = 60
 
 
 def is_sigtap_sync_running() -> bool:
@@ -81,9 +86,15 @@ def _descobrir_links_portal(competencia: str | None = None, timeout: int = 5) ->
     return encontrados
 
 
-def _descobrir_arquivos_ftp(competencia: str | None = None, timeout: int = 5) -> list[tuple[str, str]]:
-    """Lista arquivos TabelaUnificada_*.zip no repositório FTP oficial do DATASUS."""
-    alvo_ym = competencia.replace("-", "") if competencia else ""
+def _descobrir_arquivos_ftp(
+    competencia: str | None = None, timeout: int = FTP_LIST_TIMEOUT
+) -> list[tuple[str, str]]:
+    """Lista arquivos TabelaUnificada_*.zip no FTP oficial da TUP/SIGTAP.
+
+    Retorna ``(competencia_aaaa_mm, nome_arquivo)`` ordenado da versão mais
+    recente para a mais antiga (o nome carrega o timestamp de publicação).
+    """
+    alvo_ym = competencia.replace("-", "").strip() if competencia else ""
     encontrados: list[tuple[str, str]] = []
     ftp = ftplib.FTP(FTP_HOST, timeout=timeout)
     try:
@@ -94,7 +105,10 @@ def _descobrir_arquivos_ftp(competencia: str | None = None, timeout: int = 5) ->
         try:
             ftp.quit()
         except Exception:
-            pass
+            try:
+                ftp.close()
+            except Exception:
+                pass
 
     for nome in nomes:
         base = os.path.basename(nome)
@@ -110,7 +124,10 @@ def _descobrir_arquivos_ftp(competencia: str | None = None, timeout: int = 5) ->
     return encontrados
 
 
-def _baixar_arquivo_ftp(nome_arquivo: str, timeout: int = 10) -> Optional[bytes]:
+def _baixar_arquivo_ftp(
+    nome_arquivo: str, timeout: int = FTP_DOWNLOAD_TIMEOUT
+) -> Optional[bytes]:
+    """Baixa um pacote mensal do FTP oficial da TUP e valida a assinatura ZIP."""
     buf = io.BytesIO()
     ftp = ftplib.FTP(FTP_HOST, timeout=timeout)
     try:
@@ -121,82 +138,84 @@ def _baixar_arquivo_ftp(nome_arquivo: str, timeout: int = 10) -> Optional[bytes]
         try:
             ftp.quit()
         except Exception:
-            pass
+            try:
+                ftp.close()
+            except Exception:
+                pass
     data = buf.getvalue()
     return data if data and data.startswith(b"PK") else None
 
 
 def baixar_tabela_unificada_datasus(
     competencia: Optional[str] = None,
-    timeout: int = 5,
+    timeout: int = FTP_LIST_TIMEOUT,
     max_retries: int = 3,
 ) -> Optional[tuple[str, str, bytes]]:
-    """Descobre e baixa o pacote .zip da Tabela Unificada do DATASUS/SIGTAP com retry automático.
+    """Descobre e baixa o pacote .zip mensal do FTP oficial da TUP/SIGTAP.
+
+    Mesmo modelo da Tabela SIA: conexão anônima ao FTP do DATASUS, listagem do
+    diretório oficial e download do pacote mais recente da competência. O HTML
+    do portal fica apenas como fallback caso o FTP esteja bloqueado na rede.
 
     Retorna `(competencia_aaaa_mm, nome_arquivo, raw_bytes)` ou `None` se indisponível.
     """
     comp_alvo = (competencia or "").strip() or None
+    list_timeout = max(int(timeout or 0), FTP_LIST_TIMEOUT)
+    download_timeout = max(int(timeout or 0), FTP_DOWNLOAD_TIMEOUT)
 
     for tentativa in range(1, max_retries + 1):
+        # 1. FTP oficial da TUP (fonte primária, igual à sincronização do SIA)
         try:
-            # 1. Tenta descobrir link direto na página oficial do SIGTAP DATASUS
-            try:
-                links = _descobrir_links_portal(comp_alvo, timeout=timeout)
-                for comp_link, url in links[:3]:
-                    try:
-                        raw = _baixar_url_zip(url, timeout=timeout)
-                        if raw:
-                            nome = os.path.basename(urllib.parse.urlparse(url).path) or f"TabelaUnificada_{comp_link.replace('-', '')}.zip"
-                            return comp_link, nome, raw
-                    except Exception:
-                        continue
-            except Exception:
-                pass
-
-            # 2. Tenta descobrir versão exata no diretório FTP DATASUS e baixar via HTTP/FTP
-            try:
-                arqs = _descobrir_arquivos_ftp(comp_alvo, timeout=timeout)
-                for comp_link, nome in arqs[:2]:
-                    for url_dir in (f"http://{FTP_HOST}{FTP_DIR}/{nome}", f"ftp://{FTP_HOST}{FTP_DIR}/{nome}"):
-                        try:
-                            raw = _baixar_url_zip(url_dir, timeout=timeout)
-                            if raw:
-                                return comp_link, nome, raw
-                        except Exception:
-                            continue
-                    try:
-                        raw = _baixar_arquivo_ftp(nome, timeout=max(timeout, 8))
-                        if raw:
-                            return comp_link, nome, raw
-                    except Exception:
-                        continue
-            except Exception:
-                pass
-
-            # 3. Fallback direto para URLs padrão da competência solicitada (ou mês atual/anterior)
-            if not comp_alvo:
-                hoje = datetime.utcnow()
-                candidatos_comp = [hoje.strftime("%Y-%m")]
-                mes_ant = hoje.month - 1 or 12
-                ano_ant = hoje.year if hoje.month > 1 else hoje.year - 1
-                candidatos_comp.append(f"{ano_ant:04d}-{mes_ant:02d}")
-            else:
-                candidatos_comp = [comp_alvo]
-
-            for comp in candidatos_comp:
-                ano, mes = comp.split("-")
-                for url in (
-                    f"ftp://{FTP_HOST}{FTP_DIR}/TabelaUnificada_{ano}{mes}.zip",
-                    f"http://{FTP_HOST}{FTP_DIR}/TabelaUnificada_{ano}{mes}.zip",
-                ):
-                    try:
-                        raw = _baixar_url_zip(url, timeout=timeout)
-                        if raw:
-                            return comp, f"TabelaUnificada_{ano}{mes}.zip", raw
-                    except Exception:
-                        continue
+            arqs = _descobrir_arquivos_ftp(comp_alvo, timeout=list_timeout)
+            if not arqs:
+                logger.warning(
+                    "Nenhum pacote TabelaUnificada_*.zip encontrado em %s", SIGTAP_FTP_URL
+                )
+            for comp_link, nome in arqs[:3]:
+                try:
+                    raw = _baixar_arquivo_ftp(nome, timeout=download_timeout)
+                    if raw:
+                        logger.info(
+                            "SIGTAP baixado do FTP oficial (%s/%s, %s bytes)",
+                            SIGTAP_FTP_URL,
+                            nome,
+                            len(raw),
+                        )
+                        return comp_link, nome, raw
+                except Exception as e:
+                    logger.warning(
+                        "Tentativa %s/%s: falha ao baixar %s do FTP TUP: %s",
+                        tentativa,
+                        max_retries,
+                        nome,
+                        e,
+                    )
+                    continue
         except Exception as e:
-            logger.warning(f"Tentativa {tentativa}/{max_retries} falhou ao conectar ao DATASUS: {e}")
+            logger.warning(
+                "Tentativa %s/%s: falha ao acessar o FTP TUP (%s): %s",
+                tentativa,
+                max_retries,
+                SIGTAP_FTP_URL,
+                e,
+            )
+
+        # 2. Fallback: página oficial do portal SIGTAP (quando o FTP é bloqueado)
+        try:
+            links = _descobrir_links_portal(comp_alvo, timeout=timeout)
+            for comp_link, url in links[:3]:
+                try:
+                    raw = _baixar_url_zip(url, timeout=download_timeout)
+                    if raw:
+                        nome = os.path.basename(urllib.parse.urlparse(url).path) or (
+                            f"TabelaUnificada_{comp_link.replace('-', '')}.zip"
+                        )
+                        logger.info("SIGTAP baixado pelo portal DATASUS: %s", url)
+                        return comp_link, nome, raw
+                except Exception:
+                    continue
+        except Exception:
+            pass
 
         if tentativa < max_retries:
             time.sleep(2 * tentativa)
@@ -211,7 +230,7 @@ def executar_sync_automatica_sigtap(
     forcar: bool = False,
     simular: bool = False,
 ) -> dict:
-    """Executa verificação e importação automática periódica do SIGTAP via DATASUS."""
+    """Executa verificação e importação automática periódica do SIGTAP via FTP TUP/DATASUS."""
     global _SIGTAP_RUNNING
 
     if not _SIGTAP_LOCK.acquire(blocking=False):
@@ -237,7 +256,10 @@ def executar_sync_automatica_sigtap(
         agora = datetime.utcnow()
 
         if not pacote:
-            msg = "Portal DATASUS/SIGTAP indisponível ou nenhuma competência acessível no momento."
+            msg = (
+                "FTP oficial do DATASUS/TUP indisponível ou nenhuma competência "
+                f"acessível no momento ({SIGTAP_FTP_URL})."
+            )
             if cfg:
                 cfg.sigtap_sync_ultima_execucao = agora
                 cfg.sigtap_sync_ultimo_status = "INDISPONIVEL"
@@ -248,7 +270,7 @@ def executar_sync_automatica_sigtap(
                 "ok": False,
                 "status": "INDISPONIVEL",
                 "mensagem": msg,
-                "link_oficial": PORTAL_SIGTAP_URL,
+                "link_oficial": SIGTAP_FTP_URL,
             }
 
         comp_encontrada, nome_arq, raw_bytes = pacote
@@ -311,7 +333,7 @@ def executar_sync_automatica_sigtap(
                 db.rollback()
             except Exception:
                 pass
-        return {"ok": False, "status": "ERRO", "mensagem": str(e)[:500], "link_oficial": PORTAL_SIGTAP_URL}
+        return {"ok": False, "status": "ERRO", "mensagem": str(e)[:500], "link_oficial": SIGTAP_FTP_URL}
     finally:
         if is_pg_locked:
             try:

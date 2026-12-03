@@ -941,24 +941,29 @@ def buscar_sigtap_automatico(
     db: Session = Depends(get_db),
     ator=Depends(need_any_perm("lab_sigtap", "tfd_catalogo", "usuarios", "cfg_geral", "tfd")),
 ):
-    """Tenta baixar automaticamente o arquivo mensal da Tabela Unificada do portal DATASUS/SIGTAP.
+    """Tenta baixar o arquivo mensal da Tabela Unificada pelo FTP oficial do DATASUS/TUP.
 
-    Caso o serviço do DATASUS esteja indisponível/desativado no momento do disparo,
-    retorna exceção amigável e informativa orientando o uso do upload manual como fallback.
-    Fonte oficial: http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp
+    A sincronização segue o mesmo modelo da Tabela SIA: conexão anônima ao FTP,
+    listagem do diretório oficial e download do pacote da competência.
+    Caso o FTP esteja indisponível no momento do disparo, retorna exceção
+    amigável orientando o uso do upload manual como fallback.
+    Fonte oficial: ftp://ftp2.datasus.gov.br/pub/sistemas/tup/downloads
     """
     from app.services.sigtap_import import importar_sigtap as _importar
-    from app.services.sigtap_sync import baixar_tabela_unificada_datasus
+    from app.services.sigtap_sync import (
+        SIGTAP_FTP_URL,
+        baixar_tabela_unificada_datasus,
+    )
 
-    pacote = baixar_tabela_unificada_datasus(competencia=competencia, timeout=5)
+    pacote = baixar_tabela_unificada_datasus(competencia=competencia, timeout=15)
     if not pacote:
         raise HTTPException(
             status_code=503,
             detail=(
-                "O serviço de download automático do portal DATASUS/SIGTAP está temporariamente "
-                "indisponível ou inacessível no momento. Por favor, acesse a fonte oficial do DATASUS "
-                "(http://sigtap.datasus.gov.br/tabela-unificada/app/download.jsp), baixe o arquivo mensal "
-                "compactado (.zip) da Tabela Unificada e utilize a importação manual de arquivo logo abaixo."
+                "O FTP oficial do DATASUS/TUP está temporariamente indisponível ou "
+                f"inacessível no momento ({SIGTAP_FTP_URL}). Baixe o arquivo mensal "
+                "compactado (.zip) da Tabela Unificada nesse FTP e utilize a importação "
+                "manual de arquivo logo abaixo."
             ),
         )
 
@@ -1039,7 +1044,7 @@ def executar_auto_sync_sigtap_agora(
     db: Session = Depends(get_db),
     ator=Depends(need_any_perm("lab_sigtap", "tfd_catalogo", "usuarios", "cfg_geral", "tfd")),
 ):
-    """Dispara verificação/importação imediata do portal DATASUS/SIGTAP e Tabela SIA."""
+    """Dispara verificação/importação imediata do FTP DATASUS/TUP (SIGTAP) e Tabela SIA."""
     from app.services.sigtap_sync import executar_sync_automatica_sigtap
 
     nome_op = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
