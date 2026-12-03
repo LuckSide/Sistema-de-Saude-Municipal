@@ -34,12 +34,14 @@ import {
   filaPsfAgendarLote,
   fetchUnidadesSaude,
   labsListar,
+  labFeriadosListar,
   labSigtap,
   labVerificarDuplicidade,
   tfdTipos,
   pagData,
   pagMeta,
   type FilaPsfItem,
+  type LabFeriado,
   type Laboratorio,
   type Paciente,
   type SigtapProc,
@@ -174,6 +176,7 @@ export default function FilaPsf() {
   const [loteInstrucoes, setLoteInstrucoes] = useState("");
   const [loteEnviarWhatsapp, setLoteEnviarWhatsapp] = useState(true);
   const [loteSalvando, setLoteSalvando] = useState(false);
+  const [feriadosLote, setFeriadosLote] = useState<LabFeriado[]>([]);
 
   // Form de Pedido (Criar / Editar)
   const [pacienteSelecionado, setPacienteSelecionado] = useState<Paciente | null>(null);
@@ -247,7 +250,9 @@ export default function FilaPsf() {
         undefined,
         undefined,
         undefined,
-        tfAtual || undefined
+        tfAtual || undefined,
+        undefined,
+        form.fila_id ? Number(form.fila_id) : undefined
       )
         .then((r) => setSigtap(pagData<SigtapProc>(r)))
         .catch(() => setSigtap([]));
@@ -260,7 +265,7 @@ export default function FilaPsf() {
     const tfAtual = (form.tipo_fila || "").trim();
     if (!tfAtual) return;
     let cancelado = false;
-    labSigtap(undefined, undefined, 1, 5000, true, undefined, undefined, undefined, tfAtual)
+    labSigtap(undefined, undefined, 1, 5000, true, undefined, undefined, undefined, tfAtual, undefined, form.fila_id ? Number(form.fila_id) : undefined)
       .then((r) => {
         if (cancelado) return;
         const permitidos = new Set(pagData<SigtapProc>(r).map((p) => p.id));
@@ -753,6 +758,23 @@ export default function FilaPsf() {
     }
   }
 
+  useEffect(() => {
+    if (!modalLote) return;
+    labFeriadosListar(loteLabId ? Number(loteLabId) : undefined)
+      .then((fs) => setFeriadosLote(fs))
+      .catch(() => setFeriadosLote([]));
+  }, [modalLote, loteLabId]);
+
+  const feriadoLote = useMemo(() => {
+    const alvo = String(loteData).slice(0, 10);
+    return feriadosLote.find(
+      (f) =>
+        f.bloquear_agendamento &&
+        String(f.data).slice(0, 10) === alvo &&
+        (f.laboratorio_id == null || String(f.laboratorio_id) === loteLabId),
+    );
+  }, [feriadosLote, loteData, loteLabId]);
+
   async function executarAgendamentoLote() {
     if (selecionados.size === 0) return;
     if (!loteLabId) {
@@ -761,6 +783,12 @@ export default function FilaPsf() {
     }
     if (!loteData) {
       setErro("Selecione a data do agendamento.");
+      return;
+    }
+    if (feriadoLote) {
+      setErro(
+        `A data ${loteData.split("-").reverse().join("/")} está bloqueada: ${feriadoLote.descricao}. Selecione outra data.`,
+      );
       return;
     }
     if (retroativoBloqueado && loteData < hojeISO()) {
@@ -1888,6 +1916,16 @@ export default function FilaPsf() {
                 </div>
               </div>
 
+              {feriadoLote && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-medium text-red-700 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>
+                    A data {loteData.split("-").reverse().join("/")} está bloqueada por feriado/bloqueio:{" "}
+                    <b>{feriadoLote.descricao}</b>. Selecione outra data para concluir o agendamento em lote.
+                  </span>
+                </div>
+              )}
+
               <div>
                 <Label className="flex items-center gap-1.5">
                   <Bus className="h-3.5 w-3.5 text-teal" />
@@ -1942,7 +1980,7 @@ export default function FilaPsf() {
                 >
                   Cancelar
                 </Button>
-                <Button onClick={executarAgendamentoLote} disabled={loteSalvando}>
+                <Button onClick={executarAgendamentoLote} disabled={loteSalvando || Boolean(feriadoLote)}>
                   <CalendarDays className="h-4 w-4" />
                   {loteSalvando ? "Processando lote..." : "Confirmar Agendamento em Lote"}
                 </Button>

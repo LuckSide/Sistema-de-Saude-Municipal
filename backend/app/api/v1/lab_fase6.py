@@ -640,6 +640,32 @@ def remover_limite_tipo_marcacao(
 
 
 # ---------- Vagas grade mensal p/ agenda ----------
+def _info_feriado_dia(lista_f: list[LabFeriadoBloqueio]) -> dict:
+    """Metadados de feriado/bloqueio devolvidos em cada dia da grade."""
+    if not lista_f:
+        return {
+            "feriado": False,
+            "feriado_bloqueante": False,
+            "feriado_descricao": "",
+            "motivo_bloqueio": "",
+            "feriado_id": None,
+        }
+    bloqueantes = [f for f in lista_f if f.bloquear_agendamento]
+    descricoes = [(f.descricao or "Feriado/Bloqueio") for f in lista_f]
+    ref = (bloqueantes or lista_f)[0]
+    return {
+        "feriado": True,
+        "feriado_bloqueante": bool(bloqueantes),
+        "feriado_descricao": "; ".join(descricoes),
+        "motivo_bloqueio": (
+            "; ".join(f.descricao or "Feriado/Bloqueio" for f in bloqueantes)
+            if bloqueantes
+            else ""
+        ),
+        "feriado_id": ref.id,
+    }
+
+
 @router.get("/vagas/grade")
 def grade_vagas(
     month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
@@ -718,11 +744,6 @@ def grade_vagas(
         ocup = max(v.vagas_ocupadas or 0, reais)
         tot = max(v.vagas_totais or 0, ocup)
         feriado_dia = feriados_por_dia.get(d_str) or []
-        motivo = "; ".join(
-            f.descricao or "Feriado/Bloqueio"
-            for f in feriado_dia
-            if f.bloquear_agendamento
-        )
         out.append({
             "data": d_str,
             "laboratorio_id": v.laboratorio_id,
@@ -741,9 +762,7 @@ def grade_vagas(
             "vagas_fila_livres": max(
                 0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0)
             ),
-            "feriado": bool(feriado_dia and motivo),
-            "motivo_bloqueio": motivo,
-            "feriado_id": feriado_dia[0].id if feriado_dia else None,
+            **_info_feriado_dia(feriado_dia),
         })
 
     # Dias com agendamentos reais em SolicitacaoMestre que não tinham VagaLab prévia aberta
@@ -764,20 +783,25 @@ def grade_vagas(
                 "vagas_fila_totais": 0,
                 "vagas_fila_ocupadas": 0,
                 "vagas_fila_livres": 0,
-                "feriado": False,
-                "motivo_bloqueio": "",
-                "feriado_id": None,
+                **_info_feriado_dia(feriados_por_dia.get(d_str) or []),
             })
             dias_processados.add((d_str, lid))
 
     # Garante que feriados sem cota apareçam no calendário com o motivo.
     for d_str, lista_f in feriados_por_dia.items():
-        if (d_str, laboratorio_id or 0) in dias_processados:
+        labs_com_saida = {
+            row["laboratorio_id"] for row in out if row["data"] == d_str
+        }
+        precisa_linha = not labs_com_saida
+        for f in lista_f:
+            if f.laboratorio_id and f.laboratorio_id not in labs_com_saida:
+                precisa_linha = True
+        if not precisa_linha:
             continue
-        if any((d_str, lid) in dias_processados for lid in labs):
-            continue
-        motivo = "; ".join(f.descricao or "Feriado/Bloqueio" for f in lista_f)
-        lid = laboratorio_id or (next(iter(labs.keys())) if labs else 1)
+        lid = laboratorio_id or next(
+            (f.laboratorio_id for f in lista_f if f.laboratorio_id),
+            (next(iter(labs.keys())) if labs else 1),
+        )
         out.append({
             "data": d_str,
             "laboratorio_id": lid,
@@ -792,10 +816,9 @@ def grade_vagas(
             "vagas_fila_totais": 0,
             "vagas_fila_ocupadas": 0,
             "vagas_fila_livres": 0,
-            "feriado": True,
-            "motivo_bloqueio": motivo,
-            "feriado_id": lista_f[0].id if lista_f else None,
+            **_info_feriado_dia(lista_f),
         })
+        dias_processados.add((d_str, lid))
 
     out.sort(key=lambda x: x["data"])
     return out
@@ -1838,6 +1861,7 @@ def criar_fila(
                 db,
                 data.sigtap_ids,
                 tipo_fila_nome=nome_fila_eff,
+                tipo_fila_id=getattr(fila_cfg, "id", None),
             )
         procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))).all()
         sigtap_dados_map = {
@@ -2052,6 +2076,7 @@ def atualizar_fila(
                 db,
                 data.sigtap_ids,
                 tipo_fila_nome=nome_fila_upd,
+                tipo_fila_id=getattr(fila_cfg_upd, "id", None),
             )
     obs_extra = ""
     if data.sigtap_ids is not None:

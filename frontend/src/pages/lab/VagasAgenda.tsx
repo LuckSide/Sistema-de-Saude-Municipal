@@ -187,18 +187,66 @@ export default function VagasAgenda() {
     }
   }, [tipoSelecionado, labId]);
 
+  // Ao trocar o tipo/fila, remove exames que deixaram de ser permitidos.
+  useEffect(() => {
+    if (!diaSel || itens.length === 0) return;
+    if (!tipoMarcacaoId && !origemFilaId) return;
+    let cancelado = false;
+    labSigtap(
+      undefined,
+      undefined,
+      1,
+      5000,
+      true,
+      undefined,
+      undefined,
+      undefined,
+      tipoSelecionado?.nome || undefined,
+      tipoMarcacaoId ? Number(tipoMarcacaoId) : undefined,
+      origemFilaId ? Number(origemFilaId) : undefined,
+    )
+      .then((r) => {
+        if (cancelado) return;
+        const permitidos = new Set(pagData<SigtapProc>(r).map((p) => p.id));
+        setItens((atual) => {
+          const filtrados = atual.filter((i) => permitidos.has(i.sigtap.id));
+          if (filtrados.length < atual.length) {
+            setErro("Exames não liberados para o tipo/fila selecionado foram removidos.");
+          }
+          return filtrados;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diaSel, tipoMarcacaoId, origemFilaId, tipoSelecionado?.nome]);
+
   useEffect(() => {
     if (!diaSel) return;
     const t = setTimeout(() => {
       tfdPacientes(buscaPac || undefined)
         .then((r) => setPacientes(pagData<Paciente>(r)))
         .catch(() => {});
-      labSigtap(buscaSig || undefined)
+      labSigtap(
+        buscaSig || undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        undefined,
+        tipoSelecionado?.nome || undefined,
+        tipoMarcacaoId ? Number(tipoMarcacaoId) : undefined,
+        origemFilaId ? Number(origemFilaId) : undefined,
+      )
         .then((r) => setSigtap(pagData<SigtapProc>(r)))
         .catch(() => {});
     }, 250);
     return () => clearTimeout(t);
-  }, [buscaPac, buscaSig, diaSel]);
+  }, [buscaPac, buscaSig, diaSel, tipoSelecionado?.nome, tipoMarcacaoId, origemFilaId]);
 
   async function carregarAgendadosDia(d: string) {
     setCarregandoAgendados(true);
@@ -243,13 +291,14 @@ export default function VagasAgenda() {
   }, [grade]);
 
   const feriadosPorDia = useMemo(() => {
-    const m = new Map<string, { id?: number | null; descricao: string }>();
+    const m = new Map<string, { id?: number | null; descricao: string; bloqueado: boolean }>();
     for (const f of feriados) {
       const d = String(f.data).slice(0, 10);
       const atual = m.get(d);
       m.set(d, {
-        id: f.id,
+        id: atual?.id ?? f.id,
         descricao: atual ? `${atual.descricao}; ${f.descricao}` : f.descricao,
+        bloqueado: Boolean(atual?.bloqueado || f.bloquear_agendamento),
       });
     }
     return m;
@@ -282,8 +331,14 @@ export default function VagasAgenda() {
 
   function abrirDia(d: string) {
     const feriadoDia = feriadosPorDia.get(d);
+    if (feriadoDia?.bloqueado) {
+      setErro(
+        `A data ${d.split("-").reverse().join("/")} está bloqueada: ${feriadoDia.descricao}. Use "Feriados & Bloqueios" para gerenciar o bloqueio.`,
+      );
+      return;
+    }
     if (feriadoDia) {
-      // Clique no feriado abre diretamente a edição no calendário.
+      // Feriado sem bloqueio: clique abre a edição no calendário.
       const item = feriados.find((f) => f.id === feriadoDia.id) || feriados.find((f) => String(f.data).slice(0, 10) === d);
       if (item) {
         editarFeriado(item);
@@ -733,7 +788,7 @@ export default function VagasAgenda() {
           onSelect={abrirDia}
         />
         {!labId && <p className="mt-2 text-xs text-ink/50">Selecione um laboratório para ver a disponibilidade.</p>}
-        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos. Dias em amarelo são feriados/bloqueios: clique para editar ou remover.</p>
+        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos. Dias em amarelo com bloqueio não abrem agendamento — use “Feriados &amp; Bloqueios” para editá-los.</p>
       </Card>
 
       {/* Modal de Detalhes do Dia */}

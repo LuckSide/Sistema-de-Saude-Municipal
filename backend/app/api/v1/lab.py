@@ -153,6 +153,8 @@ def listar_sigtap(
     instrumento: str | None = Query(default=None, pattern="^(BPA-C|BPA-I|BPA-F|AIH|APAC|RAAS)?$"),
     apenas_laboratoriais: bool = Query(default=False),
     tipo_fila: str = Query(default=""),
+    fila_id: int | None = Query(default=None),
+    tipo_servico_id: int | None = Query(default=None),
     tipo_marcacao_direta_id: int | None = Query(default=None),
     grupo_codigo: str = Query(default="", max_length=2),
     subgrupo_codigo: str = Query(default="", max_length=4),
@@ -162,7 +164,6 @@ def listar_sigtap(
     db: Session = Depends(get_db),
     _=Depends(need_any_perm("lab_sigtap", "lab_fila", "lab_marcacao", "lab", "tfd_exames", "tfd_fila_lancamento", "tfd", "tfd_catalogo", "cfg_exames", "cfg_geral")),
 ):
-    from app.models.settings import SystemSettings
     from app.services.cbo_normalizacao import limpar_codigo_cbo
 
     p_q = q if isinstance(q, str) else ""
@@ -170,22 +171,11 @@ def listar_sigtap(
     p_apenas_lab = apenas_laboratoriais if isinstance(apenas_laboratoriais, bool) else False
     p_tipo_fila = (tipo_fila if isinstance(tipo_fila, str) else "").strip()
     p_tipo_md_id = tipo_marcacao_direta_id if isinstance(tipo_marcacao_direta_id, int) else None
-    nomes_tipo_candidatos: list[str] = []
-    if p_tipo_fila:
-        nomes_tipo_candidatos.append(p_tipo_fila)
-    if p_tipo_md_id:
-        from app.models.lab_fase6 import LabTipoMarcacaoDireta
-        from app.services.marcacao_direta_service import localizar_tipo_fila_espelho
-
-        tp_md = db.get(LabTipoMarcacaoDireta, p_tipo_md_id)
-        if tp_md:
-            if tp_md.nome and tp_md.nome.strip() not in nomes_tipo_candidatos:
-                nomes_tipo_candidatos.append(tp_md.nome.strip())
-            tf_espelho = localizar_tipo_fila_espelho(db, nome=tp_md.nome, codigo=tp_md.codigo)
-            if tf_espelho and tf_espelho.nome and tf_espelho.nome.strip() not in nomes_tipo_candidatos:
-                nomes_tipo_candidatos.append(tf_espelho.nome.strip())
-            if not p_tipo_fila:
-                p_tipo_fila = (tp_md.nome or "").strip()
+    p_fila_id = (
+        fila_id
+        if isinstance(fila_id, int) and fila_id > 0
+        else (tipo_servico_id if isinstance(tipo_servico_id, int) and tipo_servico_id > 0 else None)
+    )
     p_page = page if isinstance(page, int) and page > 0 else 1
     p_limit = limit if isinstance(limit, int) and limit > 0 else 100
 
@@ -217,57 +207,39 @@ def listar_sigtap(
             return {"data": [], "total": 0, "page": 1, "pages": 1}
         base = base.where(SigtapProcedimento.codigo.in_(cods_cbo))
 
-    if p_tipo_fila or p_tipo_md_id or p_apenas_lab:
-        cfg = db.get(SystemSettings, 1)
-        codigos_filtrados = None
+    if p_tipo_fila or p_tipo_md_id or p_fila_id or p_apenas_lab:
+        from app.services.marcacao_direta_service import (
+            resolver_filtro_exames_tipo_lancamento,
+        )
 
-        if (p_tipo_fila or nomes_tipo_candidatos) and cfg:
-            import json
-            raw_por_fila = getattr(cfg, "exames_por_tipo_fila_json", "{}") or "{}"
-            try:
-                mapa_filas = json.loads(raw_por_fila)
-                if isinstance(mapa_filas, dict):
-                    candidatos_upper = [c.upper() for c in nomes_tipo_candidatos if c]
-                    if p_tipo_fila and p_tipo_fila.upper() not in candidatos_upper:
-                        candidatos_upper.insert(0, p_tipo_fila.upper())
-                    chave_match = None
-                    # 1. Match exato (case-insensitive)
-                    for cand_u in candidatos_upper:
-                        for k in mapa_filas:
-                            if str(k).strip().upper() == cand_u:
-                                chave_match = k
-                                break
-                        if chave_match is not None:
-                            break
-                    # 2. Fallback por substring apenas se não houve match exato
-                    if chave_match is None:
-                        for cand_u in candidatos_upper:
-                            for k in mapa_filas:
-                                ku = str(k).strip().upper()
-                                if ku and (cand_u in ku or ku in cand_u):
-                                    chave_match = k
-                                    break
-                            if chave_match is not None:
-                                break
-                    if chave_match is not None:
-                        cods = mapa_filas.get(chave_match)
-                        if isinstance(cods, list):
-                            codigos_filtrados = [str(c).strip() for c in cods if str(c).strip()]
-            except Exception:
-                pass
+        filtro_tipo = resolver_filtro_exames_tipo_lancamento(
+            db,
+            tipo_marcacao_id=p_tipo_md_id,
+            tipo_fila_nome=p_tipo_fila or None,
+            tipo_fila_id=p_fila_id,
+        )
+        if filtro_tipo.tem_restricao:
+            if filtro_tipo.codigos:
+                base = base.where(
+                    SigtapProcedimento.codigo.in_(sorted(filtro_tipo.codigos))
+                )
+            elif filtro_tipo.prefixos:
+                condicoes = [
+                    SigtapProcedimento.codigo.like(f"{p}%")
+                    for p in filtro_tipo.prefixos
+                ]
+                if not condicoes:
+                    return {"data": [], "total": 0, "page": 1, "pages": 1}
+                from sqlalchemy import or_
 
-        if codigos_filtrados is not None:
-            if not codigos_filtrados:
-                # Chave configurada com lista vazia = nenhum exame autorizado para este tipo
-                return {"data": [], "total": 0, "page": 1, "pages": 1}
-            base = base.where(SigtapProcedimento.codigo.in_(codigos_filtrados))
-        elif p_apenas_lab:
-            raw_habilitados = getattr(cfg, "exames_habilitados_sigtap", "") or ""
-            codigos_permitidos = [c.strip() for c in raw_habilitados.split(",") if c.strip()]
-            if codigos_permitidos:
-                base = base.where(SigtapProcedimento.codigo.in_(codigos_permitidos))
+                base = base.where(or_(*condicoes))
+                for excluir in filtro_tipo.excluir_prefixos:
+                    base = base.where(~SigtapProcedimento.codigo.like(f"{excluir}%"))
             else:
-                base = base.where(SigtapProcedimento.codigo.like("0202%"))
+                # Chave configurada com lista vazia = nenhum exame autorizado
+                return {"data": [], "total": 0, "page": 1, "pages": 1}
+        elif p_apenas_lab:
+            base = base.where(SigtapProcedimento.codigo.like("0202%"))
 
     rows = list(db.exec(base).all())
     if p_q.strip():
@@ -1343,8 +1315,6 @@ def api_definir_preco_contrato(
     """Cadastra ou atualiza o valor negociado de um procedimento para o contrato."""
     from app.services.lab_contratos_service import definir_preco_customizado
 
-    if dados.contrato_id != contrato_id:
-        dados.contrato_id = contrato_id
     return definir_preco_customizado(db, contrato_id, dados)
 
 

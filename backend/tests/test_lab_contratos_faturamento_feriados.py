@@ -15,7 +15,7 @@ engine_test = create_engine(
 )
 
 from app.api.v1.auth import get_current_user
-from app.core.deps import get_db
+from app.core.deps import get_current_user_senha_ok, get_db
 from app.main import app
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
@@ -66,6 +66,7 @@ def override_get_current_user():
 
 app.dependency_overrides[get_db] = override_get_db
 app.dependency_overrides[get_current_user] = override_get_current_user
+app.dependency_overrides[get_current_user_senha_ok] = override_get_current_user
 
 client = TestClient(app)
 
@@ -209,11 +210,11 @@ def test_suite_completa_lab_novas_funcionalidades():
     # Verifica resolução de preço
     with Session(engine_test) as db:
         from app.services.lab_contratos_service import resolver_preco_procedimento
-        preco_p1, orig_p1 = resolver_preco_procedimento(db, 1, laboratorio_id=1)
+        preco_p1, orig_p1, _ = resolver_preco_procedimento(db, 1, 1, date.today())
         assert preco_p1 == 8.50
         assert orig_p1 == "contrato_custom"
 
-        preco_p2, orig_p2 = resolver_preco_procedimento(db, 2, laboratorio_id=1)
+        preco_p2, orig_p2, _ = resolver_preco_procedimento(db, 1, 2, date.today())
         assert preco_p2 == 1.85
         assert orig_p2 == "sigtap_padrao"
 
@@ -297,11 +298,11 @@ def test_suite_completa_lab_novas_funcionalidades():
 
     res_fpo_sia = client.get(f"/api/lab/fpo/exportar-sia/{fpo_id}")
     assert res_fpo_sia.status_code == 200
-    assert "FPO-SIA-SUS" in res_fpo_sia.text
+    assert "01|FPO|" in res_fpo_sia.text
 
     # 7. Relatório de Faturamento por Prestador & Aprovação da Secretaria
     # Primeiro: como gestor/secretaria, gera apuração
-    res_fat = client.get(f"/api/lab/faturamento/relatorio-prestador?laboratorio_id=1&competencia={comp}")
+    res_fat = client.get(f"/api/lab/faturamento/relatorio-prestador?laboratorio_id=1&competencia={comp}&visao=projetado")
     assert res_fat.status_code == 200
     fat_data = res_fat.json()
     assert fat_data["competencia"] == comp

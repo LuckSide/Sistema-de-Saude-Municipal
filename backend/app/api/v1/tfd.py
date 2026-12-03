@@ -4351,6 +4351,7 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         db,
         codigo_procedimento=payload.get("codigo_procedimento"),
         tipo_fila_nome=payload.get("tipo_fila"),
+        fila_id=payload.get("fila_id"),
     )
 
     obj = ExameFila(**payload)
@@ -4563,6 +4564,7 @@ def criar_exames_lote(
             db,
             codigo_procedimento=cod_proc,
             tipo_fila_nome=tipo_fila_item,
+            fila_id=payload_obj.get("fila_id"),
         )
 
         obj = ExameFila(**payload_obj)

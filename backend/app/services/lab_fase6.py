@@ -3,6 +3,7 @@ import urllib.parse
 from datetime import date, datetime
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlmodel import Session, func, select
 
 from app.models.lab_exames import SigtapProcedimento
@@ -11,6 +12,7 @@ from app.models.lab_fase6 import (
     FilaPsf,
     ItemSolic,
     Laboratorio,
+    LabFeriadoBloqueio,
     LabPedidoAjuste,
     SolicitacaoMestre,
     VagaLab,
@@ -39,6 +41,48 @@ def get_lab_or_404(db: Session, laboratorio_id: int) -> Laboratorio:
     if not lab.ativo:
         raise HTTPException(400, "Laboratório inativo")
     return lab
+
+
+def obter_feriado_bloqueante(
+    db: Session, data_ref: date, laboratorio_id: int | None = None
+) -> LabFeriadoBloqueio | None:
+    """Retorna o feriado/bloqueio que impede agendamento na data/laboratório.
+
+    Considera bloqueios globais e os específicos do laboratório informado.
+    """
+    condicoes = [
+        LabFeriadoBloqueio.data == data_ref,
+        LabFeriadoBloqueio.bloquear_agendamento == True,  # noqa: E712
+    ]
+    if laboratorio_id:
+        condicoes.append(
+            or_(
+                LabFeriadoBloqueio.laboratorio_id == None,  # noqa: E711
+                LabFeriadoBloqueio.laboratorio_id == laboratorio_id,
+            )
+        )
+    else:
+        condicoes.append(LabFeriadoBloqueio.laboratorio_id == None)  # noqa: E711
+    return db.exec(
+        select(LabFeriadoBloqueio)
+        .where(*condicoes)
+        .order_by(LabFeriadoBloqueio.id)
+    ).first()
+
+
+def validar_data_sem_feriado_bloqueante(
+    db: Session, data_ref: date, laboratorio_id: int | None = None
+) -> None:
+    """Rejeita agendamentos em datas de feriado/bloqueio com mensagem clara."""
+    feriado = obter_feriado_bloqueante(db, data_ref, laboratorio_id)
+    if feriado is None:
+        return
+    descricao = (feriado.descricao or "Feriado/Bloqueio").strip()
+    raise HTTPException(
+        422,
+        f"A data {data_ref.strftime('%d/%m/%Y')} está bloqueada para agendamento: "
+        f"{descricao}. Selecione outra data.",
+    )
 
 
 def _livres_por_tipo(vaga: VagaLab, origem: str) -> int:
@@ -236,6 +280,7 @@ def criar_solicitacao_mestre(
     if not db.get(Paciente, paciente_id):
         raise HTTPException(404, "Paciente não encontrado")
     get_lab_or_404(db, laboratorio_id)
+    validar_data_sem_feriado_bloqueante(db, data_agendada, laboratorio_id)
 
     totais: dict[int, int] = {}
     for sid in sigtap_ids or []:
@@ -275,18 +320,24 @@ def criar_solicitacao_mestre(
         vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
 
     # Verba de marcação direta: bloqueia antes de criar qualquer registro.
-    # Fila/lote não consome verba direta e mantém o comportamento legado.
+    # Fila/lote não consome verba direta, mas também valida a lista de exames
+    # autorizada para a fila de origem.
     tipo_marcacao_id = None if origem_fila_id else tipo_marcacao_direta_id
-    if not origem_fila_id:
-        from app.services.marcacao_direta_service import (
-            validar_exames_autorizados_tipo_lancamento,
-        )
+    from app.services.marcacao_direta_service import (
+        validar_exames_autorizados_tipo_lancamento,
+    )
 
-        validar_exames_autorizados_tipo_lancamento(
-            db,
-            list(totais.keys()),
-            tipo_marcacao_id=tipo_marcacao_id,
-        )
+    validar_exames_autorizados_tipo_lancamento(
+        db,
+        list(totais.keys()),
+        tipo_marcacao_id=tipo_marcacao_id,
+        tipo_fila_id=getattr(fila, "fila_id", None) if fila else None,
+        tipo_fila_nome=(
+            (getattr(fila, "tipo_fila", "") or getattr(fila, "especialidade", ""))
+            if fila
+            else None
+        ),
+    )
     if tipo_marcacao_id:
         from app.services.marcacao_direta_service import (
             obter_tipo,
@@ -970,6 +1021,7 @@ def agendar_lote_fila(
     instrucoes_transporte: str = "",
 ) -> list[SolicitacaoMestre]:
     """Marcação mensal em lote da fila do PSF para laboratórios conveniados."""
+    validar_data_sem_feriado_bloqueante(db, data_agendada, laboratorio_id)
     if not sigtap_ids:
         sigtap_ids = list(db.exec(select(SigtapProcedimento.id).limit(2)).all())
 

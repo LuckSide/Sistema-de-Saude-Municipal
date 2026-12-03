@@ -15,6 +15,7 @@ concorrentes do mesmo tipo sem tocar em tabelas legadas.
 from __future__ import annotations
 
 from calendar import monthrange
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
@@ -1329,50 +1330,119 @@ def localizar_tipo_fila_espelho(
     return _localizar_tipo_fila_marcacao(db, nome=nome, codigo=codigo)
 
 
-def resolver_codigos_autorizados_tipo_lancamento(
+@dataclass(frozen=True)
+class FiltroExamesTipo:
+    """Regra efetiva de exames permitidos para uma fila/tipo de lançamento."""
+
+    tem_restricao: bool
+    codigos: frozenset[str] = frozenset()
+    prefixos: tuple[str, ...] = ()
+    excluir_prefixos: tuple[str, ...] = ()
+    nome_exibicao: str = ""
+    origem: str = ""  # "lista" | "prefixos" | "global" | ""
+
+    def permite(self, codigo: str | None) -> bool:
+        cod = (codigo or "").strip()
+        if not self.tem_restricao:
+            return True
+        if not cod:
+            return False
+        if self.codigos:
+            return cod in self.codigos
+        if self.prefixos:
+            if any(cod.startswith(p) for p in self.excluir_prefixos):
+                return False
+            return any(cod.startswith(p) for p in self.prefixos)
+        # Lista configurada vazia: nenhum exame liberado.
+        return False
+
+
+def _parse_prefixos(raw: str | None) -> tuple[str, ...]:
+    import re
+
+    return tuple(
+        p for p in re.split(r"[,;\s]+", (raw or "").strip()) if p
+    )
+
+
+def resolver_filtro_exames_tipo_lancamento(
     db: Session,
     *,
     tipo_marcacao_id: int | None = None,
     tipo_fila_nome: str | None = None,
-) -> tuple[bool, set[str], str]:
-    """Resolve se há restrição de exames configurada para o tipo de lançamento/fila.
+    tipo_fila_id: int | None = None,
+) -> FiltroExamesTipo:
+    """Resolve a regra de exames de uma fila/tipo de lançamento.
 
-    Retorna ``(tem_restricao, codigos_autorizados, nome_tipo_exibicao)``.
-    Se a chave existir em ``exames_por_tipo_fila_json`` (inclusive com lista vazia ``[]``),
-    ``tem_restricao`` será ``True`` e apenas os códigos daquela lista são permitidos.
+    Precedência:
+    1. lista explícita em ``SystemSettings.exames_por_tipo_fila_json``
+       (inclusive lista vazia = nenhum exame liberado);
+    2. prefixos/regras do ``TipoFila`` (``prefixos_sigtap`` e
+       ``excluir_prefixos_sigtap``);
+    3. catálogo global ``exames_habilitados_sigtap``.
     """
     import json
     from app.models.settings import SystemSettings
 
     candidatos: list[str] = []
     nome_exibicao = (tipo_fila_nome or "").strip()
+    fila_obj: TipoFila | None = None
+
+    if tipo_fila_id:
+        fila_obj = db.get(TipoFila, int(tipo_fila_id))
+        if fila_obj is None:
+            raise HTTPException(404, "Fila/tipo de serviço não encontrado.")
+        nome = (fila_obj.nome or "").strip()
+        if nome:
+            candidatos.append(nome)
+            if not nome_exibicao:
+                nome_exibicao = nome
 
     if tipo_marcacao_id:
-        tp = db.get(LabTipoMarcacaoDireta, tipo_marcacao_id)
+        tp = db.get(LabTipoMarcacaoDireta, int(tipo_marcacao_id))
         if tp:
-            if tp.nome and tp.nome.strip():
-                candidatos.append(tp.nome.strip())
-                nome_exibicao = tp.nome.strip()
+            nome_tp = (tp.nome or "").strip()
+            if nome_tp and nome_tp not in candidatos:
+                candidatos.append(nome_tp)
+                if not nome_exibicao:
+                    nome_exibicao = nome_tp
             espelho = _localizar_tipo_fila_marcacao(
-                db, nome=(tp.nome or "").strip(), codigo=(tp.codigo or "").strip()
+                db, nome=nome_tp, codigo=(tp.codigo or "").strip()
             )
-            if espelho and espelho.nome and espelho.nome.strip() not in candidatos:
-                candidatos.append(espelho.nome.strip())
+            if espelho:
+                fila_obj = fila_obj or espelho
+                nome_esp = (espelho.nome or "").strip()
+                if nome_esp and nome_esp not in candidatos:
+                    candidatos.append(nome_esp)
 
-    if tipo_fila_nome and tipo_fila_nome.strip() not in candidatos:
-        candidatos.append(tipo_fila_nome.strip())
+    if tipo_fila_nome and tipo_fila_nome.strip():
+        nome = tipo_fila_nome.strip()
+        if nome not in candidatos:
+            candidatos.append(nome)
+        if fila_obj is None:
+            fila_obj = db.exec(
+                select(TipoFila).where(func.lower(TipoFila.nome) == nome.lower())
+            ).first()
+            if fila_obj is None:
+                fila_obj = db.exec(
+                    select(TipoFila).where(
+                        func.lower(TipoFila.codigo) == nome.lower()
+                    )
+                ).first()
 
     cfg = db.get(SystemSettings, 1)
-    if not cfg:
-        return False, set(), nome_exibicao
+    mapa_filas: dict = {}
+    if cfg:
+        try:
+            parsed = json.loads(
+                getattr(cfg, "exames_por_tipo_fila_json", "{}") or "{}"
+            )
+            if isinstance(parsed, dict):
+                mapa_filas = parsed
+        except Exception:
+            mapa_filas = {}
 
-    raw_por_fila = getattr(cfg, "exames_por_tipo_fila_json", "{}") or "{}"
-    try:
-        mapa_filas = json.loads(raw_por_fila)
-    except Exception:
-        mapa_filas = {}
-
-    if isinstance(mapa_filas, dict) and candidatos:
+    if mapa_filas and candidatos:
         cand_upper = [c.upper() for c in candidatos if c]
         chave_match = None
         for cu in cand_upper:
@@ -1394,15 +1464,74 @@ def resolver_codigos_autorizados_tipo_lancamento(
         if chave_match is not None:
             cods = mapa_filas.get(chave_match)
             if isinstance(cods, list):
-                permitidos = {str(c).strip() for c in cods if str(c).strip()}
-                return True, permitidos, nome_exibicao or str(chave_match)
+                permitidos = frozenset(
+                    str(c).strip() for c in cods if str(c).strip()
+                )
+                return FiltroExamesTipo(
+                    tem_restricao=True,
+                    codigos=permitidos,
+                    nome_exibicao=nome_exibicao or str(chave_match),
+                    origem="lista",
+                )
 
-    raw_habilitados = getattr(cfg, "exames_habilitados_sigtap", "") or ""
-    codigos_globais = {c.strip() for c in raw_habilitados.split(",") if c.strip()}
-    if codigos_globais:
-        return True, codigos_globais, nome_exibicao or "Catálogo Geral"
+    if fila_obj is not None:
+        prefixos = _parse_prefixos(getattr(fila_obj, "prefixos_sigtap", ""))
+        excluir = _parse_prefixos(
+            getattr(fila_obj, "excluir_prefixos_sigtap", "")
+        )
+        if prefixos:
+            return FiltroExamesTipo(
+                tem_restricao=True,
+                prefixos=prefixos,
+                excluir_prefixos=excluir,
+                nome_exibicao=nome_exibicao or (fila_obj.nome or ""),
+                origem="prefixos",
+            )
 
-    return False, set(), nome_exibicao
+    if cfg:
+        raw_habilitados = getattr(cfg, "exames_habilitados_sigtap", "") or ""
+        codigos_globais = frozenset(
+            c.strip() for c in raw_habilitados.split(",") if c.strip()
+        )
+        if codigos_globais:
+            return FiltroExamesTipo(
+                tem_restricao=True,
+                codigos=codigos_globais,
+                nome_exibicao=nome_exibicao or "Catálogo Geral",
+                origem="global",
+            )
+
+    return FiltroExamesTipo(tem_restricao=False, nome_exibicao=nome_exibicao)
+
+
+def resolver_codigos_autorizados_tipo_lancamento(
+    db: Session,
+    *,
+    tipo_marcacao_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+    tipo_fila_id: int | None = None,
+) -> tuple[bool, set[str], str]:
+    """Compatibilidade: retorna ``(tem_restricao, codigos, nome_exibicao)``.
+
+    Em regras por prefixo, expande os prefixos para os códigos existentes no
+    catálogo SIGTAP carregado.
+    """
+    filtro = resolver_filtro_exames_tipo_lancamento(
+        db,
+        tipo_marcacao_id=tipo_marcacao_id,
+        tipo_fila_nome=tipo_fila_nome,
+        tipo_fila_id=tipo_fila_id,
+    )
+    if not filtro.tem_restricao:
+        return False, set(), filtro.nome_exibicao
+    if filtro.codigos:
+        return True, set(filtro.codigos), filtro.nome_exibicao
+    codigos = {
+        (cod or "").strip()
+        for (cod,) in db.exec(select(SigtapProcedimento.codigo)).all()
+        if cod and filtro.permite(cod)
+    }
+    return True, codigos, filtro.nome_exibicao
 
 
 def validar_exames_autorizados_tipo_lancamento(
@@ -1411,20 +1540,20 @@ def validar_exames_autorizados_tipo_lancamento(
     *,
     tipo_marcacao_id: int | None = None,
     tipo_fila_nome: str | None = None,
+    tipo_fila_id: int | None = None,
 ) -> None:
     """Bloqueia no backend qualquer exame não autorizado para o tipo de lançamento."""
-    from app.models.lab_exames import SigtapProcedimento
-
     ids_limpos = [int(sid) for sid in sigtap_ids if sid]
     if not ids_limpos:
         return
 
-    tem_restricao, permitidos, nome_tipo = resolver_codigos_autorizados_tipo_lancamento(
+    filtro = resolver_filtro_exames_tipo_lancamento(
         db,
         tipo_marcacao_id=tipo_marcacao_id,
         tipo_fila_nome=tipo_fila_nome,
+        tipo_fila_id=tipo_fila_id,
     )
-    if not tem_restricao:
+    if not filtro.tem_restricao:
         return
 
     procs = list(
@@ -1435,10 +1564,10 @@ def validar_exames_autorizados_tipo_lancamento(
     nao_autorizados = [
         f"{p.codigo} ({p.descricao})"
         for p in procs
-        if (p.codigo or "").strip() not in permitidos
+        if not filtro.permite(p.codigo)
     ]
     if nao_autorizados:
-        ctx = f" '{nome_tipo}'" if nome_tipo else ""
+        ctx = f" '{filtro.nome_exibicao}'" if filtro.nome_exibicao else ""
         raise HTTPException(
             422,
             f"Exame(s) não autorizado(s) para o tipo de lançamento{ctx}: "
@@ -1451,21 +1580,33 @@ def validar_codigo_exame_autorizado_fila_tfd(
     *,
     codigo_procedimento: str | None,
     tipo_fila_nome: str | None,
+    fila_id: int | None = None,
+    tipo_marcacao_id: int | None = None,
 ) -> None:
-    """Valida código SIGTAP laboratorial no lançamento de fila TFD quando houver regra por tipo de fila."""
+    """Valida código SIGTAP no lançamento da fila TFD.
+
+    A regra é resolvida por ``fila_id`` (preferencial), nome/tipo de fila e
+    tipo de marcação direta. Só bloqueia quando existe lista explícita por
+    fila ou prefixos configurados no ``TipoFila`` — o catálogo global
+    laboratorial não deve bloquear filas TFD não laboratoriais.
+    """
     cod = (codigo_procedimento or "").strip()
     tf = (tipo_fila_nome or "").strip()
-    if not cod or not tf:
+    if not cod:
         return
-    tem_restricao, permitidos, nome_tipo = resolver_codigos_autorizados_tipo_lancamento(
+    if not tf and not fila_id and not tipo_marcacao_id:
+        return
+
+    filtro = resolver_filtro_exames_tipo_lancamento(
         db,
-        tipo_fila_nome=tf,
+        tipo_fila_nome=tf or None,
+        tipo_fila_id=fila_id,
+        tipo_marcacao_id=tipo_marcacao_id,
     )
-    if not tem_restricao:
+    if not filtro.tem_restricao or filtro.origem not in ("lista", "prefixos"):
         return
-    # Só bloqueia no fluxo TFD se a chave do tipo de fila existir explicitamente ou for código 0202%
-    if cod.startswith("0202") and cod not in permitidos:
-        ctx = f" '{nome_tipo}'" if nome_tipo else ""
+    if not filtro.permite(cod):
+        ctx = f" '{filtro.nome_exibicao}'" if filtro.nome_exibicao else ""
         raise HTTPException(
             422,
             f"Exame '{cod}' não está autorizado para o tipo de fila{ctx}.",

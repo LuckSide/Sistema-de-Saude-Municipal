@@ -1,7 +1,7 @@
 import { cn } from "./ui/primitives";
 
 export type DiaInfo = { total: number; livres: number };
-export type FeriadoInfo = { id?: number | null; descricao: string };
+export type FeriadoInfo = { id?: number | null; descricao: string; bloqueado?: boolean };
 
 const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
@@ -61,9 +61,13 @@ export default function GradeDias({
           const ehHoje = d === hoje;
           const passado = d < hoje;
           const feriado = feriados?.get(d);
+          const feriadoBloqueia = Boolean(feriado?.bloqueado);
           const temAgendados = ocup > 0;
           const semVaga = total === 0 && !temAgendados;
-          const desab = bloqueado || (semVaga && !permitirSemVaga && !temAgendados && !feriado);
+          const desab =
+            bloqueado ||
+            feriadoBloqueia ||
+            (semVaga && !permitirSemVaga && !temAgendados && !feriado);
           const cheio = total > 0 && livres <= 0;
           return (
             <button
@@ -73,7 +77,7 @@ export default function GradeDias({
               onClick={() => onSelect(d)}
               title={
                 feriado
-                  ? `Feriado/Bloqueio: ${feriado.descricao}${passado ? " (dia passado)" : ""}`
+                  ? `Feriado/Bloqueio: ${feriado.descricao}${feriadoBloqueia ? " — agendamento bloqueado" : " (clique para editar)"}${passado ? " (dia passado)" : ""}`
                   : passado
                     ? (temAgendados ? `${ocup} agendamentos no histórico` : "Dia passado")
                     : semVaga
@@ -115,7 +119,7 @@ export default function GradeDias({
                     {feriado.descricao}
                   </span>
                   <span className={cn("block text-[9px] font-medium", ativa ? "text-white/80" : "text-amber-800/70")}>
-                    bloqueado · editar
+                    {feriadoBloqueia ? "agendamento bloqueado" : "clique para editar"}
                   </span>
                 </span>
               ) : semVaga && !temAgendados ? (

@@ -2556,6 +2556,7 @@ export const labSigtap = (
   cbo?: string,
   tipo_fila?: string,
   tipo_marcacao_direta_id?: number,
+  fila_id?: number,
 ) =>
   api
     .get<Pagina<SigtapProc> | SigtapProc[]>("/api/lab/sigtap", {
@@ -2570,6 +2571,7 @@ export const labSigtap = (
         cbo,
         tipo_fila,
         tipo_marcacao_direta_id,
+        fila_id,
       },
     })
     .then((r) => r.data);

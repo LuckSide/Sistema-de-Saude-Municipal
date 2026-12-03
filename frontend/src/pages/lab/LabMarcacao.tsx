@@ -23,6 +23,7 @@ import {
   fetchMedicos,
   fetchUnidadesSaude,
   labsListar,
+  labFeriadosListar,
   labSigtap,
   tfdPacientes,
   vagasGrade,
@@ -35,6 +36,7 @@ import {
   labTiposMarcacaoContexto,
   type LabTipoMarcacaoDireta,
   type Laboratorio,
+  type LabFeriado,
   type Medico,
   type Paciente,
   type SigtapProc,
@@ -92,6 +94,7 @@ export default function LabMarcacao() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [labId, setLabId] = useState("");
   const [grade, setGrade] = useState<VagaDia[]>([]);
+  const [feriados, setFeriados] = useState<LabFeriado[]>([]);
   const [diaSel, setDiaSel] = useState("");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -197,9 +200,15 @@ export default function LabMarcacao() {
   async function carregarGrade() {
     if (!month) return;
     try {
-      setGrade(await vagasGrade(month, undefined, labId ? Number(labId) : undefined));
+      const [g, fs] = await Promise.all([
+        vagasGrade(month, undefined, labId ? Number(labId) : undefined),
+        labFeriadosListar(labId ? Number(labId) : undefined),
+      ]);
+      setGrade(g);
+      setFeriados(fs);
     } catch {
       setGrade([]);
+      setFeriados([]);
     }
   }
 
@@ -364,6 +373,32 @@ export default function LabMarcacao() {
     for (const g of grade) m.set(String(g.data).slice(0, 10), g);
     return m;
   }, [grade]);
+
+  const feriadosPorDia = useMemo(() => {
+    const m = new Map<string, { id?: number | null; descricao: string; bloqueado: boolean }>();
+    for (const f of feriados) {
+      const chave = String(f.data).slice(0, 10);
+      const atual = m.get(chave);
+      const descricao = f.descricao || "Feriado/Bloqueio";
+      m.set(chave, {
+        id: atual?.id ?? f.id,
+        descricao: atual ? `${atual.descricao}; ${descricao}` : descricao,
+        bloqueado: Boolean(atual?.bloqueado || f.bloquear_agendamento),
+      });
+    }
+    return m;
+  }, [feriados]);
+
+  useEffect(() => {
+    if (!diaSel) return;
+    const feriado = feriadosPorDia.get(diaSel);
+    if (feriado?.bloqueado) {
+      setDiaSel("");
+      setErro(
+        `A data ${diaSel.split("-").reverse().join("/")} está bloqueada: ${feriado.descricao}. Selecione outra data.`,
+      );
+    }
+  }, [diaSel, feriadosPorDia]);
 
   const sel = diaSel ? mapa.get(diaSel) : undefined;
   const labNome = labs.find((l) => String(l.id) === labId)?.nome ?? "";
@@ -1371,6 +1406,7 @@ export default function LabMarcacao() {
                       mapa={mapa}
                       diaSel={diaSel}
                       bloqueado={!labId}
+                      feriados={feriadosPorDia}
                       onSelect={setDia}
                     />
                   </div>
