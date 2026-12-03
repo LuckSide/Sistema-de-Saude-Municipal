@@ -303,9 +303,12 @@ def obter_exames_permitidos(
             if any(k in nome_upper for k in ("LAB", "SANGUE", "ROTINA")):
                 _anexar_tipo_fila(f, "LABORATORIO")
 
-    # Procedimentos laboratoriais da tabela SIGTAP (Grupo 02, Subgrupo 02) + códigos com contrato local / habilitação explícita
+    # Procedimentos laboratoriais da tabela SIGTAP (Grupo 02, Subgrupo 02), exames locais sem SIGTAP (99...) e códigos habilitados/combinados
     cods_extra = sorted({c for c in (codigos_habilitados + list(valores_combinados.keys())) if c})
-    cond_procs = SigtapProcedimento.codigo.like("0202%")
+    cond_procs = or_(
+        SigtapProcedimento.codigo.like("0202%"),
+        (SigtapProcedimento.sem_codigo_especifico == True) & SigtapProcedimento.grupo_codigo.in_(["02", "99"]),
+    )
     if cods_extra:
         cond_procs = or_(cond_procs, SigtapProcedimento.codigo.in_(cods_extra))
     procs = db.exec(
@@ -326,6 +329,8 @@ def obter_exames_permitidos(
             "valor_sigtap": round(float(p.valor_sa or 0.0) + float(p.valor_sp or 0.0), 2),
             "valor_combinado": round(float(getattr(p, "valor_combinado", 0.0) or valores_combinados.get(p.codigo, 0.0) or 0.0), 2),
             "tipos_fila_permitidos": getattr(p, "tipos_fila_permitidos", "") or "",
+            "sem_codigo_especifico": bool(getattr(p, "sem_codigo_especifico", False)),
+            "codigo_faturamento_sigtap": getattr(p, "codigo_faturamento_sigtap", "") or "",
         }
         for p in procs
     ]
@@ -371,7 +376,10 @@ def salvar_exames_permitidos(
 
     # Sincroniza em SigtapProcedimento
     cods_salvar_extra = sorted({c for c in (limpos + list(clean_val_comb.keys())) if c})
-    cond_salvar = SigtapProcedimento.codigo.like("0202%")
+    cond_salvar = or_(
+        SigtapProcedimento.codigo.like("0202%"),
+        (SigtapProcedimento.sem_codigo_especifico == True) & SigtapProcedimento.grupo_codigo.in_(["02", "99"]),
+    )
     if cods_salvar_extra:
         cond_salvar = or_(cond_salvar, SigtapProcedimento.codigo.in_(cods_salvar_extra))
     procs = db.exec(select(SigtapProcedimento).where(cond_salvar)).all()
@@ -535,8 +543,11 @@ async def importar_arquivo_cnes(
 
 
 class ContratoLocalItemConfirmarIn(BaseModel):
-    codigo_sigtap: str = Field(..., min_length=1, max_length=20)
+    codigo_sigtap: str = Field(default="", max_length=20)
     valor_contrato: float = Field(..., gt=0)
+    criar_novo: bool = False
+    nome_exame: str = Field(default="", max_length=1000)
+    codigo_interno: str = Field(default="", max_length=20)
 
 
 class ContratoLocalConfirmarIn(BaseModel):

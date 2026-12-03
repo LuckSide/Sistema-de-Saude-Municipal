@@ -25,6 +25,7 @@ import struct
 import unicodedata
 import zipfile
 from dataclasses import dataclass
+from datetime import date
 from difflib import SequenceMatcher
 from html import unescape
 from typing import Any
@@ -1301,36 +1302,149 @@ def gerar_previa_importacao_contrato_local(
     }
 
 
+def proximo_sequencial_codigo_local_99(db: Session) -> int:
+    """Retorna o maior sufixo numérico de códigos locais `99...` (ignorando legados `99999...`)."""
+    registros = db.exec(
+        select(SigtapProcedimento.codigo).where(SigtapProcedimento.codigo.like("99%"))
+    ).all()
+    seq_max = 0
+    for r in registros:
+        cod_r = str(r or "").strip()
+        if len(cod_r) == 10 and cod_r[2:].isdigit() and not cod_r.startswith("99999"):
+            val = int(cod_r[2:])
+            if val > seq_max:
+                seq_max = val
+    return seq_max
+
+
+def gerar_proximo_codigo_local_99(db: Session) -> str:
+    """Gera o próximo código interno `9900000001..` sem colidir com códigos legados `99999...`."""
+    return f"99{proximo_sequencial_codigo_local_99(db) + 1:08d}"
+
+
 def confirmar_importacao_contrato_local(
     db: Session,
     itens: list[dict[str, Any]],
     *,
     modo: str = "mesclar",
 ) -> dict[str, Any]:
-    """Grava apenas `valor_combinado` (Valor Contrato Local) sem modificar valores oficiais SIGTAP."""
+    """Grava apenas `valor_combinado` (Valor Contrato Local) e cria códigos locais `99...` sem modificar SIGTAP oficial."""
     if db.get_bind() is not None and db.get_bind().dialect.name == "postgresql":
         db.execute(text(f"SELECT pg_advisory_xact_lock({LOCK_CONTRATO_LOCAL_IMPORT})"))
 
     mapa_novos: dict[str, float] = {}
+    itens_criar: list[dict[str, Any]] = []
     for it in itens:
-        cod = _normalizar_espacos(str(it.get("codigo_sigtap") or ""))
-        if not cod:
-            continue
         val = round(float(it.get("valor_contrato") or 0.0), 2)
         if val <= 0:
-            raise ValueError(f"Valor inválido (<= 0) informado para o código {cod}.")
-        mapa_novos[cod] = val
+            raise ValueError("Todos os itens selecionados precisam ter valor maior que zero.")
+        cod = _normalizar_espacos(str(it.get("codigo_sigtap") or ""))
+        criar_novo = bool(it.get("criar_novo"))
+        if cod and not criar_novo:
+            mapa_novos[cod] = val
+        elif criar_novo:
+            nome_ex = _normalizar_espacos(str(it.get("nome_exame") or "")).upper()
+            if len(nome_ex) < 2:
+                raise ValueError("Informe o nome do exame para criar um código local sem SIGTAP.")
+            cod_custom = _normalizar_espacos(str(it.get("codigo_interno") or "")).upper()
+            if cod_custom and cod_custom.startswith("99999"):
+                raise ValueError(
+                    "Código interno não pode iniciar com '99999' (reservado a códigos legados). Deixe vazio para gerar 99... automaticamente."
+                )
+            itens_criar.append(
+                {
+                    "nome_exame": nome_ex[:1000],
+                    "codigo_interno": cod_custom[:20],
+                    "valor_contrato": val,
+                }
+            )
 
-    if not mapa_novos:
+    if not mapa_novos and not itens_criar:
         raise ValueError("Nenhum procedimento válido selecionado para aplicar o Valor Contrato Local.")
 
-    procs_alvo = db.exec(
-        select(SigtapProcedimento).where(SigtapProcedimento.codigo.in_(sorted(mapa_novos.keys())))
-    ).all()
-    procs_por_cod = {p.codigo: p for p in procs_alvo}
-    faltantes = [c for c in mapa_novos if c not in procs_por_cod]
-    if faltantes:
-        raise ValueError(f"Código(s) SIGTAP não encontrados no catálogo: {', '.join(faltantes[:5])}")
+    procs_por_cod: dict[str, SigtapProcedimento] = {}
+    if mapa_novos:
+        procs_alvo = db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.codigo.in_(sorted(mapa_novos.keys())))
+        ).all()
+        procs_por_cod = {p.codigo: p for p in procs_alvo}
+        faltantes = [c for c in mapa_novos if c not in procs_por_cod]
+        if faltantes:
+            raise ValueError(f"Código(s) SIGTAP não encontrados no catálogo: {', '.join(faltantes[:5])}")
+
+    # Anti-duplicidade ao criar exames sem SIGTAP: reutiliza item local existente com mesma descrição normalizada
+    codigos_criados: list[str] = []
+    if itens_criar:
+        locais_existentes = db.exec(
+            select(SigtapProcedimento).where(
+                or_(
+                    SigtapProcedimento.sem_codigo_especifico == True,
+                    SigtapProcedimento.codigo.like("99%"),
+                )
+            )
+        ).all()
+        por_norm_local: dict[str, SigtapProcedimento] = {
+            _normalizar_texto_clinico(p.descricao or ""): p
+            for p in locais_existentes
+            if p.descricao
+        }
+        por_cod_local: dict[str, SigtapProcedimento] = {p.codigo: p for p in locais_existentes}
+        seq_atual = proximo_sequencial_codigo_local_99(db)
+        hoje_comp = date.today().strftime("%Y-%m")
+
+        for item_novo in itens_criar:
+            nome_ex = item_novo["nome_exame"]
+            norm_ex = _normalizar_texto_clinico(nome_ex)
+            val = item_novo["valor_contrato"]
+            cod_custom = item_novo["codigo_interno"]
+
+            existente = por_cod_local.get(cod_custom) if cod_custom else None
+            if not existente and norm_ex:
+                existente = por_norm_local.get(norm_ex)
+
+            if existente:
+                procs_por_cod[existente.codigo] = existente
+                mapa_novos[existente.codigo] = val
+                continue
+
+            if cod_custom:
+                ja_existe_cod = db.exec(
+                    select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod_custom)
+                ).first()
+                if ja_existe_cod:
+                    raise ValueError(f"O código interno '{cod_custom}' já existe no catálogo.")
+                novo_cod = cod_custom
+            else:
+                seq_atual += 1
+                novo_cod = f"99{seq_atual:08d}"
+                while db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == novo_cod)).first():
+                    seq_atual += 1
+                    novo_cod = f"99{seq_atual:08d}"
+
+            novo_proc = SigtapProcedimento(
+                codigo=novo_cod,
+                descricao=nome_ex,
+                complexidade="NA",
+                instrumento="BPA-C",
+                valor_sa=0.0,
+                valor_sp=0.0,
+                valor_sh=0.0,
+                valor_combinado=val,
+                competencia=hoje_comp,
+                grupo_codigo="99",
+                subgrupo_codigo="9999",
+                forma_organizacao_codigo="999999",
+                origem_manual=True,
+                sem_codigo_especifico=True,
+                codigo_faturamento_sigtap="",
+            )
+            db.add(novo_proc)
+            por_cod_local[novo_cod] = novo_proc
+            if norm_ex:
+                por_norm_local[norm_ex] = novo_proc
+            procs_por_cod[novo_cod] = novo_proc
+            mapa_novos[novo_cod] = val
+            codigos_criados.append(novo_cod)
 
     s = db.exec(select(SystemSettings)).first()
     if not s:
@@ -1361,8 +1475,11 @@ def confirmar_importacao_contrato_local(
         valores_finais.update(mapa_novos)
 
     atualizados = 0
+    criados_set = set(codigos_criados)
     for cod, novo_val in mapa_novos.items():
         proc = procs_por_cod[cod]
+        if cod in criados_set:
+            continue
         if round(float(getattr(proc, "valor_combinado", 0.0) or 0.0), 2) != novo_val:
             atualizados += 1
         proc.valor_combinado = novo_val
@@ -1377,6 +1494,8 @@ def confirmar_importacao_contrato_local(
         "modo": modo,
         "total_recebidos": len(mapa_novos),
         "total_atualizados": atualizados,
+        "total_criados_sem_sigtap": len(codigos_criados),
+        "codigos_criados": codigos_criados,
         "total_valores_combinados_ativos": len(valores_finais),
         "valores_combinados": valores_finais,
     }

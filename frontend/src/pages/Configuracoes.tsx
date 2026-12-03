@@ -3155,6 +3155,7 @@ function AbaExamesPermitidos() {
   const [novoValorSa, setNovoValorSa] = useState("0,00");
   const [novoValorSh, setNovoValorSh] = useState("0,00");
   const [novoValorSp, setNovoValorSp] = useState("0,00");
+  const [novoValorCombinado, setNovoValorCombinado] = useState("");
   const [novoSemCodigo, setNovoSemCodigo] = useState(false);
   const [novoCodigoFat, setNovoCodigoFat] = useState("");
   const [buscaSigtapRef, setBuscaSigtapRef] = useState("");
@@ -3168,6 +3169,9 @@ function AbaExamesPermitidos() {
   type LinhaContratoEditavel = ContratoLocalPreviewItem & {
     selecionado: boolean;
     valor_contrato_str: string;
+    criar_novo: boolean;
+    nome_exame_novo: string;
+    codigo_interno_novo: string;
   };
   const [modalImportContrato, setModalImportContrato] = useState(false);
   const [importArquivo, setImportArquivo] = useState<File | null>(null);
@@ -3215,6 +3219,9 @@ function AbaExamesPermitidos() {
           ...it,
           selecionado: it.selecionado_padrao && Boolean(it.codigo_sigtap),
           valor_contrato_str: it.valor_contrato.toFixed(2).replace(".", ","),
+          criar_novo: false,
+          nome_exame_novo: it.nome_arquivo,
+          codigo_interno_novo: "",
         })),
       );
       setImportFiltroStatus("todos");
@@ -3247,12 +3254,40 @@ function AbaExamesPermitidos() {
           valor_sigtap_atual: valorSigtap,
           valor_combinado_atual: valorCombAtual,
           diferenca_sigtap: Math.round((vNum - valorSigtap) * 100) / 100,
+          criar_novo: false,
           selecionado: Boolean(codigo),
         };
       }),
     );
     setImportEditandoLinhaId(null);
     setImportBuscaCatalogo("");
+  }
+
+  function alternarCriarNovoLinha(linhaId: number, ativar: boolean) {
+    setImportLinhas((prev) =>
+      prev.map((l) => {
+        if (l.linha_id !== linhaId) return l;
+        return {
+          ...l,
+          criar_novo: ativar,
+          selecionado: ativar ? true : Boolean(l.codigo_sigtap) && l.selecionado_padrao,
+        };
+      }),
+    );
+  }
+
+  function marcarNaoEncontradosParaCriarLocal(ativar: boolean) {
+    setImportLinhas((prev) =>
+      prev.map((l) => {
+        if (l.status !== "nao_encontrado" && !(!l.codigo_sigtap && l.status === "ambiguo")) return l;
+        if (l.status !== "nao_encontrado") return l;
+        return {
+          ...l,
+          criar_novo: ativar,
+          selecionado: ativar,
+        };
+      }),
+    );
   }
 
   const importLinhasFiltradas = useMemo(() => {
@@ -3287,33 +3322,64 @@ function AbaExamesPermitidos() {
 
   const codigosSelecionadosMapa = useMemo(() => {
     const mapa = new Map<string, number>();
+    const novos: { nome_exame: string; codigo_interno: string; valor_contrato: number }[] = [];
     let duplicadosSelecionados = 0;
     for (const l of importLinhas) {
-      if (!l.selecionado || !l.codigo_sigtap) continue;
+      if (!l.selecionado) continue;
       const val = parseFloat(l.valor_contrato_str.replace(/\./g, "").replace(",", "."));
       if (isNaN(val) || val <= 0) continue;
+      const valRound = Math.round(val * 100) / 100;
+      if (l.criar_novo) {
+        const nomeEx = (l.nome_exame_novo || l.nome_arquivo || "").trim();
+        if (nomeEx.length >= 2) {
+          novos.push({
+            nome_exame: nomeEx,
+            codigo_interno: (l.codigo_interno_novo || "").trim(),
+            valor_contrato: valRound,
+          });
+        }
+        continue;
+      }
+      if (!l.codigo_sigtap) continue;
       if (mapa.has(l.codigo_sigtap)) duplicadosSelecionados += 1;
-      mapa.set(l.codigo_sigtap, Math.round(val * 100) / 100);
+      mapa.set(l.codigo_sigtap, valRound);
     }
-    return { mapa, duplicadosSelecionados };
+    return {
+      mapa,
+      novos,
+      totalProntos: mapa.size + novos.length,
+      duplicadosSelecionados,
+    };
   }, [importLinhas]);
 
   async function confirmarAplicacaoContratoLocal() {
-    if (codigosSelecionadosMapa.mapa.size === 0) {
-      setImportErro("Selecione ao menos um exame com código SIGTAP vinculado e valor maior que zero.");
+    if (codigosSelecionadosMapa.totalProntos === 0) {
+      setImportErro("Selecione ao menos um exame vinculado ou marcado para criar código local sem SIGTAP.");
       return;
     }
     setImportAplicando(true);
     setImportErro("");
     try {
-      const itens = Array.from(codigosSelecionadosMapa.mapa.entries()).map(([codigo_sigtap, valor_contrato]) => ({
-        codigo_sigtap,
-        valor_contrato,
-      }));
+      const itens = [
+        ...Array.from(codigosSelecionadosMapa.mapa.entries()).map(([codigo_sigtap, valor_contrato]) => ({
+          codigo_sigtap,
+          valor_contrato,
+        })),
+        ...codigosSelecionadosMapa.novos.map((n) => ({
+          valor_contrato: n.valor_contrato,
+          criar_novo: true,
+          nome_exame: n.nome_exame,
+          codigo_interno: n.codigo_interno,
+        })),
+      ];
       const resp = await confirmarImportacaoContratoLocal(itens, importModo);
       setModalImportContrato(false);
+      const criadosInfo =
+        resp.total_criados_sem_sigtap && resp.total_criados_sem_sigtap > 0
+          ? `, ${resp.total_criados_sem_sigtap} novo(s) criado(s) com código próprio 99... (não faturáveis no BPA)`
+          : "";
       setOk(
-        `Valor Contrato Local atualizado com sucesso para ${resp.total_recebidos} exame(s) (${resp.total_atualizados} alterado(s), ${resp.total_valores_combinados_ativos} ativo(s) no município). Os valores oficiais SIGTAP/SUS foram preservados.`,
+        `Valor Contrato Local atualizado com sucesso para ${resp.total_recebidos} exame(s) (${resp.total_atualizados} alterado(s)${criadosInfo}, ${resp.total_valores_combinados_ativos} ativo(s) no município). Os valores oficiais SIGTAP/SUS foram preservados.`,
       );
       await carregar();
     } catch (e: unknown) {
@@ -3392,6 +3458,7 @@ function AbaExamesPermitidos() {
       const vSa = parseFloat(novoValorSa.replace(/\./g, "").replace(",", ".")) || 0;
       const vSh = parseFloat(novoValorSh.replace(/\./g, "").replace(",", ".")) || 0;
       const vSp = parseFloat(novoValorSp.replace(/\./g, "").replace(",", ".")) || 0;
+      const vComb = parseFloat(novoValorCombinado.replace(/\./g, "").replace(",", ".")) || 0;
       const resp = await labSigtapCriar({
         codigo: novoSemCodigo ? novoCodigo.trim() : codLimpo,
         descricao: novoDescricao.trim().toUpperCase(),
@@ -3400,6 +3467,7 @@ function AbaExamesPermitidos() {
         valor_sa: vSa,
         valor_sh: vSh,
         valor_sp: vSp,
+        valor_combinado: Math.max(0, vComb),
         sem_codigo_especifico: novoSemCodigo,
         codigo_faturamento_sigtap: codFatLimpo,
       });
@@ -3410,6 +3478,7 @@ function AbaExamesPermitidos() {
       setNovoValorSa("0,00");
       setNovoValorSh("0,00");
       setNovoValorSp("0,00");
+      setNovoValorCombinado("");
       setNovoSemCodigo(false);
       setNovoCodigoFat("");
       limparBuscaSigtapRef();
@@ -3886,7 +3955,17 @@ function AbaExamesPermitidos() {
                       />
                     </td>
                     <td className="px-3 py-2 font-mono font-semibold text-sus-950">
-                      {p.codigo}
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span>{p.codigo}</span>
+                        {p.sem_codigo_especifico && !p.codigo_faturamento_sigtap && (
+                          <span
+                            className="rounded bg-amber-100 px-1 py-0.5 font-sans text-[9px] font-bold text-amber-800"
+                            title="Exame local sem vínculo SIGTAP — não é faturado no BPA SUS"
+                          >
+                            Sem BPA
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-3 py-2 font-medium text-ink/80" title={p.descricao}>
                       {p.descricao}
@@ -3984,17 +4063,17 @@ function AbaExamesPermitidos() {
                     }}
                     className="rounded border-amber-400 text-teal"
                   />
-                  <span>Procedimento não tem código específico no SIGTAP</span>
+                  <span>Procedimento não tem código específico no SIGTAP (Gerar código próprio 99...)</span>
                 </label>
                 <p className="text-[11px] text-amber-900/90 leading-relaxed">
-                  Permite cadastrar o exame pelo nome próprio e utilizar o código SIGTAP de outro exame apenas para fins de faturamento e BPA do SUS.
+                  Deixe o vínculo SIGTAP abaixo em branco para exames exclusivos do município que <strong>não</strong> serão faturados no BPA SUS (pagos apenas via Valor Contrato Local). Se houver equivalência SUS, vincule opcionalmente o código SIGTAP para BPA.
                 </p>
               </div>
 
               {novoSemCodigo && (
                 <div className="rounded-xl border border-teal/20 bg-teal/5 p-3.5 space-y-2.5">
                   <Label className="text-xs font-bold text-teal-950">
-                    Vincular Procedimento da Tabela SIGTAP (Faturamento SUS) *
+                    Vincular Procedimento da Tabela SIGTAP (Opcional — apenas se faturar no BPA SUS)
                   </Label>
                   <div className="relative">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-teal-700/60" />
@@ -4161,6 +4240,19 @@ function AbaExamesPermitidos() {
                     className="mt-1 text-xs font-mono"
                   />
                 </div>
+
+                <div>
+                  <Label className="text-xs font-bold text-emerald-900">Valor Contrato Local (R$)</Label>
+                  <Input
+                    value={novoValorCombinado}
+                    onChange={(e) => setNovoValorCombinado(e.target.value)}
+                    placeholder="Ex: 190,00"
+                    className="mt-1 text-xs font-mono font-bold border-emerald-300"
+                  />
+                  <p className="text-[10px] text-ink/50 mt-0.5">
+                    Valor pago pelo município ao laboratório credenciado
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -4302,10 +4394,42 @@ function AbaExamesPermitidos() {
                         Duplicados no arquivo (PPI vs Lab): {importPrevia.estatisticas.conflitos_sigtap}
                       </span>
                     )}
+                    {codigosSelecionadosMapa.novos.length > 0 && (
+                      <span className="rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-900">
+                        Novos sem SIGTAP (99...): {codigosSelecionadosMapa.novos.length}
+                      </span>
+                    )}
                     <span className="ml-auto rounded-full bg-teal px-3 py-1 font-bold text-white">
-                      Prontos para gravar: {codigosSelecionadosMapa.mapa.size}
+                      Prontos para gravar: {codigosSelecionadosMapa.totalProntos}
                     </span>
                   </div>
+
+                  {/* Ação em lote para exames sem SIGTAP */}
+                  {importPrevia.estatisticas.nao_encontrados > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs">
+                      <span className="text-amber-950">
+                        <strong>{importPrevia.estatisticas.nao_encontrados}</strong> exame(s) do contrato não têm código SIGTAP correspondente (ex.: exames PPI fora do SUS). Deseja criar códigos próprios (<code>99...</code>, não faturados no BPA)?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => marcarNaoEncontradosParaCriarLocal(true)}
+                          className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                        >
+                          Criar código local (99...) para todos &quot;Não encontrados&quot;
+                        </button>
+                        {codigosSelecionadosMapa.novos.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => marcarNaoEncontradosParaCriarLocal(false)}
+                            className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                          >
+                            Desmarcar novos
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Filtros */}
                   <div className="flex flex-wrap items-center gap-2">
@@ -4369,19 +4493,27 @@ function AbaExamesPermitidos() {
                       </thead>
                       <tbody className="divide-y divide-sus-900/5">
                         {importLinhasFiltradas.map((l) => {
-                          const semSigtap = !l.codigo_sigtap;
+                          const semSigtap = !l.codigo_sigtap && !l.criar_novo;
                           const editando = importEditandoLinhaId === l.linha_id;
                           return (
                             <tr
                               key={l.linha_id}
-                              className={l.selecionado ? "bg-teal/5" : l.conflito_mesmo_sigtap ? "bg-amber-50/40" : ""}
+                              className={
+                                l.criar_novo && l.selecionado
+                                  ? "bg-amber-50/70"
+                                  : l.selecionado
+                                    ? "bg-teal/5"
+                                    : l.conflito_mesmo_sigtap
+                                      ? "bg-amber-50/40"
+                                      : ""
+                              }
                             >
                               <td className="px-2.5 py-2 text-center">
                                 <input
                                   type="checkbox"
                                   checked={l.selecionado}
                                   disabled={semSigtap}
-                                  title={semSigtap ? "Vincule um código SIGTAP ao lado para habilitar" : "Incluir na importação"}
+                                  title={semSigtap ? "Vincule um código SIGTAP ou clique em 'Criar código local' ao lado" : "Incluir na importação"}
                                   onChange={(e) => {
                                     const checked = e.target.checked;
                                     setImportLinhas((prev) =>
@@ -4426,6 +4558,51 @@ function AbaExamesPermitidos() {
                               </td>
                               <td className="px-2.5 py-2 align-top">
                                 {!editando ? (
+                                  l.criar_novo ? (
+                                    <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50/80 p-2">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] font-bold uppercase text-amber-900">
+                                          Novo exame sem SIGTAP (Fora do BPA)
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => alternarCriarNovoLinha(l.linha_id, false)}
+                                          className="text-[10px] font-bold text-ink/60 hover:text-red-600"
+                                        >
+                                          Cancelar criação
+                                        </button>
+                                      </div>
+                                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                                        <input
+                                          type="text"
+                                          value={l.codigo_interno_novo}
+                                          maxLength={20}
+                                          placeholder="Auto 99... se vazio"
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            setImportLinhas((prev) =>
+                                              prev.map((x) => (x.linha_id === l.linha_id ? { ...x, codigo_interno_novo: v } : x)),
+                                            );
+                                          }}
+                                          className="rounded border border-amber-300 bg-white px-2 py-1 font-mono text-[11px] text-sus-950"
+                                          title="Código interno (opcional — gerado 99... automaticamente se vazio)"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={l.nome_exame_novo}
+                                          maxLength={250}
+                                          placeholder="Nome do exame"
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            setImportLinhas((prev) =>
+                                              prev.map((x) => (x.linha_id === l.linha_id ? { ...x, nome_exame_novo: v } : x)),
+                                            );
+                                          }}
+                                          className="sm:col-span-2 rounded border border-amber-300 bg-white px-2 py-1 text-[11px] font-medium uppercase text-sus-950"
+                                        />
+                                      </div>
+                                    </div>
+                                  ) : (
                                   <div className="space-y-1">
                                     {l.codigo_sigtap ? (
                                       <div className="text-ink/85">
@@ -4445,6 +4622,13 @@ function AbaExamesPermitidos() {
                                         className="text-[11px] font-bold text-teal hover:underline"
                                       >
                                         {l.codigo_sigtap ? "Trocar vínculo SIGTAP" : "+ Vincular SIGTAP"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => alternarCriarNovoLinha(l.linha_id, true)}
+                                        className="text-[11px] font-bold text-amber-800 hover:underline"
+                                      >
+                                        + Criar código local (sem BPA)
                                       </button>
                                       {l.candidatos.slice(0, 3).map((c) =>
                                         c.codigo !== l.codigo_sigtap ? (
@@ -4469,6 +4653,7 @@ function AbaExamesPermitidos() {
                                       )}
                                     </div>
                                   </div>
+                                  )
                                 ) : (
                                   <div className="space-y-1.5 rounded-lg border border-teal/40 bg-white p-2">
                                     <div className="flex items-center gap-1.5">
@@ -4568,7 +4753,7 @@ function AbaExamesPermitidos() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sus-900/10 bg-sand/30 px-6 py-4">
               <span className="text-xs text-ink/65">
                 {importPrevia
-                  ? `${codigosSelecionadosMapa.mapa.size} código(s) SIGTAP único(s) serão atualizados apenas no Valor Contrato Local.`
+                  ? `${codigosSelecionadosMapa.mapa.size} vinculado(s) ao SIGTAP + ${codigosSelecionadosMapa.novos.length} novo(s) com código próprio 99... (fora do BPA).`
                   : "Envie o arquivo para conferir os valores antes de gravar."}
               </span>
               <div className="flex items-center gap-2">
@@ -4584,7 +4769,7 @@ function AbaExamesPermitidos() {
                 <Button
                   type="button"
                   onClick={confirmarAplicacaoContratoLocal}
-                  disabled={!importPrevia || importAplicando || codigosSelecionadosMapa.mapa.size === 0}
+                  disabled={!importPrevia || importAplicando || codigosSelecionadosMapa.totalProntos === 0}
                   className="bg-teal text-white hover:bg-teal/90 text-xs gap-1.5"
                 >
                   {importAplicando ? (
@@ -4595,7 +4780,7 @@ function AbaExamesPermitidos() {
                   ) : (
                     <>
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Aplicar Valor Contrato Local ({codigosSelecionadosMapa.mapa.size})
+                      Aplicar Valor Contrato Local ({codigosSelecionadosMapa.totalProntos})
                     </>
                   )}
                 </Button>

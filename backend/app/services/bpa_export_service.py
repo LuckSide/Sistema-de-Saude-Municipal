@@ -56,15 +56,27 @@ MAPEAMENTO_PROCEDIMENTOS_LEGADOS: dict[str, str] = {
 
 
 def _resolver_codigo_sigtap_efetivo(codigo_raw: str, proc: SigtapProcedimento | None = None) -> str:
-    """Resolve mapeamento de código legado municipal (99999...) via tabela fixa ou de-para cadastrado no SIGTAP."""
+    """Resolve mapeamento de código interno/legado (99...) via tabela fixa ou de-para cadastrado no SIGTAP."""
     cod = (codigo_raw or "").strip()
     if cod in MAPEAMENTO_PROCEDIMENTOS_LEGADOS:
         cod = MAPEAMENTO_PROCEDIMENTOS_LEGADOS[cod]
-    if cod.startswith("99999") and proc is not None:
+    if (cod.startswith("99") or (proc is not None and bool(getattr(proc, "sem_codigo_especifico", False)))) and proc is not None:
         cod_fat = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip()
-        if len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99999"):
+        if len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99"):
             return cod_fat
     return cod
+
+
+def _eh_procedimento_extra_sus_sem_bpa(codigo_efetivo: str, proc: SigtapProcedimento | None) -> bool:
+    """Identifica procedimentos municipais sem vínculo SIGTAP que NÃO devem ser exportados para o BPA/SIA."""
+    cod = (codigo_efetivo or "").strip()
+    if cod.startswith("99"):
+        return True
+    if proc is not None and bool(getattr(proc, "sem_codigo_especifico", False)):
+        cod_fat = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip()
+        if not (len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99")):
+            return True
+    return False
 
 
 def _carregar_parametros_institucionais_bpa(db: Session) -> dict[str, str]:
@@ -716,7 +728,7 @@ def gerar_bpa_completo_municipio(
             proc = get_procedimento(p_amb.procedimento_id)
 
         cod_proc = _resolver_codigo_sigtap_efetivo(limpar_numeros(p_amb.procedimento_codigo).rjust(10, "0"), proc)
-        if cod_proc.startswith("99999"):
+        if _eh_procedimento_extra_sus_sem_bpa(cod_proc, proc):
             # Procedimento extra-tabela SUS sem código SIGTAP válido não pode constar no arquivo BPA
             continue
         desc_proc = p_amb.procedimento_nome or (proc.descricao if proc else f"PROCEDIMENTO {cod_proc}")
@@ -823,7 +835,7 @@ def gerar_bpa_completo_municipio(
             qtd = it.quantidade or 1
             instrumento = (getattr(proc, "instrumento", "") or "BPA-C").upper()
             codigo_proc = _resolver_codigo_sigtap_efetivo(proc.codigo.strip(), proc)
-            if codigo_proc.startswith("99999"):
+            if _eh_procedimento_extra_sus_sem_bpa(codigo_proc, proc):
                 # Exame extra-tabela SUS (ex: CA 15-3, D-Dímero) sem código SIGTAP não vai ao BPA/SIA
                 continue
             total_exames_count += qtd

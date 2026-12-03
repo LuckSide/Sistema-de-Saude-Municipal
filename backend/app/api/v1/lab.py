@@ -309,18 +309,10 @@ def criar_sigtap(
 
     if sem_cod:
         if not codigo:
-            # Gerar código sequencial interno com prefixo 99
-            registros = db.exec(
-                select(SigtapProcedimento.codigo)
-                .where(SigtapProcedimento.codigo.like("99%"))
-            ).all()
-            seq_max = 0
-            for r in registros:
-                if len(r) == 10 and r[2:].isdigit():
-                    val = int(r[2:])
-                    if val > seq_max:
-                        seq_max = val
-            codigo = f"99{seq_max + 1:08d}"
+            # Gerar código sequencial interno com prefixo 99 (sem colidir com legados 99999...)
+            from app.services.contrato_local_import_service import gerar_proximo_codigo_local_99
+
+            codigo = gerar_proximo_codigo_local_99(db)
         if cod_fat:
             cod_fat_limpo = "".join(filter(str.isdigit, cod_fat))
             if len(cod_fat_limpo) == 10:

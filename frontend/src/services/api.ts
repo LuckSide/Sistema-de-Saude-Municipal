@@ -2032,6 +2032,8 @@ export type ExamePermitidoItem = {
   valor_sigtap?: number;
   valor_combinado?: number;
   tipos_fila_permitidos?: string;
+  sem_codigo_especifico?: boolean;
+  codigo_faturamento_sigtap?: string;
 };
 
 export type ExamesPermitidosData = {
@@ -2124,6 +2126,8 @@ export type ContratoLocalConfirmarOut = {
   modo: "mesclar" | "substituir";
   total_recebidos: number;
   total_atualizados: number;
+  total_criados_sem_sigtap?: number;
+  codigos_criados?: string[];
   total_valores_combinados_ativos: number;
   valores_combinados: Record<string, number>;
 };
@@ -2140,8 +2144,16 @@ export const previewImportacaoContratoLocal = (arquivo: File) => {
     .then((r) => r.data);
 };
 
+export type ContratoLocalConfirmarItemIn = {
+  codigo_sigtap?: string;
+  valor_contrato: number;
+  criar_novo?: boolean;
+  nome_exame?: string;
+  codigo_interno?: string;
+};
+
 export const confirmarImportacaoContratoLocal = (
-  itens: { codigo_sigtap: string; valor_contrato: number }[],
+  itens: ContratoLocalConfirmarItemIn[],
   modo: "mesclar" | "substituir" = "mesclar",
 ) =>
   api
@@ -2357,6 +2369,7 @@ export const sigtapCriarManual = (p: {
   valor_sa?: number;
   valor_sp?: number;
   valor_sh?: number;
+  valor_combinado?: number;
   sexo?: string;
   sem_codigo_especifico?: boolean;
   codigo_faturamento_sigtap?: string;

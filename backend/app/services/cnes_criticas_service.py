@@ -489,8 +489,11 @@ def auditar_criticas_bpa_competencia(
         nome_proc = p_amb.procedimento_nome or (proc.descricao if proc else p_amb.procedimento_codigo)
         cod_proc = p_amb.procedimento_codigo
         cod_fat_amb = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip() if proc else ""
-        if cod_proc.startswith("99999") and len(cod_fat_amb) == 10 and cod_fat_amb.isdigit() and not cod_fat_amb.startswith("99999"):
+        if (cod_proc.startswith("99") or (proc is not None and bool(getattr(proc, "sem_codigo_especifico", False)))) and len(cod_fat_amb) == 10 and cod_fat_amb.isdigit() and not cod_fat_amb.startswith("99"):
             cod_proc = cod_fat_amb
+        elif proc is not None and bool(getattr(proc, "sem_codigo_especifico", False)) and not cod_fat_amb and not cod_proc.startswith("99999"):
+            # Exame municipal sem vínculo SIGTAP não vai ao BPA/SIA
+            continue
         instru = (p_amb.instrumento_registro or "BPA-C").upper()
 
         pac: Paciente | None = None
@@ -642,8 +645,11 @@ def auditar_criticas_bpa_competencia(
 
             cod_proc = proc.codigo.strip()
             cod_fat = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip()
-            if cod_proc.startswith("99999") and len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99999"):
+            if (cod_proc.startswith("99") or bool(getattr(proc, "sem_codigo_especifico", False))) and len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99"):
                 cod_proc = cod_fat
+            elif bool(getattr(proc, "sem_codigo_especifico", False)) and not cod_fat and not cod_proc.startswith("99999"):
+                # Exame extra-SUS sem código SIGTAP (pago via contrato local) não é exportado para o BPA
+                continue
             nome_proc = proc.descricao
             instru = (getattr(proc, "instrumento", "") or "BPA-C").upper()
 

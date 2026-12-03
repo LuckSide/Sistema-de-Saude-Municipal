@@ -390,3 +390,172 @@ def test_extracao_arquivo_real_guape_349_itens_se_disponivel():
     assert igra.valor_contrato == 190.00
     potassio = next(x for x in lab if "potássio" in x.nome_arquivo.lower())
     assert potassio.valor_contrato == 19.60
+
+
+def test_criar_exames_sem_sigtap_no_importador_sem_colisao_e_idempotente():
+    """Cria códigos locais 99... para exames sem SIGTAP (sem colidir com legados 99999...) e sem duplicar."""
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        admin, _ = _seed_basico(db)
+        # Simula existência de código legado 9999900100 que antes causava overflow ao gerar 99...
+        db.add(
+            SigtapProcedimento(
+                codigo="9999900100",
+                descricao="DESLOCAMENTO LEGADO",
+                valor_sa=0.0,
+                sem_codigo_especifico=True,
+                grupo_codigo="99",
+            )
+        )
+        db.commit()
+
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user_senha_ok] = lambda: admin
+        client = TestClient(app)
+        try:
+            # 1) Cria em lote via importador (1 auto 9900000001 + 1 código próprio LOC-ALERGIA)
+            r1 = client.post(
+                "/api/settings/exames-permitidos/importar-contrato/confirmar",
+                json={
+                    "itens": [
+                        {"criar_novo": True, "nome_exame": "IGRA", "valor_contrato": 190.0},
+                        {
+                            "criar_novo": True,
+                            "nome_exame": "PAINEL 36 ALERGENOS",
+                            "codigo_interno": "LOC-ALERG36",
+                            "valor_contrato": 1389.0,
+                        },
+                    ],
+                    "modo": "mesclar",
+                },
+            )
+            assert r1.status_code == 200, r1.text
+            d1 = r1.json()
+            assert d1["total_criados_sem_sigtap"] == 2
+            assert d1["codigos_criados"] == ["9900000001", "LOC-ALERG36"]
+
+            igra = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == "9900000001")).first()
+            assert igra is not None
+            assert igra.descricao == "IGRA"
+            assert igra.valor_sa == 0.0
+            assert igra.valor_combinado == 190.0
+            assert igra.sem_codigo_especifico is True
+            assert igra.codigo_faturamento_sigtap == ""
+
+            # Aparecem imediatamente na listagem de Exames Permitidos
+            r_perm = client.get("/api/settings/exames-permitidos")
+            assert r_perm.status_code == 200
+            cods_perm = {p["codigo"]: p for p in r_perm.json()["procedimentos_sigtap"]}
+            assert "9900000001" in cods_perm
+            assert cods_perm["9900000001"]["valor_combinado"] == 190.0
+            assert cods_perm["9900000001"]["sem_codigo_especifico"] is True
+            assert "LOC-ALERG36" in cods_perm
+
+            # 2) Reimportar o mesmo nome (IGRA) não duplica: apenas atualiza o valor_combinado
+            r2 = client.post(
+                "/api/settings/exames-permitidos/importar-contrato/confirmar",
+                json={
+                    "itens": [
+                        {"criar_novo": True, "nome_exame": "IGRA", "valor_contrato": 195.0},
+                    ],
+                    "modo": "mesclar",
+                },
+            )
+            assert r2.status_code == 200, r2.text
+            assert r2.json()["total_criados_sem_sigtap"] == 0
+            assert r2.json()["total_atualizados"] == 1
+            db.refresh(igra)
+            assert igra.valor_combinado == 195.0
+
+            # 3) Cadastro manual único via /api/lab/sigtap gera 9900000002 (não colide com 9999900100)
+            r_manual = client.post(
+                "/api/lab/sigtap",
+                json={
+                    "codigo": "",
+                    "descricao": "ALUMINIO DOSAGEM NO SORO",
+                    "complexidade": "NA",
+                    "instrumento": "BPA-C",
+                    "valor_sa": 0.0,
+                    "valor_sp": 0.0,
+                    "valor_sh": 0.0,
+                    "valor_combinado": 26.0,
+                    "sem_codigo_especifico": True,
+                    "codigo_faturamento_sigtap": "",
+                },
+            )
+            assert r_manual.status_code == 201, r_manual.text
+            assert r_manual.json()["codigo"] == "9900000002"
+            assert r_manual.json()["valor_combinado"] == 26.0
+        finally:
+            app.dependency_overrides.clear()
+
+
+def test_exame_sem_sigtap_nao_vai_para_bpa_e_nao_bloqueia_criticas():
+    """Exames locais 99... sem código SIGTAP de faturamento são ignorados no BPA e não bloqueiam críticas."""
+    from datetime import date
+
+    from app.models.cadastros_saude import Medico, UnidadeSaude
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+    from app.models.tfd import Paciente
+    from app.services.bpa_export_service import gerar_bpa_completo_municipio
+    from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
+
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        _seed_basico(db)
+        uni = UnidadeSaude(
+            nome="LABORATORIO MUNICIPAL TESTE",
+            cnes="2172909",
+            codigo_ibge="312810",
+            ativo=True,
+        )
+        lab = Laboratorio(nome="LAB CREDENCIADO", cnes="2172909", ativo=True)
+        med = Medico(nome="DR TESTE", cns="701002806867994", cbo_codigo="223415", ativo=True)
+        pac = Paciente(nome="PACIENTE BPA", cpf="52998224725", cns="701002806867994")
+        proc_sem_sig = SigtapProcedimento(
+            codigo="9900000001",
+            descricao="IGRA",
+            valor_sa=0.0,
+            valor_combinado=190.0,
+            instrumento="BPA-C",
+            grupo_codigo="99",
+            sem_codigo_especifico=True,
+            codigo_faturamento_sigtap="",
+        )
+        db.add_all([uni, lab, med, pac, proc_sem_sig])
+        db.commit()
+        db.refresh(uni)
+        db.refresh(lab)
+        db.refresh(med)
+        db.refresh(pac)
+        db.refresh(proc_sem_sig)
+
+        proc_glic = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202010473")).first()
+        assert proc_glic is not None
+
+        solic = SolicitacaoMestre(
+            codigo_solicitacao="SOL-TEST-1",
+            paciente_id=pac.id,
+            unidade_saude_id=uni.id,
+            unidade_origem_id=uni.id,
+            medico_solicitante_id=med.id,
+            laboratorio_id=lab.id,
+            data_agendada=date(2026, 11, 10),
+            status="realizado",
+        )
+        db.add(solic)
+        db.commit()
+        db.refresh(solic)
+
+        db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_sem_sig.id, quantidade=1))
+        db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_glic.id, quantidade=1))
+        db.commit()
+
+        criticas = auditar_criticas_bpa_competencia(db, "2026-11")
+        assert criticas["total_bloqueantes"] == 0, criticas
+
+        bpa = gerar_bpa_completo_municipio(db, "2026-11", unidade_saude_id=uni.id)
+        assert "0202010473" in bpa["conteudo_out"]
+        assert "9900000001" not in bpa["conteudo_out"]
+        assert bpa["total_procedimentos_bpa_c"] == 1
+
