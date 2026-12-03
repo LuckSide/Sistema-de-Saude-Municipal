@@ -1225,6 +1225,37 @@ def _init_db_impl() -> None:
         except Exception:
             pass
 
+        # APAC: numeração da SES-MG usa 13 dígitos e exige BIGINT (idempotente)
+        if conn.dialect.name == "postgresql":
+            try:
+                with conn.begin_nested():
+                    conn.execute(
+                        text(
+                            """
+                            DO $$
+                            BEGIN
+                              IF EXISTS (SELECT 1 FROM information_schema.columns
+                                         WHERE table_schema='public' AND table_name='apac_faixas'
+                                           AND column_name='numero_inicial' AND data_type='integer') THEN
+                                ALTER TABLE public.apac_faixas ALTER COLUMN numero_inicial TYPE BIGINT;
+                              END IF;
+                              IF EXISTS (SELECT 1 FROM information_schema.columns
+                                         WHERE table_schema='public' AND table_name='apac_faixas'
+                                           AND column_name='numero_final' AND data_type='integer') THEN
+                                ALTER TABLE public.apac_faixas ALTER COLUMN numero_final TYPE BIGINT;
+                              END IF;
+                              IF EXISTS (SELECT 1 FROM information_schema.columns
+                                         WHERE table_schema='public' AND table_name='apac_faixas'
+                                           AND column_name='proximo_numero' AND data_type='integer') THEN
+                                ALTER TABLE public.apac_faixas ALTER COLUMN proximo_numero TYPE BIGINT;
+                              END IF;
+                            END $$;
+                            """
+                        )
+                    )
+            except Exception as exc_apac_bigint:
+                _session_log.warning("Aviso ao ampliar apac_faixas para BIGINT: %s", exc_apac_bigint)
+
         # RNDS/RMDS: índices das tabelas aditivas (idempotente, zero-downtime lógico)
         for idx_rnds_rmds in (
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_rnds_envio_logs_enviado ON rnds_envio_logs (bundle_identifier) WHERE status = 'ENVIADO'",
@@ -2146,10 +2177,10 @@ def _init_db_impl() -> None:
 
         # Migrações aditivas: medicos_permitidos/unidades_permitidas em tfd_tipos_fila e public_token em filas/solicitações lab
         for col_sql in [
-            "ALTER TABLE tfd_tipos_fila ADD COLUMN medicos_permitidos VARCHAR(2000) DEFAULT '' NOT NULL",
-            "ALTER TABLE tfd_tipos_fila ADD COLUMN unidades_permitidas VARCHAR(2000) DEFAULT '' NOT NULL",
-            "ALTER TABLE lab_fila_psf ADD COLUMN public_token VARCHAR(64) DEFAULT '' NOT NULL",
-            "ALTER TABLE lab_solic_mestre ADD COLUMN public_token VARCHAR(64) DEFAULT '' NOT NULL",
+            "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS medicos_permitidos VARCHAR(2000) DEFAULT '' NOT NULL",
+            "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS unidades_permitidas VARCHAR(2000) DEFAULT '' NOT NULL",
+            "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
+            "ALTER TABLE lab_solic_mestre ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
         ]:
             try:
                 with conn.begin_nested():

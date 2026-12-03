@@ -227,9 +227,9 @@ def validar_configuracao(db: Session) -> dict[str, Any]:
 
 
 def _cliente_http(cfg: RmdsConfig):
-    import httpx
+    from app.services.http_client import HttpClient
 
-    ctx: ssl.SSLContext | bool = True
+    ctx: ssl.SSLContext | None = None
     if cfg.cert_pem and cfg.key_pem:
         rnds_cfg = RndsConfig(
             ambiente=cfg.ambiente,
@@ -241,9 +241,7 @@ def _cliente_http(cfg: RmdsConfig):
             services_url=cfg.endpoint_url,
         )
         ctx = construir_contexto_ssl(rnds_cfg)
-    return httpx.Client(
-        verify=ctx, timeout=httpx.Timeout(20.0, connect=10.0), follow_redirects=False
-    )
+    return HttpClient(ssl_context=ctx, timeout=20.0)
 
 
 def _token_rmds(cfg: RmdsConfig, client: Any = None) -> str | None:

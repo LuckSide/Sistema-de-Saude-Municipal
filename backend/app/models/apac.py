@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import Column, Date, DateTime
+from sqlalchemy import BigInteger, Column, Date, DateTime
 from sqlmodel import Field, SQLModel
 
 
@@ -10,9 +10,9 @@ class FaixaNumeracaoAPAC(SQLModel, table=True):
     ano: int = Field(index=True)
     uf: str = Field(default="MG", max_length=2)
     serie: str = Field(default="01", max_length=10)
-    numero_inicial: int = Field(index=True)  # ex: 3126100000001
-    numero_final: int = Field(index=True)    # ex: 3126100001000
-    proximo_numero: int = Field(index=True)  # número sequencial atual
+    numero_inicial: int = Field(sa_column=Column(BigInteger, nullable=False, index=True))  # ex: 3126100000001
+    numero_final: int = Field(sa_column=Column(BigInteger, nullable=False, index=True))    # ex: 3126100001000
+    proximo_numero: int = Field(sa_column=Column(BigInteger, nullable=False, index=True))  # número sequencial atual
     tipo_procedimento: str = Field(default="TODOS", max_length=50)
     ativo: bool = Field(default=True, index=True)
     descricao: str = Field(default="", max_length=150)

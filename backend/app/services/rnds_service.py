@@ -302,13 +302,9 @@ def construir_contexto_ssl(cfg: RndsConfig) -> ssl.SSLContext:
 
 
 def _novo_http_client(cfg: RndsConfig):
-    import httpx
+    from app.services.http_client import HttpClient
 
-    return httpx.Client(
-        verify=construir_contexto_ssl(cfg),
-        timeout=httpx.Timeout(20.0, connect=10.0),
-        follow_redirects=False,
-    )
+    return HttpClient(ssl_context=construir_contexto_ssl(cfg), timeout=20.0)
 
 
 # -------------------------------------------------------------- token / auth
