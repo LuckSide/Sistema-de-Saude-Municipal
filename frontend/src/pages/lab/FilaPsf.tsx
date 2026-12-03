@@ -536,10 +536,14 @@ export default function FilaPsf() {
       (item.sigtap_ids || []).map((id, idx) => ({
         sigtap: {
           id,
-          codigo: "",
-          descricao: (item.exames_nomes && item.exames_nomes[idx]) || `Exame SIGTAP #${id}`,
+          codigo: (item.exames_codigos && item.exames_codigos[idx]) || "",
+          descricao:
+            (item.exames_nomes && item.exames_nomes[idx]) ||
+            (item.exames_codigos && item.exames_codigos[idx]
+              ? `Exame SIGTAP ${item.exames_codigos[idx]}`
+              : "Exame SIGTAP sem cadastro"),
         } as SigtapProc,
-        quantidade: 1,
+        quantidade: (item.exames_quantidades && item.exames_quantidades[idx]) || 1,
       }))
     );
     setBuscaSig("");
@@ -1871,8 +1875,13 @@ export default function FilaPsf() {
                           className="flex items-center gap-2 rounded-xl border border-sus-900/10 bg-white p-2 text-xs"
                         >
                           <div className="min-w-0 flex-1">
-                            <p className="truncate font-semibold text-sus-950">
-                              <b>{i.sigtap.codigo || `#${i.sigtap.id}`}</b> · {i.sigtap.descricao}
+                            <p className="whitespace-normal break-words font-semibold text-sus-950">
+                              {i.sigtap.codigo ? (
+                                <span className="font-mono text-[10px] text-ink/60 mr-1.5">
+                                  {i.sigtap.codigo}
+                                </span>
+                              ) : null}
+                              {i.sigtap.descricao}
                             </p>
                           </div>
                           <div className="flex items-center gap-1">
@@ -2243,15 +2252,20 @@ export default function FilaPsf() {
                       key={idx}
                       className="flex items-center justify-between rounded-xl bg-white border border-teal/20 px-3 py-2 text-xs font-semibold text-sus-950 shadow-2xs"
                     >
-                      <span className="flex items-center gap-2">
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-teal/10 text-[10px] font-bold text-teal">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-teal/10 text-[10px] font-bold text-teal">
                           {idx + 1}
                         </span>
-                        {nome}
+                        <span className="min-w-0 whitespace-normal break-words">{nome}</span>
+                        {(detalheItem.exames_quantidades?.[idx] || 1) > 1 && (
+                          <span className="shrink-0 rounded-full bg-teal/10 px-1.5 py-0.5 text-[10px] font-bold text-teal">
+                            {detalheItem.exames_quantidades?.[idx]}×
+                          </span>
+                        )}
                       </span>
-                      {detalheItem.sigtap_ids && detalheItem.sigtap_ids[idx] ? (
+                      {detalheItem.exames_codigos && detalheItem.exames_codigos[idx] ? (
                         <span className="font-mono text-[10px] text-ink/50 bg-sand/50 px-2 py-0.5 rounded">
-                          SIGTAP #{detalheItem.sigtap_ids[idx]}
+                          SIGTAP {detalheItem.exames_codigos[idx]}
                         </span>
                       ) : null}
                     </div>

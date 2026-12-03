@@ -865,7 +865,7 @@ def gerar_comprovante_fila_psf(db: Session, fila_id: int) -> dict:
                 "status_auditoria": fila.status or "na_fila",
                 "observacao": "",
                 "procedimento_codigo": proc.codigo if proc else "",
-                "procedimento_descricao": proc.descricao if proc else f"Exame SIGTAP #{sid}",
+                "procedimento_descricao": proc.descricao if proc else "Exame SIGTAP sem cadastro",
                 "preparo_especifico": "",
             }
         )

@@ -50,6 +50,7 @@ import {
   type Medico,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
+import MonthPicker from "../../components/MonthPicker";
 import { useAuth } from "../../hooks/useAuth";
 
 function getMesAtualIso(): string {
@@ -394,25 +395,7 @@ export default function LabOrcamentoLotes() {
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Seletor de Competência (Mês/Ano) */}
-          <div className="flex items-center rounded-xl border border-sus-900/15 bg-white p-1 shadow-xs">
-            <button
-              onClick={() => navegarMes(-1)}
-              className="rounded-lg p-1.5 text-sus-900 hover:bg-sus-50 transition"
-              title="Mês anterior"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="px-3 text-sm font-bold font-mono text-sus-950">
-              {competencia}
-            </span>
-            <button
-              onClick={() => navegarMes(1)}
-              className="rounded-lg p-1.5 text-sus-900 hover:bg-sus-50 transition"
-              title="Próximo mês"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          <MonthPicker value={competencia} onChange={setCompetencia} align="right" />
 
           <Button
             variant="outline"
@@ -1052,7 +1035,16 @@ export default function LabOrcamentoLotes() {
                               <td className="px-3 py-2 font-mono font-semibold text-teal">
                                 {fmtDataBr(p.data_agendada_sugerida || "")}
                               </td>
-                              <td className="px-3 py-2 max-w-xs truncate text-[11px] text-slate-600">
+                              <td
+                                className="px-3 py-2 max-w-xs truncate text-[11px] text-slate-600"
+                                title={p.procedimentos
+                                  .map((pr) =>
+                                    pr.quantidade && pr.quantidade > 1
+                                      ? `${pr.quantidade}x ${pr.descricao}`
+                                      : pr.descricao
+                                  )
+                                  .join(" | ")}
+                              >
                                 {p.procedimentos.map((pr) => pr.descricao).join(", ")}
                               </td>
                               <td className="px-3 py-2 text-right font-mono font-bold text-slate-900">
@@ -1382,7 +1374,16 @@ export default function LabOrcamentoLotes() {
                             <div className="text-[11px] text-slate-500 font-mono">{it.paciente_prontuario}</div>
                           </td>
                           <td className="px-3 py-2 font-mono">{fmtDataBr(it.data_agendada)}</td>
-                          <td className="px-3 py-2 max-w-xs truncate text-[11px] text-slate-600">
+                          <td
+                            className="px-3 py-2 max-w-xs truncate text-[11px] text-slate-600"
+                            title={(it.exames || [])
+                              .map((e: any) =>
+                                e.quantidade && e.quantidade > 1
+                                  ? `${e.quantidade}x ${e.descricao || e.codigo}`
+                                  : e.descricao || e.codigo
+                              )
+                              .join(" | ")}
+                          >
                             {(it.exames || []).map((e: any) => e.descricao || e.codigo).join(", ")}
                           </td>
                           <td className="px-3 py-2 text-right font-mono font-bold text-slate-900">

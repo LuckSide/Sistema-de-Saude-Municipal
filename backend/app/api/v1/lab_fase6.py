@@ -1333,6 +1333,23 @@ def _extrair_sigtap_ids_fila(o: FilaPsf) -> list[int]:
     return []
 
 
+def _agregar_sigtap_fila(sids: list[int]) -> tuple[list[int], list[int]]:
+    """Une IDs repetidos preservando a ordem e devolve as quantidades.
+
+    A fila PSF codifica quantidade repetindo o mesmo sigtap_id na lista. Para
+    exibição e cobrança, cada exame deve aparecer uma única vez com a
+    quantidade correspondente (senão o mesmo exame vira duas linhas).
+    """
+    quantidades: dict[int, int] = {}
+    ordem: list[int] = []
+    for sid in sids:
+        if sid not in quantidades:
+            quantidades[sid] = 0
+            ordem.append(sid)
+        quantidades[sid] += 1
+    return ordem, [quantidades[sid] for sid in ordem]
+
+
 def _resolver_cbo_medico_fila(
     db: Session,
     medico_id: int | None,
@@ -1407,20 +1424,59 @@ def _rank_fila_psf_por_grupo(db: Session) -> dict[int, tuple[int, int, str]]:
 def _formatar_fila_out(
     o: FilaPsf,
     pac: Paciente | None,
-    sigtap_nomes_map: dict[int, str] | None = None,
+    sigtap_dados_map: dict[int, tuple[str, str]] | None = None,
     pos_info: tuple[int, int, str] | None = None,
 ) -> FilaPsfOut:
-    sids = _extrair_sigtap_ids_fila(o)
+    # IDs repetidos representam quantidade; une para não duplicar o exame.
+    sids, quantidades = _agregar_sigtap_fila(_extrair_sigtap_ids_fila(o))
+    # Compatibilidade: aceita {id: descricao} (legado/tests) ou
+    # {id: (codigo, descricao)}.
+    nomes_map: dict[int, str] = {}
+    codigos_map: dict[int, str] = {}
+    for chave, valor in (sigtap_dados_map or {}).items():
+        if isinstance(valor, (tuple, list)):
+            codigos_map[chave] = (valor[0] if len(valor) > 0 else "") or ""
+            nomes_map[chave] = (valor[1] if len(valor) > 1 else "") or ""
+        else:
+            nomes_map[chave] = valor or ""
     nomes: list[str] = []
-    obs = o.observacoes or ""
-    if "Exames:" in obs:
-        try:
-            nomes_str = obs.split("Exames:")[1].split("|")[0].strip()
-            nomes = [n.strip() for n in nomes_str.split(",") if n.strip()]
-        except Exception:
-            nomes = []
-    if not nomes and sids and sigtap_nomes_map:
-        nomes = [sigtap_nomes_map[sid] for sid in sids if sid in sigtap_nomes_map]
+    codigos: list[str] = []
+    if sids and (nomes_map or codigos_map):
+        for sid in sids:
+            cod = codigos_map.get(sid, "")
+            desc = nomes_map.get(sid, "")
+            codigos.append(cod)
+            nomes.append(desc or (f"Exame SIGTAP {cod}" if cod else ""))
+    # Fallback legado: registros antigos sem sigtap_ids_json usam o texto de
+    # observações. Só é usado quando não há IDs, pois nomes podem conter vírgula.
+    if not sids and not nomes:
+        obs = o.observacoes or ""
+        if "Exames:" in obs:
+            try:
+                nomes_str = obs.split("Exames:")[1].split("|")[0].strip()
+                nomes = [n.strip() for n in nomes_str.split(",") if n.strip()]
+                codigos = [""] * len(nomes)
+                quantidades = [1] * len(nomes)
+            except Exception:
+                nomes = []
+    if sids and len(codigos) < len(sids):
+        codigos = [""] * len(sids)
+    if sids and not any(nomes):
+        obs = o.observacoes or ""
+        if "Exames:" in obs:
+            try:
+                nomes_str = obs.split("Exames:")[1].split("|")[0].strip()
+                parsed = [n.strip() for n in nomes_str.split(",") if n.strip()]
+                if len(parsed) == len(sids):
+                    nomes = parsed
+            except Exception:
+                pass
+    if sids:
+        nomes = [
+            nomes[idx] if idx < len(nomes) and nomes[idx]
+            else (f"Exame SIGTAP {codigos[idx]}" if codigos[idx] else "Exame SIGTAP sem cadastro")
+            for idx in range(len(sids))
+        ]
 
     prontuario = getattr(pac, "codigo_prontuario", "") or (gerar_prontuario_aleatorio(pac_id=pac.id) if pac and pac.id else "")
 
@@ -1462,6 +1518,8 @@ def _formatar_fila_out(
         prioridade=o.prioridade,
         sigtap_ids=sids,
         exames_nomes=nomes,
+        exames_codigos=codigos,
+        exames_quantidades=quantidades,
         paciente_nome=pac.nome if pac else "?",
         paciente_cpf=getattr(pac, "cpf", "") or "",
         paciente_cns=getattr(pac, "cns", "") or "",
@@ -1648,19 +1706,21 @@ def listar_fila(
     all_sids: set[int] = set()
     for o in rows_page:
         all_sids.update(_extrair_sigtap_ids_fila(o))
-    sigtap_nomes_map: dict[int, str] = {}
+    sigtap_dados_map: dict[int, tuple[str, str]] = {}
     if all_sids:
-        for sp_id, sp_desc in db.exec(
-            select(SigtapProcedimento.id, SigtapProcedimento.descricao).where(
-                SigtapProcedimento.id.in_(all_sids)
-            )
+        for sp_id, sp_cod, sp_desc in db.exec(
+            select(
+                SigtapProcedimento.id,
+                SigtapProcedimento.codigo,
+                SigtapProcedimento.descricao,
+            ).where(SigtapProcedimento.id.in_(all_sids))
         ).all():
             if sp_id is not None:
-                sigtap_nomes_map[int(sp_id)] = sp_desc or ""
+                sigtap_dados_map[int(sp_id)] = (sp_cod or "", sp_desc or "")
     out = []
     for o in rows_page:
         pac = db.get(Paciente, o.paciente_id)
-        out.append(_formatar_fila_out(o, pac, sigtap_nomes_map, pos_info=rank_map.get(o.id) if o.id else None))
+        out.append(_formatar_fila_out(o, pac, sigtap_dados_map, pos_info=rank_map.get(o.id) if o.id else None))
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
 
@@ -1747,7 +1807,7 @@ def criar_fila(
             )
 
     obs_final = (data.observacoes or "").strip()
-    sigtap_nomes_map: dict[int, str] = {}
+    sigtap_dados_map: dict[int, tuple[str, str]] = {}
     if data.sigtap_ids:
         from app.services.marcacao_direta_service import (
             validar_exames_autorizados_tipo_lancamento,
@@ -1763,14 +1823,22 @@ def criar_fila(
                 tipo_fila_nome=nome_fila_eff,
             )
         procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))).all()
-        sigtap_nomes_map = {p.id: (p.descricao or "") for p in procs if p.id is not None}
-        nomes_exames = [sigtap_nomes_map[sid] for sid in data.sigtap_ids if sid in sigtap_nomes_map] or [p.descricao for p in procs]
+        sigtap_dados_map = {
+            p.id: (p.codigo or "", p.descricao or "") for p in procs if p.id is not None
+        }
+        sids_unicos, _ = _agregar_sigtap_fila(data.sigtap_ids)
+        nomes_exames = [
+            sigtap_dados_map[sid][1] for sid in sids_unicos if sid in sigtap_dados_map
+        ] or [p.descricao for p in procs]
         import json
         trecho_ids = json.dumps(data.sigtap_ids)
-        trecho_nomes = ", ".join(nomes_exames)
-        obs_extra = f"Exames: {trecho_nomes} | SIGTAP_IDS:{trecho_ids}"
+        sufixo = f" | SIGTAP_IDS:{trecho_ids}"
+        espaco_nomes = max(0, 500 - len("Exames: ") - len(sufixo) - 3)
+        trecho_nomes = ", ".join(nomes_exames)[:espaco_nomes]
+        obs_extra = f"Exames: {trecho_nomes}{sufixo}"
         if obs_final:
-            obs_final = f"{obs_extra} | {obs_final}"
+            espaco_livre = max(0, 500 - len(obs_extra) - 3)
+            obs_final = f"{obs_extra} | {obs_final[:espaco_livre]}"
         else:
             obs_final = obs_extra
         obs_final = obs_final[:500]
@@ -1807,7 +1875,7 @@ def criar_fila(
         notificar_paciente_evento(db, "entrada_fila", obj, pac)
     except Exception:
         pass
-    return _formatar_fila_out(obj, pac, sigtap_nomes_map)
+    return _formatar_fila_out(obj, pac, sigtap_dados_map)
 
 
 @router.get("/exames/fila-psf/{fid}/comprovante", response_model=ComprovanteExameOut)
@@ -1825,16 +1893,18 @@ def _finalizar_retorno_fila_psf(db: Session, obj: FilaPsf) -> FilaPsfOut:
     if not (obj.codigo_solicitacao or "").strip():
         obj.codigo_solicitacao = gerar_codigo_fila_psf_unico(db, obj.data_pedido or obj.data_solicitacao)
 
-    sigtap_nomes_map: dict[int, str] = {}
+    sigtap_dados_map: dict[int, tuple[str, str]] = {}
     sids_atuais = _extrair_sigtap_ids_fila(obj)
     if sids_atuais:
-        for sp_id, sp_desc in db.exec(
-            select(SigtapProcedimento.id, SigtapProcedimento.descricao).where(
-                SigtapProcedimento.id.in_(sids_atuais)
-            )
+        for sp_id, sp_cod, sp_desc in db.exec(
+            select(
+                SigtapProcedimento.id,
+                SigtapProcedimento.codigo,
+                SigtapProcedimento.descricao,
+            ).where(SigtapProcedimento.id.in_(sids_atuais))
         ).all():
             if sp_id is not None:
-                sigtap_nomes_map[int(sp_id)] = sp_desc or ""
+                sigtap_dados_map[int(sp_id)] = (sp_cod or "", sp_desc or "")
 
     db.add(obj)
     db.commit()
@@ -1845,7 +1915,7 @@ def _finalizar_retorno_fila_psf(db: Session, obj: FilaPsf) -> FilaPsfOut:
         notificar_paciente_evento(db, "entrada_fila", obj, pac)
     except Exception:
         pass
-    return _formatar_fila_out(obj, pac, sigtap_nomes_map)
+    return _formatar_fila_out(obj, pac, sigtap_dados_map)
 
 
 @router.patch("/exames/fila-psf/{fid}", response_model=FilaPsfOut)
@@ -1965,27 +2035,34 @@ def atualizar_fila(
                 data.sigtap_ids,
                 tipo_fila_nome=nome_fila_upd,
             )
-    if data.observacoes is not None:
-        obs_limpa = data.observacoes.strip()
-        if data.sigtap_ids is not None:
-            procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))).all()
-            nomes_exames = [p.descricao for p in procs]
-            import json
-            trecho_ids = json.dumps(data.sigtap_ids)
-            trecho_nomes = ", ".join(nomes_exames)
-            obs_extra = f"Exames: {trecho_nomes} | SIGTAP_IDS:{trecho_ids}"
-            obs_limpa = f"{obs_extra} | {obs_limpa}" if obs_limpa else obs_extra
-        obj.observacoes = obs_limpa[:500]
-    elif data.sigtap_ids is not None:
-        procs = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))).all()
-        nomes_exames = [p.descricao for p in procs]
-        import json
-        trecho_ids = json.dumps(data.sigtap_ids)
-        trecho_nomes = ", ".join(nomes_exames)
-        obj.observacoes = f"Exames: {trecho_nomes} | SIGTAP_IDS:{trecho_ids}"[:500]
+    obs_extra = ""
     if data.sigtap_ids is not None:
         import json
-        obj.sigtap_ids_json = json.dumps(data.sigtap_ids)
+
+        procs = db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.id.in_(data.sigtap_ids))
+        ).all()
+        mapa_procs = {p.id: (p.descricao or "") for p in procs if p.id is not None}
+        sids_unicos, _ = _agregar_sigtap_fila(data.sigtap_ids)
+        nomes_exames = [mapa_procs[sid] for sid in sids_unicos if mapa_procs.get(sid)]
+        trecho_ids = json.dumps(data.sigtap_ids)
+        # Reserva espaço para o bloco estruturado: se muitos nomes, corta só os
+        # nomes, nunca o SIGTAP_IDS (que é a fonte de verdade dos exames).
+        sufixo = f" | SIGTAP_IDS:{trecho_ids}"
+        espaco_nomes = max(0, 500 - len("Exames: ") - len(sufixo) - 3)
+        nomes_txt = ", ".join(nomes_exames)[:espaco_nomes]
+        obs_extra = f"Exames: {nomes_txt}{sufixo}"
+        obj.sigtap_ids_json = trecho_ids
+    if data.observacoes is not None:
+        obs_limpa = data.observacoes.strip()
+        if obs_extra:
+            espaco_livre = max(0, 500 - len(obs_extra) - 3)
+            obs_limpa = (
+                f"{obs_extra} | {obs_limpa[:espaco_livre]}" if obs_limpa else obs_extra
+            )
+        obj.observacoes = obs_limpa[:500]
+    elif obs_extra:
+        obj.observacoes = obs_extra[:500]
     if data.fila_id is not None:
         obj.fila_id = data.fila_id
     if data.tipo_fila is not None:

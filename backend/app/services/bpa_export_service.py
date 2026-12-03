@@ -723,15 +723,16 @@ def gerar_bpa_completo_municipio(
             or "225142"
         )
 
-        proc = get_procedimento_por_codigo(p_amb.procedimento_codigo)
-        if not proc and getattr(p_amb, "procedimento_id", None):
-            proc = get_procedimento(p_amb.procedimento_id)
+        proc_orig = get_procedimento_por_codigo(p_amb.procedimento_codigo)
+        if not proc_orig and getattr(p_amb, "procedimento_id", None):
+            proc_orig = get_procedimento(p_amb.procedimento_id)
 
-        cod_proc = _resolver_codigo_sigtap_efetivo(limpar_numeros(p_amb.procedimento_codigo).rjust(10, "0"), proc)
-        if _eh_procedimento_extra_sus_sem_bpa(cod_proc, proc):
+        cod_proc = _resolver_codigo_sigtap_efetivo(limpar_numeros(p_amb.procedimento_codigo).rjust(10, "0"), proc_orig)
+        if _eh_procedimento_extra_sus_sem_bpa(cod_proc, proc_orig):
             # Procedimento extra-tabela SUS sem código SIGTAP válido não pode constar no arquivo BPA
             continue
-        desc_proc = p_amb.procedimento_nome or (proc.descricao if proc else f"PROCEDIMENTO {cod_proc}")
+        proc = get_procedimento_por_codigo(cod_proc) or proc_orig
+        desc_proc = p_amb.procedimento_nome or (proc_orig.descricao if proc_orig else (proc.descricao if proc else f"PROCEDIMENTO {cod_proc}"))
         qtd = p_amb.quantidade or 1
         total_ambulatorial_count += qtd
 
@@ -828,24 +829,25 @@ def gerar_bpa_completo_municipio(
 
         itens = list(db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == solic.id)).all())
         for it in itens:
-            proc = get_procedimento(it.sigtap_id)
-            if not proc:
+            proc_orig = get_procedimento(it.sigtap_id)
+            if not proc_orig:
                 continue
 
             qtd = it.quantidade or 1
-            instrumento = (getattr(proc, "instrumento", "") or "BPA-C").upper()
-            codigo_proc = _resolver_codigo_sigtap_efetivo(proc.codigo.strip(), proc)
-            if _eh_procedimento_extra_sus_sem_bpa(codigo_proc, proc):
+            instrumento = (getattr(proc_orig, "instrumento", "") or "BPA-C").upper()
+            codigo_proc = _resolver_codigo_sigtap_efetivo(proc_orig.codigo.strip(), proc_orig)
+            if _eh_procedimento_extra_sus_sem_bpa(codigo_proc, proc_orig):
                 # Exame extra-tabela SUS (ex: CA 15-3, D-Dímero) sem código SIGTAP não vai ao BPA/SIA
                 continue
+            proc = get_procedimento_por_codigo(codigo_proc) or proc_orig
             total_exames_count += qtd
 
             v_sa_comp = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map)[0] if proc else 0.0
             vl_unit = float(
-                getattr(proc, "valor_combinado", 0.0)
-                or v_sa_comp
+                v_sa_comp
                 or getattr(proc, "vl_sa", 0.0)
                 or getattr(proc, "valor_ambulatorial", 0.0)
+                or getattr(proc_orig, "valor_combinado", 0.0)
                 or 0.0
             )
 
@@ -857,7 +859,7 @@ def gerar_bpa_completo_municipio(
                     "cbo_profissional": cfg["cbo_lab"],
                     "data_atendimento": solic.data_agendada,
                     "procedimento": codigo_proc,
-                    "descricao_procedimento": proc.descricao,
+                    "descricao_procedimento": proc_orig.descricao,
                     "paciente": pac,
                     "quantidade": qtd,
                     "valor_unitario": vl_unit,
@@ -875,7 +877,7 @@ def gerar_bpa_completo_municipio(
                         "cnes": cnes_lab,
                         "cbo": cbo,
                         "procedimento": codigo_proc,
-                        "descricao_procedimento": proc.descricao,
+                        "descricao_procedimento": proc_orig.descricao,
                         "quantidade": 0,
                         "idade": 0,
                         "valor_unitario": vl_unit,
@@ -1307,6 +1309,8 @@ def obter_demonstrativo_faturamento(
         cod_orig = limpar_numeros(p.procedimento_codigo).zfill(10)
         proc_orig = get_sigtap(cod_orig)
         cod = _resolver_codigo_sigtap_efetivo(cod_orig, proc_orig)
+        if _eh_procedimento_extra_sus_sem_bpa(cod, proc_orig):
+            continue
         proc = get_sigtap(cod) or proc_orig
 
         v_sa_c, _, v_sh_c = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map_demo) if proc else (0.0, 0.0, 0.0)
@@ -1351,16 +1355,19 @@ def obter_demonstrativo_faturamento(
 
         itens = list(db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == s.id)).all())
         for it in itens:
-            proc = db.get(SigtapProcedimento, it.sigtap_id)
-            if not proc:
+            proc_orig = db.get(SigtapProcedimento, it.sigtap_id)
+            if not proc_orig:
                 continue
 
-            cod = _resolver_codigo_sigtap_efetivo(limpar_numeros(proc.codigo).zfill(10), proc)
+            cod = _resolver_codigo_sigtap_efetivo(limpar_numeros(proc_orig.codigo).zfill(10), proc_orig)
+            if _eh_procedimento_extra_sus_sem_bpa(cod, proc_orig):
+                continue
+            proc = get_sigtap(cod) or proc_orig
             v_sa_c, _, v_sh_c = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map_demo)
             vl_sa = float(
-                getattr(proc, "valor_combinado", 0.0)
-                or v_sa_c
+                v_sa_c
                 or getattr(proc, "vl_sa", 0.0)
+                or getattr(proc_orig, "valor_combinado", 0.0)
                 or 0.0
             )
             vl_sh = float(v_sh_c or 0.0)
@@ -1371,8 +1378,8 @@ def obter_demonstrativo_faturamento(
                     "cnes": cnes_u,
                     "unidade_nome": get_nome_unidade(cnes_u),
                     "codigo": cod,
-                    "descricao": proc.descricao,
-                    "instrumento": (getattr(proc, "instrumento", "") or "BPA-C").upper(),
+                    "descricao": proc_orig.descricao,
+                    "instrumento": (getattr(proc_orig, "instrumento", "") or "BPA-C").upper(),
                     "quantidade": 0,
                     "valor_ambulatorial": vl_sa,
                     "valor_hospitalar": vl_sh,

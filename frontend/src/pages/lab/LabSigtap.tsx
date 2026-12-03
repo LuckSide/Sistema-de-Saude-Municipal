@@ -43,6 +43,7 @@ import { Button, Card, Input, Label, Select } from "../../components/ui/primitiv
 import { Combobox } from "../../components/ui/combobox";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 
 const INSTRUMENTOS = ["BPA-C", "BPA-I", "BPA-F", "AIH", "APAC", "RAAS"];
 
@@ -826,13 +827,10 @@ export default function LabSigtap() {
             </label>
 
             <div>
-              <Label className="text-xs">Competência (AAAA-MM)</Label>
-              <Input
-                type="month"
-                value={competencia}
-                onChange={(e) => setCompetencia(e.target.value)}
-                className="mt-1 bg-white h-9"
-              />
+              <Label className="text-xs">Competência</Label>
+              <div className="mt-1">
+                <MonthPicker value={competencia} onChange={setCompetencia} size="sm" />
+              </div>
             </div>
 
             <Button
@@ -930,12 +928,9 @@ export default function LabSigtap() {
             </div>
             <div>
               <Label className="text-xs">Competência</Label>
-              <Input
-                type="month"
-                value={competencia}
-                onChange={(e) => setCompetencia(e.target.value)}
-                className="mt-1"
-              />
+              <div className="mt-1">
+                <MonthPicker value={competencia} onChange={setCompetencia} />
+              </div>
             </div>
             <Button
               onClick={() => importar(true)}

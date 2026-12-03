@@ -101,6 +101,7 @@ export default function RelatorioLaboratorioFormalPrint({
             const temContratoDiferente =
               it.origem_preco === "contrato_custom" ||
               it.origem_preco === "contrato_customizado" ||
+              it.origem_preco === "combinado_local" ||
               (it.valor_unitario_contrato > 0 &&
                 Math.abs(it.valor_unitario_contrato - it.valor_unitario_sigtap) > 0.001);
             return (

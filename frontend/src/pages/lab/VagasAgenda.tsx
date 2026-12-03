@@ -919,7 +919,7 @@ export default function VagasAgenda() {
                         className="flex items-center gap-2 rounded-xl border border-sus-900/10 p-2 text-sm"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold">
+                          <p className="whitespace-normal break-words font-semibold">
                             <b>{i.sigtap.codigo}</b> · {i.sigtap.descricao}
                           </p>
                         </div>

@@ -66,6 +66,7 @@ import { Badge, Button, Card, Input, Label, Select } from "../../components/ui/p
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import RelatorioLaboratorioFormalPrint from "../../components/RelatorioLaboratorioFormalPrint";
+import MonthPicker from "../../components/MonthPicker";
 import { useAuth } from "../../hooks/useAuth";
 
 type AbaFaturamento = "contratos" | "espelho" | "fpo" | "bi_pacientes" | "consolidado" | "nominal";
@@ -562,15 +563,7 @@ export default function LabFaturamento() {
           )}
 
           {/* Seletor de Competência */}
-          <div className="flex items-center gap-1.5 bg-white border border-sus-900/15 rounded-xl px-3 py-1.5 shadow-xs">
-            <span className="text-xs font-semibold text-ink/60">Competência:</span>
-            <input
-              type="month"
-              value={comp}
-              onChange={(e) => setComp(e.target.value)}
-              className="text-xs font-bold text-sus-950 outline-none bg-transparent"
-            />
-          </div>
+          <MonthPicker value={comp} onChange={setComp} size="sm" align="right" />
         </div>
       </div>
 
@@ -1109,6 +1102,10 @@ export default function LabFaturamento() {
                                 {it.origem_preco === "contrato_custom" || it.origem_preco === "contrato_customizado" ? (
                                   <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
                                     Tabela Contrato
+                                  </span>
+                                ) : it.origem_preco === "combinado_local" ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-teal/10 text-teal border border-teal/25">
+                                    Contrato Local
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-slate-50 text-slate-600 border border-slate-200">

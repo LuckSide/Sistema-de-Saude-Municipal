@@ -14,6 +14,7 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 function brl(v: number) {
@@ -121,7 +122,7 @@ export default function TfdFaturamento() {
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h2 className="font-display text-lg font-bold text-sus-950">Faturamento</h2>
-        <input type="month" value={comp} onChange={(e) => setComp(e.target.value)} className="rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-sm" />
+        <MonthPicker value={comp} onChange={setComp} size="sm" />
         <span className="ml-auto rounded-xl bg-sus-900 px-3 py-2 font-display text-sm font-bold text-white">Total {brl(total)}</span>
         <ExportarExcel url="/api/tfd/faturamento/exportar" arquivo="faturamento_tfd" params={{ competencia: comp || undefined }} />
         <Button onClick={() => abrirModal()}><Plus className="h-4 w-4" /> Novo lançamento</Button>
@@ -194,7 +195,7 @@ export default function TfdFaturamento() {
                 </div>
                 <div className="md:col-span-2"><Label>Procedimento *</Label><Input value={form.procedimento} onChange={(e) => setForm({ ...form, procedimento: e.target.value })} placeholder="Ex: Consulta especializada" /></div>
                 <div><Label>Código SIGTAP</Label><Input value={form.codigo_sigtap} onChange={(e) => setForm({ ...form, codigo_sigtap: e.target.value })} placeholder="Ex: 0301010072" /></div>
-                <div><Label>Competência *</Label><Input type="month" value={form.competencia} onChange={(e) => setForm({ ...form, competencia: e.target.value })} /></div>
+                <div><Label>Competência *</Label><MonthPicker value={form.competencia} onChange={(m) => setForm({ ...form, competencia: m })} /></div>
                 <div><Label>Qtd</Label><Input type="number" min={1} value={form.quantidade} onChange={(e) => setForm({ ...form, quantidade: e.target.value })} /></div>
                 <div><Label>Valor unit. R$</Label><Input type="number" min={0} step="0.01" value={form.valor} onChange={(e) => setForm({ ...form, valor: e.target.value })} /></div>
                 <div>

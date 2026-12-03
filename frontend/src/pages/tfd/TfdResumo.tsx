@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { tfdResumo, type ResumoTfd } from "../../services/api";
 import { Card } from "../../components/ui/primitives";
+import MonthPicker from "../../components/MonthPicker";
 
 function brl(v: number) {
   return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -32,12 +33,7 @@ export default function TfdResumo() {
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <label className="text-sm font-semibold text-sus-900">Competência</label>
-        <input
-          type="month"
-          value={comp}
-          onChange={(e) => setComp(e.target.value)}
-          className="rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-sm outline-none focus:border-sus-700"
-        />
+        <MonthPicker value={comp} onChange={setComp} size="sm" />
         {res && (
           <span className="text-xs text-ink/55">
             {res.exames_urgentes} urgentes · ocupação {res.ocupacao_media}%

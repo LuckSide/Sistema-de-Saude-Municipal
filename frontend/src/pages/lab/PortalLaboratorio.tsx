@@ -24,6 +24,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Label } from "../../components/ui/primitives";
 import RelatorioLaboratorioFormalPrint from "../../components/RelatorioLaboratorioFormalPrint";
+import MonthPicker from "../../components/MonthPicker";
 
 function mesAtual(): string {
   const d = new Date();
@@ -164,12 +165,9 @@ export default function PortalLaboratorio() {
 
           <div>
             <Label className="text-xs font-bold text-sus-950">Competência de Referência (Mês/Ano)</Label>
-            <input
-              type="month"
-              value={competencia}
-              onChange={(e) => setCompetencia(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-xs font-bold text-sus-950"
-            />
+            <div className="mt-1">
+              <MonthPicker value={competencia} onChange={setCompetencia} />
+            </div>
           </div>
 
           <div>
@@ -349,9 +347,13 @@ export default function PortalLaboratorio() {
                         <td className="px-4 py-3 text-right font-mono">{formatBRL(item.valor_unitario)}</td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-teal">{formatBRL(item.valor_total)}</td>
                         <td className="px-4 py-3 text-center">
-                          {item.origem_preco === "contrato_customizado" ? (
+                          {item.origem_preco === "contrato_customizado" || item.origem_preco === "contrato_custom" ? (
                             <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
                               Contrato Customizado
+                            </span>
+                          ) : item.origem_preco === "combinado_local" ? (
+                            <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[10px] font-bold text-teal">
+                              Contrato Local
                             </span>
                           ) : (
                             <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700">

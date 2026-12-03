@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
+import MonthPicker from "../components/MonthPicker";
 import Modal from "../components/ui/Modal";
 import { useUndo } from "../components/UndoToast";
 import { useAuth } from "../hooks/useAuth";
@@ -786,26 +787,14 @@ export default function ProducaoProfissional() {
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Seletor de Competência */}
-          <div className="flex items-center bg-sus-900/5 rounded-xl p-1 border border-sus-900/10">
-            <button
-              onClick={() => alterarMes(-1)}
-              title="Competência Anterior"
-              className="p-1.5 hover:bg-white rounded-lg transition-colors text-sus-900/70 hover:text-sus-950"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <div className="px-3 flex items-center gap-1.5 text-sm font-bold text-sus-950">
-              <Calendar className="h-4 w-4 text-teal" />
-              <span>{formatarCompetenciaVisual(competencia)}</span>
-            </div>
-            <button
-              onClick={() => alterarMes(1)}
-              title="Próxima Competência"
-              className="p-1.5 hover:bg-white rounded-lg transition-colors text-sus-900/70 hover:text-sus-950"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
+          <MonthPicker
+            value={`${competencia.substring(0, 4)}-${competencia.substring(4, 6)}`}
+            onChange={(ym) => {
+              if (/^\d{4}-\d{2}$/.test(ym)) setCompetencia(ym.replace("-", ""));
+            }}
+            size="sm"
+            align="right"
+          />
 
           <button
             onClick={() => setCompetencia(getCompetenciaAtual())}

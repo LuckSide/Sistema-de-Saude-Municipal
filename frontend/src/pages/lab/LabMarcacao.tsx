@@ -919,7 +919,7 @@ export default function LabMarcacao() {
                               key={idx}
                               className="text-xs text-ink/80 flex items-center justify-between border-b border-sus-900/5 pb-0.5"
                             >
-                              <span className="truncate mr-2">
+                              <span className="mr-2 min-w-0 flex-1 whitespace-normal break-words">
                                 <span className="font-mono text-[10px] text-ink/50 mr-1">
                                   {it.codigo || it.procedimento_codigo}
                                 </span>
@@ -1233,7 +1233,7 @@ export default function LabMarcacao() {
                         className="flex items-center gap-2 rounded-xl border border-sus-900/10 bg-white p-2 text-xs"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-semibold">
+                          <p className="whitespace-normal break-words font-semibold">
                             <b>{i.sigtap.codigo}</b> · {i.sigtap.descricao}
                           </p>
                         </div>
@@ -1536,7 +1536,7 @@ export default function LabMarcacao() {
                           <span className="font-mono text-[10px] text-teal font-bold mr-1.5">
                             {item.sigtap.codigo}
                           </span>
-                          <span className="font-medium text-sus-950 truncate block">
+                          <span className="font-medium text-sus-950 block whitespace-normal break-words">
                             {item.sigtap.descricao}
                           </span>
                         </div>
@@ -1614,7 +1614,7 @@ export default function LabMarcacao() {
                             <span className="font-mono text-[10px] text-ink/50 mr-1.5">
                               {proc.codigo}
                             </span>
-                            <span className="font-medium text-sus-950 truncate block">
+                            <span className="font-medium text-sus-950 block whitespace-normal break-words">
                               {proc.descricao}
                             </span>
                           </div>

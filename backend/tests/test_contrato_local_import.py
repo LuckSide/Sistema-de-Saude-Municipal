@@ -559,3 +559,150 @@ def test_exame_sem_sigtap_nao_vai_para_bpa_e_nao_bloqueia_criticas():
         assert "9900000001" not in bpa["conteudo_out"]
         assert bpa["total_procedimentos_bpa_c"] == 1
 
+
+def test_fluxo_completo_bpa_sus_vs_pagamento_contrato_laboratorio():
+    """Confirma que BPA SUS usa códigos/valores SIGTAP (excluindo 99...) e o pagamento ao laboratório usa os valores do contrato."""
+    from datetime import date
+
+    from app.models.cadastros_saude import Medico, UnidadeSaude
+    from app.models.lab_fase6 import (
+        ItemSolic,
+        LabContrato,
+        LabContratoPrecoCustomizado,
+        Laboratorio,
+        SolicitacaoMestre,
+    )
+    from app.models.tfd import Paciente
+    from app.services.bpa_export_service import (
+        gerar_bpa_completo_municipio,
+        obter_demonstrativo_faturamento,
+    )
+    from app.services.lab_faturamento_service import (
+        obter_relatorio_prestador,
+        recalcular_precos_competencia,
+    )
+
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        _seed_basico(db)
+        uni = UnidadeSaude(
+            nome="UBS CENTRAL",
+            cnes="2172909",
+            codigo_ibge="312810",
+            ativo=True,
+        )
+        lab = Laboratorio(nome="LAB CONVENIADO A", cnes="2172909", ativo=True)
+        med = Medico(nome="DR CLINICO", cns="701002806867994", cbo_codigo="223415", ativo=True)
+        pac = Paciente(nome="MARIA TESTE", cpf="52998224725", cns="701002806867994")
+        db.add_all([uni, lab, med, pac])
+        db.commit()
+        db.refresh(uni)
+        db.refresh(lab)
+        db.refresh(med)
+        db.refresh(pac)
+
+        # 1) Exame SIGTAP padrão (valor_sa=1.85) com Valor Contrato Local importado (valor_combinado=6.50)
+        proc_glic = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202010473")).first()
+        assert proc_glic is not None
+        proc_glic.valor_combinado = 6.50
+        db.add(proc_glic)
+
+        # 2) Código legado mapeado ao mesmo código SIGTAP (0202010473) com preço customizado de contrato R$ 8,00
+        proc_pos = SigtapProcedimento(
+            codigo="9999900270",
+            descricao="GLICOSE POS PRANDIAL",
+            valor_sa=0.0,
+            valor_combinado=5.00,
+            instrumento="BPA-C",
+            grupo_codigo="02",
+            sem_codigo_especifico=True,
+            codigo_faturamento_sigtap="0202010473",
+        )
+        # 3) Exame extra-SUS sem código SIGTAP (R$ 190,00 no contrato local)
+        proc_extra = SigtapProcedimento(
+            codigo="9900000001",
+            descricao="IGRA",
+            valor_sa=0.0,
+            valor_combinado=190.0,
+            instrumento="BPA-C",
+            grupo_codigo="99",
+            sem_codigo_especifico=True,
+            codigo_faturamento_sigtap="",
+        )
+        db.add_all([proc_pos, proc_extra])
+        db.commit()
+        db.refresh(proc_pos)
+        db.refresh(proc_extra)
+
+        contrato = LabContrato(
+            laboratorio_id=lab.id,
+            numero_contrato="CT-001/2026",
+            data_inicio=date(2026, 1, 1),
+            data_fim=date(2026, 12, 31),
+            valor_total_contrato=100000.0,
+            status="ativo",
+        )
+        db.add(contrato)
+        db.commit()
+        db.refresh(contrato)
+
+        preco_custom = LabContratoPrecoCustomizado(
+            contrato_id=contrato.id,
+            sigtap_id=proc_pos.id,
+            codigo_sigtap=proc_pos.codigo,
+            valor_customizado=8.00,
+            vigencia_inicio=date(2026, 1, 1),
+            ativo=True,
+        )
+        db.add(preco_custom)
+
+        solic = SolicitacaoMestre(
+            codigo_solicitacao="SOL-FLUXO-1",
+            paciente_id=pac.id,
+            unidade_saude_id=uni.id,
+            unidade_origem_id=uni.id,
+            medico_solicitante_id=med.id,
+            laboratorio_id=lab.id,
+            data_agendada=date(2026, 11, 15),
+            status="realizado",
+        )
+        db.add(solic)
+        db.commit()
+        db.refresh(solic)
+
+        db.add_all([
+            ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_glic.id, quantidade=1),
+            ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_pos.id, quantidade=1),
+            ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_extra.id, quantidade=1),
+        ])
+        db.commit()
+
+        # Recalcula e apura faturamento do laboratório
+        recalc = recalcular_precos_competencia(db, lab.id, "2026-11")
+        assert recalc["itens_atualizados"] == 3
+
+        rel = obter_relatorio_prestador(db, lab.id, "2026-11", visao="concluidos")
+        # Pagamento Prefeitura -> Laboratório: 6.50 + 8.00 + 190.00 = 204.50
+        assert rel.valor_total_contrato == 204.50
+        # Repasse SUS (SIGTAP): 1.85 + 1.85 + 0.00 = 3.70
+        assert rel.valor_total_sigtap == 3.70
+        por_cod = {it.codigo_procedimento: it for it in rel.itens}
+        assert por_cod["0202010473"].origem_preco == "combinado_local"
+        assert por_cod["9999900270"].origem_preco == "contrato_custom"
+        assert por_cod["9900000001"].valor_unitario_contrato == 190.00
+        assert por_cod["9900000001"].valor_unitario_sigtap == 0.00
+
+        # Exportação BPA (.OUT) e Demonstrativo BPA SUS:
+        bpa = gerar_bpa_completo_municipio(db, "2026-11", unidade_saude_id=uni.id)
+        assert "0202010473" in bpa["conteudo_out"]
+        assert "9999900270" not in bpa["conteudo_out"]  # convertido em 0202010473
+        assert "9900000001" not in bpa["conteudo_out"]  # excluído do BPA
+        assert bpa["total_exames"] == 2  # Glicose + Glicose Pós Prandial (1+1)
+        assert bpa["valor_total_estimado"] == 3.70
+
+        demo = obter_demonstrativo_faturamento(db, "2026-11", unidade_saude_id=uni.id)
+        assert demo["quantidade_total_geral"] == 2
+        assert demo["valor_total_ambulatorial"] == 3.70
+        cods_demo = {it["codigo"] for it in demo["itens"]}
+        assert cods_demo == {"0202010473"}
+

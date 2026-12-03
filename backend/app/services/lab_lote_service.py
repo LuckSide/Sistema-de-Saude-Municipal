@@ -194,7 +194,18 @@ def calcular_custo_exames_fila(
     procs_out: list[LabLotePreviaProcedimento] = []
     custo_total = 0.0
 
-    ids_para_buscar = [sid for sid in sigtap_ids if sid not in cache_procs]
+    # A fila codifica quantidade repetindo o mesmo sigtap_id. Agrega para que
+    # o mesmo exame não seja cobrado/autorizado duas vezes (uma linha com
+    # quantidade, em vez de N linhas iguais).
+    qtd_por_sid: dict[int, int] = {}
+    ordem_sids: list[int] = []
+    for sid in sigtap_ids:
+        if sid not in qtd_por_sid:
+            qtd_por_sid[sid] = 0
+            ordem_sids.append(sid)
+        qtd_por_sid[sid] += 1
+
+    ids_para_buscar = [sid for sid in ordem_sids if sid not in cache_procs]
     if ids_para_buscar:
         for p in db.exec(select(SigtapProcedimento).where(SigtapProcedimento.id.in_(ids_para_buscar))).all():
             if p.id is not None:
@@ -202,28 +213,37 @@ def calcular_custo_exames_fila(
 
     dt_ref = data_referencia or date.today()
 
-    for sid in sigtap_ids:
+    for sid in ordem_sids:
         proc = cache_procs.get(sid)
         if not proc:
             continue
+        qtd = qtd_por_sid.get(sid, 1)
         if laboratorio_id:
-            v_un, _, _ = resolver_preco_procedimento(
+            v_un, origem_preco, _ = resolver_preco_procedimento(
                 db, laboratorio_id, sid, dt_ref, proc_padrao=proc
             )
         else:
-            v_un = float(proc.valor_sa or proc.valor_sp or 0.0)
+            v_comb = float(getattr(proc, "valor_combinado", 0.0) or 0.0)
+            if v_comb > 0:
+                v_un = v_comb
+                origem_preco = "combinado_local"
+            else:
+                v_un = float(proc.valor_sa or proc.valor_sp or 0.0)
+                origem_preco = "sigtap_padrao"
         v_un = round(v_un, 2)
+        v_total = round(v_un * qtd, 2)
         procs_out.append(
             LabLotePreviaProcedimento(
                 sigtap_id=proc.id or sid,
                 codigo=proc.codigo,
                 descricao=proc.descricao,
                 valor_unitario=v_un,
-                quantidade=1,
-                valor_total=v_un,
+                origem_preco=origem_preco,
+                quantidade=qtd,
+                valor_total=v_total,
             )
         )
-        custo_total += v_un
+        custo_total += v_total
 
     return round(custo_total, 2), procs_out
 
@@ -373,7 +393,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         )
         pacientes_selecionados.append(item_previa)
         valor_acumulado = round(valor_acumulado + custo_paciente, 2)
-        total_exames += len(procs)
+        total_exames += sum(max(1, int(getattr(p, "quantidade", 1) or 1)) for p in procs)
 
     if not pacientes_selecionados:
         motivos_bloqueio.append("Nenhum paciente pendente com exames SIGTAP válidos foi encontrado na fila.")
@@ -778,7 +798,7 @@ def consolidar_lote_atomico(
 
             selecionados.append({"fila": f, "custo": custo_pac, "procs": procs, "eh_teste": eh_pac_teste})
             valor_acumulado = round(valor_acumulado + custo_pac, 2)
-            total_exames += len(procs)
+            total_exames += sum(max(1, int(getattr(p, "quantidade", 1) or 1)) for p in procs)
 
         if not selecionados:
             raise HTTPException(400, "Nenhum paciente pendente apto para agendamento neste lote.")
@@ -939,9 +959,9 @@ def consolidar_lote_atomico(
                         solicitacao_id=mestre.id,
                         sigtap_id=p_info.sigtap_id,
                         contrato_id=contrato_ativo_id,
-                        quantidade=1,
+                        quantidade=max(1, int(getattr(p_info, "quantidade", 1) or 1)),
                         valor_unitario_aplicado=val_un_item,
-                        origem_preco="contrato_custom" if contrato_ativo_id else "sigtap_padrao",
+                        origem_preco=getattr(p_info, "origem_preco", None) or ("contrato_custom" if contrato_ativo_id else "sigtap_padrao"),
                         status_auditoria="pendente_conferencia",
                     )
                 )

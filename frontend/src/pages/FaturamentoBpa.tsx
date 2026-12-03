@@ -46,6 +46,7 @@ import {
   type UnidadeSaude,
 } from "../services/api";
 import { Badge, Button, Card, Input, Label, Select } from "../components/ui/primitives";
+import MonthPicker from "../components/MonthPicker";
 
 export default function FaturamentoBpa() {
   const mesAtual = useMemo(() => {
@@ -302,34 +303,8 @@ export default function FaturamentoBpa() {
           </div>
 
           {/* Seletor de Competência */}
-          <div className="flex items-center gap-2 bg-white p-1 rounded-xl border border-sus-900/15 shadow-xs">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => mudarMes(-1)}
-              title="Mês anterior"
-              className="!h-8 !px-2.5 text-xs"
-            >
-              ◀
-            </Button>
-            <div className="flex items-center gap-1.5 px-2">
-              <Calendar className="h-4 w-4 text-ink/50" />
-              <input
-                type="month"
-                value={competencia}
-                onChange={(e) => e.target.value && setCompetencia(e.target.value)}
-                className="text-xs font-semibold bg-transparent border-0 focus:ring-0 text-sus-950 cursor-pointer"
-              />
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => mudarMes(1)}
-              title="Próximo mês"
-              className="!h-8 !px-2.5 text-xs"
-            >
-              ▶
-            </Button>
+          <div className="flex items-center gap-2">
+            <MonthPicker value={competencia} onChange={setCompetencia} size="sm" align="right" />
             <Button
               variant="outline"
               size="sm"
@@ -339,7 +314,7 @@ export default function FaturamentoBpa() {
                 if (abaAtiva === "demonstrativo") carregarDemonstrativo();
               }}
               disabled={loading || loadingCriticas}
-              className="ml-1 !h-8 !px-2.5 text-xs border-sus-900/15"
+              className="!h-9 !px-2.5 text-xs border-sus-900/15"
               title="Atualizar dados"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />

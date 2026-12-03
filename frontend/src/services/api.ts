@@ -2684,6 +2684,8 @@ export type FilaPsfItem = {
   criado_em: string;
   sigtap_ids?: number[];
   exames_nomes?: string[];
+  exames_codigos?: string[];
+  exames_quantidades?: number[];
   lote_id?: number | null;
   fila_id?: number | null;
   tipo_fila?: string;
@@ -2734,6 +2736,8 @@ export function mapFila(o: any): FilaPsfItem {
     criado_em: o.data_solicitacao ?? "",
     sigtap_ids: o.sigtap_ids ?? [],
     exames_nomes: o.exames_nomes ?? [],
+    exames_codigos: o.exames_codigos ?? [],
+    exames_quantidades: o.exames_quantidades ?? [],
     lote_id: o.lote_id ?? null,
     fila_id: o.fila_id ?? null,
     tipo_fila: o.tipo_fila ?? o.especialidade ?? "",

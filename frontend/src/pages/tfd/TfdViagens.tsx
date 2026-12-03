@@ -32,6 +32,7 @@ import { Button, Card, Input, Label, Badge, Select } from "../../components/ui/p
 import { useConfirm } from "../../components/ConfirmDialog";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
 import ViagensRecorrentesModal from "../../components/ViagensRecorrentesModal";
 import { copiarTextoClipboard } from "../../utils/clipboard";
@@ -339,15 +340,15 @@ export default function TfdViagens() {
           </Select>
           <div className="flex items-center gap-2">
             <Label className="text-xs text-ink/50">Mês</Label>
-            <Input
-              type="month"
+            <MonthPicker
               value={mesFiltro}
-              onChange={(e) => {
-                const v = e.target.value;
+              onChange={(v) => {
                 setMesFiltro(v);
                 if (v) setAnoFiltro("");
               }}
-              className="w-40"
+              size="sm"
+              allowClear
+              placeholder="Todos os meses"
             />
             <Label className="text-xs text-ink/50">Ano</Label>
             <Select

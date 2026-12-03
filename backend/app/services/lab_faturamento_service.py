@@ -256,6 +256,7 @@ def obter_relatorio_prestador(
         )
 
         sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
+        sigtap_fat_cache: dict[str, Optional[SigtapProcedimento]] = {}
 
         for it in itens_todos:
             if it.status_auditoria == "removido_laboratorio":
@@ -265,10 +266,20 @@ def obter_relatorio_prestador(
                 continue
 
             proc = db.get(SigtapProcedimento, sid)
+            proc_sus = proc
+            if proc:
+                cod_fat = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip()
+                if len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99") and cod_fat != proc.codigo:
+                    if cod_fat not in sigtap_fat_cache:
+                        sigtap_fat_cache[cod_fat] = db.exec(
+                            select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod_fat)
+                        ).first()
+                    if sigtap_fat_cache[cod_fat] is not None:
+                        proc_sus = sigtap_fat_cache[cod_fat]
             v_sa_comp, v_sp_comp, _ = resolver_valor_sigtap_competencia(
-                db, proc, competencia, mapa_comp=sigtap_comp_map
+                db, proc_sus, competencia, mapa_comp=sigtap_comp_map
             )
-            v_sigtap = float(v_sa_comp or v_sp_comp or 0.0) if proc else 0.0
+            v_sigtap = float(v_sa_comp or v_sp_comp or 0.0) if proc_sus else 0.0
             v_contrato = float(it.valor_unitario_aplicado or 0.0)
             origem = it.origem_preco or "sigtap_padrao"
             if v_contrato == 0.0 and proc:

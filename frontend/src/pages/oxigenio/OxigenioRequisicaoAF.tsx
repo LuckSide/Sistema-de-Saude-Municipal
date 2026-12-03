@@ -31,6 +31,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Badge, Input, Label } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 
 export default function OxigenioRequisicaoAF() {
   const [abaAtiva, setAbaAtiva] = useState<"requisicao" | "faturamento">("requisicao");
@@ -409,30 +410,18 @@ export default function OxigenioRequisicaoAF() {
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-slate-700">
                 <Calendar className="w-4 h-4 text-emerald-600" />
-                <span>Mês de Apuração:</span>
+                <span>Competência:</span>
               </div>
-              <select
-                value={mes}
-                onChange={(e) => setMes(Number(e.target.value))}
-                className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white"
-              >
-                {mesesNomes.map((nome, i) => (
-                  <option key={i + 1} value={i + 1}>
-                    {nome}
-                  </option>
-                ))}
-              </select>
-
-              <div className="flex items-center gap-1.5 font-bold text-slate-700 ml-2">
-                <span>Ano:</span>
-              </div>
-              <Input
-                type="number"
-                min="2020"
-                max="2035"
-                value={ano}
-                onChange={(e) => setAno(Number(e.target.value))}
-                className="w-20 px-2 py-1 text-xs"
+              <MonthPicker
+                value={`${ano}-${String(mes).padStart(2, "0")}`}
+                onChange={(ym) => {
+                  const [y, m] = ym.split("-").map(Number);
+                  if (y && m) {
+                    setAno(y);
+                    setMes(m);
+                  }
+                }}
+                size="sm"
               />
 
               <div className="flex items-center gap-1.5 font-bold text-slate-700 ml-2">

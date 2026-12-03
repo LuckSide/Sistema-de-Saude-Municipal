@@ -29,6 +29,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label, Badge, Select } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 export default function ApacFaturamento() {
@@ -199,16 +200,8 @@ export default function ApacFaturamento() {
       <Card className="p-4">
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
           <div className="sm:col-span-4">
-            <Label>Competência SIA (Ano-Mês)</Label>
-            <div className="relative">
-              <Calendar className="w-4 h-4 absolute left-3 top-3 text-ink/40" />
-              <Input
-                type="month"
-                className="pl-9 font-medium"
-                value={competencia}
-                onChange={(e) => setCompetencia(e.target.value)}
-              />
-            </div>
+            <Label>Competência SIA (Mês/Ano)</Label>
+            <MonthPicker value={competencia} onChange={setCompetencia} />
           </div>
 
           <div className="sm:col-span-6">

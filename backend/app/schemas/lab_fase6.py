@@ -213,6 +213,8 @@ class FilaPsfOut(FilaPsfIn):
     paciente_bairro: str = ""
     paciente_municipio: str = ""
     exames_nomes: list[str] = Field(default_factory=list)
+    exames_codigos: list[str] = Field(default_factory=list)
+    exames_quantidades: list[int] = Field(default_factory=list)
     lote_id: int | None = None
     criado_por: str = ""
     criado_por_nome: str = ""
@@ -604,6 +606,7 @@ class LabLotePreviaProcedimento(BaseModel):
     codigo: str
     descricao: str
     valor_unitario: float
+    origem_preco: str = "sigtap_padrao"
     quantidade: int = 1
     valor_total: float
 
