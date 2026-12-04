@@ -560,3 +560,70 @@ def test_nao_duplica_com_mae_placeholder_e_bloqueia_manual(sqlite_session: Sessi
         )
     assert exc.value.status_code == 400
 
+
+
+def test_consolidar_duplicados_migra_unidades_e_recorrentes(sqlite_session: Session):
+    """Regressão: o merge não pode deixar FKs órfãs nem violar unicidade."""
+    from app.models.tfd import (
+        PacienteUnidade,
+        ViagemRecorrente,
+        ViagemRecorrentePaciente,
+    )
+    from app.services.pec_sync import consolidar_pacientes_duplicados
+
+    u1 = UnidadeSaude(nome="UBS A", cnes="1111111")
+    u2 = UnidadeSaude(nome="UBS B", cnes="2222222")
+    master = Paciente(
+        nome="JOSE DA SILVA",
+        cpf="12345678909",
+        nascimento=date(1980, 1, 1),
+        nome_mae="MARIA SILVA",
+    )
+    dup = Paciente(
+        nome="JOSE DA SILVA",
+        cpf="12345678909",
+        nascimento=date(1980, 1, 1),
+        nome_mae="MARIA SILVA",
+    )
+    sqlite_session.add_all([u1, u2, master, dup])
+    sqlite_session.commit()
+    for obj in (u1, u2, master, dup):
+        sqlite_session.refresh(obj)
+
+    # O duplicado compartilha a unidade principal com o master e tem uma extra.
+    sqlite_session.add_all([
+        PacienteUnidade(paciente_id=master.id, unidade_saude_id=u1.id, principal=True),
+        PacienteUnidade(paciente_id=dup.id, unidade_saude_id=u1.id),
+        PacienteUnidade(paciente_id=dup.id, unidade_saude_id=u2.id),
+    ])
+    rec = ViagemRecorrente(nome="Recorrente Teste", destino="BELO HORIZONTE")
+    sqlite_session.add(rec)
+    sqlite_session.commit()
+    sqlite_session.refresh(rec)
+    sqlite_session.add_all([
+        ViagemRecorrentePaciente(recorrente_id=rec.id, paciente_id=master.id),
+        ViagemRecorrentePaciente(recorrente_id=rec.id, paciente_id=dup.id),
+    ])
+    sqlite_session.commit()
+
+    res = consolidar_pacientes_duplicados(
+        sqlite_session, remover_inelegiveis_sem_vinculo=False
+    )
+    assert res["duplicados_mesclados"] == 1
+    assert sqlite_session.get(Paciente, dup.id) is None
+
+    unidades = sqlite_session.exec(
+        select(PacienteUnidade).where(PacienteUnidade.paciente_id == master.id)
+    ).all()
+    assert {u.unidade_saude_id for u in unidades} == {u1.id, u2.id}
+    assert sqlite_session.exec(
+        select(PacienteUnidade).where(PacienteUnidade.paciente_id == dup.id)
+    ).all() == []
+
+    vinculados = sqlite_session.exec(
+        select(ViagemRecorrentePaciente).where(
+            ViagemRecorrentePaciente.recorrente_id == rec.id
+        )
+    ).all()
+    assert len(vinculados) == 1
+    assert vinculados[0].paciente_id == master.id

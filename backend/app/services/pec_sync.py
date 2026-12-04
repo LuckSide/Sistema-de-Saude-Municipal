@@ -71,6 +71,9 @@ _REFERENCIAS_SIMPLES_PACIENTE: tuple[tuple[str, str], ...] = (
     ("tfd_viagem_pacientes", "acompanhante_id"),
     ("tfd_viagem_fila", "paciente_id"),
     ("tfd_viagem_fila", "acompanhante_id"),
+    ("tfd_paciente_unidades", "paciente_id"),
+    ("tfd_viagem_recorrente_pacientes", "paciente_id"),
+    ("tfd_viagem_recorrente_pacientes", "acompanhante_id"),
     ("tfd_pacientes_historico", "paciente_id"),
     ("usuarios", "paciente_id"),
     ("oxigenio_emprestimos", "paciente_id"),
@@ -79,6 +82,13 @@ _REFERENCIAS_SIMPLES_PACIENTE: tuple[tuple[str, str], ...] = (
     ("lab_fila_psf", "paciente_id"),
     ("lab_solic_mestre", "paciente_id"),
     ("lab_solicitacoes", "paciente_id"),
+    ("lab_lote_itens", "paciente_id"),
+    ("lab_resultado_arquivos", "paciente_id"),
+    ("paciente_documentos", "paciente_id"),
+    ("producoes_ambulatoriais", "paciente_id"),
+    ("rmds_devolutiva_eventos", "paciente_id"),
+    ("rnds_envio_logs", "paciente_id"),
+    ("agendamentos_profissionais", "paciente_id"),
     ("whatsapp_logs", "paciente_id"),
     ("apac_solicitacoes", "paciente_id"),
 )
@@ -1324,6 +1334,8 @@ def _mesclar_pacientes(
         )
         migrados += getattr(res, "rowcount", 0) or 0
 
+    _preparar_colisoes_unicas_paciente(db, mid, did, tabelas)
+
     for tabela, col in _REFERENCIAS_SIMPLES_PACIENTE:
         if tabela not in tabelas:
             continue
@@ -1339,6 +1351,36 @@ def _mesclar_pacientes(
     db.delete(dup)
     db.flush()
     return migrados
+
+
+def _preparar_colisoes_unicas_paciente(
+    db: Session, mid: int, did: int, tabelas: set[str]
+) -> None:
+    """Remove vínculos do duplicado que colidiriam com o master em constraints únicas.
+
+    Deve rodar antes do UPDATE genérico de FKs. Sem isso, o merge de duplicados
+    falha em `uq_tfd_paciente_unidade`/`uq_tfd_recorrente_paciente`.
+    """
+    if "tfd_paciente_unidades" in tabelas:
+        db.execute(
+            text(
+                "DELETE FROM tfd_paciente_unidades "
+                "WHERE paciente_id = :did "
+                "AND unidade_saude_id IN ("
+                "SELECT unidade_saude_id FROM tfd_paciente_unidades WHERE paciente_id = :mid)"
+            ),
+            {"did": did, "mid": mid},
+        )
+    if "tfd_viagem_recorrente_pacientes" in tabelas:
+        db.execute(
+            text(
+                "DELETE FROM tfd_viagem_recorrente_pacientes "
+                "WHERE paciente_id = :did "
+                "AND recorrente_id IN ("
+                "SELECT recorrente_id FROM tfd_viagem_recorrente_pacientes WHERE paciente_id = :mid)"
+            ),
+            {"did": did, "mid": mid},
+        )
 
 
 def _executar_lote_updates_fk(
@@ -1583,6 +1625,8 @@ def consolidar_pacientes_duplicados(
             referencias_migradas += getattr(res, "rowcount", 0) or 0
 
         # Migração em lote apenas nas tabelas que realmente apontam para algum `dup_id`
+        for did, mid in dup_to_master.items():
+            _preparar_colisoes_unicas_paciente(db, mid, did, tabelas)
         for tabela, col in _REFERENCIAS_SIMPLES_PACIENTE:
             ids_tab = tabela_ids_map.get((tabela, col))
             if not ids_tab:
@@ -1702,6 +1746,20 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             )
         if res is True:
             is_pg_locked = True
+            # Limpa logs de execuções anteriores que ficaram presos em EM_EXECUCAO.
+            # Como a trava foi adquirida, não existe outra sincronização ativa.
+            try:
+                db.execute(
+                    text(
+                        "UPDATE pec_sync_logs SET status = 'ERRO', finalizado_em = :fim, "
+                        "mensagem = 'Execução anterior interrompida antes de finalizar.' "
+                        "WHERE status = 'EM_EXECUCAO'"
+                    ),
+                    {"fim": datetime.utcnow()},
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
     except Exception:
         pass
 
@@ -1715,6 +1773,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         mensagem="Iniciando sincronização inteligente com e-SUS PEC...",
     )
     db.add(log)
+    log_id: int | None = None
     try:
         cfg = db.exec(select(IntegrationSettings).where(IntegrationSettings.id == 1)).first()
         if cfg:
@@ -1722,6 +1781,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             db.add(cfg)
         db.commit()
         db.refresh(log)
+        log_id = int(log.id) if log.id else None
     except Exception:
         db.rollback()
 
@@ -2267,36 +2327,52 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
     except Exception as e:
         logger.error(f"Erro na sincronização e-SUS PEC: {e}", exc_info=True)
         duracao = round(time.time() - t0, 2)
-        err_msg = "Ocorreu um erro interno durante a sincronizacao."
         try:
             db.rollback()
         except Exception:
             pass
 
-        log.finalizado_em = datetime.utcnow()
-        log.status = "ERRO"
-        log.duracao_segundos = duracao
-        log.mensagem = f"Falha na sincronização: {err_msg}"
-        log.detalhes = str(e)[:2000]
-
+        agora = datetime.utcnow()
         try:
-            db.rollback()
-        except Exception:
-            pass
-        try:
-            cfg = db.exec(select(IntegrationSettings).where(IntegrationSettings.id == 1)).first()
-            if cfg:
-                cfg.pec_sync_ultima_execucao = datetime.utcnow()
-                cfg.pec_sync_ultimo_status = "ERRO"
-                db.add(cfg)
-            db.add(log)
+            if log_id:
+                db.execute(
+                    text(
+                        "UPDATE pec_sync_logs SET finalizado_em = :fim, status = 'ERRO', "
+                        "duracao_segundos = :dur, mensagem = :msg, detalhes = :det "
+                        "WHERE id = :id"
+                    ),
+                    {
+                        "fim": agora,
+                        "dur": duracao,
+                        "msg": "Falha na sincronização: ocorreu um erro interno.",
+                        "det": str(e)[:2000],
+                        "id": log_id,
+                    },
+                )
+            db.execute(
+                text(
+                    "UPDATE integration_settings SET pec_sync_ultima_execucao = :fim, "
+                    "pec_sync_ultimo_status = 'ERRO' WHERE id = 1"
+                ),
+                {"fim": agora},
+            )
             db.commit()
-            db.refresh(log)
         except Exception:
             try:
                 db.rollback()
             except Exception:
                 pass
+
+        if log_id:
+            try:
+                fresco = db.get(PecSyncLog, log_id)
+                if fresco:
+                    return fresco
+            except Exception:
+                try:
+                    db.rollback()
+                except Exception:
+                    pass
         return log
 
     finally:
