@@ -3526,22 +3526,37 @@ def _filtrar_exames_lista(
                     )
                 )
             if nome_cbo:
+                # Nomes comparados por igualdade (sem acento/caixa) para não
+                # confundir especialidades que são substrings uma da outra,
+                # como "Urologista" dentro de "Neurologista".
+                alvos = {nome_cbo.strip().lower()}
                 nome_simples = nome_cbo.replace("Médico ", "").replace("médico ", "").strip()
-                like_cbo_nome = f"%{nome_simples}%"
-                condicoes_cbo.extend([
-                    ExameFila.nome_especialidade.ilike(like_cbo_nome),
-                    ExameFila.especialidade.ilike(like_cbo_nome),
-                    ExameFila.exame.ilike(like_cbo_nome),
-                ])
+                if nome_simples:
+                    alvos.add(nome_simples.lower())
+                condicoes_cbo.append(
+                    and_(
+                        or_(
+                            ExameFila.codigo_especialidade == "",
+                            ExameFila.codigo_especialidade.is_(None),
+                        ),
+                        or_(
+                            func.lower(func.trim(ExameFila.nome_especialidade)).in_(alvos),
+                            func.lower(func.trim(ExameFila.especialidade)).in_(alvos),
+                        ),
+                    )
+                )
             filtros.append(or_(*condicoes_cbo))
         else:
             # Rótulo textual vindo do grupo "ESP:" das opções de filtro.
-            like_esp = f"%{esp_strip}%"
+            alvos = {esp_strip.lower()}
+            if esp_strip.lower().startswith("médico "):
+                alvos.add(esp_strip.lower()[len("médico "):].strip())
+            else:
+                alvos.add(f"médico {esp_strip.lower()}")
             filtros.append(
                 or_(
-                    ExameFila.nome_especialidade.ilike(like_esp),
-                    ExameFila.especialidade.ilike(like_esp),
-                    ExameFila.codigo_especialidade.ilike(like_esp),
+                    func.lower(func.trim(ExameFila.nome_especialidade)).in_(alvos),
+                    func.lower(func.trim(ExameFila.especialidade)).in_(alvos),
                 )
             )
     if isinstance(destino, str) and destino.strip():
