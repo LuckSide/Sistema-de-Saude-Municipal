@@ -2737,6 +2737,7 @@ export type FilaPsfItem = {
   paciente_municipio?: string;
   especialidade?: string;
   unidade_psf: string;
+  medico_id?: number | null;
   medico_solicitante: string;
   medico: string;
   medico_cbo_codigo?: string;
@@ -2790,6 +2791,7 @@ export function mapFila(o: any): FilaPsfItem {
     paciente_municipio: o.paciente_municipio ?? "",
     especialidade: o.especialidade ?? "",
     unidade_psf: o.unidade_psf ?? "",
+    medico_id: o.medico_id ?? null,
     medico_solicitante: o.medico_solicitante ?? o.medico ?? "",
     medico: o.medico ?? o.medico_solicitante ?? "",
     medico_cbo_codigo: o.medico_cbo_codigo ?? "",
@@ -2883,6 +2885,10 @@ export const filaPsfCriar = (p: Record<string, unknown>) =>
       fila_id: (p as any).fila_id ?? undefined,
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
+      medico_id: (p as any).medico_id ?? undefined,
+      medico_solicitante: (p as any).medico_solicitante ?? undefined,
+      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? undefined,
+      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? undefined,
     })
     .then((r) => mapFila(r.data));
 
@@ -2899,6 +2905,10 @@ export const filaPsfAtualizar = (id: number, p: Record<string, unknown>) =>
       fila_id: (p as any).fila_id ?? undefined,
       tipo_fila: (p as any).tipo_fila ?? undefined,
       unidade_saude_id: (p as any).unidade_saude_id ?? undefined,
+      medico_id: (p as any).medico_id ?? undefined,
+      medico_solicitante: (p as any).medico_solicitante ?? undefined,
+      medico_cbo_codigo: (p as any).medico_cbo_codigo ?? undefined,
+      medico_cbo_descricao: (p as any).medico_cbo_descricao ?? undefined,
     })
     .then((r) => mapFila(r.data));
 

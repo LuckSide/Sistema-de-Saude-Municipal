@@ -21,6 +21,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Stethoscope,
   Trash2,
   User,
   UserX,
@@ -33,6 +34,7 @@ import {
   filaPsfListar,
   filaPsfAgendarLote,
   fetchUnidadesSaude,
+  fetchMedicos,
   labsListar,
   labFeriadosListar,
   labSigtap,
@@ -43,6 +45,7 @@ import {
   type FilaPsfItem,
   type LabFeriado,
   type Laboratorio,
+  type Medico,
   type Paciente,
   type SigtapProc,
   type TipoFila,
@@ -66,6 +69,12 @@ import JustificativaCancelamentoModal, {
 import { acoesEfetivas, filtrarTiposFilaPermitidos, podeCancelarPedido, type Acao } from "../../permissoes";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { copiarTextoClipboard } from "../../utils/clipboard";
+import {
+  NOME_MEDICO_UNIDADE,
+  formatarSubMedico,
+  isMedicoGenericoNome,
+  keywordsMedico,
+} from "../../utils/medicos";
 
 function parseIdsRegra(raw?: string | null): number[] {
   if (!raw) return [];
@@ -155,6 +164,7 @@ export default function FilaPsf() {
   );
   const [lista, setLista] = useState<FilaPsfItem[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
+  const [medicos, setMedicos] = useState<Medico[]>([]);
   const [labs, setLabs] = useState<Laboratorio[]>([]);
 
   // Modais
@@ -190,6 +200,10 @@ export default function FilaPsf() {
     tipo_fila: "",
     unidade_psf: "",
     unidade_saude_id: "",
+    medico_id: "",
+    medico_solicitante: "",
+    medico_cbo_codigo: "",
+    medico_cbo_descricao: "",
     prioridade: "rotina",
     data_solicitacao: new Date().toISOString().slice(0, 10),
     data_pedido: new Date().toISOString().slice(0, 10),
@@ -379,6 +393,9 @@ export default function FilaPsf() {
     fetchUnidadesSaude()
       .then((u) => setUnidades(u.filter((x) => x.ativo)))
       .catch(() => {});
+    fetchMedicos({ somente_ativos: true })
+      .then((m) => setMedicos(m.filter((x) => x.ativo)))
+      .catch(() => {});
     labsListar()
       .then((l) => {
         const ativ = l.filter((x) => x.ativo);
@@ -472,6 +489,10 @@ export default function FilaPsf() {
       tipo_fila: filaInitObj?.nome || "",
       unidade_psf: unidInitNome,
       unidade_saude_id: unidInitObj ? String(unidInitObj.id) : (user?.unidade_saude_id ? String(user.unidade_saude_id) : ""),
+      medico_id: "GENERICO_UNIDADE",
+      medico_solicitante: NOME_MEDICO_UNIDADE,
+      medico_cbo_codigo: "",
+      medico_cbo_descricao: "",
       prioridade: "rotina",
       data_solicitacao: new Date().toISOString().slice(0, 10),
       data_pedido: new Date().toISOString().slice(0, 10),
@@ -519,6 +540,17 @@ export default function FilaPsf() {
     const filaObj = filasLab.find(
       (f) => item.fila_id != null && String(f.id) === String(item.fila_id)
     );
+    const nomeMedicoItem = (item.medico_solicitante || item.medico || "").trim();
+    const medItem = medicos.find(
+      (m) =>
+        nomeMedicoItem &&
+        (m.nome || "").trim().toLowerCase() === nomeMedicoItem.toLowerCase(),
+    );
+    const medicoIdForm = medItem
+      ? String(medItem.id)
+      : nomeMedicoItem && nomeMedicoItem !== NOME_MEDICO_UNIDADE
+      ? `NOME:${nomeMedicoItem}`
+      : "GENERICO_UNIDADE";
     setForm({
       paciente_id: String(item.paciente_id),
       fila_id: item.fila_id ? String(item.fila_id) : "",
@@ -529,6 +561,10 @@ export default function FilaPsf() {
         : unidObj
         ? String(unidObj.id)
         : "",
+      medico_id: medicoIdForm,
+      medico_solicitante: medItem?.nome || nomeMedicoItem || NOME_MEDICO_UNIDADE,
+      medico_cbo_codigo: item.medico_cbo_codigo || medItem?.cbo_codigo || "",
+      medico_cbo_descricao: item.medico_cbo_descricao || medItem?.cbo_descricao || "",
       prioridade: item.prioridade || "rotina",
       data_solicitacao: item.data_solicitacao || new Date().toISOString().slice(0, 10),
       data_pedido: item.data_pedido || item.data_solicitacao || new Date().toISOString().slice(0, 10),
@@ -615,6 +651,126 @@ export default function FilaPsf() {
     }));
   }, [unidades, filaFormSel, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, usuarioRestritoUnidade, user?.unidade_saude_id]);
 
+  // Profissionais que podem constar como requisitantes do pedido.
+  // Respeita os médicos liberados na fila e prioriza os vinculados à unidade.
+  const opcoesMedicos = useMemo<ComboOption[]>(() => {
+    const opts: ComboOption[] = [
+      {
+        value: "GENERICO_UNIDADE",
+        label: NOME_MEDICO_UNIDADE,
+        sub: "Padrão da rede municipal",
+      },
+    ];
+    const permitidos = parseIdsRegra(filaFormSel?.medicos_permitidos);
+    const unidId = form.unidade_saude_id ? Number(form.unidade_saude_id) : null;
+    const unidade = unidId ? unidades.find((u) => u.id === unidId) : undefined;
+    const idsUnidade = new Set<number>(unidade?.medicos_ids ?? []);
+    const lista = medicos.filter(
+      (m) =>
+        m.ativo &&
+        !isMedicoGenericoNome(m.nome) &&
+        (permitidos.length === 0 || permitidos.includes(m.id)),
+    );
+    const vinculaUnidade = (m: Medico) =>
+      Boolean(
+        unidId &&
+          (idsUnidade.size > 0
+            ? idsUnidade.has(m.id)
+            : m.unidades_ids?.includes(unidId)),
+      );
+    const daUnidade = unidId ? lista.filter(vinculaUnidade) : [];
+    const outros = lista.filter((m) => !daUnidade.includes(m));
+
+    const push = (m: Medico, sufixo?: string) => {
+      opts.push({
+        value: String(m.id),
+        label: m.nome,
+        sub: formatarSubMedico(m, sufixo ? [sufixo] : []) || undefined,
+        keywords: keywordsMedico(m),
+      });
+    };
+    if (unidId && daUnidade.length > 0) {
+      daUnidade.forEach((m) => push(m, "Vinculado à unidade"));
+      outros.forEach((m) => push(m));
+    } else {
+      lista.forEach((m) => push(m));
+    }
+
+    // Preserva o nome já gravado no pedido mesmo que o profissional não esteja
+    // mais ativo/autorizado na lista atual.
+    const atual = form.medico_solicitante.trim();
+    if (
+      atual &&
+      atual !== NOME_MEDICO_UNIDADE &&
+      !opts.some((o) => o.label.toLowerCase() === atual.toLowerCase())
+    ) {
+      opts.push({
+        value: `NOME:${atual}`,
+        label: atual,
+        sub: "Profissional registrado no pedido",
+      });
+    }
+    return opts;
+  }, [medicos, filaFormSel, form.unidade_saude_id, form.medico_solicitante, unidades]);
+
+  function selecionarMedico(valor: string) {
+    if (valor === "GENERICO_UNIDADE") {
+      setForm((prev) => ({
+        ...prev,
+        medico_id: "GENERICO_UNIDADE",
+        medico_solicitante: NOME_MEDICO_UNIDADE,
+        medico_cbo_codigo: "",
+        medico_cbo_descricao: "",
+      }));
+      return;
+    }
+    if (valor.startsWith("NOME:")) {
+      setForm((prev) => ({
+        ...prev,
+        medico_id: valor,
+        medico_solicitante: valor.slice(5),
+        medico_cbo_codigo: "",
+        medico_cbo_descricao: "",
+      }));
+      return;
+    }
+    const med = medicos.find((m) => String(m.id) === valor);
+    setForm((prev) => ({
+      ...prev,
+      medico_id: valor,
+      medico_solicitante: med?.nome || "",
+      medico_cbo_codigo: med?.cbo_codigo || "",
+      medico_cbo_descricao: med?.cbo_descricao || "",
+    }));
+  }
+
+  function dadosMedicoParaEnvio() {
+    const valor = form.medico_id;
+    if (!valor || valor === "GENERICO_UNIDADE") {
+      return {
+        medico_id: undefined,
+        medico_solicitante: NOME_MEDICO_UNIDADE,
+        medico_cbo_codigo: "",
+        medico_cbo_descricao: "",
+      };
+    }
+    if (valor.startsWith("NOME:")) {
+      return {
+        medico_id: undefined,
+        medico_solicitante: valor.slice(5),
+        medico_cbo_codigo: "",
+        medico_cbo_descricao: "",
+      };
+    }
+    const med = medicos.find((m) => String(m.id) === valor);
+    return {
+      medico_id: Number(valor),
+      medico_solicitante: med?.nome || form.medico_solicitante,
+      medico_cbo_codigo: med?.cbo_codigo || form.medico_cbo_codigo,
+      medico_cbo_descricao: med?.cbo_descricao || form.medico_cbo_descricao,
+    };
+  }
+
   async function salvarPedido() {
     setErro("");
     setOk("");
@@ -669,11 +825,13 @@ export default function FilaPsf() {
     const unidIdNum = form.unidade_saude_id
       ? Number(form.unidade_saude_id)
       : unidMatch?.id;
+    const medicoDados = dadosMedicoParaEnvio();
     try {
       if (itemEditando) {
         await filaPsfAtualizar(itemEditando.id, {
           unidade_psf: form.unidade_psf.trim(),
           unidade_saude_id: unidIdNum,
+          ...medicoDados,
           prioridade: "rotina",
           data_solicitacao: form.data_solicitacao,
           data_pedido: form.data_pedido || form.data_solicitacao,
@@ -691,6 +849,7 @@ export default function FilaPsf() {
           paciente_id: Number(form.paciente_id),
           unidade_psf: form.unidade_psf.trim(),
           unidade_saude_id: unidIdNum,
+          ...medicoDados,
           prioridade: "rotina",
           data_solicitacao: form.data_solicitacao,
           data_pedido: form.data_pedido || form.data_solicitacao,
@@ -1635,6 +1794,28 @@ export default function FilaPsf() {
                             Posto de saúde requisitante.
                           </p>
                         )}
+                      </div>
+
+                      <div>
+                        <div className="flex items-center min-h-[26px] mb-1.5">
+                          <Label className="!mb-0 flex items-center gap-1.5">
+                            <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional Requisitante
+                          </Label>
+                        </div>
+                        <Combobox
+                          value={form.medico_id}
+                          onChange={selecionarMedico}
+                          options={opcoesMedicos}
+                          placeholder="Buscar profissional requisitante…"
+                          searchPlaceholder="Digite o nome do profissional, CRM, CBO ou especialidade…"
+                          emptyText="Nenhum profissional encontrado"
+                          showAll={false}
+                        />
+                        <p className="mt-1 text-[11px] text-ink/50">
+                          {filaFormSel?.medicos_permitidos
+                            ? "Liberado apenas para os profissionais autorizados nesta fila."
+                            : "Padrão: Médico da Unidade / Responsável Técnico."}
+                        </p>
                       </div>
                     </div>
                   </div>
