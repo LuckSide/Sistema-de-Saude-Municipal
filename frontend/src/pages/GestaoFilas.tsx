@@ -275,7 +275,7 @@ export default function GestaoFilas() {
         setEspecialidadesSistema(lista);
       })
       .catch(() => {});
-    sigtapCbos("", undefined, undefined, undefined, 5000)
+    sigtapCbos("", undefined, undefined, undefined, 5000, false)
       .then((lista) => setCbosSigtapCatalogo(Array.isArray(lista) ? lista : []))
       .catch(() => {});
     fetchMedicos({ somente_ativos: true })

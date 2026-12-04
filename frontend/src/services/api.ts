@@ -2535,8 +2535,9 @@ export const sigtapCbos = (
   grupo_codigo?: string,
   subgrupo_codigo?: string,
   limit?: number,
+  incluir_profissionais?: boolean,
 ) =>
-  api.get<SigtapCbo[]>("/api/lab/sigtap/cbos", { params: { procedimento_codigo, q, grupo_codigo, subgrupo_codigo, limit } }).then((r) => r.data);
+  api.get<SigtapCbo[]>("/api/lab/sigtap/cbos", { params: { procedimento_codigo, q, grupo_codigo, subgrupo_codigo, limit, incluir_profissionais } }).then((r) => r.data);
 export const sigtapArvore = (params?: { grupo_codigo?: string; subgrupo_codigo?: string; cbo?: string }) =>
   api.get<SigtapArvore>("/api/lab/sigtap/arvore", { params }).then((r) => r.data);
 export const sigtapAutoSyncStatus = () =>

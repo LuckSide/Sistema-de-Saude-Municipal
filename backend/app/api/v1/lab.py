@@ -428,17 +428,25 @@ def listar_cbos_sigtap(
     subgrupo_codigo: str = Query(default="", max_length=4),
     q: str = Query(default="", max_length=80),
     limit: int = Query(default=1000, ge=1, le=10000),
+    incluir_profissionais: bool = Query(default=True),
     db: Session = Depends(get_db),
     _=Depends(get_current_user),
 ):
-    """CBOs autorizados por procedimento (Tabela Unificada SIGTAP), busca completa em todas as ocupações e profissionais vinculados."""
+    """CBOs autorizados por procedimento (Tabela Unificada SIGTAP), busca completa em todas as ocupações e profissionais vinculados.
+
+    ``incluir_profissionais=false`` devolve apenas o catálogo (CBO + descrição),
+    sem cruzar com a lista de médicos. É o modo usado pelas telas que só precisam
+    preencher um seletor de CBO e evita o custo de matching por profissional.
+    """
+    import re as _re
+
     from app.models.cadastros_saude import Medico
     from app.models.tfd import Especialidade as _Esp
     from app.api.v1.tfd import MAPA_ESPECIALIDADES_CANONICAS
     from app.services.cbo_normalizacao import (
+        chave_semantica_cbo,
         comparar_nomes_cbo,
         limpar_codigo_cbo,
-        profissional_atende_cbo,
         sanitizar_texto_cbo,
     )
 
@@ -447,6 +455,10 @@ def listar_cbos_sigtap(
     sg_cod = (subgrupo_codigo if isinstance(subgrupo_codigo, str) else "").strip()[:4]
     termo_raw = (q if isinstance(q, str) else "").strip()
     p_limit = limit if isinstance(limit, int) and limit > 0 else 1000
+    # O enriquecimento com profissionais é a parte cara (matching de CBO).
+    # No caminho universal sem procedimento, limita o volume para proteger a API.
+    if incluir_profissionais and not cod:
+        p_limit = min(p_limit, 2000)
     termo = sanitizar_texto_cbo(termo_raw)
     out: list[dict] = []
 
@@ -466,24 +478,95 @@ def listar_cbos_sigtap(
         if "motorista" not in (m.nome or "").lower()
     ]
 
-    def _anexar_profissionais(itens: list[dict]) -> list[dict]:
+    def _dados_profissional(m) -> dict:
+        conselho = (
+            f"{m.conselho_tipo or 'CRM'}/{m.conselho_uf or 'MG'} {m.crm}".strip()
+            if m.crm
+            else ""
+        )
+        return {
+            "id": m.id,
+            "nome": m.nome,
+            "cbo_codigo": m.cbo_codigo or "",
+            "conselho": conselho,
+            "especialidades": m.especialidades or m.especialidade or "",
+        }
+
+    def _montar_indice_profissionais() -> dict[str, list[dict]]:
+        """Indexa cada profissional uma única vez pelos CBOs canônicos que atende.
+
+        A implementação anterior comparava cada item do catálogo com todos os
+        médicos usando similaridade de texto (O(itens x médicos)). Com 5.000
+        itens e 383 médicos isso passava de 1,9 milhão de comparações fuzzy e
+        travava um worker por dezenas de minutos. O índice reduz para O(itens).
+        """
+        indice: dict[str, list[dict]] = {}
+        for m in medicos_ativos:
+            dados = _dados_profissional(m)
+            codigos: set[str] = set()
+            cod = limpar_codigo_cbo(getattr(m, "cbo_codigo", ""))
+            if cod:
+                codigos.add(cod)
+            desc_m = (getattr(m, "cbo_descricao", "") or "").strip()
+            if desc_m:
+                _chave, sug = chave_semantica_cbo(desc_m)
+                if sug:
+                    codigos.add(sug)
+            partes = [getattr(m, "especialidade", "") or ""]
+            partes.extend(_re.split(r"[,;/|]", getattr(m, "especialidades", "") or ""))
+            for esp in partes:
+                esp = (esp or "").strip()
+                if not esp:
+                    continue
+                _chave, sug = chave_semantica_cbo(esp)
+                if sug:
+                    codigos.add(sug)
+            for c in codigos:
+                indice.setdefault(c, []).append(dados)
+        return indice
+
+    def _anexar_profissionais(
+        itens: list[dict], indice: dict[str, list[dict]]
+    ) -> list[dict]:
         for item in itens:
-            cbo_cod = item["cbo"]
-            desc_ref = item.get("descricao", "")
-            profs = []
-            for m in medicos_ativos:
-                if profissional_atende_cbo(m, cbo_cod, desc_ref):
-                    conselho = f"{m.conselho_tipo or 'CRM'}/{m.conselho_uf or 'MG'} {m.crm}".strip() if m.crm else ""
-                    profs.append({
-                        "id": m.id,
-                        "nome": m.nome,
-                        "cbo_codigo": m.cbo_codigo or "",
-                        "conselho": conselho,
-                        "especialidades": m.especialidades or m.especialidade or "",
-                    })
+            cod_item = limpar_codigo_cbo(item.get("cbo"))
+            cods = {cod_item} if cod_item else set()
+            _chave, sug = chave_semantica_cbo(item.get("descricao", "") or "")
+            if sug:
+                cods.add(sug)
+            profs: list[dict] = []
+            vistos: set[int] = set()
+            for c in cods:
+                for p in indice.get(c, ()):
+                    pid = p.get("id")
+                    if pid is not None:
+                        if pid in vistos:
+                            continue
+                        vistos.add(pid)
+                    profs.append(p)
             item["total_profissionais"] = len(profs)
             item["profissionais"] = profs
         return itens
+
+    indice_prof = _montar_indice_profissionais() if incluir_profissionais else {}
+
+    def _filtrar_por_termo(itens: list[dict]) -> list[dict]:
+        """Busca textual rápida; só cai na similaridade quando não há match literal."""
+        if not termo:
+            return itens
+        filtrados = [
+            c
+            for c in itens
+            if termo in sanitizar_texto_cbo(c.get("cbo") or "")
+            or termo in sanitizar_texto_cbo(c.get("descricao") or "")
+        ]
+        if filtrados:
+            return filtrados
+        return [
+            c
+            for c in itens
+            if comparar_nomes_cbo(termo_raw, c.get("descricao") or "") >= 0.85
+        ]
 
     def _deduplicar_cbos(itens: list[dict]) -> list[dict]:
         por_cbo: dict[str, dict] = {}
@@ -513,7 +596,10 @@ def listar_cbos_sigtap(
                 )
                 if prefere_nova:
                     por_cbo[cbo_norm] = {"cbo": cbo_norm, "descricao": desc_atual, "origem": orig_atual}
-        return _anexar_profissionais(list(por_cbo.values())[:p_limit])
+        base = list(por_cbo.values())[:p_limit]
+        if not incluir_profissionais:
+            return base
+        return _anexar_profissionais(base, indice_prof)
 
     if cod:
         # Quando um procedimento é informado, traz estritamente os CBOs autorizados para ele no SIGTAP
@@ -523,14 +609,7 @@ def listar_cbos_sigtap(
             out.append({"cbo": c.cbo, "descricao": c.descricao or "", "origem": "sigtap"})
 
         if out:
-            if termo:
-                out = [
-                    c for c in out
-                    if termo in sanitizar_texto_cbo(c["cbo"])
-                    or termo in sanitizar_texto_cbo(c["descricao"])
-                    or comparar_nomes_cbo(termo_raw, c["descricao"]) >= 0.85
-                ]
-            return _deduplicar_cbos(out)
+            return _deduplicar_cbos(_filtrar_por_termo(out))
 
     # Filtro opcional por Área / Subgrupo SIGTAP quando nenhum procedimento específico foi passado
     if not cod and (sg_cod or g_cod):
@@ -574,15 +653,7 @@ def listar_cbos_sigtap(
     for _, cbo_canon, nome_canon in MAPA_ESPECIALIDADES_CANONICAS:
         out.append({"cbo": cbo_canon, "descricao": nome_canon, "origem": "canonico"})
 
-    if termo and out:
-        out = [
-            c for c in out
-            if termo in sanitizar_texto_cbo(c["cbo"])
-            or termo in sanitizar_texto_cbo(c["descricao"])
-            or comparar_nomes_cbo(termo_raw, c["descricao"]) >= 0.85
-        ]
-
-    return _deduplicar_cbos(out)
+    return _deduplicar_cbos(_filtrar_por_termo(out))
 
 
 # ---------- Solicitações ----------
