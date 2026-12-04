@@ -142,14 +142,22 @@ export default function VagasAgenda() {
       const ultimoDia = new Date(ano, mes, 0).getDate();
       const ateData = `${month}-${String(ultimoDia).padStart(2, "0")}`;
 
-      const [g, v, feriadosMes] = await Promise.all([
+      const [g, v, feriadosMes] = await Promise.allSettled([
         vagasGrade(month, undefined, labId ? Number(labId) : undefined),
         vagasListar(`${month}-01`, ateData, labId ? Number(labId) : undefined),
         labFeriadosListar(labId ? Number(labId) : undefined),
       ]);
-      setGrade(g);
-      setFeriados(feriadosMes);
-      const arr = pagData<any>(v);
+      if (g.status === "rejected") {
+        throw g.reason;
+      }
+      setGrade(g.value);
+      // Feriados são complementares ao calendário. Uma falha de permissão ou
+      // indisponibilidade não pode esconder as vagas e impedir o agendamento.
+      setFeriados(feriadosMes.status === "fulfilled" ? feriadosMes.value : []);
+      if (v.status === "rejected") {
+        throw v.reason;
+      }
+      const arr = pagData<any>(v.value);
       setVagasMes(arr.map(mapVaga));
       setErro("");
     } catch {

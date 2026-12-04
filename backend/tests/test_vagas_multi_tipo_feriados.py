@@ -267,6 +267,35 @@ def test_api_criar_e_listar_vaga_com_tipo(db: Session, client: TestClient):
     assert any(item["tipo_marcacao_direta_id"] == tipo.id for item in itens)
 
 
+@pytest.mark.parametrize("tela", ["lab_marcacao", "lab_fila", "lab_recepcao", "lab_agenda"])
+def test_listar_feriados_liberado_para_telas_operacionais(
+    db: Session, client: TestClient, tela: str
+):
+    """Contas operacionais precisam ler feriados sem tomar 403.
+
+    A grade de vagas já é acessível a qualquer usuário autenticado; a lista de
+    feriados complementa o calendário e não pode derrubar a tela de marcação.
+    """
+    user = User(
+        id=2,
+        username=f"operador.{tela}",
+        password_hash="hash",
+        nome=f"Operador {tela}",
+        telas=tela,
+        is_superuser=False,
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    db.commit()
+    app.dependency_overrides[get_current_user_senha_ok] = lambda: user
+    try:
+        r = client.get("/api/exames/feriados", params={"laboratorio_id": 1})
+        assert r.status_code == 200, r.text
+    finally:
+        app.dependency_overrides[get_current_user_senha_ok] = lambda: db.get(User, 1)
+
+
 def test_agendamento_direto_respeita_tipo_da_cota(db: Session):
     tipo_a = _tipo_com_matriz(db, "TIPO A", "TIPO_A", [1])
     tipo_b = _tipo_com_matriz(db, "TIPO B", "TIPO_B", [1])

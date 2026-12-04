@@ -203,17 +203,14 @@ export default function LabMarcacao() {
 
   async function carregarGrade() {
     if (!month) return;
-    try {
-      const [g, fs] = await Promise.all([
-        vagasGrade(month, undefined, labId ? Number(labId) : undefined),
-        labFeriadosListar(labId ? Number(labId) : undefined),
-      ]);
-      setGrade(g);
-      setFeriados(fs);
-    } catch {
-      setGrade([]);
-      setFeriados([]);
-    }
+    const [g, fs] = await Promise.allSettled([
+      vagasGrade(month, undefined, labId ? Number(labId) : undefined),
+      labFeriadosListar(labId ? Number(labId) : undefined),
+    ]);
+    // Grade e vagas são essenciais; feriados apenas complementam o calendário.
+    // Falha em /api/exames/feriados não pode esconder os dias disponíveis.
+    setGrade(g.status === "fulfilled" ? g.value : []);
+    setFeriados(fs.status === "fulfilled" ? fs.value : []);
   }
 
   useEffect(() => {

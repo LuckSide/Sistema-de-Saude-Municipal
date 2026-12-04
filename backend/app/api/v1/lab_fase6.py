@@ -1451,7 +1451,13 @@ def importar_feriados_nacionais(
 def listar_feriados(
     laboratorio_id: int | None = None,
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_vagas", "lab_agenda", "lab")),
+    # Leitura liberada para qualquer tela operacional do laboratório: a lista
+    # de feriados é usada para exibir/bloquear dias no calendário de marcação.
+    _=Depends(
+        need_any_perm(
+            "lab_vagas", "lab_agenda", "lab_marcacao", "lab_fila", "lab_recepcao", "lab"
+        )
+    ),
 ):
     stmt = select(LabFeriadoBloqueio).order_by(LabFeriadoBloqueio.data.asc())
     if laboratorio_id:
