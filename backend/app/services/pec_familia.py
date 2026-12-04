@@ -29,6 +29,36 @@ _TABELAS_FAMILIA = (
     "tb_grau_parentesco",
 )
 
+# Códigos oficiais do LEDI APS (Relação de parentesco com o responsável familiar).
+# Usados como fallback quando a dimensão tb_grau_parentesco está vazia na base.
+_PARENTESCO_LEDI: dict[int, str] = {
+    137: "Cônjuge / Companheiro(a)",
+    138: "Filho(a)",
+    139: "Enteado(a)",
+    140: "Neto(a) / Bisneto(a)",
+    141: "Pai / Mãe",
+    142: "Sogro(a)",
+    143: "Irmão / Irmã",
+    144: "Genro / Nora",
+    145: "Outro parente",
+    146: "Não parente",
+}
+
+
+def _rotulo_parentesco(codigo: Any, responsavel: Any = None) -> str:
+    """Converte o código de parentesco em rótulo legível (fallback local)."""
+    try:
+        cod = int(codigo)
+    except (TypeError, ValueError):
+        cod = None
+    if cod is not None and cod in _PARENTESCO_LEDI:
+        return _PARENTESCO_LEDI[cod]
+    if cod is not None:
+        return f"Código {cod}"
+    if str(responsavel or "").strip().lower() in ("1", "true", "t", "s", "sim"):
+        return "Responsável familiar"
+    return ""
+
 
 def _tabelas_colunas(conn) -> dict[str, set[str]]:
     """Mapeia tabelas x colunas visíveis para o usuário readonly.
@@ -157,6 +187,9 @@ def _buscar_integrantes_nucleo_familiar(
     sel_responsavel = (
         "cnf.st_responsavel::text" if "st_responsavel" in cnf_cols else "NULL"
     )
+    sel_grau = (
+        "cnf.co_grau_parentesco" if "co_grau_parentesco" in cnf_cols else "NULL"
+    )
 
     ordem = ["c.co_seq_cidadao"]
     if "co_seq_cidadao_nucleo_familiar" in cnf_cols:
@@ -167,7 +200,8 @@ def _buscar_integrantes_nucleo_familiar(
             c.co_seq_cidadao, {sel['nome']} AS nome, {sel['social']} AS nome_social,
             {sel['cpf']} AS cpf, {sel['cns']} AS cns, {sel['nasc']} AS nascimento,
             {sel['sexo']} AS sexo, {sel['mae']} AS nome_mae,
-            {sel_parentesco} AS parentesco, {sel_responsavel} AS responsavel
+            {sel_parentesco} AS parentesco, {sel_grau} AS grau_codigo,
+            {sel_responsavel} AS responsavel
         FROM tb_cidadao_nucleo_familiar cnf
         JOIN tb_cidadao c ON c.co_seq_cidadao = cnf.co_cidadao
         {join_gp}
@@ -206,7 +240,8 @@ def _buscar_integrantes_familia_cidadao(
             c.co_seq_cidadao, {sel['nome']} AS nome, {sel['social']} AS nome_social,
             {sel['cpf']} AS cpf, {sel['cns']} AS cns, {sel['nasc']} AS nascimento,
             {sel['sexo']} AS sexo, {sel['mae']} AS nome_mae,
-            {sel_parentesco} AS parentesco, {sel_responsavel} AS responsavel
+            {sel_parentesco} AS parentesco, NULL AS grau_codigo,
+            {sel_responsavel} AS responsavel
         FROM tb_familia_cidadao fc
         JOIN tb_cidadao c ON c.co_seq_cidadao = fc.{col_cid_fc}
         WHERE fc.{col_fam_fc} = :fam
@@ -232,7 +267,7 @@ def _buscar_integrantes_coluna_cidadao(
         SELECT c.co_seq_cidadao, {sel['nome']} AS nome, {sel['social']} AS nome_social,
                {sel['cpf']} AS cpf, {sel['cns']} AS cns, {sel['nasc']} AS nascimento,
                {sel['sexo']} AS sexo, {sel['mae']} AS nome_mae,
-               '' AS parentesco, NULL AS responsavel
+               '' AS parentesco, NULL AS grau_codigo, NULL AS responsavel
         FROM tb_cidadao c
         WHERE c.{col_fam_c} = :fam
         ORDER BY c.co_seq_cidadao DESC
@@ -271,6 +306,10 @@ def _buscar_cabecalho_familia(
 def _normalizar_membros(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     membros = []
     for r in rows:
+        responsavel = str(r.get("responsavel") or "").strip()
+        parentesco = (r.get("parentesco") or "").strip()
+        if not parentesco:
+            parentesco = _rotulo_parentesco(r.get("grau_codigo"), responsavel)
         membros.append(
             {
                 "co_seq_cidadao": int(r.get("co_seq_cidadao") or 0),
@@ -286,8 +325,8 @@ def _normalizar_membros(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ),
                 "sexo": (r.get("sexo") or "").strip(),
                 "nome_mae": (r.get("nome_mae") or "").strip(),
-                "parentesco": (r.get("parentesco") or "").strip(),
-                "responsavel": str(r.get("responsavel") or "").strip(),
+                "parentesco": parentesco,
+                "responsavel": responsavel,
                 "paciente_local_id": None,
             }
         )

@@ -152,6 +152,71 @@ def test_sem_permissao_nas_tabelas_de_familia(monkeypatch):
     assert "GRANT SELECT" in out["motivo"]
 
 
+def test_familia_fallback_parentesco_quando_dimensao_vazia(monkeypatch):
+    meta = {
+        "tb_cidadao": {
+            "co_seq_cidadao",
+            "no_cidadao",
+            "nu_cpf",
+            "nu_cns",
+            "dt_nascimento",
+            "no_sexo",
+            "no_mae",
+        },
+        "tb_cidadao_nucleo_familiar": {
+            "co_seq_cidadao_nucleo_familiar",
+            "co_cidadao",
+            "co_familia",
+            "co_grau_parentesco",
+            "st_responsavel",
+            "dt_ultima_atualizacao",
+        },
+    }
+
+    def handler(sql: str, params: dict):
+        if "FROM tb_cidadao c WHERE" in sql:
+            return [(9001,)]
+        if "SELECT co_familia FROM tb_cidadao_nucleo_familiar" in sql:
+            return [(99,)]
+        if "FROM tb_cidadao_nucleo_familiar cnf" in sql:
+            return [
+                {
+                    "co_seq_cidadao": 9001,
+                    "nome": "MARIA SILVA",
+                    "nome_social": "",
+                    "cpf": "",
+                    "cns": "222",
+                    "nascimento": date(1980, 1, 1),
+                    "sexo": "F",
+                    "nome_mae": "ANA SILVA",
+                    "parentesco": "",
+                    "grau_codigo": None,
+                    "responsavel": "1",
+                },
+                {
+                    "co_seq_cidadao": 9002,
+                    "nome": "JOSE SILVA",
+                    "nome_social": "",
+                    "cpf": "",
+                    "cns": "333",
+                    "nascimento": date(2010, 5, 5),
+                    "sexo": "M",
+                    "nome_mae": "MARIA SILVA",
+                    "parentesco": "",
+                    "grau_codigo": 138,
+                    "responsavel": "0",
+                },
+            ]
+        return []
+
+    _preparar(monkeypatch, meta, handler)
+    out = pf.buscar_familia_pec(_paciente())
+
+    assert out["disponivel"] is True
+    assert out["integrantes"][0]["parentesco"] == "Responsável familiar"
+    assert out["integrantes"][1]["parentesco"] == "Filho(a)"
+
+
 def test_familia_via_tabela_legada_familia_cidadao(monkeypatch):
     meta = {
         "tb_cidadao": {
