@@ -3260,7 +3260,7 @@ def listar_exames(
     fila_id: int | None = Query(default=None),
     tipo_servico_id: int | None = Query(default=None),
     procedimento: str = Query(default="", max_length=150),
-    codigo_especialidade: str = Query(default="", max_length=10),
+    codigo_especialidade: str = Query(default="", max_length=80),
     justificativa: str = Query(default="", max_length=150),
     destino: str = Query(default="", max_length=120),
     unidade_id: int | None = Query(default=None),
@@ -3497,26 +3497,53 @@ def _filtrar_exames_lista(
     if isinstance(justificativa, str) and justificativa.strip():
         filtros.append(ExameFila.justificativa.ilike(f"%{justificativa.strip()}%"))
     if isinstance(codigo_especialidade, str) and codigo_especialidade.strip():
-        cbo_strip = codigo_especialidade.strip()
-        from app.models.lab_exames import SigtapCbo
-        procs_compativeis = {
-            c.procedimento_codigo
-            for c in db.exec(select(SigtapCbo).where(SigtapCbo.cbo == cbo_strip)).all()
-            if c.procedimento_codigo
-        }
-        nome_cbo = CBO_PARA_NOME_CANONICO.get(cbo_strip, "")
-        condicoes_cbo = [ExameFila.codigo_especialidade == cbo_strip]
-        if procs_compativeis:
-            condicoes_cbo.append(ExameFila.codigo_procedimento.in_(procs_compativeis))
-        if nome_cbo:
-            nome_simples = nome_cbo.replace("Médico ", "").replace("médico ", "").strip()
-            like_cbo_nome = f"%{nome_simples}%"
-            condicoes_cbo.extend([
-                ExameFila.nome_especialidade.ilike(like_cbo_nome),
-                ExameFila.especialidade.ilike(like_cbo_nome),
-                ExameFila.exame.ilike(like_cbo_nome),
-            ])
-        filtros.append(or_(*condicoes_cbo))
+        esp_strip = codigo_especialidade.strip()
+        # O filtro "Especialidade (do CBO)" chega como código CBO (ex.: 225265)
+        # ou como rótulo textual quando o pedido não possui CBO preenchido.
+        if _re.fullmatch(r"\d{4,6}", esp_strip):
+            cbo_strip = esp_strip
+            from app.models.lab_exames import SigtapCbo
+
+            procs_compativeis = {
+                c.procedimento_codigo
+                for c in db.exec(select(SigtapCbo).where(SigtapCbo.cbo == cbo_strip)).all()
+                if c.procedimento_codigo
+            }
+            nome_cbo = CBO_PARA_NOME_CANONICO.get(cbo_strip, "")
+            condicoes_cbo = [ExameFila.codigo_especialidade == cbo_strip]
+            if procs_compativeis:
+                # Compatibilidade SIGTAP só vale como fallback para pedidos sem
+                # CBO. Códigos compartilhados (ex.: 0301010072 - consulta
+                # especializada) são compatíveis com TODOS os CBOs; usá-los sem
+                # essa trava fazia o filtro devolver a fila inteira (2.523).
+                condicoes_cbo.append(
+                    and_(
+                        or_(
+                            ExameFila.codigo_especialidade == "",
+                            ExameFila.codigo_especialidade.is_(None),
+                        ),
+                        ExameFila.codigo_procedimento.in_(procs_compativeis),
+                    )
+                )
+            if nome_cbo:
+                nome_simples = nome_cbo.replace("Médico ", "").replace("médico ", "").strip()
+                like_cbo_nome = f"%{nome_simples}%"
+                condicoes_cbo.extend([
+                    ExameFila.nome_especialidade.ilike(like_cbo_nome),
+                    ExameFila.especialidade.ilike(like_cbo_nome),
+                    ExameFila.exame.ilike(like_cbo_nome),
+                ])
+            filtros.append(or_(*condicoes_cbo))
+        else:
+            # Rótulo textual vindo do grupo "ESP:" das opções de filtro.
+            like_esp = f"%{esp_strip}%"
+            filtros.append(
+                or_(
+                    ExameFila.nome_especialidade.ilike(like_esp),
+                    ExameFila.especialidade.ilike(like_esp),
+                    ExameFila.codigo_especialidade.ilike(like_esp),
+                )
+            )
     if isinstance(destino, str) and destino.strip():
         filtros.append(ExameFila.destino.ilike(f"%{destino}%"))
     if isinstance(data_de, str) and data_de:
@@ -3766,7 +3793,7 @@ def exportar_fila(
     fila_id: int | None = Query(default=None),
     tipo_servico_id: int | None = Query(default=None),
     procedimento: str = Query(default="", max_length=150),
-    codigo_especialidade: str = Query(default="", max_length=10),
+    codigo_especialidade: str = Query(default="", max_length=80),
     justificativa: str = Query(default="", max_length=150),
     destino: str = Query(default="", max_length=120),
     unidade_id: int | None = Query(default=None),
