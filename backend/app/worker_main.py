@@ -18,6 +18,10 @@ import sys
 import threading
 
 from app.services.pec_worker import iniciar_worker_pec, parar_worker_pec
+from app.services.rnds_rmds_worker import (
+    iniciar_worker_rnds_rmds,
+    parar_worker_rnds_rmds,
+)
 from app.services.sigtap_worker import iniciar_worker_sigtap, parar_worker_sigtap
 from app.services.startup_hygiene import iniciar_higienizacao_startup
 from app.services.whatsapp_reminder_worker import (
@@ -53,6 +57,7 @@ def main() -> int:
     iniciar_worker_pec()
     iniciar_worker_sigtap()
     iniciar_worker_lembretes_whatsapp()
+    iniciar_worker_rnds_rmds()
     iniciar_higienizacao_startup()
 
     while not parar.is_set():
@@ -61,6 +66,7 @@ def main() -> int:
     parar_worker_pec()
     parar_worker_sigtap()
     parar_worker_lembretes_whatsapp()
+    parar_worker_rnds_rmds()
     try:
         from app.services.pec_tunnel import parar_tunel
 
