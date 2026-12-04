@@ -368,12 +368,31 @@ def remover_lab(
             f"Não é possível excluir permanentemente o laboratório '{lab.nome}' pois existem {solics_count} solicitação(ões) de exame vinculadas a ele. Utilize a opção 'Desativar' para preservar o histórico médico.",
         )
 
-    # Verifica se existem fechamentos financeiros
-    fechamentos_count = db.exec(select(func.count(LabFechamentoFaturamento.id)).where(LabFechamentoFaturamento.laboratorio_id == lid)).one()
-    if fechamentos_count > 0:
+    # Fechamentos financeiros: bloqueia apenas se houver produção/valores.
+    # Fechamentos vazios (criados automaticamente ou por tentativa de apuração)
+    # não devem impedir a limpeza de um laboratório sem lançamentos.
+    fechamentos = list(
+        db.exec(
+            select(LabFechamentoFaturamento).where(
+                LabFechamentoFaturamento.laboratorio_id == lid
+            )
+        ).all()
+    )
+    fechamentos_com_producao = [
+        f
+        for f in fechamentos
+        if int(f.qtd_solicitacoes or 0) > 0
+        or int(f.qtd_exames or 0) > 0
+        or float(f.valor_total_apurado or 0) > 0
+        or float(f.valor_total_glosado or 0) > 0
+        or float(f.valor_total_aprovado or 0) > 0
+    ]
+    if fechamentos_com_producao:
         raise HTTPException(
             400,
-            f"Não é possível excluir permanentemente o laboratório '{lab.nome}' pois existem {fechamentos_count} fechamento(s) de faturamento vinculados a ele. Utilize a opção 'Desativar'.",
+            f"Não é possível excluir permanentemente o laboratório '{lab.nome}' pois existem "
+            f"{len(fechamentos_com_producao)} fechamento(s) de faturamento com produção/valores "
+            "vinculados a ele. Utilize a opção 'Desativar' para preservar o histórico financeiro.",
         )
 
     # Remove vínculos em ordem topológica segura
@@ -391,6 +410,13 @@ def remover_lab(
     if fpo_ids:
         db.exec(delete(LabFPOItem).where(col(LabFPOItem.fpo_id).in_(fpo_ids)))
     db.exec(delete(LabFPOCompetencia).where(LabFPOCompetencia.laboratorio_id == lid))
+
+    # Fechamentos vazios podem ser removidos; os com produção já bloquearam acima.
+    db.exec(
+        delete(LabFechamentoFaturamento).where(
+            LabFechamentoFaturamento.laboratorio_id == lid
+        )
+    )
 
     contrato_ids = [r for r in db.exec(select(LabContrato.id).where(LabContrato.laboratorio_id == lid)).all() if r is not None]
     if contrato_ids:

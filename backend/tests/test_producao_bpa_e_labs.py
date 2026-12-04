@@ -23,6 +23,7 @@ from app.models.lab_fase6 import (
     LabContrato,
     LabContratoPrecoCustomizado,
     LabFeriadoBloqueio,
+    LabFechamentoFaturamento,
     LabFPOCompetencia,
     LabFPOItem,
     LabLoteArtefato,
@@ -736,3 +737,72 @@ def test_lab_edicao_preserva_snapshot_e_acesso_e_exclusao_permanente(ctx):
     assert session.get(Laboratorio, lab2_id) is None
     session.refresh(fila)
     assert fila.lote_id is None
+
+
+def test_exclusao_permanente_lab_com_fechamento_vazio(ctx):
+    """Fechamento financeiro sem produção não pode impedir a exclusão do laboratório."""
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+
+    r_lab = client.post(
+        "/api/exames/laboratorios",
+        json={"nome": "Lab Sem Producao", "criar_usuario_acesso": False},
+    )
+    assert r_lab.status_code == 201, r_lab.text
+    lab_id = r_lab.json()["id"]
+
+    fechamento = LabFechamentoFaturamento(
+        laboratorio_id=lab_id,
+        competencia="2026-11",
+        qtd_solicitacoes=0,
+        qtd_exames=0,
+        valor_total_apurado=0.0,
+        valor_total_glosado=0.0,
+        valor_total_aprovado=0.0,
+        status="em_apuracao",
+    )
+    session.add(fechamento)
+    session.commit()
+
+    # Fechamento vazio: exclusão permitida e o fechamento também é removido.
+    r_del = client.delete(
+        f"/api/exames/laboratorios/{lab_id}",
+        params={"permanente": True},
+    )
+    assert r_del.status_code == 204, r_del.text
+    assert session.get(Laboratorio, lab_id) is None
+    assert session.get(LabFechamentoFaturamento, fechamento.id) is None
+
+
+def test_exclusao_permanente_lab_com_fechamento_produzido_bloqueia(ctx):
+    """Fechamento com produção/valor continua bloqueando a exclusão física."""
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+
+    r_lab = client.post(
+        "/api/exames/laboratorios",
+        json={"nome": "Lab Com Producao", "criar_usuario_acesso": False},
+    )
+    assert r_lab.status_code == 201, r_lab.text
+    lab_id = r_lab.json()["id"]
+
+    session.add(
+        LabFechamentoFaturamento(
+            laboratorio_id=lab_id,
+            competencia="2026-11",
+            qtd_solicitacoes=1,
+            qtd_exames=1,
+            valor_total_apurado=10.0,
+            valor_total_aprovado=10.0,
+            status="aguardando_aprovacao",
+        )
+    )
+    session.commit()
+
+    r_del = client.delete(
+        f"/api/exames/laboratorios/{lab_id}",
+        params={"permanente": True},
+    )
+    assert r_del.status_code == 400
+    assert "fechamento" in r_del.json()["detail"].lower()
+    assert session.get(Laboratorio, lab_id) is not None
