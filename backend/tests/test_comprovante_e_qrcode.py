@@ -192,26 +192,30 @@ def test_geradores_aleatorios_nao_procedurais(session: Session):
         gerar_protocolo_lab_aleatorio,
     )
 
+    # Padrão único: 6 dígitos; quando o espaço numérico esgota, 6 caracteres
+    # começando por letra (ex.: A7K2Q9), sempre com o mesmo tamanho.
+    padrao = re.compile(r"^(PR|SL)-([0-9]{6}|[A-Z][0-9A-Z]{5})$")
+
     prontuarios = [gerar_prontuario_aleatorio(session) for _ in range(30)]
     assert len(set(prontuarios)) == 30
     for p in prontuarios:
-        # Fallback criptográfico é PR-<8 hex> quando os 6/7/8 dígitos esgotam.
-        assert re.match(r"^PR-(\d{6,8}|[0-9A-F]{8})$", p)
+        assert padrao.match(p) and p.startswith("PR-")
 
     exames = [gerar_exame_curto_aleatorio(session) for _ in range(30)]
     assert len(set(exames)) == 30
     for e in exames:
-        assert re.match(r"^SL-(\d{6,8}|[0-9A-F]{8})$", e)
+        assert padrao.match(e) and e.startswith("SL-")
 
     pedidos = [gerar_numero_pedido_aleatorio(session) for _ in range(30)]
     assert len(set(pedidos)) == 30
     for ped in pedidos:
-        assert re.match(r"^SL-\d{4}-(\d{6,8}|[0-9A-F]{8})$", ped)
+        assert padrao.match(ped) and ped.startswith("SL-")
+        assert len(ped) == 9
 
     protocolos = [gerar_protocolo_lab_aleatorio() for _ in range(30)]
     assert len(set(protocolos)) == 30
     for proto in protocolos:
-        assert re.match(r"^SL-(\d{6,8}|[0-9A-F]{6,8})$", proto)
+        assert padrao.match(proto) and proto.startswith("SL-")
 
 
 def test_fila_psf_com_exames_sigtap_e_data_solicitacao(session: Session):

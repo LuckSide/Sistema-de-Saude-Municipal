@@ -3630,6 +3630,7 @@ def _filtrar_exames_lista(
                 str(e.id).zfill(6),
                 e.codigo_curto or "",
                 e.numero_pedido or "",
+                getattr(e, "codigo_legado", "") or "",
                 str(e.paciente_id),
                 pront,
                 pront_num,
@@ -6505,6 +6506,7 @@ def emitir_comprovante_por_pedido(
             or_(
                 ExameFila.numero_pedido == numero_pedido,
                 ExameFila.codigo_curto == numero_pedido,
+                ExameFila.codigo_legado == numero_pedido,
             ),
             ExameFila.ativo == True,
         ).order_by(desc(ExameFila.id))
@@ -6559,6 +6561,7 @@ def leitura_rapida_qr(
             or_(
                 ExameFila.codigo_curto == termo,
                 ExameFila.numero_pedido == termo,
+                ExameFila.codigo_legado == termo,
                 ExameFila.public_token == termo,
             ),
             ExameFila.ativo == True,

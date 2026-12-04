@@ -2501,7 +2501,7 @@ export default function FilaExames() {
                 </div>
                 <div>
                   <Label>Número do Pedido</Label>
-                  <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: SL-2611-123456" />
+                  <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: SL-123456" />
                   <p className="mt-1 text-xs text-ink/50">Gerado automaticamente se vazio e mantido do lançamento até a conclusão.</p>
                 </div>
               </div>

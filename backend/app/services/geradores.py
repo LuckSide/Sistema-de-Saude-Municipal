@@ -1,15 +1,29 @@
 """Geradores criptograficamente aleatórios de identificadores do sistema.
 
 Garante que prontuários (`PR-XXXXXX`) e números de solicitação/pedido
-(`SL-XXXXXX`, `SL-AAMM-XXXXXX`, `LAB-AAMM-XXXXXX`) sejam SEMPRE gerados com
-números aleatórios (`secrets.randbelow`) verificados contra colisões no banco,
-nunca de forma procedural/sequencial a partir do `id` ou `co_seq_cidadao_pec`.
+(`SL-XXXXXX`) sejam SEMPRE gerados com números aleatórios
+(`secrets.randbelow`) verificados contra colisões no banco, nunca de forma
+procedural/sequencial a partir do `id` ou `co_seq_cidadao_pec`.
+
+Padrão único do sistema: `SL-XXXXXX` em fila, laboratório e exames de sangue.
+
+Fallback de esgotamento: enquanto houver números de 6 dígitos livres, o código
+é `SL-######`. Quando esse espaço praticamente acaba, o sistema passa a usar
+letras mantendo o MESMO tamanho (6 caracteres), por exemplo `SL-A7K2Q9`.
+Assim o código nunca cresce para 7/8 dígitos.
 """
 
 import secrets
-from datetime import date, datetime
+import string
+from datetime import date
 from typing import Any
+from sqlalchemy import or_
 from sqlmodel import Session, select
+
+# 36 símbolos (0-9 + A-Z). O primeiro caractere do sufixo alfabético é sempre
+# uma letra, o que o distingue visualmente do formato numérico.
+_ALFABETO_ALNUM = string.digits + string.ascii_uppercase
+_ALFABETO_LETRAS = string.ascii_uppercase
 
 
 def _gerar_digitos_aleatorios(digitos: int = 6) -> str:
@@ -17,6 +31,45 @@ def _gerar_digitos_aleatorios(digitos: int = 6) -> str:
     minimo = 10 ** (digitos - 1)
     alcance = 9 * minimo
     return str(minimo + secrets.randbelow(alcance))
+
+
+def _sufixo_numerico() -> str:
+    """Sufixo de 6 dígitos (espaço de 900.000 combinações)."""
+    return _gerar_digitos_aleatorios(6)
+
+
+def _sufixo_alfanumerico() -> str:
+    """Sufixo de 6 caracteres começando por letra (ex.: ``A7K2Q9``).
+
+    Mantém o código no mesmo tamanho do formato numérico; só é usado quando o
+    espaço numérico de 6 dígitos está esgotado (ou praticamente esgotado).
+    """
+    return secrets.choice(_ALFABETO_LETRAS) + "".join(
+        secrets.choice(_ALFABETO_ALNUM) for _ in range(5)
+    )
+
+
+def _gerar_codigo_curto(prefixo: str, disponivel, *, tentativas: int = 100) -> str:
+    """Gera ``prefixo + sufixo de 6 caracteres`` único.
+
+    Primeiro tenta apenas dígitos. Se não achar um número livre em
+    ``tentativas`` sorteios (o que indica espaço numérico esgotado), passa a
+    usar letras sem aumentar o tamanho do código.
+    """
+    for _ in range(tentativas):
+        cod = f"{prefixo}{_sufixo_numerico()}"
+        if disponivel(cod):
+            return cod
+    for _ in range(tentativas):
+        cod = f"{prefixo}{_sufixo_alfanumerico()}"
+        if disponivel(cod):
+            return cod
+    # Espaço alfanumérico é gigantesco (26 * 36^5); segue tentando para nunca
+    # devolver um código repetido ou maior que o padrão.
+    while True:
+        cod = f"{prefixo}{_sufixo_alfanumerico()}"
+        if disponivel(cod):
+            return cod
 
 
 def gerar_prontuario_aleatorio(
@@ -30,21 +83,18 @@ def gerar_prontuario_aleatorio(
     Quando `usados` (set em memória) ou `db` são fornecidos, garante unicidade.
     """
     _ = pac_id  # mantido apenas na assinatura por compatibilidade; nunca usado na geração
-    for digitos in (6, 7, 8):
-        for _ in range(40):
-            cod = f"PR-{_gerar_digitos_aleatorios(digitos)}"
-            if usados is not None and cod in usados:
-                continue
-            if db is not None:
-                from app.models.tfd import Paciente
-                if db.exec(select(Paciente.id).where(Paciente.codigo_prontuario == cod)).first():
-                    if usados is not None:
-                        usados.add(cod)
-                    continue
-            if usados is not None:
-                usados.add(cod)
-            return cod
-    cod = f"PR-{secrets.token_hex(4).upper()}"
+
+    def disponivel(cod: str) -> bool:
+        if usados is not None and cod in usados:
+            return False
+        if db is not None:
+            from app.models.tfd import Paciente
+
+            if db.exec(select(Paciente.id).where(Paciente.codigo_prontuario == cod)).first():
+                return False
+        return True
+
+    cod = _gerar_codigo_curto("PR-", disponivel)
     if usados is not None:
         usados.add(cod)
     return cod
@@ -90,21 +140,26 @@ def gerar_exame_curto_aleatorio(
 ) -> str:
     """Gera código curto aleatório e imutável para solicitação no formato `SL-XXXXXX`."""
     _ = exame_id  # nunca deriva sequencialmente do ID
-    for digitos in (6, 7, 8):
-        for _ in range(40):
-            cod = f"SL-{_gerar_digitos_aleatorios(digitos)}"
-            if usados is not None and cod in usados:
-                continue
-            if db is not None:
-                from app.models.tfd import ExameFila
-                if db.exec(select(ExameFila.id).where(ExameFila.codigo_curto == cod)).first():
-                    if usados is not None:
-                        usados.add(cod)
-                    continue
-            if usados is not None:
-                usados.add(cod)
-            return cod
-    cod = f"SL-{secrets.token_hex(4).upper()}"
+
+    def disponivel(cod: str) -> bool:
+        if usados is not None and cod in usados:
+            return False
+        if db is not None:
+            from app.models.tfd import ExameFila
+
+            if db.exec(
+                select(ExameFila.id).where(
+                    or_(
+                        ExameFila.codigo_curto == cod,
+                        ExameFila.numero_pedido == cod,
+                        ExameFila.codigo_legado == cod,
+                    )
+                )
+            ).first():
+                return False
+        return True
+
+    cod = _gerar_codigo_curto("SL-", disponivel)
     if usados is not None:
         usados.add(cod)
     return cod
@@ -112,43 +167,50 @@ def gerar_exame_curto_aleatorio(
 
 def gerar_numero_pedido_aleatorio(
     db: Session | None = None,
-    prefixo_ano_mes: bool = True,
+    prefixo_ano_mes: bool = False,
     usados: set[str] | None = None,
 ) -> str:
-    """Gera um número de solicitação/pedido aleatório com prefixo `SL` (ex.: `SL-2611-482917`)."""
-    ym = datetime.now().strftime("%y%m")
-    prefixo = f"SL-{ym}" if prefixo_ano_mes else "SL"
-    for digitos in (6, 7, 8):
-        for _ in range(40):
-            cod = f"{prefixo}-{_gerar_digitos_aleatorios(digitos)}"
-            if usados is not None and cod in usados:
-                continue
-            if db is not None:
-                from app.models.tfd import ExameFila
-                if db.exec(
-                    select(ExameFila.id).where(
-                        (ExameFila.numero_pedido == cod) | (ExameFila.codigo_curto == cod)
+    """Gera um número de solicitação/pedido aleatório no padrão único `SL-XXXXXX`.
+
+    O padrão antigo com ano/mês (`SL-AAMM-XXXXXX`) foi descontinuado para que
+    fila, laboratório e exames de sangue usem o MESMO formato curto, mais fácil
+    de ditar/teclar no balcão. O parâmetro ``prefixo_ano_mes`` é aceito apenas
+    por compatibilidade e não altera mais o formato.
+    """
+    _ = prefixo_ano_mes
+
+    def disponivel(cod: str) -> bool:
+        if usados is not None and cod in usados:
+            return False
+        if db is not None:
+            from app.models.tfd import ExameFila
+
+            if db.exec(
+                select(ExameFila.id).where(
+                    or_(
+                        ExameFila.numero_pedido == cod,
+                        ExameFila.codigo_curto == cod,
+                        ExameFila.codigo_legado == cod,
                     )
+                )
+            ).first():
+                return False
+            try:
+                from app.models.lab_fase6 import FilaPsf, SolicitacaoMestre
+
+                if db.exec(
+                    select(SolicitacaoMestre.id).where(
+                        SolicitacaoMestre.codigo_solicitacao == cod
+                    )
+                ).first() or db.exec(
+                    select(FilaPsf.id).where(FilaPsf.codigo_solicitacao == cod)
                 ).first():
-                    if usados is not None:
-                        usados.add(cod)
-                    continue
-                try:
-                    from app.models.lab_fase6 import FilaPsf, SolicitacaoMestre
-                    if db.exec(
-                        select(SolicitacaoMestre.id).where(SolicitacaoMestre.codigo_solicitacao == cod)
-                    ).first() or db.exec(
-                        select(FilaPsf.id).where(FilaPsf.codigo_solicitacao == cod)
-                    ).first():
-                        if usados is not None:
-                            usados.add(cod)
-                        continue
-                except Exception:
-                    pass
-            if usados is not None:
-                usados.add(cod)
-            return cod
-    cod = f"{prefixo}-{secrets.token_hex(4).upper()}"
+                    return False
+            except Exception:
+                pass
+        return True
+
+    cod = _gerar_codigo_curto("SL-", disponivel)
     if usados is not None:
         usados.add(cod)
     return cod
@@ -162,41 +224,41 @@ def gerar_protocolo_lab_aleatorio(
 ) -> str:
     """Gera protocolo/número de solicitação laboratorial compacto (`SL-XXXXXX`) alinhado às demais filas."""
     _ = data_agendada, mestre_id  # nunca deriva sequencialmente do ID
-    for digitos in (6, 7, 8):
-        for _ in range(40):
-            cod = f"SL-{_gerar_digitos_aleatorios(digitos)}"
-            if usados is not None and cod in usados:
-                continue
-            if db is not None:
-                try:
-                    from app.models.lab_fase6 import FilaPsf, SolicitacaoMestre
-                    if db.exec(
-                        select(SolicitacaoMestre.id).where(SolicitacaoMestre.codigo_solicitacao == cod)
-                    ).first():
-                        if usados is not None:
-                            usados.add(cod)
-                        continue
-                    if db.exec(
-                        select(FilaPsf.id).where(FilaPsf.codigo_solicitacao == cod)
-                    ).first():
-                        if usados is not None:
-                            usados.add(cod)
-                        continue
-                    from app.models.tfd import ExameFila
-                    if db.exec(
-                        select(ExameFila.id).where(
-                            (ExameFila.codigo_curto == cod) | (ExameFila.numero_pedido == cod)
+
+    def disponivel(cod: str) -> bool:
+        if usados is not None and cod in usados:
+            return False
+        if db is not None:
+            try:
+                from app.models.lab_fase6 import FilaPsf, SolicitacaoMestre
+
+                if db.exec(
+                    select(SolicitacaoMestre.id).where(
+                        SolicitacaoMestre.codigo_solicitacao == cod
+                    )
+                ).first():
+                    return False
+                if db.exec(
+                    select(FilaPsf.id).where(FilaPsf.codigo_solicitacao == cod)
+                ).first():
+                    return False
+                from app.models.tfd import ExameFila
+
+                if db.exec(
+                    select(ExameFila.id).where(
+                        or_(
+                            ExameFila.codigo_curto == cod,
+                            ExameFila.numero_pedido == cod,
+                            ExameFila.codigo_legado == cod,
                         )
-                    ).first():
-                        if usados is not None:
-                            usados.add(cod)
-                        continue
-                except Exception:
-                    pass
-            if usados is not None:
-                usados.add(cod)
-            return cod
-    cod = f"SL-{secrets.token_hex(3).upper()}"
+                    )
+                ).first():
+                    return False
+            except Exception:
+                pass
+        return True
+
+    cod = _gerar_codigo_curto("SL-", disponivel)
     if usados is not None:
         usados.add(cod)
     return cod

@@ -145,12 +145,12 @@ def test_geradores_aleatorios_nao_sao_procedurais():
     assert len(set(nums_sl)) >= 18
 
     pedidos = [gerar_numero_pedido_aleatorio(None) for _ in range(20)]
-    assert all(re.match(r"^SL-\d{4}-\d{6}$", p) for p in pedidos)
+    assert all(re.match(r"^SL-\d{6}$", p) for p in pedidos)
     assert len(set(pedidos)) >= 18
 
     prots = [gerar_protocolo_lab_aleatorio(date(2026, 11, 20), mestre_id=i) for i in range(1, 21)]
-    assert all(re.match(r"^SL-2611-\d{6}$", p) for p in prots)
-    assert "SL-2611-000001" not in prots
+    assert all(re.match(r"^SL-\d{6}$", p) for p in prots)
+    assert "SL-000001" not in prots
     assert len(set(prots)) >= 18
 
 

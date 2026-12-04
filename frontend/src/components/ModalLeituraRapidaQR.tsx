@@ -164,7 +164,7 @@ export default function ModalLeituraRapidaQR({
                   value={codigoInput}
                   onChange={(e) => setCodigoInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="SL-2611-123456, SL-123456, link ou aponte o leitor..."
+                  placeholder="SL-123456, link ou aponte o leitor..."
                   className="w-full rounded-xl border border-sus-900/20 bg-white px-3.5 py-2.5 font-mono text-sm text-sus-950 shadow-inner focus:border-teal focus:outline-none focus:ring-2 focus:ring-teal/20"
                 />
               </div>

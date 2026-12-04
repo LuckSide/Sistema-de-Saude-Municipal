@@ -25,6 +25,21 @@ engine = create_engine(
 )
 
 
+def _sufixo_codigo_curto_alfabetico() -> str:
+    """Sufixo de 6 caracteres começando por letra (ex.: ``A7K2Q9``).
+
+    Usado apenas quando o espaço numérico de 6 dígitos está esgotado, para que
+    o código continue curto em vez de crescer para 7/8 dígitos.
+    """
+    import secrets as _sec
+    import string as _string
+
+    alnum = _string.digits + _string.ascii_uppercase
+    return _sec.choice(_string.ascii_uppercase) + "".join(
+        _sec.choice(alnum) for _ in range(5)
+    )
+
+
 def _sincronizar_colunas_faltantes(target_engine) -> None:
     """Adiciona automaticamente colunas dos modelos SQLModel ausentes em bancos antigos.
 
@@ -86,7 +101,7 @@ def _sincronizar_colunas_faltantes(target_engine) -> None:
 
 
 def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
-    """Converte códigos legados ``PED-*`` em códigos oficiais ``SL-AAMM-XXXXXX``.
+    """Converte códigos legados ``PED-*`` em códigos oficiais ``SL-XXXXXX``.
 
     Aditivo e idempotente: apenas linhas cujo valor começa com ``PED-`` são
     tocadas. Todas as linhas que compartilham o mesmo código antigo recebem o
@@ -100,7 +115,6 @@ def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
     existe para permitir testes unitários em SQLite.
     """
     import secrets as _sec
-    from datetime import datetime as _dt
 
     stats = {"tfd_exames_fila": 0, "lab_solic_mestre": 0, "lab_fila_psf": 0}
     try:
@@ -165,19 +179,16 @@ def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
         except Exception:
             pass
 
-    ym = _dt.now().strftime("%y%m")
-
     def _novo_codigo() -> str:
-        for digitos in (6, 7, 8):
-            minimo = 10 ** (digitos - 1)
-            alcance = 9 * minimo
-            for _ in range(40):
-                cand = f"SL-{ym}-{minimo + _sec.randbelow(alcance)}"
-                if cand not in usados:
-                    usados.add(cand)
-                    return cand
+        # Padrão único: 6 dígitos enquanto houver espaço; depois letras no
+        # mesmo tamanho (nunca cresce para 7/8 dígitos).
+        for _ in range(80):
+            cand = f"SL-{100000 + _sec.randbelow(900000)}"
+            if cand not in usados:
+                usados.add(cand)
+                return cand
         while True:
-            cand = f"SL-{ym}-{_sec.token_hex(4).upper()}"
+            cand = f"SL-{_sufixo_codigo_curto_alfabetico()}"
             if cand not in usados:
                 usados.add(cand)
                 return cand
@@ -208,6 +219,169 @@ def _backfill_ped_para_sl(conn, *, force: bool = False) -> dict[str, int]:
     return stats
 
 
+def _codigo_tfd_fora_do_padrao(valor) -> bool:
+    """True para códigos TFD no formato antigo com ano/mês (ex.: SL-2611-165256)."""
+    import re as _re
+
+    s = str(valor or "").strip().upper()
+    return bool(_re.match(r"^SL-\d{4}-", s))
+
+
+def _migrar_codigos_tfd_para_curto(conn, *, force: bool = False) -> dict[str, int]:
+    """Padroniza ``numero_pedido``/``codigo_curto`` da fila TFD em ``SL-XXXXXX``.
+
+    Aditivo e idempotente:
+    * códigos antigos com ano/mês são substituídos pelo MESMO código curto em
+      todas as linhas do mesmo pedido (preserva o agrupamento de exames irmãos);
+    * o valor antigo é guardado em ``codigo_legado`` para que comprovantes já
+      impressos continuem sendo encontrados no balcão;
+    * nenhuma tabela ou coluna é removida.
+    """
+    import secrets as _sec
+
+    stats = {"codigos_migrados": 0, "linhas_atualizadas": 0}
+    try:
+        if not force and conn.dialect.name != "postgresql":
+            return stats
+        insp = inspect(conn)
+        if "tfd_exames_fila" not in set(insp.get_table_names()):
+            return stats
+        cols = {c["name"] for c in insp.get_columns("tfd_exames_fila")}
+        if "numero_pedido" not in cols or "codigo_curto" not in cols:
+            return stats
+        if "codigo_legado" not in cols:
+            try:
+                with conn.begin_nested():
+                    conn.execute(
+                        text("ALTER TABLE tfd_exames_fila ADD COLUMN codigo_legado VARCHAR(60) DEFAULT '' NOT NULL")
+                    )
+                    conn.execute(
+                        text("CREATE INDEX IF NOT EXISTS ix_tfd_exames_fila_codigo_legado ON tfd_exames_fila (codigo_legado)")
+                    )
+            except Exception:
+                pass
+            try:
+                cols = {c["name"] for c in insp.get_columns("tfd_exames_fila")}
+            except Exception:
+                cols = set()
+        tem_legado = "codigo_legado" in cols
+
+        rows = conn.execute(
+            text(
+                "SELECT id, numero_pedido, codigo_curto"
+                + (", codigo_legado" if tem_legado else "")
+                + " FROM tfd_exames_fila"
+            )
+        ).all()
+
+        usados: set[str] = set()
+        antigos: set[str] = set()
+        for row in rows:
+            num = str(row[1] or "").strip().upper()
+            cur = str(row[2] or "").strip().upper()
+            for valor in (num, cur):
+                if valor:
+                    usados.add(valor)
+            if tem_legado:
+                leg = str(row[3] or "").strip().upper()
+                if leg:
+                    usados.add(leg)
+            canonico = num or cur
+            if _codigo_tfd_fora_do_padrao(canonico):
+                antigos.add(canonico)
+            elif _codigo_tfd_fora_do_padrao(cur) and not _codigo_tfd_fora_do_padrao(num):
+                antigos.add(cur)
+
+        # Evita colisão cruzada com os códigos do laboratório.
+        try:
+            tabelas = set(insp.get_table_names())
+            for tabela in ("lab_fila_psf", "lab_solic_mestre"):
+                if tabela not in tabelas:
+                    continue
+                try:
+                    cols_lab = {c["name"] for c in insp.get_columns(tabela)}
+                except Exception:
+                    continue
+                if "codigo_solicitacao" not in cols_lab:
+                    continue
+                for (valor,) in conn.execute(
+                    text(
+                        f"SELECT codigo_solicitacao FROM {tabela} "
+                        "WHERE codigo_solicitacao IS NOT NULL AND codigo_solicitacao != ''"
+                    )
+                ).all():
+                    if valor:
+                        usados.add(str(valor).strip().upper())
+        except Exception:
+            pass
+
+        if not antigos:
+            return stats
+
+        def _novo_codigo() -> str:
+            # 6 dígitos enquanto houver espaço; depois letras no mesmo tamanho.
+            for _ in range(80):
+                cand = f"SL-{100000 + _sec.randbelow(900000)}"
+                if cand not in usados:
+                    usados.add(cand)
+                    return cand
+            while True:
+                cand = f"SL-{_sufixo_codigo_curto_alfabetico()}"
+                if cand not in usados:
+                    usados.add(cand)
+                    return cand
+
+        mapa = {antigo: _novo_codigo() for antigo in sorted(antigos)}
+        stats["codigos_migrados"] = len(mapa)
+
+        for row in rows:
+            eid = int(row[0])
+            num = str(row[1] or "").strip().upper()
+            cur = str(row[2] or "").strip().upper()
+            leg_atual = str(row[3] or "").strip().upper() if tem_legado else ""
+
+            longos = [v for v in (num, cur) if v and _codigo_tfd_fora_do_padrao(v)]
+            if not longos:
+                continue
+            # Se um dos campos já está no padrão curto, ele é preservado.
+            curtos = [v for v in (num, cur) if v and not _codigo_tfd_fora_do_padrao(v)]
+            if curtos:
+                alvo = curtos[0]
+            else:
+                alvo = mapa.get(num) or mapa.get(cur)
+            if not alvo:
+                continue
+            leg_final = leg_atual or longos[0]
+            if num == alvo and cur == alvo and (not tem_legado or leg_atual == leg_final):
+                continue
+            try:
+                with conn.begin_nested():
+                    if tem_legado:
+                        conn.execute(
+                            text(
+                                "UPDATE tfd_exames_fila "
+                                "SET numero_pedido = :alvo, codigo_curto = :alvo, codigo_legado = :leg "
+                                "WHERE id = :eid"
+                            ),
+                            {"alvo": alvo, "leg": leg_final, "eid": eid},
+                        )
+                    else:
+                        conn.execute(
+                            text(
+                                "UPDATE tfd_exames_fila "
+                                "SET numero_pedido = :alvo, codigo_curto = :alvo "
+                                "WHERE id = :eid"
+                            ),
+                            {"alvo": alvo, "eid": eid},
+                        )
+                stats["linhas_atualizadas"] += 1
+            except Exception as exc:
+                _session_log.warning("Aviso ao migrar código TFD id=%s: %s", eid, exc)
+    except Exception as exc:
+        _session_log.warning("Aviso na migração de códigos TFD para SL-XXXXXX: %s", exc)
+    return stats
+
+
 def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[str, int]:
     """Sincroniza os identificadores legados de pedidos de forma idempotente.
 
@@ -225,7 +399,6 @@ def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[s
     no PostgreSQL, dentro do ``advisory_lock`` de ``init_db``.
     """
     import secrets as _sec
-    from datetime import datetime as _dt
 
     stats = {
         "tfd_exames_fila": 0,
@@ -310,7 +483,6 @@ def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[s
                     if r[0]
                 }
             )
-            ym = _dt.now().strftime("%y%m")
             pendentes = conn.execute(
                 text(
                     "SELECT id FROM tfd_exames_fila "
@@ -320,14 +492,15 @@ def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[s
                 )
             ).all()
             for (eid,) in pendentes:
+                # Padrão único: SL-XXXXXX (sem ano/mês).
                 cod = ""
                 for _ in range(40):
-                    cand = f"SL-{ym}-{100000 + _sec.randbelow(900000)}"
+                    cand = f"SL-{100000 + _sec.randbelow(900000)}"
                     if cand not in usados:
                         cod = cand
                         break
                 if not cod:
-                    cod = f"SL-{ym}-{_sec.token_hex(4).upper()}"
+                    cod = f"SL-{_sufixo_codigo_curto_alfabetico()}"
                 usados.add(cod)
                 stats["tfd_exames_fila"] += _exec(
                     "UPDATE tfd_exames_fila SET numero_pedido = :cod, codigo_curto = :cod "
@@ -410,7 +583,7 @@ def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[s
                         cod = cand
                         break
                 if not cod:
-                    cod = f"SL-{_sec.token_hex(4).upper()}"
+                    cod = f"SL-{_sufixo_codigo_curto_alfabetico()}"
                 usados_lab.add(cod)
                 stats["lab_fila_psf"] += _exec(
                     "UPDATE lab_fila_psf SET codigo_solicitacao = :cod "
@@ -469,7 +642,7 @@ def _sincronizar_identificadores_legados(conn, *, force: bool = False) -> dict[s
                         cod = cand
                         break
                 if not cod:
-                    cod = f"SL-{_sec.token_hex(4).upper()}"
+                    cod = f"SL-{_sufixo_codigo_curto_alfabetico()}"
                 usados_m.add(cod)
                 stats["lab_solic_mestre"] += _exec(
                     "UPDATE lab_solic_mestre SET codigo_solicitacao = :cod "
@@ -724,7 +897,7 @@ def _init_db_impl() -> None:
                         usados_ex.add(cand)
                         break
                 if not cod:
-                    cod = f"SL-{_sec.token_hex(4).upper()}"
+                    cod = f"SL-{_sufixo_codigo_curto_alfabetico()}"
                 conn.execute(
                     text("UPDATE tfd_exames_fila SET codigo_curto = :cod WHERE id = :eid"),
                     {"cod": cod, "eid": eid},
@@ -764,7 +937,7 @@ def _init_db_impl() -> None:
                         usados_pr.add(cand)
                         break
                 if not cod:
-                    cod = f"PR-{_sec.token_hex(4).upper()}"
+                    cod = f"PR-{_sufixo_codigo_curto_alfabetico()}"
                 conn.execute(
                     text("UPDATE tfd_pacientes SET codigo_prontuario = :cod WHERE id = :pid"),
                     {"cod": cod, "pid": pid},
@@ -1865,8 +2038,6 @@ def _init_db_impl() -> None:
             # Backfill aleatório para solicitações laboratoriais sem codigo_solicitacao
             try:
                 import secrets as _sec
-                from datetime import datetime as _dt
-                ym_atual = _dt.now().strftime("%y%m")
                 usados_sl = {
                     str(r[0])
                     for r in conn.execute(
@@ -1876,17 +2047,17 @@ def _init_db_impl() -> None:
                 pend_sl = conn.execute(
                     text("SELECT id, data_agendada FROM lab_solic_mestre WHERE (codigo_solicitacao IS NULL OR codigo_solicitacao = '') AND id IS NOT NULL LIMIT 10000")
                 ).all()
-                for sid, dt_ag in pend_sl:
-                    ym_row = dt_ag.strftime("%y%m") if hasattr(dt_ag, "strftime") else (str(dt_ag)[2:4] + str(dt_ag)[5:7] if dt_ag and len(str(dt_ag)) >= 7 else ym_atual)
+                for sid, _dt_ag in pend_sl:
+                    # Padrão único: SL-XXXXXX (sem ano/mês).
                     cod = ""
                     for _ in range(30):
-                        cand = f"SL-{ym_row}-{100000 + _sec.randbelow(900000)}"
+                        cand = f"SL-{100000 + _sec.randbelow(900000)}"
                         if cand not in usados_sl:
                             cod = cand
                             usados_sl.add(cand)
                             break
                     if not cod:
-                        cod = f"SL-{ym_row}-{_sec.token_hex(4).upper()}"
+                        cod = f"SL-{_sufixo_codigo_curto_alfabetico()}"
                     conn.execute(
                         text("UPDATE lab_solic_mestre SET codigo_solicitacao = :cod WHERE id = :sid"),
                         {"cod": cod, "sid": sid},
@@ -1894,11 +2065,18 @@ def _init_db_impl() -> None:
             except Exception:
                 pass
 
-        # Backfill idempotente: códigos legados PED-* -> SL-AAMM-XXXXXX (preserva agrupamento)
+        # Backfill idempotente: códigos legados PED-* -> SL-XXXXXX (preserva agrupamento)
         try:
             _backfill_ped_para_sl(conn)
         except Exception as exc_ped_sl:
             _session_log.warning("Aviso no backfill PED->SL: %s", exc_ped_sl)
+
+        # Padronização única da fila TFD: SL-AAMM-XXXXXX -> SL-XXXXXX,
+        # guardando o código antigo em codigo_legado para leitura de comprovantes.
+        try:
+            _migrar_codigos_tfd_para_curto(conn)
+        except Exception as exc_cod_tfd:
+            _session_log.warning("Aviso na migração de códigos TFD: %s", exc_cod_tfd)
 
         # Colunas adicionais para Contratos, Agendas e Tipos de Serviço
         try:

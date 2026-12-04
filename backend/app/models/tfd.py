@@ -334,6 +334,9 @@ class ExameFila(SQLModel, table=True):
     public_token: str = Field(default="", max_length=64, index=True)
     codigo_curto: str = Field(default="", max_length=30, index=True)  # espelho legado do numero_pedido
     numero_pedido: str = Field(default="", max_length=30, index=True)  # identificador canônico do pedido
+    # Código no formato antigo (ex.: SL-2611-165256), preservado apenas para
+    # leitura de comprovantes/QR já impressos depois da padronização em SL-XXXXXX.
+    codigo_legado: str = Field(default="", max_length=60, index=True)
     created_at: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False)),

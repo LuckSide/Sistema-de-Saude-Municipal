@@ -1,4 +1,4 @@
-"""Testes do backfill idempotente de códigos legados ``PED-*`` -> ``SL-AAMM-XXXXXX``."""
+"""Testes do backfill idempotente de códigos legados ``PED-*`` -> ``SL-XXXXXX``."""
 
 import re
 from datetime import date
@@ -43,7 +43,7 @@ def test_backfill_ped_para_sl_preserva_agrupamento_e_e_idempotente(session: Sess
 
     pedido_a = "PED-20261130-684808"
     pedido_b = "PED-20261130-111111"
-    oficial = "SL-2611-900001"
+    oficial = "SL-900001"
 
     # Grupo A: 3 exames no mesmo pedido legado.
     for i in range(3):
@@ -107,7 +107,7 @@ def test_backfill_ped_para_sl_preserva_agrupamento_e_e_idempotente(session: Sess
     assert stats["lab_solic_mestre"] == 2
     assert stats["lab_fila_psf"] == 1
 
-    padrao_sl = re.compile(r"^SL-\d{4}-(\d{6,8}|[0-9A-F]{8})$")
+    padrao_sl = re.compile(r"^SL-(\d{6,8}|[0-9A-F]{8})$")
 
     exames_a = session.exec(select(ExameFila).where(ExameFila.exame.like("EXAME A %"))).all()
     exames_b = session.exec(select(ExameFila).where(ExameFila.exame.like("EXAME B %"))).all()

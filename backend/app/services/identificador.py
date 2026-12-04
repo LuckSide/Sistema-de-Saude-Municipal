@@ -5,6 +5,9 @@ O sistema manteve, por compatibilidade histórica, dois campos paralelos em
 ``codigo_solicitacao`` no laboratório. A partir da unificação, o número do
 pedido é gerado **uma única vez** e replicado nos campos legados, sem que
 agendamento, recepção, edição ou comprovantes criem um segundo número.
+
+Padrão único de exibição/digitação: ``SL-XXXXXX`` (6 caracteres). Códigos no
+formato antigo com ano/mês ficam em ``codigo_legado`` apenas para leitura.
 """
 
 from __future__ import annotations

@@ -85,20 +85,17 @@ function hojeISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-/** Código SL no formato oficial SL-YYMM-XXXXXX (6 dígitos aleatórios). */
+/** Código SL no padrão único do sistema: SL-XXXXXX (6 dígitos aleatórios). */
 function gerarNumeroPedidoSL(): string {
-  const agora = new Date();
-  const yy = String(agora.getFullYear()).slice(-2);
-  const mm = String(agora.getMonth() + 1).padStart(2, "0");
   let sufixo = "";
   try {
     const bytes = new Uint32Array(1);
     crypto.getRandomValues(bytes);
-    sufixo = String(bytes[0] % 1_000_000).padStart(6, "0");
+    sufixo = String(100000 + (bytes[0] % 900000));
   } catch {
-    sufixo = String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0");
+    sufixo = String(100000 + Math.floor(Math.random() * 900000));
   }
-  return `SL-${yy}${mm}-${sufixo}`;
+  return `SL-${sufixo}`;
 }
 
 function normalizarTexto(texto: string): string {
