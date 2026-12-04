@@ -6,6 +6,7 @@ import { Button } from "./ui/primitives";
 import BotaoWhatsApp from "./BotaoWhatsApp";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { gerarQrDataUri } from "../utils/qrSvg";
+import { printDocumentIsolated } from "../utils/printDocument";
 
 interface ComprovanteExameModalProps {
   solicitacaoId?: number | null;
@@ -173,7 +174,18 @@ export default function ComprovanteExameModal({
       }
     };
     window.addEventListener("afterprint", restaurarAposImpressao);
-    window.print();
+
+    // Imprime somente o comprovante em um documento isolado. O window.print()
+    // direto imprimia a aplicação inteira (menus, overlays e animações), o que
+    // gerava um spool enorme e fazia a impressora ficar recebendo dados sem
+    // concluir os comprovantes.
+    const alvo = document.getElementById("area-comprovante-print");
+    const isolado = printDocumentIsolated(alvo, {
+      title: codigoDocumento || undefined,
+    });
+    if (!isolado) {
+      window.print();
+    }
   };
 
   const backdrop = useBackdropClose(onClose);
@@ -255,8 +267,10 @@ export default function ComprovanteExameModal({
             border: none !important;
             font-size: 11px !important;
             line-height: 1.25 !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
+            /* Não usar "break-inside: avoid" no documento inteiro: se passar
+               de uma folha o navegador gera páginas extras/em branco. */
+            page-break-inside: auto !important;
+            break-inside: auto !important;
           }
           .no-print {
             display: none !important;

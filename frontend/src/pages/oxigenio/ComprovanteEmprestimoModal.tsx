@@ -19,6 +19,7 @@ import {
   type ItemEmprestimo,
 } from "../../services/api";
 import { Button } from "../../components/ui/primitives";
+import { printDocumentIsolated } from "../../utils/printDocument";
 
 interface ComprovanteModalProps {
   emprestimoId: number | null;
@@ -53,7 +54,11 @@ export default function ComprovanteEmprestimoModal({
   if (!emprestimoId) return null;
 
   const handlePrint = () => {
-    window.print();
+    const ok = printDocumentIsolated(
+      document.getElementById("comprovante-a4-impressao"),
+      { title: dados?.codigo_termo || "comprovante" },
+    );
+    if (!ok) window.print();
   };
 
   return createPortal(
