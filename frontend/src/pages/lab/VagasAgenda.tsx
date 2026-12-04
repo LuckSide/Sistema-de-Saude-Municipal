@@ -21,6 +21,7 @@ import {
   labFeriadoCriar,
   labFeriadoExcluir,
   labFeriadosListar,
+  labFeriadosNacionaisImportar,
   labSigtap,
   labSolicitacaoAlterarStatus,
   labSolicitacaoTransferir,
@@ -35,7 +36,7 @@ import {
   vagasExcluir,
   vagasGrade,
   vagasListar,
-  vagasLoteMes,
+  vagasLoteMesMulti,
   type FilaPsfItem,
   type LabFeriado,
   type LabTipoMarcacaoDireta,
@@ -74,6 +75,7 @@ export default function VagasAgenda() {
   const [vagaDiretas, setVagaDiretas] = useState("0");
 
   const [vagaTipoServico, setVagaTipoServico] = useState("rotina");
+  const [vagaTipoMarcacaoId, setVagaTipoMarcacaoId] = useState("");
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
   const [carregando, setCarregando] = useState(false);
@@ -99,15 +101,21 @@ export default function VagasAgenda() {
   const [novoFeriadoLabId, setNovoFeriadoLabId] = useState("");
   const [salvandoFeriado, setSalvandoFeriado] = useState(false);
   const [feriadoEditId, setFeriadoEditId] = useState<number | null>(null);
+  const [feedbackFeriado, setFeedbackFeriado] = useState("");
+  const [anoFeriadosNacionais, setAnoFeriadosNacionais] = useState(() =>
+    String(new Date().getFullYear()),
+  );
+  const [importandoNacionais, setImportandoNacionais] = useState(false);
 
   // Liberação em Lote no Mês
   const [modalLote, setModalLote] = useState(false);
   const [modalAgend, setModalAgend] = useState(false);
-  const [loteLab, setLoteLab] = useState("");
   const [loteMes, setLoteMes] = useState(() => new Date().toISOString().slice(0, 7));
   const [loteDiretas, setLoteDiretas] = useState("0");
+  const [loteTipoMarcacaoId, setLoteTipoMarcacaoId] = useState("");
+  const [loteQtdPorLab, setLoteQtdPorLab] = useState<Record<string, string>>({});
+  const [loteLabsSel, setLoteLabsSel] = useState<Record<string, boolean>>({});
 
-  const [loteTipoServico, setLoteTipoServico] = useState("rotina");
   const [loteSemFds, setLoteSemFds] = useState(true);
   const [loteBloquearFeriados, setLoteBloquearFeriados] = useState(true);
   const [loteBusy, setLoteBusy] = useState(false);
@@ -173,6 +181,18 @@ export default function VagasAgenda() {
     const ids = new Set(tipoSelecionado.laboratorios_permitidos_ids ?? []);
     return labs.filter((l) => ids.has(l.id));
   }, [labs, tipoSelecionado]);
+
+  const tipoLoteSelecionado = useMemo(
+    () => tiposMarcacao.find((t) => String(t.id) === loteTipoMarcacaoId) || null,
+    [tiposMarcacao, loteTipoMarcacaoId],
+  );
+
+  const labsLoteDisponiveis = useMemo(() => {
+    if (!tipoLoteSelecionado) return labs;
+    const ids = new Set(tipoLoteSelecionado.laboratorios_permitidos_ids ?? []);
+    if (ids.size === 0) return labs;
+    return labs.filter((l) => ids.has(l.id));
+  }, [labs, tipoLoteSelecionado]);
 
   useEffect(() => {
     if (!tipoSelecionado) return;
@@ -355,6 +375,7 @@ export default function VagasAgenda() {
     const v = vagaPorDia.get(d);
     setVagaDiretas(String(v?.vagas_diretas_totais || 0));
     setVagaTipoServico((v?.tipo_servico as string) || "rotina");
+    setVagaTipoMarcacaoId(v?.tipo_marcacao_direta_id ? String(v.tipo_marcacao_direta_id) : "");
     setErro("");
     setOk("");
   }
@@ -485,6 +506,7 @@ export default function VagasAgenda() {
         vagas_diretas_totais: diretas,
         vagas_fila_totais: 0,
         tipo_servico: vagaTipoServico,
+        tipo_marcacao_direta_id: vagaTipoMarcacaoId ? Number(vagaTipoMarcacaoId) : null,
       };
       if (vagaDiaSel) {
         await vagasAtualizar(vagaDiaSel.id, payload);
@@ -522,40 +544,114 @@ export default function VagasAgenda() {
     setErro("");
   }
 
+  function abrirModalLote() {
+    setLoteMes(month);
+    setLoteTipoMarcacaoId("");
+    setErro("");
+    const qtds: Record<string, string> = {};
+    const selecionados: Record<string, boolean> = {};
+    for (const l of labs) {
+      qtds[String(l.id)] = loteDiretas || "0";
+      selecionados[String(l.id)] = true;
+    }
+    setLoteQtdPorLab(qtds);
+    setLoteLabsSel(selecionados);
+    setModalLote(true);
+  }
+
+  function alterarTipoLote(tipoId: string) {
+    setLoteTipoMarcacaoId(tipoId);
+    const tipo = tiposMarcacao.find((t) => String(t.id) === tipoId) || null;
+    const ids = new Set(tipo?.laboratorios_permitidos_ids ?? []);
+    setLoteLabsSel((atual) => {
+      const proximo = { ...atual };
+      for (const l of labs) {
+        const permitido = !tipo || ids.size === 0 || ids.has(l.id);
+        proximo[String(l.id)] = permitido ? (atual[String(l.id)] ?? true) : false;
+      }
+      return proximo;
+    });
+    setLoteQtdPorLab((atual) => {
+      const proximo = { ...atual };
+      for (const l of labs) {
+        if (proximo[String(l.id)] === undefined) proximo[String(l.id)] = loteDiretas || "0";
+      }
+      return proximo;
+    });
+  }
+
+  function aplicarPadraoLote() {
+    const qtd = loteDiretas;
+    setLoteQtdPorLab((atual) => {
+      const proximo = { ...atual };
+      for (const l of labsLoteDisponiveis) {
+        if (loteLabsSel[String(l.id)]) proximo[String(l.id)] = qtd;
+      }
+      return proximo;
+    });
+  }
+
+  function alternarLabLote(id: number) {
+    const chave = String(id);
+    const marcar = !loteLabsSel[chave];
+    setLoteLabsSel((atual) => ({ ...atual, [chave]: marcar }));
+    if (marcar && loteQtdPorLab[chave] === undefined) {
+      setLoteQtdPorLab((atual) => ({ ...atual, [chave]: loteDiretas || "0" }));
+    }
+  }
+
   async function salvarLote() {
     setErro("");
     setOk("");
-    const diretas = Number(loteDiretas);
-    if (
-      !loteLab || !/^\d{4}-(0[1-9]|1[0-2])$/.test(loteMes) ||
-      !Number.isFinite(diretas) || diretas < 0 || diretas > 1000
-    ) {
-      setErro("Laboratório, mês/ano e quantitativo de vagas diretas (0..1000) são obrigatórios.");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(loteMes)) {
+      setErro("Informe um mês/ano de referência válido.");
       return;
+    }
+    if (tiposMarcacao.length > 0 && !loteTipoMarcacaoId) {
+      setErro("Selecione o tipo de marcação direta que será liberado.");
+      return;
+    }
+    const selecionados = labsLoteDisponiveis.filter((l) => loteLabsSel[String(l.id)]);
+    if (selecionados.length === 0) {
+      setErro("Selecione pelo menos um laboratório para liberar vagas.");
+      return;
+    }
+    for (const lab of selecionados) {
+      const qtd = Number(loteQtdPorLab[String(lab.id)]);
+      if (!Number.isFinite(qtd) || qtd < 0 || qtd > 1000) {
+        setErro(`Informe de 0 a 1000 vagas/dia para o laboratório ${lab.nome}.`);
+        return;
+      }
     }
     setLoteBusy(true);
     try {
       const [ano, mes] = loteMes.split("-").map(Number);
-      const r = await vagasLoteMes({
-        laboratorio_id: Number(loteLab),
+      const r = await vagasLoteMesMulti({
         ano,
         mes,
-        // Liberação mensal exclusiva de agendamento direto. A fila abre
-        // automaticamente as vagas no ato da marcação.
-        vagas_diarias: diretas,
-        vagas_diretas_diarias: diretas,
-        vagas_fila_diarias: 0,
+        tipo_marcacao_direta_id: loteTipoMarcacaoId ? Number(loteTipoMarcacaoId) : null,
+        laboratorios: selecionados.map((lab) => {
+          const qtd = Number(loteQtdPorLab[String(lab.id)]);
+          return {
+            laboratorio_id: lab.id,
+            vagas_diarias: qtd,
+            vagas_diretas_diarias: qtd,
+          };
+        }),
         ignorar_fins_semana: loteSemFds,
         bloquear_feriados: loteBloquearFeriados,
-        tipo_servico: loteTipoServico,
       });
       setModalLote(false);
+      const tipo = tiposMarcacao.find((t) => String(t.id) === loteTipoMarcacaoId);
       setOk(
-        `Mês ${r.mes_ref} liberado p/ ${r.laboratorio_nome}: ${r.criadas} criadas, ${r.atualizadas} atualizadas${
-          r.mantidas_conflito ? `, ${r.mantidas_conflito} mantida(s) com agendamentos` : ""
-        }${r.ignoradas_fim_semana ? `, ${r.ignoradas_fim_semana} fim de semana ignorados` : ""}${
-          r.ignoradas_passado ? `, ${r.ignoradas_passado} dia(s) passado(s) ignorados` : ""
-        }.`
+        `Mês ${r.mes_ref} liberado${tipo ? ` para ${tipo.nome}` : ""} em ${r.laboratorios.length} laboratório(s): ` +
+          `${r.total_criadas} criadas, ${r.total_atualizadas} atualizadas` +
+          (r.total_mantidas_conflito ? `, ${r.total_mantidas_conflito} mantida(s) com agendamentos` : "") +
+          (r.total_mantidas_tipo ? `, ${r.total_mantidas_tipo} com tipo de outro lançamento preservado` : "") +
+          (r.total_ignoradas_fim_semana ? `, ${r.total_ignoradas_fim_semana} fim de semana ignorados` : "") +
+          (r.total_ignoradas_feriados ? `, ${r.total_ignoradas_feriados} feriado(s) ignorado(s)` : "") +
+          (r.total_ignoradas_passado ? `, ${r.total_ignoradas_passado} dia(s) passado(s) ignorados` : "") +
+          ".",
       );
       await carregar();
     } catch (e: any) {
@@ -684,6 +780,29 @@ export default function VagasAgenda() {
     }
   }
 
+  async function importarFeriadosNacionais() {
+    const ano = Number(anoFeriadosNacionais);
+    if (!Number.isInteger(ano) || ano < 2000 || ano > 2100) {
+      setErro("Informe um ano válido para importar os feriados nacionais.");
+      return;
+    }
+    setImportandoNacionais(true);
+    setErro("");
+    setFeedbackFeriado("");
+    try {
+      const r = await labFeriadosNacionaisImportar(ano);
+      setFeedbackFeriado(
+        `Feriados nacionais de ${ano}: ${r.criados} novo(s), ${r.existentes} já cadastrado(s) — total ${r.total}.`,
+      );
+      await carregarFeriados();
+      await carregar();
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail ?? "Erro ao importar feriados nacionais.");
+    } finally {
+      setImportandoNacionais(false);
+    }
+  }
+
   // Feriados & Bloqueios: Remover
   async function removerFeriado(id: number) {
     const sim = await confirmar({
@@ -722,11 +841,7 @@ export default function VagasAgenda() {
             <Calendar className="h-4 w-4 text-amber-600" /> Feriados & Bloqueios
           </Button>
           <Button
-            onClick={() => {
-              setLoteLab(labId || "");
-              setLoteMes(month);
-              setModalLote(true);
-            }}
+            onClick={abrirModalLote}
             className="!bg-teal !text-sus-950 flex items-center gap-1.5"
           >
             <CalendarPlus className="h-4 w-4" /> Liberar mês inteiro
@@ -870,12 +985,22 @@ export default function VagasAgenda() {
                   </p>
                 )}
                 <div>
-                  <Label>Tipo de Serviço / Categoria da Vaga</Label>
-                  <Select value={vagaTipoServico} onChange={(e) => setVagaTipoServico(e.target.value)} disabled={diaSel < hojeISO()}>
-                    <option value="rotina">Exames de Rotina (Padrão)</option>
-                    <option value="labcon">Labcon / Específico</option>
-                    <option value="urgencia">Urgência / Prioritário</option>
+                  <Label>Tipo de Marcação Direta da cota</Label>
+                  <Select
+                    value={vagaTipoMarcacaoId}
+                    onChange={(e) => setVagaTipoMarcacaoId(e.target.value)}
+                    disabled={diaSel < hojeISO()}
+                  >
+                    <option value="">Sem tipo específico (qualquer marcação direta)</option>
+                    {tiposMarcacao.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.nome} ({t.codigo})
+                      </option>
+                    ))}
                   </Select>
+                  <p className="mt-1 text-[11px] text-ink/55">
+                    Quando definido, só este tipo poderá consumir as vagas do dia.
+                  </p>
                 </div>
                 {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
                 <Button onClick={salvarVagaDia} disabled={diaSel < hojeISO()} className="w-full">
@@ -1241,6 +1366,46 @@ export default function VagasAgenda() {
             </div>
 
             <div className="overflow-y-auto p-5 space-y-4">
+              {/* Feriados Nacionais */}
+              <div className="rounded-xl border border-amber-300/60 bg-amber-50/60 p-4 space-y-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                    Feriados nacionais automáticos
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink/65">
+                    O sistema já inclui os feriados nacionais do ano corrente e do
+                    próximo. Use abaixo para importar/atualizar um ano específico
+                    (inclusive Sexta-feira Santa). Você pode excluir qualquer um
+                    deles na lista e ele não será recriado automaticamente.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="w-32">
+                    <Label>Ano</Label>
+                    <Input
+                      type="number"
+                      min={2000}
+                      max={2100}
+                      value={anoFeriadosNacionais}
+                      onChange={(e) => setAnoFeriadosNacionais(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    onClick={importarFeriadosNacionais}
+                    disabled={importandoNacionais}
+                    className="!bg-amber-600 !text-white font-bold"
+                  >
+                    <CalendarPlus className="h-4 w-4" />
+                    {importandoNacionais ? "Importando…" : "Importar feriados nacionais"}
+                  </Button>
+                </div>
+                {feedbackFeriado && (
+                  <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                    {feedbackFeriado}
+                  </p>
+                )}
+              </div>
+
               {/* Formulário de Novo Feriado */}
               <div className="rounded-xl border border-sus-900/10 bg-sand/40 p-4 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-sus-950">
@@ -1403,17 +1568,27 @@ export default function VagasAgenda() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="space-y-3">
+            <div className="max-h-[75vh] space-y-3 overflow-y-auto pr-1">
               <div>
-                <Label>Laboratório *</Label>
-                <Select value={loteLab} onChange={(e) => setLoteLab(e.target.value)}>
-                  <option value="">Selecionar…</option>
-                  {labs.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.nome}
+                <Label>Tipo de marcação direta liberado *</Label>
+                <Select
+                  value={loteTipoMarcacaoId}
+                  onChange={(e) => alterarTipoLote(e.target.value)}
+                >
+                  <option value="">
+                    {tiposMarcacao.length ? "Selecionar tipo…" : "Nenhum tipo configurado — liberar sem tipo"}
+                  </option>
+                  {tiposMarcacao.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                      {t.codigo ? ` (${t.codigo})` : ""}
                     </option>
                   ))}
                 </Select>
+                <p className="mt-1 text-[11px] text-ink/60">
+                  As vagas liberadas só poderão ser usadas por este tipo. Os
+                  laboratórios permitidos são definidos no cadastro do tipo.
+                </p>
               </div>
               <div>
                 <Label>Mês/ano de referência *</Label>
@@ -1421,7 +1596,7 @@ export default function VagasAgenda() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
-                  <Label>Vagas diretas por dia *</Label>
+                  <Label>Vagas diretas/dia (padrão)</Label>
                   <Input
                     type="number"
                     min={0}
@@ -1430,6 +1605,13 @@ export default function VagasAgenda() {
                     value={loteDiretas}
                     onChange={(e) => setLoteDiretas(e.target.value)}
                   />
+                  <button
+                    type="button"
+                    onClick={aplicarPadraoLote}
+                    className="mt-1 text-[11px] font-semibold text-teal-700 underline"
+                  >
+                    Aplicar a todos os selecionados
+                  </button>
                 </div>
                 <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/70">
                   <b className="text-sus-950">Fila de espera</b>
@@ -1440,12 +1622,43 @@ export default function VagasAgenda() {
                 </div>
               </div>
               <div>
-                <Label>Tipo de Serviço / Categoria da Vaga</Label>
-                <Select value={loteTipoServico} onChange={(e) => setLoteTipoServico(e.target.value)}>
-                  <option value="rotina">Exames de Rotina (Padrão)</option>
-                  <option value="labcon">Labcon / Específico</option>
-                  <option value="urgencia">Urgência / Prioritário</option>
-                </Select>
+                <Label>Laboratórios e vagas por dia *</Label>
+                <div className="mt-1 divide-y divide-sus-900/10 rounded-xl border border-sus-900/15">
+                  {labsLoteDisponiveis.length === 0 && (
+                    <p className="p-3 text-xs text-ink/60">
+                      Nenhum laboratório permitido para o tipo selecionado.
+                    </p>
+                  )}
+                  {labsLoteDisponiveis.map((l) => (
+                    <div key={l.id} className="flex items-center gap-3 px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(loteLabsSel[String(l.id)])}
+                        onChange={() => alternarLabLote(l.id)}
+                        className="h-4 w-4 accent-teal-700"
+                        aria-label={`Selecionar ${l.nome}`}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-sus-950">
+                        {l.nome}
+                      </span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={1000}
+                        value={loteQtdPorLab[String(l.id)] ?? loteDiretas}
+                        onChange={(e) =>
+                          setLoteQtdPorLab((atual) => ({
+                            ...atual,
+                            [String(l.id)]: e.target.value,
+                          }))
+                        }
+                        disabled={!loteLabsSel[String(l.id)]}
+                        className="!w-24"
+                        aria-label={`Vagas por dia em ${l.nome}`}
+                      />
+                    </div>
+                  ))}
+                </div>
               </div>
               <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-sus-900/10 px-3 py-2.5 text-sm">
                 <input
@@ -1504,7 +1717,7 @@ export default function VagasAgenda() {
                       {String(v.data).slice(0, 10).split("-").reverse().join("/")}
                     </td>
                     <td className="px-4 py-3 font-medium capitalize text-teal">
-                      {v.tipo_servico || "Rotina"}
+                      {v.tipo_marcacao_nome || v.tipo_servico || "Rotina"}
                     </td>
                     <td className="px-4 py-3">{v.vagas_totais ?? v.total}</td>
                     <td className="px-4 py-3">{v.vagas_ocupadas ?? v.ocupadas}</td>

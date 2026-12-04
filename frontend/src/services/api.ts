@@ -2931,6 +2931,9 @@ export type VagaDia = {
   vagas_fila_totais?: number;
   vagas_fila_ocupadas?: number;
   vagas_fila_livres?: number;
+  tipo_servico?: string;
+  tipo_marcacao_direta_id?: number | null;
+  tipo_marcacao_nome?: string;
   feriado?: boolean;
   motivo_bloqueio?: string;
   feriado_id?: number | null;
@@ -2948,6 +2951,8 @@ export type Vaga = {
   ocupadas: number;
   vagas_livres: number;
   tipo_servico?: string;
+  tipo_marcacao_direta_id?: number | null;
+  tipo_marcacao_nome?: string;
   vagas_diretas_totais?: number;
   vagas_diretas_ocupadas?: number;
   vagas_fila_totais?: number;
@@ -2967,6 +2972,8 @@ export function mapVaga(o: any): Vaga {
     ocupadas: o.ocupadas ?? o.vagas_ocupadas ?? 0,
     vagas_livres: o.vagas_livres ?? Math.max(0, (o.vagas_totais ?? o.total ?? 0) - (o.vagas_ocupadas ?? o.ocupadas ?? 0)),
     tipo_servico: o.tipo_servico ?? "rotina",
+    tipo_marcacao_direta_id: o.tipo_marcacao_direta_id ?? null,
+    tipo_marcacao_nome: o.tipo_marcacao_nome ?? "",
     vagas_diretas_totais: o.vagas_diretas_totais ?? 0,
     vagas_diretas_ocupadas: o.vagas_diretas_ocupadas ?? 0,
     vagas_fila_totais: o.vagas_fila_totais ?? 0,
@@ -3002,6 +3009,7 @@ export type VagaLoteMes = {
   tipo_servico?: string;
   vagas_diretas_diarias?: number;
   vagas_fila_diarias?: number;
+  tipo_marcacao_direta_id?: number | null;
 };
 
 export type VagaLoteMesOut = {
@@ -3015,10 +3023,52 @@ export type VagaLoteMesOut = {
   ignoradas_feriados?: number;
   mantidas_conflito: number;
   ignoradas_passado?: number;
+  mantidas_tipo?: number;
+};
+
+export type VagaLoteMesMulti = {
+  ano: number;
+  mes: number;
+  laboratorios: {
+    laboratorio_id: number;
+    vagas_diarias: number;
+    vagas_diretas_diarias?: number;
+  }[];
+  ignorar_fins_semana: boolean;
+  bloquear_feriados?: boolean;
+  tipo_servico?: string;
+  tipo_marcacao_direta_id?: number | null;
+};
+
+export type VagaLoteMesMultiOut = {
+  mes_ref: string;
+  laboratorios: VagaLoteMesOut[];
+  total_criadas: number;
+  total_atualizadas: number;
+  total_ignoradas_fim_semana: number;
+  total_ignoradas_feriados: number;
+  total_mantidas_conflito: number;
+  total_ignoradas_passado: number;
+  total_mantidas_tipo?: number;
 };
 
 export const vagasLoteMes = (p: VagaLoteMes) =>
   api.post("/api/vagas/lote-mes", p).then((r) => r.data as VagaLoteMesOut);
+
+export const vagasLoteMesMulti = (p: VagaLoteMesMulti) =>
+  api.post("/api/vagas/lote-mes/multi", p).then((r) => r.data as VagaLoteMesMultiOut);
+
+export type FeriadosNacionaisResult = {
+  ano: number;
+  criados: number;
+  existentes: number;
+  total: number;
+};
+
+export const labFeriadosNacionaisImportar = (ano: number) =>
+  api
+    .post<FeriadosNacionaisResult>("/api/exames/feriados/nacionais", { ano })
+    .then((r) => r.data);
 
 // Feriados e Bloqueios na Agenda Laboratorial
 export type LabFeriado = {
