@@ -16,7 +16,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from app.core.deps import get_current_user_senha_ok, get_db
 from app.main import app
 from app.models.lab_exames import SigtapProcedimento
-from app.models.tfd import TipoFila
+from app.models.tfd import ProcedimentoCatalogo, TipoFila
 from app.models.user import User
 from app.services.marcacao_direta_service import validar_codigo_exame_autorizado_fila_tfd
 
@@ -210,6 +210,55 @@ def test_validacao_aceita_exame_vinculado_e_bloqueia_nao_vinculado(session: Sess
         validar_codigo_exame_autorizado_fila_tfd(
             session,
             codigo_procedimento="0204030101",
+            tipo_fila_nome="GASTROENTEROLOGIA",
+        )
+    assert "não está autorizado" in str(exc.value)
+
+
+def test_validacao_aceita_codigo_local_do_catalogo_da_fila(session: Session):
+    """Hotfix: código local exibido no catálogo da fila pode ser lançado.
+
+    Não é preciso preencher ``procedimentos_vinculados`` em todas as filas.
+    O código oficial de faturamento continua sendo exigido apenas no BPA.
+    """
+    session.add(
+        ProcedimentoCatalogo(
+            codigo="9900000002",
+            nome="EXAME LOCAL DA GASTRO",
+            tipo_fila="GASTROENTEROLOGIA",
+            ativo=True,
+        )
+    )
+    session.add(
+        ProcedimentoCatalogo(
+            codigo="9900000003",
+            nome="EXAME LOCAL DE OUTRA FILA",
+            tipo_fila="CARDIOLOGIA",
+            ativo=True,
+        )
+    )
+    session.commit()
+
+    # Pelo nome da fila.
+    validar_codigo_exame_autorizado_fila_tfd(
+        session,
+        codigo_procedimento="9900000002",
+        tipo_fila_nome="GASTROENTEROLOGIA",
+    )
+
+    # Pelo id da fila (caminho preferencial quando o frontend envia fila_id).
+    validar_codigo_exame_autorizado_fila_tfd(
+        session,
+        codigo_procedimento="9900000002",
+        tipo_fila_nome=None,
+        fila_id=10,
+    )
+
+    # Código local de outra fila continua bloqueado.
+    with pytest.raises(Exception) as exc:
+        validar_codigo_exame_autorizado_fila_tfd(
+            session,
+            codigo_procedimento="9900000003",
             tipo_fila_nome="GASTROENTEROLOGIA",
         )
     assert "não está autorizado" in str(exc.value)

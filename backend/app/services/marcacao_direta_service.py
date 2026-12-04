@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
@@ -37,7 +38,7 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
 )
 from app.models.suporte import TicketSuporte
-from app.models.tfd import Paciente, TipoFila
+from app.models.tfd import Paciente, ProcedimentoCatalogo, TipoFila
 from app.models.user import User
 
 
@@ -1613,6 +1614,58 @@ def validar_exames_autorizados_tipo_lancamento(
         )
 
 
+def _normalizar_nome_fila(valor: str | None) -> str:
+    """Normaliza nome de fila para comparação sem caixa, acento ou espaços extras."""
+    texto = unicodedata.normalize("NFKD", (valor or "").strip())
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", texto).strip().upper()
+
+
+def _codigo_local_tfd(codigo: str | None) -> bool:
+    """Código local/legado que não é um código SIGTAP de 10 dígitos."""
+    cod = (codigo or "").strip()
+    return bool(cod) and (
+        cod.startswith("99") or not (len(cod) == 10 and cod.isdigit())
+    )
+
+
+def _fila_catalogo_compativel(
+    proc: ProcedimentoCatalogo,
+    fila: TipoFila | None,
+    nome_fila: str | None,
+) -> bool:
+    """Verifica se o procedimento do catálogo pertence à fila resolvida.
+
+    Prefere ``fila_id`` quando preenchido. No caso legado (sem id), compara o
+    ``tipo_fila`` textual de forma normalizada e também pelo nome canônico
+    (ex.: USG/ULTRASSONOGRAFIA, RNM/RESSONÂNCIA MAGNÉTICA).
+    """
+    if fila is not None and getattr(proc, "fila_id", None):
+        try:
+            return int(proc.fila_id) == int(fila.id)
+        except (TypeError, ValueError):
+            return False
+
+    proc_tipo = getattr(proc, "tipo_fila", "") or ""
+    alvo = nome_fila or (getattr(fila, "nome", "") if fila is not None else "")
+    proc_norm = _normalizar_nome_fila(proc_tipo)
+    alvo_norm = _normalizar_nome_fila(alvo)
+    if not proc_norm or not alvo_norm:
+        return False
+    if proc_norm == alvo_norm:
+        return True
+
+    from app.services.sigtap_hierarquia import normalizar_tipo_fila
+
+    proc_canonico, _ = normalizar_tipo_fila(proc_tipo)
+    alvo_canonico, _ = normalizar_tipo_fila(alvo)
+    return (
+        bool(proc_canonico)
+        and _normalizar_nome_fila(proc_canonico)
+        == _normalizar_nome_fila(alvo_canonico)
+    )
+
+
 def validar_codigo_exame_autorizado_fila_tfd(
     db: Session,
     *,
@@ -1643,9 +1696,44 @@ def validar_codigo_exame_autorizado_fila_tfd(
     )
     if not filtro.tem_restricao or filtro.origem not in ("lista", "prefixos"):
         return
-    if not filtro.permite(cod):
-        ctx = f" '{filtro.nome_exibicao}'" if filtro.nome_exibicao else ""
-        raise HTTPException(
-            422,
-            f"Exame '{cod}' não está autorizado para o tipo de fila{ctx}.",
-        )
+    if filtro.permite(cod):
+        return
+
+    # Hotfix operacional: códigos locais que aparecem no catálogo da própria
+    # fila podem ser lançados mesmo sem vínculo explícito. O faturamento segue
+    # protegido, pois o BPA só usa código SIGTAP oficial com de-para aprovado;
+    # sem de-para o item é tratado como não faturável e não é exportado.
+    if _codigo_local_tfd(cod):
+        fila_ref: TipoFila | None = None
+        if fila_id:
+            try:
+                fila_ref = db.get(TipoFila, int(fila_id))
+            except (TypeError, ValueError):
+                fila_ref = None
+        if fila_ref is None and tf:
+            fila_ref = db.exec(
+                select(TipoFila).where(func.lower(TipoFila.nome) == tf.lower())
+            ).first()
+            if fila_ref is None:
+                fila_ref = db.exec(
+                    select(TipoFila).where(func.lower(TipoFila.codigo) == tf.lower())
+                ).first()
+
+        nome_ref = (fila_ref.nome if fila_ref is not None else tf) or ""
+        procedimentos = db.exec(
+            select(ProcedimentoCatalogo).where(
+                ProcedimentoCatalogo.codigo == cod,
+                ProcedimentoCatalogo.ativo == True,  # noqa: E712
+            )
+        ).all()
+        if any(
+            _fila_catalogo_compativel(p, fila_ref, nome_ref)
+            for p in procedimentos
+        ):
+            return
+
+    ctx = f" '{filtro.nome_exibicao}'" if filtro.nome_exibicao else ""
+    raise HTTPException(
+        422,
+        f"Exame '{cod}' não está autorizado para o tipo de fila{ctx}.",
+    )
