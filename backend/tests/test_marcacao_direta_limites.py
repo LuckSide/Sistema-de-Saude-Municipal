@@ -504,3 +504,24 @@ def test_competencias_disponiveis_inclui_mes_com_movimento(db: Session):
     painel = lab_fase6.competencias_tipos_marcacao_direta(db=db, _=None)
     assert comp in painel["competencias"]
     assert comp in competencias_disponiveis(db)
+
+
+def test_competencias_disponiveis_le_movimento_e_limites_reais(db: Session):
+    """Regressão: loops de coluna única recebem escalares, não tuplas."""
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db)
+
+    dia = date(2026, 10, 15)
+    db.add(
+        SolicitacaoMestre(
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+        )
+    )
+    db.commit()
+    definir_limite_competencia(db, tipo.id, "2026-09", Decimal("80.00"))
+
+    comps = competencias_disponiveis(db)
+    assert "2026-10" in comps
+    assert "2026-09" in comps

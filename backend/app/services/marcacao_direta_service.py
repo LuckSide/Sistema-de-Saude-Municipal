@@ -324,7 +324,7 @@ def competencias_disponiveis(db: Session) -> list[str]:
     """Competências com movimento/configuração + meses próximos para o seletor."""
     meses: set[str] = set()
 
-    for (data_ref,) in db.exec(
+    for data_ref in db.exec(
         select(SolicitacaoMestre.data_agendada)
         .where(SolicitacaoMestre.data_agendada != None)  # noqa: E711
         .distinct()
@@ -332,7 +332,7 @@ def competencias_disponiveis(db: Session) -> list[str]:
         if data_ref:
             meses.add(f"{data_ref.year:04d}-{data_ref.month:02d}")
 
-    for (comp,) in db.exec(
+    for comp in db.exec(
         select(LabTipoMarcacaoLimite.competencia).distinct()
     ).all():
         if comp:
@@ -1567,7 +1567,7 @@ def resolver_codigos_autorizados_tipo_lancamento(
         )
     codigos = {
         (cod or "").strip()
-        for (cod,) in db.exec(select(SigtapProcedimento.codigo)).all()
+        for cod in db.exec(select(SigtapProcedimento.codigo)).all()
         if cod and filtro.permite(cod)
     }
     return True, codigos, filtro.nome_exibicao

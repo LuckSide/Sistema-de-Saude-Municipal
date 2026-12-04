@@ -8915,7 +8915,7 @@ def listar_historico_unidades(
         registrar(u, 1, combina)
 
     # 2. Unidades dos passageiros vinculados
-    for (u,) in db.exec(
+    for u in db.exec(
         select(ViagemPaciente.unidade).where(ViagemPaciente.unidade != "")
     ).all():
         registrar(u, 1)

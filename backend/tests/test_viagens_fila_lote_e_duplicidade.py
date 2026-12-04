@@ -18,7 +18,7 @@ from app.core.deps import get_current_user_senha_ok, get_db as get_db_core
 from app.main import app
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import FilaPsf, ItemSolic, SolicitacaoMestre
-from app.models.tfd import ExameFila, Paciente, ViagemFila
+from app.models.tfd import ExameFila, Paciente, ViagemFila, ViagemPaciente
 from app.models.user import User
 
 
@@ -343,3 +343,26 @@ def test_link_duplicidade_lab_agendamento_abre_recepcao_com_busca(
     assert pedido["tipo"] == "agendamento"
     # A Recepção do laboratório lê ?q= e exibe imediatamente a solicitação.
     assert pedido["link_visualizacao"] == f"/lab?q={mestre.id}"
+
+
+def test_historico_unidades_inclui_passageiros_e_nao_quebra(
+    session: Session, client: TestClient
+):
+    """Regressão: db.exec de uma coluna retorna escalares, não tuplas."""
+    _paciente(session, 1, "Paciente Um")
+    _fila(session, 1, unidade="HOSPITAL DAS CLINICAS")
+
+    session.add(
+        ViagemPaciente(
+            viagem_id=999,
+            paciente_id=1,
+            unidade="SANTA CASA DE POUSO ALEGRE",
+        )
+    )
+    session.commit()
+
+    res = client.get("/api/tfd/viagens/unidades-historico")
+    assert res.status_code == 200, res.text
+    unidades = res.json()
+    assert "HOSPITAL DAS CLINICAS" in unidades
+    assert "SANTA CASA DE POUSO ALEGRE" in unidades
