@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 
 from app.models.tfd import Paciente
 
@@ -63,18 +63,33 @@ def _rotulo_parentesco(codigo: Any, responsavel: Any = None) -> str:
 def _tabelas_colunas(conn) -> dict[str, set[str]]:
     """Mapeia tabelas x colunas visíveis para o usuário readonly.
 
-    ``information_schema``/``inspect`` só mostram tabelas com privilégio de
-    leitura, por isso a ausência de uma tabela aqui também indica falta de
-    GRANT SELECT.
+    Consulta apenas as tabelas usadas pela composição familiar. O
+    ``information_schema`` só mostra tabelas com privilégio de leitura, por
+    isso a ausência de uma tabela aqui também indica falta de GRANT SELECT.
     """
-    insp = inspect(conn)
-    out: dict[str, set[str]] = {}
-    for nome in insp.get_table_names():
-        try:
-            out[nome] = {c["name"] for c in insp.get_columns(nome)}
-        except Exception:
-            out[nome] = set()
-    return out
+    mapa: dict[str, set[str]] = {}
+    try:
+        rows = conn.execute(
+            text(
+                """
+                SELECT table_name, column_name
+                FROM information_schema.columns
+                WHERE table_schema IN ('public', current_schema())
+                  AND table_name IN (
+                      'tb_cidadao',
+                      'tb_cidadao_nucleo_familiar',
+                      'tb_familia_cidadao',
+                      'tb_familia',
+                      'tb_grau_parentesco'
+                  )
+                """
+            )
+        ).all()
+        for tname, cname in rows:
+            mapa.setdefault(str(tname), set()).add(str(cname))
+    except Exception:
+        pass
+    return mapa
 
 
 def _primeira_coluna(colunas: set[str], candidatos: tuple[str, ...]) -> str | None:
