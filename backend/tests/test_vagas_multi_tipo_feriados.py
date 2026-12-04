@@ -242,6 +242,31 @@ def test_endpoint_importar_feriados_nacionais(db: Session, client: TestClient):
     assert r2.json()["existentes"] == corpo["total"]
 
 
+def test_api_criar_e_listar_vaga_com_tipo(db: Session, client: TestClient):
+    tipo = _tipo_com_matriz(db, "API TIPO", "API_TIPO", [1])
+    dia = date(date.today().year + 2, 5, 10)
+    r = client.post(
+        "/api/vagas",
+        json={
+            "laboratorio_id": 1,
+            "data": dia.isoformat(),
+            "vagas_totais": 4,
+            "vagas_diretas_totais": 4,
+            "tipo_marcacao_direta_id": tipo.id,
+        },
+    )
+    assert r.status_code == 201, r.text
+    corpo = r.json()
+    assert corpo["tipo_marcacao_direta_id"] == tipo.id
+    assert corpo["tipo_marcacao_nome"] == "API TIPO"
+
+    lista = client.get("/api/vagas", params={"de": dia.isoformat(), "ate": dia.isoformat()})
+    assert lista.status_code == 200, lista.text
+    dados = lista.json()
+    itens = dados["data"] if isinstance(dados, dict) else dados
+    assert any(item["tipo_marcacao_direta_id"] == tipo.id for item in itens)
+
+
 def test_agendamento_direto_respeita_tipo_da_cota(db: Session):
     tipo_a = _tipo_com_matriz(db, "TIPO A", "TIPO_A", [1])
     tipo_b = _tipo_com_matriz(db, "TIPO B", "TIPO_B", [1])
