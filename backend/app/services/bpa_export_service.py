@@ -1,7 +1,8 @@
 """Serviço de Exportação Oficial do Boletim de Produção Ambulatorial (BPA/SIA-SUS).
 
-Gera arquivo binário posicional oficial (.OUT) e CSV de conferência,
-unificando a produção ambulatorial do município de Guapé (MG):
+Gera um único arquivo binário posicional oficial (.OUT) por competência,
+contendo header, BPA-C e BPA-I, além de um CSV de conferência. Unifica a
+produção ambulatorial do município de Guapé (MG):
 - Produções Ambulatoriais Clínicas (BPA-C e BPA-I)
 - Exames Laboratoriais (BPA-C e BPA-I)
 - Viagens e Deslocamentos de Carro / TFD (Grupo 08: 0803010125 e 0803010109)
@@ -33,6 +34,13 @@ from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.settings import SystemSettings
 from app.models.tfd import Paciente, Viagem, ViagemPaciente
 from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
+from app.services.tfd_deslocamento import (
+    COD_DESLOC_ACOMPANHANTE,
+    COD_DESLOC_PACIENTE,
+    VALOR_UNITARIO_DESLOCAMENTO,
+    descricao_deslocamento,
+    viagem_paciente_eh_acompanhante,
+)
 
 # CNES e dados institucionais oficiais de Guapé / SMS
 CNES_SMS_PADRAO = "2146479"
@@ -898,7 +906,7 @@ def gerar_bpa_completo_municipio(
         viagens = list(
             db.exec(
                 select(Viagem).where(
-                    Viagem.status == "realizada",
+                    Viagem.status.in_(["realizada", "concluida"]),
                     Viagem.data_viagem >= dt_inicio,
                     Viagem.data_viagem <= dt_fim,
                 )
@@ -906,75 +914,144 @@ def gerar_bpa_completo_municipio(
         )
 
         proc_tfd_user = db.exec(
-            select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0803010125")
+            select(SigtapProcedimento).where(
+                SigtapProcedimento.codigo == COD_DESLOC_PACIENTE
+            )
         ).first()
-        vl_tfd_user = float(getattr(proc_tfd_user, "vl_sa", 0.0) or getattr(proc_tfd_user, "valor_sa", 0.0) or 8.85)
+        vl_tfd_user = float(
+            resolver_valor_sigtap_competencia(
+                db, proc_tfd_user, yyyy_mm, mapa_comp=sigtap_comp_map
+            )[0]
+            or VALOR_UNITARIO_DESLOCAMENTO
+        )
 
         proc_tfd_acomp = db.exec(
-            select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0803010109")
+            select(SigtapProcedimento).where(
+                SigtapProcedimento.codigo == COD_DESLOC_ACOMPANHANTE
+            )
         ).first()
-        vl_tfd_acomp = float(getattr(proc_tfd_acomp, "vl_sa", 0.0) or getattr(proc_tfd_acomp, "valor_sa", 0.0) or 8.85)
+        vl_tfd_acomp = float(
+            resolver_valor_sigtap_competencia(
+                db, proc_tfd_acomp, yyyy_mm, mapa_comp=sigtap_comp_map
+            )[0]
+            or VALOR_UNITARIO_DESLOCAMENTO
+        )
+
+        vistos_tfd: set[tuple[int, int, str]] = set()
+
+        def _adicionar_bpai_tfd(
+            *,
+            paciente: Paciente,
+            codigo: str,
+            quantidade: int,
+            valor_unitario: float,
+            origem_tipo: str,
+            descricao: str,
+        ) -> bool:
+            pid = int(paciente.id) if getattr(paciente, "id", None) else id(paciente)
+            chave = (int(v.id or 0), pid, codigo)
+            if chave in vistos_tfd:
+                return False
+            vistos_tfd.add(chave)
+            raw_bpai.append({
+                "origem_tipo": origem_tipo,
+                "cnes": cfg["cnes_tfd"],
+                "cns_profissional": cfg["cns_tfd"],
+                "cbo_profissional": cfg["cbo_tfd"],
+                "data_atendimento": v.data_viagem,
+                "procedimento": codigo,
+                "descricao_procedimento": descricao,
+                "paciente": paciente,
+                "quantidade": quantidade,
+                "valor_unitario": valor_unitario,
+                "valor_total": round(quantidade * valor_unitario, 2),
+                "cid": "",
+                "numero_autorizacao": "",
+                "servico_classificacao": "",
+            })
+            return True
 
         for v in viagens:
-            passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == v.id)).all())
-            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(v.destino, db=db)
+            passageiros = list(
+                db.exec(
+                    select(ViagemPaciente).where(
+                        ViagemPaciente.viagem_id == v.id
+                    )
+                ).all()
+            )
+            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(
+                v.destino, db=db
+            )
 
             for vp in passageiros:
+                if not getattr(vp, "presente", True):
+                    continue
+
                 pac = get_paciente(vp.paciente_id)
-                if pac and not eh_paciente_teste(pac):
-                    raw_bpai.append({
-                        "origem_tipo": "TFD - Deslocamento Usuário",
-                        "cnes": cfg["cnes_tfd"],
-                        "cns_profissional": cfg["cns_tfd"],
-                        "cbo_profissional": cfg["cbo_tfd"],
-                        "data_atendimento": v.data_viagem,
-                        "procedimento": "0803010125",
-                        "descricao_procedimento": "DESLOCAMENTO DE USUARIO",
-                        "paciente": pac,
-                        "quantidade": qtd_pac,
-                        "valor_unitario": vl_tfd_user,
-                        "valor_total": round(qtd_pac * vl_tfd_user, 2),
-                        "cid": "",
-                        "numero_autorizacao": "",
-                        "servico_classificacao": "",
-                    })
+                if not pac or eh_paciente_teste(pac):
+                    continue
+
+                # A importação antiga criou acompanhantes como linhas separadas
+                # com tratamento "Acompanhante". Nesse caso, esta linha inteira
+                # é o acompanhante e não pode ser faturada como paciente.
+                if viagem_paciente_eh_acompanhante(vp):
+                    if _adicionar_bpai_tfd(
+                        paciente=pac,
+                        codigo=COD_DESLOC_ACOMPANHANTE,
+                        quantidade=qtd_acomp,
+                        valor_unitario=vl_tfd_acomp,
+                        origem_tipo="TFD - Deslocamento Acompanhante",
+                        descricao=descricao_deslocamento(v.destino, True),
+                    ):
+                        total_viagens_passageiros += 1
+                    continue
+
+                if _adicionar_bpai_tfd(
+                    paciente=pac,
+                    codigo=COD_DESLOC_PACIENTE,
+                    quantidade=qtd_pac,
+                    valor_unitario=vl_tfd_user,
+                    origem_tipo="TFD - Deslocamento Usuário",
+                    descricao=descricao_deslocamento(v.destino, False),
+                ):
                     total_viagens_passageiros += 1
 
-                tem_acomp = bool(vp.acompanhante or vp.acompanhante_id or vp.acompanhante_cpf)
-                if tem_acomp:
-                    pac_acomp = get_paciente(vp.acompanhante_id) if vp.acompanhante_id else None
-                    if pac_acomp and eh_paciente_teste(pac_acomp):
-                        continue
+                tem_acomp = bool(
+                    vp.acompanhante or vp.acompanhante_id or vp.acompanhante_cpf
+                )
+                if not tem_acomp:
+                    continue
 
-                    if not pac_acomp:
-                        pac_acomp = Paciente(
-                            nome=remover_acentos(vp.acompanhante or (pac.nome + " ACOMPANHANTE" if pac else "ACOMPANHANTE")),
-                            cpf=limpar_numeros(vp.acompanhante_cpf),
-                            cns="",
-                            nascimento=date(1980, 1, 1),
-                            sexo="M",
-                            endereco=pac.endereco if pac else "",
-                            bairro=pac.bairro if pac else "",
-                            cep=pac.cep if pac else cfg["cep_padrao"],
-                            telefone=pac.telefone if pac else "",
-                        )
+                pac_acomp = (
+                    get_paciente(vp.acompanhante_id) if vp.acompanhante_id else None
+                )
+                if pac_acomp and eh_paciente_teste(pac_acomp):
+                    continue
 
-                    raw_bpai.append({
-                        "origem_tipo": "TFD - Deslocamento Acompanhante",
-                        "cnes": cfg["cnes_tfd"],
-                        "cns_profissional": cfg["cns_tfd"],
-                        "cbo_profissional": cfg["cbo_tfd"],
-                        "data_atendimento": v.data_viagem,
-                        "procedimento": "0803010109",
-                        "descricao_procedimento": "DESLOCAMENTO DE ACOMPANHANTE",
-                        "paciente": pac_acomp,
-                        "quantidade": qtd_acomp,
-                        "valor_unitario": vl_tfd_acomp,
-                        "valor_total": round(qtd_acomp * vl_tfd_acomp, 2),
-                        "cid": "",
-                        "numero_autorizacao": "",
-                        "servico_classificacao": "",
-                    })
+                if not pac_acomp:
+                    pac_acomp = Paciente(
+                        nome=remover_acentos(
+                            vp.acompanhante
+                            or (pac.nome + " ACOMPANHANTE" if pac else "ACOMPANHANTE")
+                        ),
+                        cpf=limpar_numeros(vp.acompanhante_cpf),
+                        cns="",
+                        nascimento=date(1980, 1, 1),
+                        sexo="M",
+                        endereco=pac.endereco if pac else "",
+                        bairro=pac.bairro if pac else "",
+                        cep=pac.cep if pac else cfg["cep_padrao"],
+                        telefone=pac.telefone if pac else "",
+                    )
+
+                if _adicionar_bpai_tfd(
+                    paciente=pac_acomp,
+                    codigo=COD_DESLOC_ACOMPANHANTE,
+                    quantidade=qtd_acomp,
+                    valor_unitario=vl_tfd_acomp,
+                    origem_tipo="TFD - Deslocamento Acompanhante",
+                    descricao=descricao_deslocamento(v.destino, True),
+                ):
                     total_viagens_passageiros += 1
 
     # =========================================================================
@@ -1399,60 +1476,102 @@ def obter_demonstrativo_faturamento(
         viagens = list(
             db.exec(
                 select(Viagem).where(
-                    Viagem.status == "realizada",
+                    Viagem.status.in_(["realizada", "concluida"]),
                     Viagem.data_viagem >= dt_inicio,
                     Viagem.data_viagem <= dt_fim,
                 )
             ).all()
         )
 
-        proc_tfd_user = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0803010125")).first()
-        vl_user = float(getattr(proc_tfd_user, "vl_sa", 0.0) or getattr(proc_tfd_user, "valor_sa", 0.0) or 8.85)
+        proc_tfd_user = db.exec(
+            select(SigtapProcedimento).where(
+                SigtapProcedimento.codigo == COD_DESLOC_PACIENTE
+            )
+        ).first()
+        vl_user = float(
+            resolver_valor_sigtap_competencia(
+                db, proc_tfd_user, yyyy_mm, mapa_comp=sigtap_comp_map_demo
+            )[0]
+            or VALOR_UNITARIO_DESLOCAMENTO
+        )
 
-        proc_tfd_acomp = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0803010109")).first()
-        vl_acomp = float(getattr(proc_tfd_acomp, "vl_sa", 0.0) or getattr(proc_tfd_acomp, "valor_sa", 0.0) or 8.85)
+        proc_tfd_acomp = db.exec(
+            select(SigtapProcedimento).where(
+                SigtapProcedimento.codigo == COD_DESLOC_ACOMPANHANTE
+            )
+        ).first()
+        vl_acomp = float(
+            resolver_valor_sigtap_competencia(
+                db, proc_tfd_acomp, yyyy_mm, mapa_comp=sigtap_comp_map_demo
+            )[0]
+            or VALOR_UNITARIO_DESLOCAMENTO
+        )
+
+        def _agregar_tfd(
+            *,
+            codigo: str,
+            quantidade: int,
+            valor_unitario: float,
+            descricao: str,
+        ) -> None:
+            chave = (cfg["cnes_tfd"], codigo)
+            if chave not in agregado:
+                agregado[chave] = {
+                    "cnes": cfg["cnes_tfd"],
+                    "unidade_nome": get_nome_unidade(cfg["cnes_tfd"]),
+                    "codigo": codigo,
+                    "descricao": descricao,
+                    "instrumento": "BPA-I",
+                    "quantidade": 0,
+                    "valor_ambulatorial": valor_unitario,
+                    "valor_hospitalar": 0.0,
+                    "valor_total": 0.0,
+                    "origem": "TFD / Transporte",
+                }
+            agregado[chave]["quantidade"] += quantidade
+            agregado[chave]["valor_total"] = round(
+                agregado[chave]["quantidade"] * valor_unitario, 2
+            )
 
         for v in viagens:
-            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(v.destino, db=db)
-            passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == v.id)).all())
+            qtd_pac, qtd_acomp = obter_quantidades_deslocamento_pac_acomp(
+                v.destino, db=db
+            )
+            passageiros = list(
+                db.exec(
+                    select(ViagemPaciente).where(
+                        ViagemPaciente.viagem_id == v.id
+                    )
+                ).all()
+            )
 
             for vp in passageiros:
-                # Paciente
-                chave_user = (cfg["cnes_tfd"], "0803010125")
-                if chave_user not in agregado:
-                    agregado[chave_user] = {
-                        "cnes": cfg["cnes_tfd"],
-                        "unidade_nome": get_nome_unidade(cfg["cnes_tfd"]),
-                        "codigo": "0803010125",
-                        "descricao": "DESLOCAMENTO DE USUARIO (TFD)",
-                        "instrumento": "BPA-I",
-                        "quantidade": 0,
-                        "valor_ambulatorial": vl_user,
-                        "valor_hospitalar": 0.0,
-                        "valor_total": 0.0,
-                        "origem": "TFD / Transporte",
-                    }
-                agregado[chave_user]["quantidade"] += qtd_pac
-                agregado[chave_user]["valor_total"] = round(agregado[chave_user]["quantidade"] * vl_user, 2)
+                if not getattr(vp, "presente", True):
+                    continue
 
-                # Acompanhante
+                if viagem_paciente_eh_acompanhante(vp):
+                    _agregar_tfd(
+                        codigo=COD_DESLOC_ACOMPANHANTE,
+                        quantidade=qtd_acomp,
+                        valor_unitario=vl_acomp,
+                        descricao=descricao_deslocamento(v.destino, True),
+                    )
+                    continue
+
+                _agregar_tfd(
+                    codigo=COD_DESLOC_PACIENTE,
+                    quantidade=qtd_pac,
+                    valor_unitario=vl_user,
+                    descricao=descricao_deslocamento(v.destino, False),
+                )
+
                 if vp.acompanhante or vp.acompanhante_id or vp.acompanhante_cpf:
-                    chave_acomp = (cfg["cnes_tfd"], "0803010109")
-                    if chave_acomp not in agregado:
-                        agregado[chave_acomp] = {
-                            "cnes": cfg["cnes_tfd"],
-                            "unidade_nome": get_nome_unidade(cfg["cnes_tfd"]),
-                            "codigo": "0803010109",
-                            "descricao": "DESLOCAMENTO DE ACOMPANHANTE (TFD)",
-                            "instrumento": "BPA-I",
-                            "quantidade": 0,
-                            "valor_ambulatorial": vl_acomp,
-                            "valor_hospitalar": 0.0,
-                            "valor_total": 0.0,
-                            "origem": "TFD / Transporte",
-                        }
-                    agregado[chave_acomp]["quantidade"] += qtd_acomp
-                    agregado[chave_acomp]["valor_total"] = round(agregado[chave_acomp]["quantidade"] * vl_acomp, 2)
+                    _agregar_tfd(
+                        codigo=COD_DESLOC_ACOMPANHANTE,
+                        quantidade=qtd_acomp,
+                        valor_unitario=vl_acomp,
+                        descricao=descricao_deslocamento(v.destino, True),
+                    )
 
     # 4. Agrupamento por CNES e Consolidação
     itens_lista = sorted(agregado.values(), key=lambda x: (x["cnes"], x["codigo"]))

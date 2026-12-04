@@ -30,6 +30,11 @@ from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import ItemSolic, SolicitacaoMestre
 from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.tfd import Paciente, Viagem, ViagemPaciente
+from app.services.tfd_deslocamento import (
+    COD_DESLOC_ACOMPANHANTE,
+    COD_DESLOC_PACIENTE,
+    viagem_paciente_eh_acompanhante,
+)
 
 
 def normalizar_competencia(competencia_in: str) -> tuple[str, str, date, date]:
@@ -234,7 +239,7 @@ def auditar_criticas_bpa_competencia(
         viagens_tfd = list(
             db.exec(
                 select(Viagem).where(
-                    Viagem.status == "realizada",
+                    Viagem.status.in_(["realizada", "concluida"]),
                     Viagem.data_viagem >= dt_inicio,
                     Viagem.data_viagem <= dt_fim,
                 )
@@ -755,12 +760,20 @@ def auditar_criticas_bpa_competencia(
     for v in viagens_tfd:
         passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == v.id)).all())
         for vp in passageiros:
+            if not getattr(vp, "presente", True):
+                continue
+
             pac = get_paciente(vp.paciente_id)
             if eh_paciente_teste(pac):
                 continue
 
             nome_pac = pac.nome if pac else f"Paciente #{vp.paciente_id}"
             cns_pac = so_digitos(pac.cns if pac else "")
+            eh_acomp = viagem_paciente_eh_acompanhante(vp)
+            codigo_desloc = (
+                COD_DESLOC_ACOMPANHANTE if eh_acomp else COD_DESLOC_PACIENTE
+            )
+            papel_desloc = "Acompanhante" if eh_acomp else "Usuário"
 
             # Deslocamento TFD sempre gera BPA-I
             if not cns_pac:
@@ -768,11 +781,11 @@ def auditar_criticas_bpa_competencia(
                     tipo="BLOQUEANTE",
                     modulo="PACIENTE",
                     mensagem=(
-                        f"Viagem TFD #{v.id} para {v.destino}: o paciente passageiro '{nome_pac}' está sem Cartão SUS (CNS). "
-                        f"O procedimento 0803010125 (Deslocamento de Usuário) exige BPA-I com CNS."
+                        f"Viagem TFD #{v.id} para {v.destino}: o {papel_desloc.lower()} '{nome_pac}' está sem Cartão SUS (CNS). "
+                        f"O procedimento {codigo_desloc} (Deslocamento de {papel_desloc}) exige BPA-I com CNS."
                     ),
                     registro_id=v.id,
-                    registro_identificador=f"Viagem TFD #{v.id} - Paciente: {nome_pac}",
+                    registro_identificador=f"Viagem TFD #{v.id} - {papel_desloc}: {nome_pac}",
                     sugestao_correcao="Informe o CNS no cadastro do paciente para faturamento do TFD.",
                     link_correcao=f"/tfd/pacientes?id={vp.paciente_id}",
                 )
@@ -783,10 +796,10 @@ def auditar_criticas_bpa_competencia(
                         tipo="BLOQUEANTE",
                         modulo="PACIENTE",
                         mensagem=(
-                            f"Viagem TFD #{v.id} com CNS do passageiro '{nome_pac}' inválido: {mot_cns_pac} ({cns_pac})."
+                            f"Viagem TFD #{v.id} com CNS do {papel_desloc.lower()} '{nome_pac}' inválido: {mot_cns_pac} ({cns_pac})."
                         ),
                         registro_id=v.id,
-                        registro_identificador=f"Viagem TFD #{v.id} - Paciente: {nome_pac}",
+                        registro_identificador=f"Viagem TFD #{v.id} - {papel_desloc}: {nome_pac}",
                         sugestao_correcao="Atualize o CNS no cadastro do paciente.",
                         link_correcao=f"/tfd/pacientes?id={vp.paciente_id}",
                     )

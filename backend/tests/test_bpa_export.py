@@ -12,8 +12,10 @@ from datetime import date
 import pytest
 from sqlmodel import Session, SQLModel, create_engine
 
+from app.models.cadastros_saude import Medico, UnidadeSaude
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.tfd import Paciente, Viagem, ViagemPaciente
 from app.services.bpa_export_service import (
     calcular_controle_bpa,
@@ -154,13 +156,13 @@ def test_geracao_bpa_completo_integrando_lab_e_tfd(db_session: Session):
         codigo="0803010125",
         descricao="DESLOCAMENTO DE USUARIO",
         instrumento="BPA-I",
-        valor_sa=8.85,
+        valor_sa=4.95,
     )
     proc_tfd_acomp = SigtapProcedimento(
         codigo="0803010109",
         descricao="DESLOCAMENTO DE ACOMPANHANTE",
         instrumento="BPA-I",
-        valor_sa=8.85,
+        valor_sa=4.95,
     )
     db_session.add_all([proc_hemo, proc_hiv, proc_tfd_usr, proc_tfd_acomp])
     db_session.commit()
@@ -232,7 +234,7 @@ def test_geracao_bpa_completo_integrando_lab_e_tfd(db_session: Session):
     viagem1 = Viagem(
         destino="PASSOS",  # quantidade padrão 6
         data_viagem=date(2026, 10, 20),
-        status="realizada",
+        status="concluida",
     )
     viagem_cancelada = Viagem(
         destino="ALFENAS",
@@ -443,3 +445,121 @@ def test_auto_update_web_desabilitado():
         executar_update(admin=None, _=None)
     assert exc.value.status_code == 403
     assert "desabilitada" in exc.value.detail.lower()
+
+
+def test_bpa_unico_inclui_producao_do_profissional(db_session: Session):
+    """A produção lançada pelo profissional entra no mesmo .OUT do BPA."""
+    proc = SigtapProcedimento(
+        codigo="0202010120",
+        descricao="HEMOGRAMA COMPLETO",
+        instrumento="BPA-C",
+        valor_sa=4.11,
+    )
+    unidade = UnidadeSaude(nome="UBS CENTRAL", cnes="2146479", ativo=True)
+    medico = Medico(
+        nome="DRA. MARIA PROFISSIONAL",
+        cns="700508575563459",
+        cbo_codigo="225125",
+        ativo=True,
+    )
+    paciente = Paciente(
+        nome="JOSE DA SILVA",
+        cpf="12345678901",
+        cns="700000000000001",
+        nascimento=date(1980, 1, 1),
+        sexo="M",
+        eh_teste=False,
+    )
+    db_session.add_all([proc, unidade, medico, paciente])
+    db_session.commit()
+
+    db_session.add(
+        ProducaoAmbulatorial(
+            unidade_saude_id=unidade.id,
+            medico_id=medico.id,
+            procedimento_id=proc.id,
+            procedimento_codigo="0202010120",
+            procedimento_nome="HEMOGRAMA COMPLETO",
+            cbo_codigo="225125",
+            competencia="202610",
+            data_atendimento=date(2026, 10, 10),
+            instrumento_registro="BPA-C",
+            quantidade=2,
+            valor_unitario=4.11,
+            valor_total=8.22,
+            status="VALIDADO",
+        )
+    )
+    db_session.commit()
+
+    resultado = gerar_bpa_completo_municipio(db_session, "2026-10")
+
+    assert resultado["total_procedimentos_bpa_c"] == 1
+    assert resultado["total_ambulatorial"] == 2
+    assert "0202010120" in resultado["conteudo_out"]
+    assert any(
+        item["procedimento"] == "0202010120"
+        for item in resultado["itens_bpa_c"]
+    )
+
+
+def test_bpa_unico_fatura_acompanhante_importado_como_linha_separada(db_session: Session):
+    """Viagem concluída com acompanhante em linha própria gera um código de cada."""
+    proc_pac = SigtapProcedimento(
+        codigo="0803010125",
+        descricao="DESLOCAMENTO DE USUARIO",
+        instrumento="BPA-I",
+        valor_sa=4.95,
+    )
+    proc_acomp = SigtapProcedimento(
+        codigo="0803010109",
+        descricao="DESLOCAMENTO DE ACOMPANHANTE",
+        instrumento="BPA-I",
+        valor_sa=4.95,
+    )
+    paciente = Paciente(
+        nome="ANTONIO PEREIRA",
+        cpf="22233344455",
+        cns="701112223334445",
+        nascimento=date(1960, 10, 10),
+        sexo="M",
+        eh_teste=False,
+    )
+    acompanhante = Paciente(
+        nome="MARIA PEREIRA",
+        cpf="33344455566",
+        cns="701112223334446",
+        nascimento=date(1965, 5, 5),
+        sexo="F",
+        eh_teste=False,
+    )
+    viagem = Viagem(
+        destino="PASSOS",
+        data_viagem=date(2026, 10, 20),
+        status="concluida",
+    )
+    db_session.add_all([proc_pac, proc_acomp, paciente, acompanhante, viagem])
+    db_session.commit()
+
+    db_session.add_all([
+        ViagemPaciente(
+            viagem_id=viagem.id,
+            paciente_id=paciente.id,
+            presente=True,
+            tratamento="Consulta",
+        ),
+        ViagemPaciente(
+            viagem_id=viagem.id,
+            paciente_id=acompanhante.id,
+            presente=True,
+            tratamento="Acompanhante",
+        ),
+    ])
+    db_session.commit()
+
+    resultado = gerar_bpa_completo_municipio(db_session, "2026-10")
+
+    codigos = [item["procedimento"] for item in resultado["itens_bpa_i"]]
+    assert codigos.count("0803010125") == 1
+    assert codigos.count("0803010109") == 1
+    assert resultado["total_viagens_tfd"] == 2

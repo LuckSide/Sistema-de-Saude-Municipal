@@ -31,7 +31,14 @@ from app.models.tfd import (
     ViagemPaciente,
 )
 from app.services.geradores import gerar_prontuario_aleatorio
+from app.services.bpa_export_service import obter_quantidades_deslocamento_pac_acomp
 from app.services.seed_deslocamento import DESLOCAMENTOS
+from app.services.tfd_deslocamento import (
+    COD_DESLOC_ACOMPANHANTE,
+    COD_DESLOC_PACIENTE,
+    VALOR_UNITARIO_DESLOCAMENTO,
+    descricao_deslocamento,
+)
 
 MAX_BYTES_VIAGENS = 60 * 1024 * 1024
 MAX_LINHAS_VIAGENS = 200_000
@@ -375,6 +382,9 @@ def processar_viagens_carro(
         hora_saida: str = first["hora"]
         hora_retorno: str = _somar_horas_hhmm(hora_saida, 9)
         dest_norm: str = first["destino"]
+        qtd_desloc_pac, qtd_desloc_acomp = obter_quantidades_deslocamento_pac_acomp(
+            dest_norm, db=db
+        )
         sha1: str = first["sha1"]
         arquivo: str = first["arquivo"]
 
@@ -477,7 +487,12 @@ def processar_viagens_carro(
             proc_cod = item["procedimento"]
             qtd = item["quantidade"]
             proto = item["protocolo"]
-            proc_nome, proc_valor = _resolver_nome_valor_proc(db, proc_cod, proc_cache)
+            proc_nome, _proc_valor = _resolver_nome_valor_proc(db, proc_cod, proc_cache)
+            cod_desloc = (
+                COD_DESLOC_ACOMPANHANTE if eh_acomp else COD_DESLOC_PACIENTE
+            )
+            qtd_desloc = qtd_desloc_acomp if eh_acomp else qtd_desloc_pac
+            desc_desloc = descricao_deslocamento(dest_norm, eh_acomp)
 
             partes_obs = []
             if eh_acomp:
@@ -485,7 +500,7 @@ def processar_viagens_carro(
             if proto:
                 partes_obs.append(f"Protocolo {proto}")
             if proc_cod:
-                partes_obs.append(f"Proc. {proc_cod} x{qtd}")
+                partes_obs.append(f"Proc. legado {proc_cod} x{qtd}")
             obs_pax = " · ".join(partes_obs)[:500]
 
             tratamento = (
@@ -513,28 +528,31 @@ def processar_viagens_carro(
             else:
                 passageiros_novos += 1
 
-            if gerar_faturamento and proc_cod and (pac.id, proc_cod) not in fat_existentes:
+            if gerar_faturamento and (pac.id, cod_desloc) not in fat_existentes:
                 comp = dt_viagem.strftime("%Y-%m")
-                desc_fat = (proc_nome or f"DESLOCAMENTO {dest_norm}")[:150]
                 try:
                     with db.begin_nested():
                         db.add(
                             Faturamento(
                                 viagem_id=viagem.id,
                                 paciente_id=pac.id,
-                                procedimento=desc_fat,
-                                codigo_sigtap=proc_cod[:20],
+                                procedimento=desc_desloc,
+                                codigo_sigtap=cod_desloc,
                                 competencia=comp,
-                                quantidade=qtd,
-                                valor=proc_valor,
+                                quantidade=qtd_desloc,
+                                valor=VALOR_UNITARIO_DESLOCAMENTO,
                                 tipo="BPA",
                                 status="pendente",
-                                observacoes=(f"Importado viagem de carro ({qtd}x)" + (f" · Prot. {proto}" if proto else ""))[:500],
+                                observacoes=(
+                                    f"Importado viagem de carro ({qtd_desloc}x50km)"
+                                    + (f" · Prot. {proto}" if proto else "")
+                                    + (f" · Código legado {proc_cod}" if proc_cod else "")
+                                )[:500],
                                 criado_por=ator_nome or "Importação Viagens de Carro",
                             )
                         )
                         db.flush()
-                    fat_existentes.add((pac.id, proc_cod))
+                    fat_existentes.add((pac.id, cod_desloc))
                     faturamentos_novos += 1
                 except IntegrityError:
                     pass

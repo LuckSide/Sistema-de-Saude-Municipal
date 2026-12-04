@@ -142,13 +142,111 @@ def backfill_destinos_bpa(db) -> int:
     return alterados
 
 
+def backfill_faturamento_deslocamento(db) -> int:
+    """Corrige lançamentos antigos de viagem que ficaram com código local e valor zero.
+
+    A importação original gravou ``Faturamento`` com o código 99... e valor 0.
+    Este backfill é idempotente e só mexe em linhas vinculadas a viagem cujo
+    código é local/ausente (ou já é um dos dois códigos oficiais de
+    deslocamento). Valores oficiais ajustados manualmente são preservados.
+    """
+    from app.models.tfd import Destino, Faturamento, Viagem, ViagemPaciente
+    from app.services.tfd_deslocamento import (
+        COD_DESLOC_ACOMPANHANTE,
+        COD_DESLOC_PACIENTE,
+        VALOR_UNITARIO_DESLOCAMENTO,
+        descricao_deslocamento,
+        viagem_paciente_eh_acompanhante,
+    )
+
+    def _chave_nome(valor: str | None) -> str:
+        import unicodedata
+
+        texto = unicodedata.normalize("NFKD", (valor or "").strip().upper())
+        texto = "".join(c for c in texto if not unicodedata.combining(c))
+        return " ".join(texto.split())
+
+    destinos = {
+        _chave_nome(d.nome_destino): d
+        for d in db.exec(select(Destino)).all()
+    }
+
+    alterados = 0
+    lancamentos = db.exec(
+        select(Faturamento).where(Faturamento.viagem_id.is_not(None))
+    ).all()
+    for fat in lancamentos:
+        viagem = db.get(Viagem, fat.viagem_id) if fat.viagem_id else None
+        if viagem is None or (viagem.status or "").lower() not in ("concluida", "realizada"):
+            continue
+
+        vp = db.exec(
+            select(ViagemPaciente).where(
+                ViagemPaciente.viagem_id == viagem.id,
+                ViagemPaciente.paciente_id == fat.paciente_id,
+            )
+        ).first()
+        if vp is None:
+            continue
+
+        eh_acomp = viagem_paciente_eh_acompanhante(vp)
+        cod_oficial = COD_DESLOC_ACOMPANHANTE if eh_acomp else COD_DESLOC_PACIENTE
+        cod_atual = (fat.codigo_sigtap or "").strip()
+
+        # Só corrige código legado/ausente ou os próprios códigos de deslocamento.
+        if cod_atual and not cod_atual.startswith("99") and cod_atual not in (
+            COD_DESLOC_PACIENTE,
+            COD_DESLOC_ACOMPANHANTE,
+        ):
+            continue
+
+        destino = destinos.get(_chave_nome(viagem.destino))
+        qtd = 0
+        if destino is not None:
+            qtd = (
+                destino.qtd_desloc_acomp if eh_acomp else destino.qtd_desloc_pac
+            ) or 0
+        if qtd <= 0:
+            qtd = 1
+
+        valor = VALOR_UNITARIO_DESLOCAMENTO
+        if (
+            cod_atual == cod_oficial
+            and int(fat.quantidade or 0) == int(qtd)
+            and float(fat.valor or 0) == valor
+        ):
+            continue
+
+        # Evita colisão com a constraint única (viagem, paciente, código).
+        existente = db.exec(
+            select(Faturamento).where(
+                Faturamento.viagem_id == viagem.id,
+                Faturamento.paciente_id == fat.paciente_id,
+                Faturamento.codigo_sigtap == cod_oficial,
+                Faturamento.id != fat.id,
+            )
+        ).first()
+        if existente is not None:
+            continue
+
+        fat.codigo_sigtap = cod_oficial
+        fat.quantidade = qtd
+        fat.valor = valor
+        fat.procedimento = descricao_deslocamento(viagem.destino, eh_acomp)
+        db.add(fat)
+        alterados += 1
+
+    return alterados
+
+
 def seed_deslocamento(db) -> dict:
     """Upsert idempotente executado no boot (sob advisory lock do init_db).
 
     - Garante os procedimentos oficiais 0803010125/0803010109;
     - mantém os 62 códigos legados apenas como de-para histórico;
     - cria/atualiza os 31 destinos conhecidos com os códigos oficiais;
-    - faz backfill dos demais destinos já existentes em produção.
+    - faz backfill dos demais destinos já existentes em produção;
+    - corrige lançamentos antigos de viagem (código 99... e valor zero).
     """
     from app.models.lab_exames import SigtapProcedimento
     from app.models.tfd import Destino
@@ -223,6 +321,7 @@ def seed_deslocamento(db) -> dict:
         dest_ok += 1
 
     destinos_backfill = backfill_destinos_bpa(db)
+    faturamentos_backfill = backfill_faturamento_deslocamento(db)
 
     db.commit()
     return {
@@ -231,4 +330,5 @@ def seed_deslocamento(db) -> dict:
         "procedimentos_oficiais_criados": criados_oficiais,
         "destinos": dest_ok,
         "destinos_backfill": destinos_backfill,
+        "faturamentos_backfill": faturamentos_backfill,
     }

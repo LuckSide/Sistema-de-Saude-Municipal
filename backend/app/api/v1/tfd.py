@@ -9527,10 +9527,19 @@ def faturar_deslocamento(
 ):
     """Lança faturamento SIGTAP de deslocamento (50 km x quantidade do destino).
 
-    Por passageiro: código paciente (0803010125) x qtd; com acompanhante: + código
-    acompanhante (0803010109) x qtd. Idempotente por (viagem, paciente, código).
+    Cada passageiro gera 0803010125; cada acompanhante gera 0803010109.
+    A importação antiga criou acompanhantes como linhas separadas com
+    tratamento "Acompanhante"; essas linhas são reconhecidas e não podem ser
+    faturadas como paciente. Idempotente por (viagem, paciente, código).
     """
     _ = ator
+    from app.services.tfd_deslocamento import (
+        COD_DESLOC_ACOMPANHANTE,
+        COD_DESLOC_PACIENTE,
+        VALOR_UNITARIO_DESLOCAMENTO,
+        viagem_paciente_eh_acompanhante,
+    )
+
     v = db.get(Viagem, vid)
     if not v:
         raise HTTPException(404, "Viagem não encontrada")
@@ -9542,14 +9551,14 @@ def faturar_deslocamento(
         raise HTTPException(400, f"Destino sem deslocamento SIGTAP cadastrado ({v.destino or '—'})")
 
     # Resolução robusta dos códigos oficiais SIGTAP (0803010125 / 0803010109)
-    cod_pac = dest.codigo_desloc_pac or dest.procedimento_sigtap or "0803010125"
-    if cod_pac.startswith("99999"):
-        cod_pac = "0803010125"
+    cod_pac = dest.codigo_desloc_pac or dest.procedimento_sigtap or COD_DESLOC_PACIENTE
+    if (cod_pac or "").startswith("99999") or not (len(cod_pac) == 10 and cod_pac.isdigit()):
+        cod_pac = COD_DESLOC_PACIENTE
     qtd_pac = dest.qtd_desloc_pac if (dest.qtd_desloc_pac and dest.qtd_desloc_pac > 0) else 1
 
-    cod_acomp = dest.codigo_desloc_acomp or "0803010109"
-    if cod_acomp.startswith("99999"):
-        cod_acomp = "0803010109"
+    cod_acomp = dest.codigo_desloc_acomp or COD_DESLOC_ACOMPANHANTE
+    if (cod_acomp or "").startswith("99999") or not (len(cod_acomp) == 10 and cod_acomp.isdigit()):
+        cod_acomp = COD_DESLOC_ACOMPANHANTE
     qtd_acomp = dest.qtd_desloc_acomp if (dest.qtd_desloc_acomp and dest.qtd_desloc_acomp > 0) else qtd_pac
 
     try:
@@ -9559,21 +9568,36 @@ def faturar_deslocamento(
     criados = pula = 0
     passageiros = list(db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == vid)).all())
     from app.models.lab_exames import SigtapProcedimento
+
     for p in passageiros:
+        if not getattr(p, "presente", True):
+            pula += 1
+            continue
+
         pac = db.get(Paciente, p.paciente_id)
         if pac and pac.eh_teste:
             pula += 1
             continue
-        itens = [(cod_pac, qtd_pac, "USUÁRIO")]
-        if (p.acompanhante or "").strip() or p.acompanhante_id:
-            itens.append((cod_acomp, qtd_acomp, "ACOMPANHANTE"))
-        for cod, qtd, papel in itens:
+
+        if viagem_paciente_eh_acompanhante(p):
+            itens = [(cod_acomp, qtd_acomp, "ACOMPANHANTE", p.paciente_id)]
+        else:
+            itens = [(cod_pac, qtd_pac, "USUÁRIO", p.paciente_id)]
+            if (p.acompanhante or "").strip() or p.acompanhante_id:
+                itens.append((
+                    cod_acomp,
+                    qtd_acomp,
+                    "ACOMPANHANTE",
+                    p.acompanhante_id or p.paciente_id,
+                ))
+
+        for cod, qtd, papel, paciente_id in itens:
             if not cod or not qtd:
                 pula += 1
                 continue
             ja = db.exec(select(Faturamento).where(
                 Faturamento.viagem_id == vid,
-                Faturamento.paciente_id == p.paciente_id,
+                Faturamento.paciente_id == paciente_id,
                 Faturamento.codigo_sigtap == cod,
             )).first()
             if ja:
@@ -9586,7 +9610,7 @@ def faturar_deslocamento(
             if sig_p:
                 val_desloc = round(float((sig_p.valor_sa or 0.0) + (sig_p.valor_sp or 0.0) + (sig_p.valor_sh or 0.0)), 2)
             if val_desloc <= 0.0:
-                val_desloc = 4.95
+                val_desloc = VALOR_UNITARIO_DESLOCAMENTO
 
             desc_proc = (
                 proc.nome if proc else (
@@ -9597,7 +9621,7 @@ def faturar_deslocamento(
             try:
                 with db.begin_nested():
                     db.add(Faturamento(
-                        viagem_id=vid, paciente_id=p.paciente_id,
+                        viagem_id=vid, paciente_id=paciente_id,
                         procedimento=desc_proc,
                         codigo_sigtap=cod, competencia=comp, quantidade=qtd,
                         valor=val_desloc, tipo="BPA", status="pendente",

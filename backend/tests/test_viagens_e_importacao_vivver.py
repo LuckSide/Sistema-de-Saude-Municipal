@@ -21,7 +21,10 @@ from app.services.bpa_export_service import (
     obter_quantidade_deslocamento,
     obter_quantidades_deslocamento_pac_acomp,
 )
-from app.services.seed_deslocamento import seed_deslocamento
+from app.services.seed_deslocamento import (
+    backfill_faturamento_deslocamento,
+    seed_deslocamento,
+)
 from app.api.v1.tfd import (
     criar_destino,
     faturar_deslocamento,
@@ -379,3 +382,95 @@ def test_criar_destino_novo_ja_sai_vinculado_ao_bpa(db: Session):
     assert destino.codigo_desloc_acomp == "0803010109"
     assert destino.qtd_desloc_pac == 1
     assert destino.qtd_desloc_acomp == 1
+
+def test_faturar_deslocamento_reconhece_acompanhante_em_linha_propria(db: Session):
+    """Acompanhante importado como linha separada usa 0803010109, não 0803010125."""
+    seed_deslocamento(db)
+
+    paciente = Paciente(nome="Paciente TFD", cpf="12345678901", cns="700000000000001")
+    acompanhante = Paciente(nome="Acompanhante TFD", cpf="98765432100", cns="700000000000002")
+    db.add_all([paciente, acompanhante])
+    db.commit()
+
+    viagem = Viagem(
+        destino="PASSOS",
+        data_viagem=date(2026, 11, 20),
+        status="concluida",
+    )
+    db.add(viagem)
+    db.commit()
+
+    db.add_all([
+        ViagemPaciente(
+            viagem_id=viagem.id,
+            paciente_id=paciente.id,
+            presente=True,
+            tratamento="Consulta",
+        ),
+        ViagemPaciente(
+            viagem_id=viagem.id,
+            paciente_id=acompanhante.id,
+            presente=True,
+            tratamento="Acompanhante",
+        ),
+    ])
+    db.commit()
+
+    ator = User(id=1, username="admin")
+    res = faturar_deslocamento(vid=viagem.id, db=db, ator=ator)
+    assert res["criados"] == 2
+
+    faturas = db.exec(select(Faturamento).where(Faturamento.viagem_id == viagem.id)).all()
+    por_codigo = {f.codigo_sigtap: f for f in faturas}
+    assert set(por_codigo) == {"0803010125", "0803010109"}
+    assert float(por_codigo["0803010125"].valor) == 4.95
+    assert float(por_codigo["0803010109"].valor) == 4.95
+    assert por_codigo["0803010125"].quantidade == 6
+    assert por_codigo["0803010109"].quantidade == 6
+
+
+def test_backfill_faturamento_deslocamento_corrige_legado(db: Session):
+    """Lançamento antigo com 99... e valor zero vira código oficial e R$ 4,95."""
+    seed_deslocamento(db)
+
+    paciente = Paciente(nome="Paciente Legado", cpf="12345678901", cns="700000000000001")
+    db.add(paciente)
+    db.commit()
+
+    viagem = Viagem(
+        destino="PASSOS",
+        data_viagem=date(2026, 11, 20),
+        status="concluida",
+    )
+    db.add(viagem)
+    db.commit()
+    db.add(ViagemPaciente(
+        viagem_id=viagem.id,
+        paciente_id=paciente.id,
+        presente=True,
+        tratamento="Consulta",
+    ))
+    db.add(Faturamento(
+        viagem_id=viagem.id,
+        paciente_id=paciente.id,
+        procedimento="DESLOCAMENTO LEGADO",
+        codigo_sigtap="9999900102",
+        competencia="2026-11",
+        quantidade=6,
+        valor=0.0,
+        tipo="BPA",
+        status="pendente",
+    ))
+    db.commit()
+
+    alterados = backfill_faturamento_deslocamento(db)
+    db.commit()
+    assert alterados == 1
+
+    fat = db.exec(select(Faturamento).where(Faturamento.viagem_id == viagem.id)).first()
+    assert fat.codigo_sigtap == "0803010125"
+    assert float(fat.valor) == 4.95
+    assert fat.quantidade == 6
+
+    # Idempotente.
+    assert backfill_faturamento_deslocamento(db) == 0
