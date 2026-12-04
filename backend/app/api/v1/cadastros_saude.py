@@ -180,7 +180,7 @@ def listar_medicos(
         medicos.sort(key=_chave_med)
 
     # Mantenha o médico genérico ("Médico da Unidade / Responsável Técnico") sempre disponível no topo ou na lista quando ativos forem solicitados
-    if somente_ativos is not False and not termo:
+    if somente_ativos is not False and not termo and not eh_lista_acs:
         idx_rt = next((i for i, m in enumerate(medicos) if m.nome == "Médico da Unidade / Responsável Técnico"), None)
         if idx_rt is not None and idx_rt > 0:
             med_rt = medicos.pop(idx_rt)

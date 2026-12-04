@@ -416,10 +416,16 @@ def test_listagem_acs_nao_sofre_restricao_de_medicos(db: Session):
         cbo_descricao="Agente comunitário de saúde",
         ativo=True,
     )
-    db.add_all([acs1, acs2])
+    generico = Medico(
+        nome="Médico da Unidade / Responsável Técnico",
+        cbo_codigo="225125",
+        cbo_descricao="Médico clínico",
+        ativo=True,
+    )
+    db.add_all([acs1, acs2, generico])
     db.commit()
-    db.refresh(acs1)
-    db.refresh(acs2)
+    for obj in (acs1, acs2, generico):
+        db.refresh(obj)
 
     user = _usuario_restrito(db, [m1.id])
 
@@ -435,6 +441,7 @@ def test_listagem_acs_nao_sofre_restricao_de_medicos(db: Session):
         assert resposta.status_code == 200, resposta.text
         ids = {m["id"] for m in resposta.json()}
         assert {acs1.id, acs2.id}.issubset(ids)
+        assert generico.id not in ids
 
         # Consulta geral continua restrita ao médico autorizado.
         geral = client.get("/api/medicos", params={"somente_ativos": True})
