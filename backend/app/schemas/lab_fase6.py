@@ -109,6 +109,8 @@ class VagaIn(BaseModel):
     # Quando informados, prevalecem sobre vagas_totais e separam as cotas.
     vagas_diretas_totais: int | None = Field(default=None, ge=0, le=1000)
     vagas_fila_totais: int | None = Field(default=None, ge=0, le=1000)
+    # Tipo de marcação direta/verba ao qual a cota do dia pertence.
+    tipo_marcacao_direta_id: int | None = None
 
 
 class VagaOut(VagaIn):
@@ -118,6 +120,7 @@ class VagaOut(VagaIn):
     vagas_diretas_ocupadas: int = 0
     vagas_fila_ocupadas: int = 0
     laboratorio_nome: str = ""
+    tipo_marcacao_nome: str = ""
 
 
 class VagaLoteMesIn(BaseModel):
@@ -131,6 +134,25 @@ class VagaLoteMesIn(BaseModel):
     # Opcionais: separam a cota diária em agendamento direto x fila de rotina.
     vagas_diretas_diarias: int | None = Field(default=None, ge=0, le=1000)
     vagas_fila_diarias: int | None = Field(default=None, ge=0, le=1000)
+    tipo_marcacao_direta_id: int | None = None
+
+
+class VagaLoteMesLaboratorioIn(BaseModel):
+    laboratorio_id: int
+    vagas_diarias: int = Field(ge=0, le=1000)
+    vagas_diretas_diarias: int | None = Field(default=None, ge=0, le=1000)
+
+
+class VagaLoteMesMultiIn(BaseModel):
+    """Liberação mensal para um ou mais laboratórios em uma única transação."""
+
+    ano: int = Field(ge=2000, le=2100)
+    mes: int = Field(ge=1, le=12)
+    laboratorios: list[VagaLoteMesLaboratorioIn] = Field(min_length=1, max_length=100)
+    ignorar_fins_semana: bool = True
+    bloquear_feriados: bool = True
+    tipo_servico: str = Field(default="rotina", max_length=50)
+    tipo_marcacao_direta_id: int | None = None
 
 
 class VagaLoteMesOut(BaseModel):
@@ -144,6 +166,20 @@ class VagaLoteMesOut(BaseModel):
     ignoradas_feriados: int = 0
     mantidas_conflito: int = 0
     ignoradas_passado: int = 0
+    # Dias com agendamentos de outro tipo, cuja etiqueta de tipo foi preservada.
+    mantidas_tipo: int = 0
+
+
+class VagaLoteMesMultiOut(BaseModel):
+    mes_ref: str = ""
+    laboratorios: list[VagaLoteMesOut] = Field(default_factory=list)
+    total_criadas: int = 0
+    total_atualizadas: int = 0
+    total_ignoradas_fim_semana: int = 0
+    total_ignoradas_feriados: int = 0
+    total_mantidas_conflito: int = 0
+    total_ignoradas_passado: int = 0
+    total_mantidas_tipo: int = 0
 
 
 # ---------- Feriados e Bloqueios ----------
@@ -162,6 +198,17 @@ class LabFeriadoBloqueioOut(LabFeriadoBloqueioIn):
     created_at: datetime | None = None
     vagas_livres_removidas: int = 0
     vagas_preservadas_com_agendamento: int = 0
+
+
+class FeriadosNacionaisIn(BaseModel):
+    ano: int = Field(ge=2000, le=2100)
+
+
+class FeriadosNacionaisOut(BaseModel):
+    ano: int
+    criados: int = 0
+    existentes: int = 0
+    total: int = 0
 
 
 # ---------- Fila PSF ----------

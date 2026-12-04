@@ -44,6 +44,11 @@ class VagaLab(SQLModel, table=True):
     vagas_diretas_ocupadas: int = Field(default=0)
     vagas_fila_totais: int = Field(default=0)
     vagas_fila_ocupadas: int = Field(default=0)
+    # Tipo de marcação direta/verba para o qual a cota do dia foi liberada.
+    # Nulo mantém o comportamento legado: a vaga aceita qualquer tipo direto.
+    tipo_marcacao_direta_id: int | None = Field(
+        default=None, foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
 
 
 class LabFeriadoBloqueio(SQLModel, table=True):

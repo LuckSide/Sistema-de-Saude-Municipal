@@ -1,4 +1,5 @@
 import json
+import logging
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
@@ -42,6 +43,8 @@ from app.schemas.lab_fase6 import (
     FilaPsfOut,
     FilaPsfStatusIn,
     FilaPsfUpdateIn,
+    FeriadosNacionaisIn,
+    FeriadosNacionaisOut,
     LabAuditoriaItemOut,
     LabConferenciaResultadoOut,
     LabDecisaoSecretariaIn,
@@ -71,6 +74,8 @@ from app.schemas.lab_fase6 import (
     SolicMestreTransferirIn,
     VagaIn,
     VagaLoteMesIn,
+    VagaLoteMesMultiIn,
+    VagaLoteMesMultiOut,
     VagaLoteMesOut,
     VagaOut,
     VerificarDuplicidadeLabOut,
@@ -96,6 +101,7 @@ from app.services.lab_fase6 import (
 
 router = APIRouter()
 
+_log = logging.getLogger(__name__)
 
 from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
 
@@ -762,6 +768,9 @@ def grade_vagas(
             "vagas_fila_livres": max(
                 0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0)
             ),
+            "tipo_servico": v.tipo_servico or "",
+            "tipo_marcacao_direta_id": v.tipo_marcacao_direta_id,
+            "tipo_marcacao_nome": _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id),
             **_info_feriado_dia(feriado_dia),
         })
 
@@ -783,6 +792,9 @@ def grade_vagas(
                 "vagas_fila_totais": 0,
                 "vagas_fila_ocupadas": 0,
                 "vagas_fila_livres": 0,
+                "tipo_servico": "",
+                "tipo_marcacao_direta_id": None,
+                "tipo_marcacao_nome": "",
                 **_info_feriado_dia(feriados_por_dia.get(d_str) or []),
             })
             dias_processados.add((d_str, lid))
@@ -816,6 +828,9 @@ def grade_vagas(
             "vagas_fila_totais": 0,
             "vagas_fila_ocupadas": 0,
             "vagas_fila_livres": 0,
+            "tipo_servico": "",
+            "tipo_marcacao_direta_id": None,
+            "tipo_marcacao_nome": "",
             **_info_feriado_dia(lista_f),
         })
         dias_processados.add((d_str, lid))
@@ -853,6 +868,7 @@ def _vaga_out_api(obj: VagaLab) -> VagaOut:
         data=obj.data,
         vagas_totais=obj.vagas_totais,
         tipo_servico=obj.tipo_servico,
+        tipo_marcacao_direta_id=obj.tipo_marcacao_direta_id,
         vagas_diretas_totais=obj.vagas_diretas_totais,
         vagas_fila_totais=obj.vagas_fila_totais,
         vagas_ocupadas=obj.vagas_ocupadas,
@@ -866,7 +882,51 @@ def _vaga_out_api(obj: VagaLab) -> VagaOut:
             (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
         ),
         laboratorio_nome="",
+        tipo_marcacao_nome="",
     )
+
+
+def _nome_tipo_marcacao(db: Session, tipo_id: int | None) -> str:
+    if not tipo_id:
+        return ""
+    tipo = db.get(LabTipoMarcacaoDireta, tipo_id)
+    return getattr(tipo, "nome", "") or "" if tipo else ""
+
+
+def _resolver_tipo_marcacao_vaga(
+    db: Session, tipo_id: int | None, laboratorio_ids: list[int] | None = None
+) -> LabTipoMarcacaoDireta | None:
+    """Valida o tipo de marcação direta escolhido para a abertura de vagas."""
+    if not tipo_id:
+        return None
+    from app.services.marcacao_direta_service import (
+        obter_tipo,
+        validar_laboratorio_permitido,
+    )
+
+    tipo = obter_tipo(db, tipo_id)
+    if not tipo.ativo:
+        raise HTTPException(400, "Tipo de marcação direta inativo.")
+    for lid in laboratorio_ids or []:
+        validar_laboratorio_permitido(db, tipo_id, int(lid))
+    return tipo
+
+
+def _garantir_feriados_do_ano_seguro(db: Session, ano: int) -> None:
+    """Semeia os feriados nacionais do ano da liberação sem derrubar a operação.
+
+    Anos já semeados (ou com feriados excluídos pelo usuário) são preservados.
+    """
+    try:
+        from app.services.feriados_nacionais import garantir_feriados_nacionais
+
+        garantir_feriados_nacionais(db, [ano])
+    except Exception as exc_feriados:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        _log.warning("Falha ao semear feriados nacionais de %s: %s", ano, exc_feriados)
 
 
 def _reduzir_vagas_livres_por_bloqueio(
@@ -985,6 +1045,7 @@ def listar_vagas(
         lab = db.get(Laboratorio, v.laboratorio_id)
         item = _vaga_out_api(v)
         item.laboratorio_nome = lab.nome if lab else "?"
+        item.tipo_marcacao_nome = _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
         item.vagas_livres = max(
             0, (v.vagas_diretas_totais or 0) - (v.vagas_diretas_ocupadas or 0)
         ) + max(0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0))
@@ -1010,6 +1071,10 @@ def criar_vaga(
     if not lab.ativo:
         raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
 
+    tipo_marcacao = _resolver_tipo_marcacao_vaga(
+        db, data.tipo_marcacao_direta_id, [data.laboratorio_id]
+    )
+
     feriado = db.exec(
         select(LabFeriadoBloqueio).where(
             LabFeriadoBloqueio.data == data.data,
@@ -1032,12 +1097,16 @@ def criar_vaga(
         raise HTTPException(400, "Vaga já existe p/ laboratório+data")
     dados_vaga = data.model_dump(exclude={"vagas_diretas_totais", "vagas_fila_totais"})
     obj = VagaLab(**dados_vaga, vagas_ocupadas=0)
+    if tipo_marcacao is not None:
+        obj.tipo_marcacao_direta_id = tipo_marcacao.id
+        obj.tipo_servico = (tipo_marcacao.codigo or "rotina")[:50]
     _aplicar_totais_vaga(obj, data)
     db.add(obj)
     db.commit()
     db.refresh(obj)
     out = _vaga_out_api(obj)
     out.laboratorio_nome = lab.nome
+    out.tipo_marcacao_nome = _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
     out.vagas_livres = obj.vagas_totais
     return out
 
@@ -1048,39 +1117,136 @@ def liberar_mes(
     db: Session = Depends(get_db),
     _=Depends(need_any_perm("lab_agenda", "lab_vagas", acoes=("criar",))),
 ):
-    from calendar import monthrange
-
-    lab = db.get(Laboratorio, data.laboratorio_id)
-    if not lab:
-        raise HTTPException(404, "Laboratório não encontrado")
-    if not lab.ativo:
-        raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
     if (data.vagas_fila_diarias or 0) > 0:
         raise HTTPException(
             400,
             "A liberação mensal manual é exclusiva para agendamento direto. As vagas "
             "da fila de espera são criadas automaticamente na marcação dos pedidos.",
         )
-    _, ndays = monthrange(data.ano, data.mes)
+    tipo_marcacao = _resolver_tipo_marcacao_vaga(
+        db, data.tipo_marcacao_direta_id, [data.laboratorio_id]
+    )
+    _garantir_feriados_do_ano_seguro(db, data.ano)
+    out = _liberar_mes_laboratorio(
+        db,
+        laboratorio_id=data.laboratorio_id,
+        ano=data.ano,
+        mes=data.mes,
+        vagas_diretas_diarias=(
+            data.vagas_diretas_diarias
+            if data.vagas_diretas_diarias is not None
+            else data.vagas_diarias
+        )
+        or 0,
+        ignorar_fins_semana=data.ignorar_fins_semana,
+        bloquear_feriados=data.bloquear_feriados,
+        tipo_servico=data.tipo_servico,
+        tipo_marcacao=tipo_marcacao,
+    )
+    db.commit()
+    return out
+
+
+@router.post("/vagas/lote-mes/multi", response_model=VagaLoteMesMultiOut, status_code=201)
+def liberar_mes_multi(
+    data: VagaLoteMesMultiIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_agenda", "lab_vagas", acoes=("criar",))),
+):
+    """Libera o mês para vários laboratórios em uma única transação atômica."""
+    ids = [int(item.laboratorio_id) for item in data.laboratorios]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "Cada laboratório deve aparecer apenas uma vez.")
+    tipo_marcacao = _resolver_tipo_marcacao_vaga(
+        db, data.tipo_marcacao_direta_id, ids
+    )
+    _garantir_feriados_do_ano_seguro(db, data.ano)
+    resultados: list[VagaLoteMesOut] = []
+    try:
+        for item in data.laboratorios:
+            resultados.append(
+                _liberar_mes_laboratorio(
+                    db,
+                    laboratorio_id=int(item.laboratorio_id),
+                    ano=data.ano,
+                    mes=data.mes,
+                    vagas_diretas_diarias=(
+                        item.vagas_diretas_diarias
+                        if item.vagas_diretas_diarias is not None
+                        else item.vagas_diarias
+                    )
+                    or 0,
+                    ignorar_fins_semana=data.ignorar_fins_semana,
+                    bloquear_feriados=data.bloquear_feriados,
+                    tipo_servico=data.tipo_servico,
+                    tipo_marcacao=tipo_marcacao,
+                )
+            )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return VagaLoteMesMultiOut(
+        mes_ref=f"{data.ano}-{data.mes:02d}",
+        laboratorios=resultados,
+        total_criadas=sum(r.criadas for r in resultados),
+        total_atualizadas=sum(r.atualizadas for r in resultados),
+        total_ignoradas_fim_semana=sum(r.ignoradas_fim_semana for r in resultados),
+        total_ignoradas_feriados=sum(r.ignoradas_feriados for r in resultados),
+        total_mantidas_conflito=sum(r.mantidas_conflito for r in resultados),
+        total_ignoradas_passado=sum(r.ignoradas_passado for r in resultados),
+        total_mantidas_tipo=sum(r.mantidas_tipo for r in resultados),
+    )
+
+
+def _liberar_mes_laboratorio(
+    db: Session,
+    *,
+    laboratorio_id: int,
+    ano: int,
+    mes: int,
+    vagas_diretas_diarias: int,
+    ignorar_fins_semana: bool,
+    bloquear_feriados: bool,
+    tipo_servico: str,
+    tipo_marcacao: LabTipoMarcacaoDireta | None,
+) -> VagaLoteMesOut:
+    """Núcleo da liberação mensal; não faz commit (permite lote atômico)."""
+    from calendar import monthrange
+
+    lab = db.get(Laboratorio, laboratorio_id)
+    if not lab:
+        raise HTTPException(404, "Laboratório não encontrado")
+    if not lab.ativo:
+        raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
+
+    _, ndays = monthrange(ano, mes)
     hoje = date.today()
-    criadas = atualizadas = ignoradas = mantidas = ignoradas_passado = ignoradas_feriados = 0
+    criadas = atualizadas = ignoradas = mantidas = ignoradas_passado = 0
+    ignoradas_feriados = mantidas_tipo = 0
     dias_alvo = 0
+    tipo_servico_efetivo = (
+        (tipo_marcacao.codigo if tipo_marcacao else tipo_servico) or "rotina"
+    )[:50]
+    tipo_id_efetivo = int(tipo_marcacao.id) if tipo_marcacao and tipo_marcacao.id else None
+
     for dia in range(1, ndays + 1):
-        d = date(data.ano, data.mes, dia)
+        d = date(ano, mes, dia)
         if d < hoje:
             ignoradas_passado += 1
             continue
-        if data.ignorar_fins_semana and d.weekday() >= 5:
+        if ignorar_fins_semana and d.weekday() >= 5:
             ignoradas += 1
             continue
-        if data.bloquear_feriados:
+        if bloquear_feriados:
             feriado = db.exec(
                 select(LabFeriadoBloqueio).where(
                     LabFeriadoBloqueio.data == d,
                     LabFeriadoBloqueio.bloquear_agendamento == True,  # noqa: E712
                     or_(
                         LabFeriadoBloqueio.laboratorio_id == None,  # noqa: E711
-                        LabFeriadoBloqueio.laboratorio_id == data.laboratorio_id,
+                        LabFeriadoBloqueio.laboratorio_id == laboratorio_id,
                     ),
                 )
             ).first()
@@ -1088,15 +1254,10 @@ def liberar_mes(
                 ignoradas_feriados += 1
                 continue
         dias_alvo += 1
-        # A cota de fila é automática; a liberação manual abre somente diretas.
-        dr_novo = (
-            data.vagas_diretas_diarias
-            if data.vagas_diretas_diarias is not None
-            else data.vagas_diarias
-        ) or 0
+        dr_novo = max(0, int(vagas_diretas_diarias or 0))
         ex = db.exec(
             select(VagaLab).where(
-                VagaLab.laboratorio_id == data.laboratorio_id, VagaLab.data == d
+                VagaLab.laboratorio_id == laboratorio_id, VagaLab.data == d
             )
         ).first()
         # A cota de fila é automática e é preservada; a liberação manual só
@@ -1110,8 +1271,24 @@ def liberar_mes(
             ):
                 mantidas += 1
                 continue
-            ex.tipo_servico = data.tipo_servico
-            if (ex.vagas_diretas_totais, ex.vagas_fila_totais, ex.vagas_totais) != (dr_novo, fl_novo, total_novo):
+            # Não reetiqueta um dia já ocupado por outro tipo de marcação.
+            tipo_divergente = (
+                tipo_id_efetivo is not None
+                and ex.tipo_marcacao_direta_id is not None
+                and int(ex.tipo_marcacao_direta_id) != tipo_id_efetivo
+                and int(ex.vagas_ocupadas or 0) > 0
+            )
+            if tipo_divergente:
+                mantidas_tipo += 1
+            else:
+                if tipo_id_efetivo is not None:
+                    ex.tipo_marcacao_direta_id = tipo_id_efetivo
+                ex.tipo_servico = tipo_servico_efetivo
+            if (ex.vagas_diretas_totais, ex.vagas_fila_totais, ex.vagas_totais) != (
+                dr_novo,
+                fl_novo,
+                total_novo,
+            ):
                 ex.vagas_diretas_totais = dr_novo
                 ex.vagas_fila_totais = fl_novo
                 ex.vagas_totais = total_novo
@@ -1120,21 +1297,22 @@ def liberar_mes(
             continue
         db.add(
             VagaLab(
-                laboratorio_id=data.laboratorio_id,
+                laboratorio_id=laboratorio_id,
                 data=d,
                 vagas_totais=total_novo,
                 vagas_ocupadas=0,
                 vagas_diretas_totais=dr_novo,
                 vagas_fila_totais=fl_novo,
-                tipo_servico=data.tipo_servico,
+                tipo_servico=tipo_servico_efetivo,
+                tipo_marcacao_direta_id=tipo_id_efetivo,
             )
         )
         criadas += 1
-    db.commit()
+
     return VagaLoteMesOut(
-        laboratorio_id=data.laboratorio_id,
+        laboratorio_id=laboratorio_id,
         laboratorio_nome=lab.nome,
-        mes_ref=f"{data.ano}-{data.mes:02d}",
+        mes_ref=f"{ano}-{mes:02d}",
         dias_alvo=dias_alvo,
         criadas=criadas,
         atualizadas=atualizadas,
@@ -1142,6 +1320,7 @@ def liberar_mes(
         ignoradas_feriados=ignoradas_feriados,
         mantidas_conflito=mantidas,
         ignoradas_passado=ignoradas_passado,
+        mantidas_tipo=mantidas_tipo,
     )
 
 
@@ -1180,6 +1359,26 @@ def atualizar_vaga(
         raise HTTPException(404, "Laboratório não encontrado")
     if not _lab.ativo:
         raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
+    veio_tipo = "tipo_marcacao_direta_id" in data.model_fields_set
+    tipo_marcacao = None
+    if veio_tipo:
+        tipo_marcacao = _resolver_tipo_marcacao_vaga(
+            db, data.tipo_marcacao_direta_id, [data.laboratorio_id]
+        )
+    elif obj.tipo_marcacao_direta_id:
+        # Laboratório pode ter mudado; revalida a matriz do tipo já vinculado.
+        tipo_marcacao = _resolver_tipo_marcacao_vaga(
+            db, obj.tipo_marcacao_direta_id, [data.laboratorio_id]
+        )
+    if veio_tipo and (obj.vagas_diretas_ocupadas or 0) > 0:
+        novo_tipo_id = int(tipo_marcacao.id) if tipo_marcacao and tipo_marcacao.id else None
+        if novo_tipo_id != obj.tipo_marcacao_direta_id:
+            raise HTTPException(
+                409,
+                "Não é possível alterar ou remover o tipo de marcação desta cota: "
+                "já existem agendamentos diretos no dia. Cancele/transfira os "
+                "agendamentos antes de mudar o tipo.",
+            )
     dup = db.exec(
         select(VagaLab).where(
             VagaLab.laboratorio_id == data.laboratorio_id,
@@ -1191,7 +1390,17 @@ def atualizar_vaga(
         raise HTTPException(400, "Vaga já existe p/ laboratório+data")
     obj.laboratorio_id = data.laboratorio_id
     obj.data = data.data
-    obj.tipo_servico = data.tipo_servico
+    if veio_tipo:
+        obj.tipo_marcacao_direta_id = tipo_marcacao.id if tipo_marcacao else None
+        obj.tipo_servico = (
+            (tipo_marcacao.codigo or data.tipo_servico)[:50]
+            if tipo_marcacao
+            else data.tipo_servico
+        )
+    elif tipo_marcacao is not None:
+        obj.tipo_servico = (tipo_marcacao.codigo or data.tipo_servico)[:50]
+    else:
+        obj.tipo_servico = data.tipo_servico
     obj.vagas_diretas_totais = dr_novo
     obj.vagas_fila_totais = fl_novo
     obj.vagas_totais = dr_novo + fl_novo
@@ -1201,6 +1410,7 @@ def atualizar_vaga(
     lab = db.get(Laboratorio, obj.laboratorio_id)
     out = _vaga_out_api(obj)
     out.laboratorio_nome = lab.nome if lab else "?"
+    out.tipo_marcacao_nome = _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
     out.vagas_livres = max(
         0, (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0)
     ) + max(0, (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0))
@@ -1219,6 +1429,24 @@ def excluir_vaga(vid: int, db: Session = Depends(get_db), _=Depends(need_any_per
 
 
 # ---------- Feriados e Bloqueios de Agenda ----------
+@router.post(
+    "/exames/feriados/nacionais",
+    response_model=FeriadosNacionaisOut,
+    status_code=201,
+)
+def importar_feriados_nacionais(
+    data: FeriadosNacionaisIn,
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_vagas", "cfg_laboratorios", acoes=("criar",))),
+):
+    """Importa os feriados nacionais oficiais de um ano (idempotente)."""
+    from app.services.feriados_nacionais import garantir_feriados_nacionais
+
+    resultado = garantir_feriados_nacionais(db, [data.ano], forcar=True)
+    info = resultado.get(data.ano, {"criados": 0, "existentes": 0, "total": 0})
+    return FeriadosNacionaisOut(ano=data.ano, **info)
+
+
 @router.get("/exames/feriados", response_model=list[LabFeriadoBloqueioOut])
 def listar_feriados(
     laboratorio_id: int | None = None,

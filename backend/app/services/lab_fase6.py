@@ -14,6 +14,7 @@ from app.models.lab_fase6 import (
     Laboratorio,
     LabFeriadoBloqueio,
     LabPedidoAjuste,
+    LabTipoMarcacaoDireta,
     SolicitacaoMestre,
     VagaLab,
 )
@@ -323,6 +324,18 @@ def criar_solicitacao_mestre(
     # Fila/lote não consome verba direta, mas também valida a lista de exames
     # autorizada para a fila de origem.
     tipo_marcacao_id = None if origem_fila_id else tipo_marcacao_direta_id
+    # A cota do dia pode ter sido liberada para um tipo específico de marcação
+    # direta. Nesse caso, só o mesmo tipo pode consumi-la.
+    if tipo_marcacao_id and getattr(vaga, "tipo_marcacao_direta_id", None):
+        if int(vaga.tipo_marcacao_direta_id) != int(tipo_marcacao_id):
+            tipo_vaga = db.get(LabTipoMarcacaoDireta, int(vaga.tipo_marcacao_direta_id))
+            nome_vaga = getattr(tipo_vaga, "nome", None) or f"#{vaga.tipo_marcacao_direta_id}"
+            raise HTTPException(
+                400,
+                "As vagas deste dia/laboratório foram liberadas para o tipo de "
+                f"marcação direta '{nome_vaga}'. Selecione esse tipo ou abra vagas "
+                "para o tipo desejado em Vagas e agenda > Liberar mês inteiro.",
+            )
     from app.services.marcacao_direta_service import (
         validar_exames_autorizados_tipo_lancamento,
     )

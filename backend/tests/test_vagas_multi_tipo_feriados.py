@@ -1,0 +1,285 @@
+"""Liberação mensal multi-laboratório, tipo de marcação e feriados nacionais.
+
+Cobre:
+1. ``POST /api/vagas/lote-mes/multi`` abre cotas por laboratório em uma
+   transação, aplicando o tipo de marcação direta escolhido;
+2. laboratório fora da matriz do tipo é rejeitado sem gravar nada;
+3. ``garantir_feriados_nacionais`` é idempotente e não recria feriado que o
+   usuário excluiu (salvo reimportação manual);
+4. endpoint de importação manual devolve o resumo do ano.
+"""
+
+from datetime import date
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine, select
+
+from app.core.deps import get_current_user_senha_ok, get_db
+from app.main import app
+from app.models.lab_exames import SigtapProcedimento
+from app.models.lab_fase6 import LabFeriadoBloqueio, Laboratorio, VagaLab
+from app.models.settings import SystemSettings
+from app.models.tfd import Paciente
+from app.models.user import User
+from app.schemas.lab_fase6 import LabTipoMarcacaoDiretaIn
+from app.services.feriados_nacionais import (
+    feriados_nacionais,
+    garantir_feriados_nacionais,
+)
+from app.services.lab_fase6 import criar_solicitacao_mestre
+from app.services.marcacao_direta_service import (
+    atualizar_matriz_laboratorios,
+    criar_tipo,
+)
+
+MES_MULTI = (date.today().year + 2, 3)  # março de um ano futuro
+ANO_FERIADOS = date.today().year + 5
+
+
+@pytest.fixture(name="db")
+def db_fixture():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add(
+            User(
+                id=1,
+                username="admin.vagas",
+                password_hash="hash",
+                nome="Administrador Vagas",
+                is_superuser=True,
+                is_active=True,
+                must_change_password=False,
+            )
+        )
+        db.add_all(
+            [
+                Laboratorio(id=1, nome="Municipal", ativo=True),
+                Laboratorio(id=2, nome="Santa Casa", ativo=True),
+                Paciente(
+                    id=1,
+                    nome="Paciente Teste",
+                    cpf="12345678901",
+                    cns="898000000000002",
+                    ativo=True,
+                ),
+                SigtapProcedimento(
+                    id=1,
+                    codigo="0202020380",
+                    descricao="HEMOGRAMA COMPLETO",
+                    valor_sa=5.0,
+                ),
+                SystemSettings(id=1),
+            ]
+        )
+        db.commit()
+        yield db
+
+
+@pytest.fixture(name="client")
+def client_fixture(db: Session):
+    anteriores = dict(app.dependency_overrides)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user_senha_ok] = lambda: db.get(User, 1)
+    client = TestClient(app)
+    yield client
+    app.dependency_overrides.clear()
+    app.dependency_overrides.update(anteriores)
+
+
+def _tipo_com_matriz(db: Session, nome: str, codigo: str, labs: list[int]):
+    tipo = criar_tipo(
+        db,
+        LabTipoMarcacaoDiretaIn(
+            nome=nome,
+            codigo=codigo,
+            limite_padrao_mensal=1000,
+        ),
+    )
+    atualizar_matriz_laboratorios(
+        db,
+        tipo.id,
+        [{"laboratorio_id": lid, "permitido": True} for lid in labs],
+    )
+    return tipo
+
+
+def test_liberar_mes_multi_aplica_tipo_e_cotas_por_laboratorio(db: Session, client: TestClient):
+    tipo = _tipo_com_matriz(db, "MULTI TIPO", "MULTI_TIPO", [1, 2])
+    ano, mes = MES_MULTI
+    r = client.post(
+        "/api/vagas/lote-mes/multi",
+        json={
+            "ano": ano,
+            "mes": mes,
+            "tipo_marcacao_direta_id": tipo.id,
+            "laboratorios": [
+                {"laboratorio_id": 1, "vagas_diarias": 3},
+                {"laboratorio_id": 2, "vagas_diarias": 5},
+            ],
+            "ignorar_fins_semana": True,
+            "bloquear_feriados": False,
+        },
+    )
+    assert r.status_code == 201, r.text
+    corpo = r.json()
+    assert len(corpo["laboratorios"]) == 2
+    assert corpo["total_criadas"] > 0
+    por_lab = {item["laboratorio_id"]: item for item in corpo["laboratorios"]}
+    assert por_lab[1]["criadas"] > 0
+    assert por_lab[2]["criadas"] > 0
+
+    vagas = list(
+        db.exec(
+            select(VagaLab).where(
+                VagaLab.laboratorio_id.in_([1, 2]),
+                VagaLab.tipo_marcacao_direta_id == tipo.id,
+            )
+        ).all()
+    )
+    assert vagas
+    assert {v.laboratorio_id for v in vagas} == {1, 2}
+    assert all(v.vagas_diretas_totais in (3, 5) for v in vagas)
+    assert all(v.vagas_fila_totais == 0 for v in vagas)
+    # Cotas respeitam o laboratório escolhido.
+    assert {v.laboratorio_id: v.vagas_diretas_totais for v in vagas} == {1: 3, 2: 5}
+
+
+def test_liberar_mes_multi_rejeita_laboratorio_fora_da_matriz(db: Session, client: TestClient):
+    tipo = _tipo_com_matriz(db, "SO MUNICIPAL", "SO_MUNICIPAL", [1])
+    ano, mes = MES_MULTI
+    r = client.post(
+        "/api/vagas/lote-mes/multi",
+        json={
+            "ano": ano,
+            "mes": mes,
+            "tipo_marcacao_direta_id": tipo.id,
+            "laboratorios": [
+                {"laboratorio_id": 1, "vagas_diarias": 2},
+                {"laboratorio_id": 2, "vagas_diarias": 2},
+            ],
+            "bloquear_feriados": False,
+        },
+    )
+    assert r.status_code == 400, r.text
+    assert "Santa Casa" in r.json()["detail"]
+    # Nada foi gravado para o laboratório válido (transação atômica).
+    assert db.exec(select(VagaLab)).first() is None
+
+
+def test_feriados_nacionais_idempotentes_e_exclusao_preservada(db: Session):
+    esperados = feriados_nacionais(ANO_FERIADOS)
+    assert any("Sexta-feira Santa" in desc for _, desc in esperados)
+    assert len(esperados) == len(feriados_nacionais(ANO_FERIADOS))
+
+    primeiro = garantir_feriados_nacionais(db, [ANO_FERIADOS])
+    assert primeiro[ANO_FERIADOS]["criados"] == len(esperados)
+
+    # Rodar de novo no mesmo ano não duplica nada.
+    segundo = garantir_feriados_nacionais(db, [ANO_FERIADOS])
+    assert segundo == {}
+    total = db.exec(
+        select(LabFeriadoBloqueio).where(
+            LabFeriadoBloqueio.data >= date(ANO_FERIADOS, 1, 1),
+            LabFeriadoBloqueio.data <= date(ANO_FERIADOS, 12, 31),
+        )
+    ).all()
+    assert len(list(total)) == len(esperados)
+
+    # Exclusão manual é preservada no próximo boot (ano já semeado).
+    alvo = next(
+        f
+        for f in db.exec(
+            select(LabFeriadoBloqueio).where(
+                LabFeriadoBloqueio.data == date(ANO_FERIADOS, 1, 1)
+            )
+        ).all()
+    )
+    db.delete(alvo)
+    db.commit()
+    garantir_feriados_nacionais(db, [ANO_FERIADOS])
+    assert (
+        db.exec(
+            select(LabFeriadoBloqueio).where(
+                LabFeriadoBloqueio.data == date(ANO_FERIADOS, 1, 1)
+            )
+        ).first()
+        is None
+    )
+
+    # Reimportação manual (forcar=True) recria apenas o que falta.
+    reimportado = garantir_feriados_nacionais(db, [ANO_FERIADOS], forcar=True)
+    assert reimportado[ANO_FERIADOS]["criados"] == 1
+    assert (
+        db.exec(
+            select(LabFeriadoBloqueio).where(
+                LabFeriadoBloqueio.data == date(ANO_FERIADOS, 1, 1)
+            )
+        ).first()
+        is not None
+    )
+
+
+def test_endpoint_importar_feriados_nacionais(db: Session, client: TestClient):
+    r = client.post("/api/exames/feriados/nacionais", json={"ano": ANO_FERIADOS})
+    assert r.status_code == 201, r.text
+    corpo = r.json()
+    assert corpo["ano"] == ANO_FERIADOS
+    assert corpo["total"] == len(feriados_nacionais(ANO_FERIADOS))
+    assert corpo["criados"] == corpo["total"]
+
+    # Segunda chamada não duplica e informa os já existentes.
+    r2 = client.post("/api/exames/feriados/nacionais", json={"ano": ANO_FERIADOS})
+    assert r2.status_code == 201, r2.text
+    assert r2.json()["criados"] == 0
+    assert r2.json()["existentes"] == corpo["total"]
+
+
+def test_agendamento_direto_respeita_tipo_da_cota(db: Session):
+    tipo_a = _tipo_com_matriz(db, "TIPO A", "TIPO_A", [1])
+    tipo_b = _tipo_com_matriz(db, "TIPO B", "TIPO_B", [1])
+    dia = date(date.today().year + 2, 4, 10)
+    db.add(
+        VagaLab(
+            laboratorio_id=1,
+            data=dia,
+            vagas_totais=2,
+            vagas_ocupadas=0,
+            vagas_diretas_totais=2,
+            tipo_marcacao_direta_id=tipo_a.id,
+        )
+    )
+    db.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=1,
+            data_agendada=dia,
+            laboratorio_id=1,
+            sigtap_ids=[1],
+            agendado_por="admin.vagas",
+            tipo_marcacao_direta_id=tipo_b.id,
+        )
+    assert exc.value.status_code == 400
+    assert "TIPO A" in str(exc.value.detail)
+
+    mestre = criar_solicitacao_mestre(
+        db,
+        paciente_id=1,
+        data_agendada=dia,
+        laboratorio_id=1,
+        sigtap_ids=[1],
+        agendado_por="admin.vagas",
+        tipo_marcacao_direta_id=tipo_a.id,
+    )
+    assert mestre.tipo_marcacao_direta_id == tipo_a.id
+    vaga = db.exec(select(VagaLab).where(VagaLab.data == dia)).one()
+    assert vaga.vagas_diretas_ocupadas == 1

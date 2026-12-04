@@ -1607,6 +1607,17 @@ def _init_db_impl() -> None:
                 db.commit()
         except Exception:
             pass
+        # Feriados nacionais do ano corrente e do próximo (idempotente).
+        try:
+            from app.services.feriados_nacionais import garantir_feriados_nacionais
+
+            garantir_feriados_nacionais(db)
+        except Exception as exc_feriados:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            _session_log.warning("Aviso no seed de feriados nacionais: %s", exc_feriados)
         # Seed integrações (linha única id=1; segredos vazios)
         try:
             if not db.get(IntegrationSettings, 1):
