@@ -1443,6 +1443,13 @@ export const tfdPacienteFamilia = (id: number) =>
     fonte: string;
     motivo: string;
     familia_id: number | null;
+    familia?: {
+      ine?: string | null;
+      qtd_membros?: number | null;
+      responsavel_cpf_cns?: string | null;
+      prontuario_familiar?: string | null;
+      domicilio_ativo?: boolean | null;
+    } | null;
     integrantes: {
       co_seq_cidadao: number;
       nome: string;

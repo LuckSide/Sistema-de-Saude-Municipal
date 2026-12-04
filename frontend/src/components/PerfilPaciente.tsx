@@ -85,6 +85,13 @@ export default function PerfilPaciente({
     fonte: string;
     motivo: string;
     familia_id: number | null;
+    familia?: {
+      ine?: string | null;
+      qtd_membros?: number | null;
+      responsavel_cpf_cns?: string | null;
+      prontuario_familiar?: string | null;
+      domicilio_ativo?: boolean | null;
+    } | null;
     integrantes: {
       co_seq_cidadao: number;
       nome: string;
@@ -254,8 +261,20 @@ export default function PerfilPaciente({
             <Users className="h-3.5 w-3.5" /> Composição familiar (e-SUS PEC)
           </p>
           {familia?.familia_id && (
-            <span className="rounded-md bg-sus-900/10 px-2 py-0.5 font-mono text-[11px] font-bold text-sus-900">
-              Família #{familia.familia_id}
+            <span className="flex flex-wrap items-center gap-1.5">
+              {familia.familia?.ine && (
+                <span className="rounded-md bg-teal/10 px-2 py-0.5 font-mono text-[11px] font-bold text-teal">
+                  INE {familia.familia.ine}
+                </span>
+              )}
+              {familia.familia?.qtd_membros ? (
+                <span className="rounded-md bg-sus-900/10 px-2 py-0.5 text-[11px] font-semibold text-sus-900">
+                  {familia.familia.qtd_membros} membros
+                </span>
+              ) : null}
+              <span className="rounded-md bg-sus-900/10 px-2 py-0.5 font-mono text-[11px] font-bold text-sus-900">
+                Família #{familia.familia_id}
+              </span>
             </span>
           )}
         </div>
