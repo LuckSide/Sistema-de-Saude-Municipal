@@ -398,3 +398,48 @@ def test_api_cadastro_e_edicao_de_medicos_especificos(db: Session):
         assert restantes == []
     finally:
         app.dependency_overrides.clear()
+
+
+def test_listagem_acs_nao_sofre_restricao_de_medicos(db: Session):
+    """ACS são referência para o cadastro do paciente e devem aparecer mesmo
+    em contas com 'restringir médicos específicos' ativo."""
+    m1 = _medico(db, "MG-1001")
+    acs1 = Medico(
+        nome="Agente Comunitária Um",
+        cbo_codigo="515105",
+        cbo_descricao="Agente comunitário de saúde",
+        ativo=True,
+    )
+    acs2 = Medico(
+        nome="Agente Comunitário Dois",
+        cbo_codigo="515105",
+        cbo_descricao="Agente comunitário de saúde",
+        ativo=True,
+    )
+    db.add_all([acs1, acs2])
+    db.commit()
+    db.refresh(acs1)
+    db.refresh(acs2)
+
+    user = _usuario_restrito(db, [m1.id])
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        client = TestClient(app)
+
+        # Consulta de ACS: ignora a trava de médicos e devolve todos os ACS.
+        resposta = client.get(
+            "/api/medicos", params={"somente_ativos": True, "tipo": "acs"}
+        )
+        assert resposta.status_code == 200, resposta.text
+        ids = {m["id"] for m in resposta.json()}
+        assert {acs1.id, acs2.id}.issubset(ids)
+
+        # Consulta geral continua restrita ao médico autorizado.
+        geral = client.get("/api/medicos", params={"somente_ativos": True})
+        assert geral.status_code == 200, geral.text
+        ids_geral = {m["id"] for m in geral.json()}
+        assert ids_geral == {m1.id}
+    finally:
+        app.dependency_overrides.clear()

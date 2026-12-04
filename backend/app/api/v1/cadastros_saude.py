@@ -110,6 +110,9 @@ def listar_medicos(
         ~Medico.nome.ilike("%motorista%"),
     ]
 
+    tipo_norm = (tipo or "").strip().lower()
+    eh_lista_acs = tipo_norm in ("acs", "agente", "agente_saude", "agente-comunitario")
+
     ordem = [
         case((Medico.nome == "Médico da Unidade / Responsável Técnico", 0), else_=1),
         Medico.nome,
@@ -150,7 +153,7 @@ def listar_medicos(
                 ids_vinculados.add(int(m.id))
         medicos = [m for m in medicos if int(m.id) in ids_vinculados]
 
-    if (tipo or "").strip().lower() in ("acs", "agente", "agente_saude", "agente-comunitario"):
+    if eh_lista_acs:
         medicos = [m for m in medicos if _eh_agente_comunitario_saude(m)]
 
     termo = (q or "").strip().lower()
@@ -188,7 +191,9 @@ def listar_medicos(
                 medicos.insert(0, med_rt)
 
     # Conta com restrição por médicos específicos enxerga apenas os autorizados.
-    if _ator is not None:
+    # A lista de ACS é referência de território (usada no cadastro do paciente),
+    # não agenda médica: a trava não pode esconder os agentes nessa consulta.
+    if _ator is not None and not eh_lista_acs:
         try:
             from app.services.users import medicos_autorizados_usuario
 
