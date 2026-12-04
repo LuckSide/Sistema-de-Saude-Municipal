@@ -289,6 +289,7 @@ export default function FilaExames() {
   }, [toast]);
   const [removerAlvo, setRemoverAlvo] = useState<Exame | null>(null);
   const [removendo, setRemovendo] = useState(false);
+  const [cancelamentoLoteAberto, setCancelamentoLoteAberto] = useState(false);
   const [comprovante, setComprovante] = useState<Exame | null>(null);
   const [modalLeituraQR, setModalLeituraQR] = useState(false);
   const [detalhe, setDetalhe] = useState<Exame | null>(null);
@@ -460,7 +461,7 @@ export default function FilaExames() {
     setLoteForm({ data_agendada: "", hora_agendada: "", medico_id: "", medico_nome_livre: "", unidade_id: "", destino: "", status: "", prioridade: "", justificativa: "", observacoes: "", enviar_whatsapp: true, instrucoes_transporte: "" });
     setLoteModal(kind);
   }
-  async function salvarLote() {
+  async function salvarLote(motivoCancelamento?: string) {
     if (sel.length === 0) return;
     setLoteSalvando(true);
     setErro("");
@@ -507,7 +508,16 @@ export default function FilaExames() {
           setLoteSalvando(false);
           return;
         }
+        // Mesmo fluxo do cancelamento individual: o motivo é obrigatório e
+        // aplicado a todos os pedidos selecionados.
+        if (loteForm.status === "cancelado" && !motivoCancelamento) {
+          setErro("");
+          setCancelamentoLoteAberto(true);
+          setLoteSalvando(false);
+          return;
+        }
         payload.status = loteForm.status;
+        if (motivoCancelamento) payload.motivo_cancelamento = motivoCancelamento;
       } else {
         if (!loteForm.prioridade && !loteForm.observacoes.trim()) {
           setErro("Informe prioridade e/ou observações.");
@@ -570,6 +580,11 @@ export default function FilaExames() {
     } finally {
       setLoteSalvando(false);
     }
+  }
+
+  async function confirmarCancelamentoLote(valor: JustificativaCancelamentoValor) {
+    setCancelamentoLoteAberto(false);
+    await salvarLote(comporJustificativaCancelamento(valor));
   }
 
   async function carregar(
@@ -2007,6 +2022,12 @@ export default function FilaExames() {
                     <option value="">Escolher…</option>
                     {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
                   </Select>
+                  {loteForm.status === "cancelado" && (
+                    <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      Ao confirmar, será solicitada a justificativa do cancelamento — a mesma aplicada
+                      individualmente — para todos os pedidos selecionados.
+                    </p>
+                  )}
                 </div>
               )}
               {loteModal === "editar" && (
@@ -2066,7 +2087,7 @@ export default function FilaExames() {
                   Revisar agendamento em lote
                 </Button>
               ) : (
-                <Button onClick={salvarLote} disabled={loteSalvando} className="w-full">
+                <Button onClick={() => salvarLote()} disabled={loteSalvando} className="w-full">
                   {loteSalvando ? "Aplicando…" : `Aplicar a ${sel.length} pedido(s)`}
                 </Button>
               )}
@@ -2106,6 +2127,16 @@ export default function FilaExames() {
         }
         textoConfirmar="Remover pedido"
         processando={removendo}
+      />
+      <JustificativaCancelamentoModal
+        aberto={cancelamentoLoteAberto}
+        onClose={() => setCancelamentoLoteAberto(false)}
+        onConfirm={confirmarCancelamentoLote}
+        titulo={`Cancelar ${sel.length} pedido(s) em lote`}
+        pacienteNome={`${sel.length} paciente(s) selecionado(s)`}
+        identificacao="A justificativa será aplicada a todos os pedidos selecionados."
+        textoConfirmar="Confirmar cancelamento em lote"
+        processando={loteSalvando}
       />
       {modal && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-sus-950/50 p-4 print:hidden" {...modalBackdrop}>

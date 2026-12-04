@@ -322,3 +322,60 @@ def test_cancelamento_status_agendamento_exige_e_persiste_motivo(session: Sessio
     assert salvo2.status == "cancelado"
     assert salvo2.motivo_remocao == "Pedido duplicado"
     assert _audit(session, "EXAM_CANCEL", 102)
+
+
+def test_atualizacao_em_lote_pela_fila_exige_e_persiste_motivo(session: Session):
+    """O "Alterar status em lote" da fila usa PUT /exames/lote.
+
+    O mesmo fluxo do cancelamento individual deve valer para vários pacientes:
+    sem justificativa a requisição é recusada; com justificativa, o motivo é
+    gravado em todos e auditado.
+    """
+    client = _client(session)
+    exames = [
+        ExameFila(
+            id=110,
+            paciente_id=1,
+            exame="CONSULTA OFTALMOLOGIA",
+            status="agendado",
+            data_pedido=date(2026, 12, 1),
+            data_agendada=date(2026, 12, 15),
+            ativo=True,
+        ),
+        ExameFila(
+            id=111,
+            paciente_id=1,
+            exame="CONSULTA ORTOPEDIA",
+            status="agendado",
+            data_pedido=date(2026, 12, 1),
+            data_agendada=date(2026, 12, 16),
+            ativo=True,
+        ),
+    ]
+    session.add_all(exames)
+    session.commit()
+
+    sem_motivo = client.put(
+        "/api/tfd/exames/lote",
+        json={"ids": [110, 111], "status": "cancelado"},
+    )
+    assert sem_motivo.status_code == 400, sem_motivo.text
+    session.expire_all()
+    assert session.get(ExameFila, 110).status == "agendado"
+    assert session.get(ExameFila, 111).status == "agendado"
+
+    com_motivo = client.put(
+        "/api/tfd/exames/lote",
+        json={
+            "ids": [110, 111],
+            "status": "cancelado",
+            "motivo_cancelamento": "Pedido duplicado",
+        },
+    )
+    assert com_motivo.status_code == 200, com_motivo.text
+    session.expire_all()
+    for eid in (110, 111):
+        salvo = session.get(ExameFila, eid)
+        assert salvo.status == "cancelado"
+        assert salvo.motivo_remocao == "Pedido duplicado"
+        assert _audit(session, "EXAM_CANCEL", eid)
