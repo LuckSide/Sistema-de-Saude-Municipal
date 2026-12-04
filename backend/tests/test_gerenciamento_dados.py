@@ -33,7 +33,13 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 # Modelos do sistema
 from app.models.audit import AuditLog
-from app.models.cadastros_saude import Medico, Prestador, UnidadeSaude
+from app.models.cadastros_saude import (
+    Medico,
+    Prestador,
+    UnidadeMedico,
+    UnidadeSaude,
+    UnidadeServicoEspecializado,
+)
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     FilaPsf,
@@ -64,13 +70,14 @@ from app.models.tfd import (
     Motorista,
     Paciente,
     PacienteHistorico,
+    PacienteUnidade,
     TipoFila,
     Veiculo,
     Viagem,
     ViagemFila,
     ViagemPaciente,
 )
-from app.models.user import User
+from app.models.user import User, UsuarioUnidade
 
 # Schemas
 from app.schemas.gerenciamento_dados import (
@@ -2042,3 +2049,149 @@ def test_limpeza_manual_resumo_e_todas_areas(api_client: TestClient, db: Session
         json={"tipo_limpeza": "inexistente_xyz"},
     )
     assert r_inv.status_code == 400
+
+
+# ==============================================================================
+# REGRESSÃO — FKs que faltavam nas unificações (produção)
+# ==============================================================================
+
+def test_unificacao_paciente_move_vinculo_unidade(db: Session, admin_user: User):
+    """A FK tfd_paciente_unidades precisa acompanhar o paciente unificado."""
+    p_master = Paciente(nome="PACIENTE PRINCIPAL", cpf="333.333.333-33")
+    p_dup = Paciente(nome="PACIENTE DUPLICADO", cpf="33333333333")
+    unidade = UnidadeSaude(nome="UBS TESTE", cnes="9998887", ativo=True)
+    db.add_all([p_master, p_dup, unidade])
+    db.commit()
+
+    db.add(PacienteUnidade(paciente_id=p_dup.id, unidade_saude_id=unidade.id))
+    db.commit()
+
+    resp = unificar_registros(
+        db,
+        UnificarRegistrosRequest(
+            entidade="pacientes",
+            registro_principal_id=p_master.id,
+            registro_duplicado_id=p_dup.id,
+        ),
+        user=admin_user,
+    )
+    assert resp.sucesso is True
+
+    db.expire_all()
+    vinculos = db.exec(
+        select(PacienteUnidade).where(PacienteUnidade.paciente_id == p_master.id)
+    ).all()
+    assert [v.unidade_saude_id for v in vinculos] == [unidade.id]
+    assert db.get(Paciente, p_dup.id) is None
+
+
+def test_unificacao_paciente_deduplica_vinculo_unidade_repetido(db: Session, admin_user: User):
+    """Se o principal já tem a unidade, o vínculo do duplicado é descartado sem quebrar a UNIQUE."""
+    p_master = Paciente(nome="PACIENTE PRINCIPAL", cpf="444.444.444-44")
+    p_dup = Paciente(nome="PACIENTE DUPLICADO", cpf="44444444444")
+    unidade = UnidadeSaude(nome="UBS TESTE", cnes="9998886", ativo=True)
+    db.add_all([p_master, p_dup, unidade])
+    db.commit()
+
+    db.add_all([
+        PacienteUnidade(paciente_id=p_master.id, unidade_saude_id=unidade.id),
+        PacienteUnidade(paciente_id=p_dup.id, unidade_saude_id=unidade.id),
+    ])
+    db.commit()
+
+    resp = unificar_registros(
+        db,
+        UnificarRegistrosRequest(
+            entidade="pacientes",
+            registro_principal_id=p_master.id,
+            registro_duplicado_id=p_dup.id,
+        ),
+        user=admin_user,
+    )
+    assert resp.sucesso is True
+
+    db.expire_all()
+    vinculos = db.exec(
+        select(PacienteUnidade).where(PacienteUnidade.paciente_id == p_master.id)
+    ).all()
+    assert len(vinculos) == 1
+    assert vinculos[0].unidade_saude_id == unidade.id
+
+
+def test_unificacao_unidade_move_servico_especializado(db: Session, admin_user: User):
+    """A FK unidades_servicos_especializados impedia a exclusão da unidade duplicada."""
+    u_master = UnidadeSaude(nome="UNIDADE CENTRAL", cnes="1112224", ativo=True)
+    u_dup = UnidadeSaude(nome="UNIDADE POSTO", cnes="1112224", ativo=True)
+    db.add_all([u_master, u_dup])
+    db.commit()
+
+    servico = UnidadeServicoEspecializado(
+        unidade_saude_id=u_dup.id,
+        servico_codigo="106",
+        classificacao_codigo="001",
+        ativo=True,
+    )
+    db.add(servico)
+    db.commit()
+
+    resp = unificar_registros(
+        db,
+        UnificarRegistrosRequest(
+            entidade="unidades",
+            registro_principal_id=u_master.id,
+            registro_duplicado_id=u_dup.id,
+        ),
+        user=admin_user,
+    )
+    assert resp.sucesso is True
+
+    db.refresh(servico)
+    assert servico.unidade_saude_id == u_master.id
+    assert db.get(UnidadeSaude, u_dup.id) is None
+
+
+def test_unificacao_unidade_deduplica_profissional_e_usuario(db: Session, admin_user: User):
+    """Vínculos N:N repetidos (médico e usuário) são deduplicados antes de mover."""
+    u_master = UnidadeSaude(nome="UNIDADE CENTRAL", cnes="1112225", ativo=True)
+    u_dup = UnidadeSaude(nome="UNIDADE POSTO", cnes="1112225", ativo=True)
+    medico = Medico(nome="DR. TESTE", ativo=True)
+    usuario = User(
+        username="usuario_unidade_teste",
+        password_hash="x",
+        ativo=True,
+    )
+    db.add_all([u_master, u_dup, medico, usuario])
+    db.commit()
+
+    db.add_all([
+        UnidadeMedico(unidade_saude_id=u_master.id, medico_id=medico.id),
+        UnidadeMedico(unidade_saude_id=u_dup.id, medico_id=medico.id),
+        UsuarioUnidade(usuario_id=usuario.id, unidade_saude_id=u_master.id),
+        UsuarioUnidade(usuario_id=usuario.id, unidade_saude_id=u_dup.id),
+    ])
+    db.commit()
+
+    resp = unificar_registros(
+        db,
+        UnificarRegistrosRequest(
+            entidade="unidades",
+            registro_principal_id=u_master.id,
+            registro_duplicado_id=u_dup.id,
+        ),
+        user=admin_user,
+    )
+    assert resp.sucesso is True
+
+    db.expire_all()
+    assert len(
+        db.exec(
+            select(UnidadeMedico).where(UnidadeMedico.unidade_saude_id == u_master.id)
+        ).all()
+    ) == 1
+    assert len(
+        db.exec(
+            select(UsuarioUnidade).where(
+                UsuarioUnidade.unidade_saude_id == u_master.id
+            )
+        ).all()
+    ) == 1

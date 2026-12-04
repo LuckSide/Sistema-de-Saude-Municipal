@@ -296,7 +296,7 @@ export default function Usuarios() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(10);
 
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);

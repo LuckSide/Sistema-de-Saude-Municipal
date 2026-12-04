@@ -18,7 +18,7 @@ export default function Paginacao({
   pages,
   total,
   onPage,
-  pageSize = 100,
+  pageSize = 10,
   onPageSize,
   opcoesPageSize = OPCOES_PADRAO,
 }: PaginacaoProps) {

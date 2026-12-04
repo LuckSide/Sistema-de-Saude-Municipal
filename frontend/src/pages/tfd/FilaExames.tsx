@@ -283,7 +283,7 @@ export default function FilaExames() {
   const [idadeMax, setIdadeMax] = useState("");
   const [filtroJustificativa, setFiltroJustificativa] = useState("");
   const [espsCboModal, setEspsCboModal] = useState<{ codigo_cbo: string; nome: string }[]>([]);
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(10);
   const [modalConfirmacaoLancamento, setModalConfirmacaoLancamento] = useState(false);
   const [modalInelegiveisAberto, setModalInelegiveisAberto] = useState(false);
   const [modal, setModal] = useState(false);

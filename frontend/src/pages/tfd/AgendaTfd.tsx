@@ -102,7 +102,7 @@ export default function AgendaTfd() {
   const [unidades, setUnidades] = useState<{ id: number; nome: string }[]>([]);
   const [salvando, setSalvando] = useState(false);
   const [erroModal, setErroModal] = useState("");
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(10);
 
   async function carregar(p = 1, d = dia, st = statusFiltro, limite = pageSize) {
     try {

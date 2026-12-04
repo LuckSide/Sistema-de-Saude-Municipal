@@ -261,7 +261,7 @@ export default function Auditoria() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(10);
   const [rawAberto, setRawAberto] = useState<AuditLog | null>(null);
   const [selecionado, setSelecionado] = useState<AuditLog | null>(null);
   const [rel, setRel] = useState<RegistroRelacionado | null>(null);

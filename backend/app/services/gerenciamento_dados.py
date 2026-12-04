@@ -152,6 +152,39 @@ def tabelas_existentes(db: Session) -> Set[str]:
             return set()
 
 
+def _migrar_fk_simples(
+    db: Session, tabs: Set[str], tabela: str, coluna: str, mid: int, did: int
+) -> int:
+    """Reatribui uma FK sem restrição única composta."""
+    if tabela not in tabs:
+        return 0
+    res = db.execute(
+        text(f"UPDATE {tabela} SET {coluna} = :mid WHERE {coluna} = :did"),
+        {"did": did, "mid": mid},
+    )
+    return getattr(res, "rowcount", 0) or 0
+
+
+def _remover_colisoes_fk(
+    db: Session, tabela: str, coluna: str, mid: int, did: int, par: str
+) -> int:
+    """Remove vínculos do duplicado que colidiriam com o principal no par único.
+
+    Ex.: ``tfd_paciente_unidades`` tem UNIQUE(paciente_id, unidade_saude_id):
+    se o principal já está na mesma unidade, a linha do duplicado é descartada
+    antes de reatribuir a FK, em vez de estourar UniqueViolation.
+    """
+    res = db.execute(
+        text(
+            f"DELETE FROM {tabela} "
+            f"WHERE {coluna} = :did AND {par} IN "
+            f"(SELECT {par} FROM {tabela} WHERE {coluna} = :mid)"
+        ),
+        {"did": did, "mid": mid},
+    )
+    return getattr(res, "rowcount", 0) or 0
+
+
 def normalizar_texto(s: Optional[str]) -> str:
     """Converte para minúsculas, remove acentos e espaços extras."""
     if not s:
@@ -1665,6 +1698,43 @@ def _unificar_pacientes(
         )
         vinculos_migrados += getattr(res_fat, "rowcount", 0) or 0
 
+    # 2.1 tfd_paciente_unidades (N:N com UNIQUE paciente_id + unidade_saude_id)
+    if "tfd_paciente_unidades" in tabs:
+        conflitos = _remover_colisoes_fk(
+            db, "tfd_paciente_unidades", "paciente_id", mid, did, "unidade_saude_id"
+        )
+        if conflitos:
+            conflitos_resolvidos["tfd_paciente_unidades_mesma_unidade"] = conflitos
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, "tfd_paciente_unidades", "paciente_id", mid, did
+        )
+
+    # 2.2 tfd_viagem_recorrente_pacientes (UNIQUE recorrente_id + paciente_id)
+    if "tfd_viagem_recorrente_pacientes" in tabs:
+        conflitos = _remover_colisoes_fk(
+            db,
+            "tfd_viagem_recorrente_pacientes",
+            "paciente_id",
+            mid,
+            did,
+            "recorrente_id",
+        )
+        if conflitos:
+            conflitos_resolvidos[
+                "tfd_viagem_recorrente_pacientes_mesma_recorrente"
+            ] = conflitos
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, "tfd_viagem_recorrente_pacientes", "paciente_id", mid, did
+        )
+        res = db.execute(
+            text(
+                "UPDATE tfd_viagem_recorrente_pacientes "
+                "SET acompanhante_id = :mid WHERE acompanhante_id = :did"
+            ),
+            {"did": did, "mid": mid},
+        )
+        vinculos_migrados += getattr(res, "rowcount", 0) or 0
+
     # 3. Reatribui demais FKs simples e específicas de Paciente
     # Tabela tfd_viagem_fila
     if "tfd_viagem_fila" in tabs:
@@ -1738,7 +1808,19 @@ def _unificar_pacientes(
         vinculos_migrados += getattr(res, "rowcount", 0) or 0
 
     # Tabelas opcionais / secundárias
-    for tab in ("lab_solicitacoes", "apac_solicitacoes", "oxigenio_emprestimos", "oxigenio_trocas_historico", "oxigenio_cilindros_vazios", "whatsapp_logs"):
+    for tab in (
+        "lab_solicitacoes",
+        "apac_solicitacoes",
+        "oxigenio_emprestimos",
+        "oxigenio_trocas_historico",
+        "oxigenio_cilindros_vazios",
+        "whatsapp_logs",
+        "paciente_documentos",
+        "agendamentos_profissionais",
+        "producoes_ambulatoriais",
+        "rmds_devolutiva_eventos",
+        "rnds_envio_logs",
+    ):
         if tab in tabs:
             res = db.execute(
                 text(f"UPDATE {tab} SET paciente_id = :mid WHERE paciente_id = :did"),
@@ -1982,6 +2064,7 @@ def _unificar_unidades(
 
     tabs = tabelas_existentes(db)
     vinculos_migrados = 0
+    conflitos_resolvidos: Dict[str, int] = {}
 
     # 1. tfd_pacientes
     if "tfd_pacientes" in tabs:
@@ -2064,6 +2147,49 @@ def _unificar_unidades(
                     db.add(m)
                     vinculos_migrados += 1
 
+    # 7. Vínculos N:N com restrição única composta
+    if "tfd_paciente_unidades" in tabs:
+        conflitos = _remover_colisoes_fk(
+            db, "tfd_paciente_unidades", "unidade_saude_id", mid, did, "paciente_id"
+        )
+        if conflitos:
+            conflitos_resolvidos["tfd_paciente_unidades_mesma_unidade"] = conflitos
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, "tfd_paciente_unidades", "unidade_saude_id", mid, did
+        )
+
+    if "unidades_medicos" in tabs:
+        conflitos = _remover_colisoes_fk(
+            db, "unidades_medicos", "unidade_saude_id", mid, did, "medico_id"
+        )
+        if conflitos:
+            conflitos_resolvidos["unidades_medicos_mesmo_profissional"] = conflitos
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, "unidades_medicos", "unidade_saude_id", mid, did
+        )
+
+    if "usuarios_unidades" in tabs:
+        conflitos = _remover_colisoes_fk(
+            db, "usuarios_unidades", "unidade_saude_id", mid, did, "usuario_id"
+        )
+        if conflitos:
+            conflitos_resolvidos["usuarios_unidades_mesmo_usuario"] = conflitos
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, "usuarios_unidades", "unidade_saude_id", mid, did
+        )
+
+    # 8. Demais FKs simples de Unidade
+    for tab in (
+        "agendamentos_profissionais",
+        "agendas_profissionais",
+        "equipes_saude",
+        "producoes_ambulatoriais",
+        "unidades_servicos_especializados",
+    ):
+        vinculos_migrados += _migrar_fk_simples(
+            db, tabs, tab, "unidade_saude_id", mid, did
+        )
+
     # Consolidação de campos
     for attr in ("cnes", "endereco", "numero", "bairro", "municipio", "cep", "telefone"):
         val_m = getattr(master, attr, "")
@@ -2088,6 +2214,7 @@ def _unificar_unidades(
         "nome_principal": master.nome,
         "nome_duplicado": dup.nome,
         "vinculos_reatribuidos": vinculos_migrados,
+        "conflitos_resolvidos": conflitos_resolvidos,
         "ip": client_ip,
     }
     registrar_auditoria(

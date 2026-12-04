@@ -151,7 +151,7 @@ export default function GerenciamentoDados() {
   const [logsAuditoria, setLogsAuditoria] = useState<AuditoriaItem[]>([]);
   const [totalLogs, setTotalLogs] = useState<number>(0);
   const [paginaAuditoria, setPaginaAuditoria] = useState<number>(1);
-  const [limiteAuditoria, setLimiteAuditoria] = useState<number>(25);
+  const [limiteAuditoria, setLimiteAuditoria] = useState<number>(10);
   const [carregandoAudit, setCarregandoAudit] = useState<boolean>(false);
 
   // Na montagem inicial, usa cache persistente do servidor (forcar=false) sem reexecutar varredura pesada
@@ -582,7 +582,7 @@ function SecaoDiagnostico({
   const [filtroCategoria, setFiltroCategoria] = useState<"todos" | "duplicidades" | "inconsistencias">("todos");
   const [filtroTipo, setFiltroTipo] = useState<string>("todos");
   const [pagina, setPagina] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(25);
+  const [pageSize, setPageSize] = useState<number>(10);
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
   const dominiosConfig: Array<{

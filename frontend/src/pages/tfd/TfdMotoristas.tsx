@@ -101,7 +101,7 @@ export default function TfdMotoristas() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(10);
   const [carregando, setCarregando] = useState(false);
 
   // Filtros rápidos

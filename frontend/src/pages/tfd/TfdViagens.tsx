@@ -96,7 +96,7 @@ export default function TfdViagens() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
-  const [pageSize, setPageSize] = useState(100);
+  const [pageSize, setPageSize] = useState(10);
   const { disp, carregando: carregandoDisp } = useDisponibilidade(
     form.data_viagem, form.hora_saida, form.hora_retorno, editId, modal,
   );
