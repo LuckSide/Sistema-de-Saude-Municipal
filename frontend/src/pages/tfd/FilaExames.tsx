@@ -171,11 +171,32 @@ function removerAcentos(texto: string): string {
   return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
+function codigosVinculadosTipoFila(tf: TipoFila): string[] {
+  const raw = (tf.procedimentos_vinculados || "").trim();
+  if (!raw) return [];
+  if (raw.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.map((x) => String(x).trim()).filter(Boolean);
+      }
+    } catch {
+      // fallback CSV
+    }
+  }
+  return raw
+    .replace(/;/g, ",")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
 function matchTipoFila(
   tipoProc?: string,
   siglaProc?: string,
   filtro?: string,
   tiposCadastrados: TipoFila[] = [],
+  codigoProc?: string,
 ): boolean {
   if (!filtro || !filtro.trim()) return true;
   const f = removerAcentos(filtro.trim().toUpperCase());
@@ -195,6 +216,11 @@ function matchTipoFila(
       .filter(Boolean);
     const filtroCasou = termos.some((s) => s === f || f.includes(s) || s.includes(f));
     if (filtroCasou) {
+      // Exames liberados explicitamente no serviço (inclusive locais sem SIGTAP)
+      // aparecem mesmo quando o tipo_fila do procedimento não casa com a fila.
+      if (codigoProc && codigosVinculadosTipoFila(tf).includes(codigoProc)) {
+        return true;
+      }
       if ((sp && termos.includes(sp)) || termos.some((s) => s === tp || (tp && tp.includes(s)))) {
         return true;
       }
@@ -935,7 +961,7 @@ export default function FilaExames() {
 
   const procsDoTipo = useMemo(() => {
     if (!form.tipo_fila?.trim()) return catalogo;
-    const filtrados = catalogo.filter((c) => matchTipoFila(c.tipo_fila, c.codigo_curto, form.tipo_fila, tiposCadastrados));
+    const filtrados = catalogo.filter((c) => matchTipoFila(c.tipo_fila, c.codigo_curto, form.tipo_fila, tiposCadastrados, c.codigo_procedimento));
     return filtrados.length > 0 ? filtrados : catalogo;
   }, [catalogo, form.tipo_fila, tiposCadastrados]);
 
@@ -2440,7 +2466,7 @@ export default function FilaExames() {
                     onChange={(e) => {
                       const novoTipo = e.target.value.toUpperCase();
                       setForm((f) => {
-                        const compativel = !f.exame || matchTipoFila(f.tipo_fila, f.codigo_curto, novoTipo, tiposCadastrados);
+                        const compativel = !f.exame || matchTipoFila(f.tipo_fila, f.codigo_curto, novoTipo, tiposCadastrados, f.codigo_procedimento);
                         return {
                           ...f,
                           tipo_fila: novoTipo,

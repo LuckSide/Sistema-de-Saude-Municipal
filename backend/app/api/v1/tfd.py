@@ -5038,6 +5038,15 @@ def catalogo_procedimentos(
         if regras_banco.get("excluir_prefixos"):
             regras["excluir_prefixos"] = regras_banco["excluir_prefixos"]
 
+    # Exames liberados explicitamente no serviço (inclui códigos locais 99...,
+    # que não têm correspondência no SIGTAP). Eles entram no catálogo mesmo
+    # quando o tipo de fila/prefixo não os traria sozinho.
+    procs_vinculados = {
+        str(c).strip()
+        for c in (regras_banco.get("procedimentos_vinculados") or [])
+        if str(c).strip()
+    }
+
     # Determina se a busca é estritamente laboratorial
     eh_laboratorial = (
         apenas_laboratoriais is True
@@ -5091,8 +5100,21 @@ def catalogo_procedimentos(
             conds_tipo.append(ProcedimentoCatalogo.codigo_curto == sigla_canonico)
         return filtros_cat + [or_(*conds_tipo)]
 
-    conds_base_cat = _condicao_tipo_catalogo(ativo_apenas=True)
-    base = select(ProcedimentoCatalogo).where(*conds_base_cat).order_by(ProcedimentoCatalogo.nome)
+    conds_tipo_cat = _condicao_tipo_catalogo(ativo_apenas=False)
+    filtros_cat = [ProcedimentoCatalogo.ativo == True]  # noqa: E712
+    if conds_tipo_cat:
+        if procs_vinculados:
+            # Mantém os itens do tipo de fila e acrescenta os exames liberados
+            # explicitamente (mesmo que tenham outro tipo_fila ou código local).
+            filtros_cat.append(
+                or_(
+                    and_(*conds_tipo_cat),
+                    ProcedimentoCatalogo.codigo.in_(sorted(procs_vinculados)),
+                )
+            )
+        else:
+            filtros_cat.extend(conds_tipo_cat)
+    base = select(ProcedimentoCatalogo).where(*filtros_cat).order_by(ProcedimentoCatalogo.nome)
 
     palavras_q = [w for w in ql.split() if w]
     aliases_q = [remover_acentos(a).lower() for a in expandir_aliases_busca(ql)] if ql else []
@@ -5154,6 +5176,8 @@ def catalogo_procedimentos(
             if tf_up
             else f"{p.codigo} {p.nome} {sigla_p} {p.tipo_fila} {esp_nome} {esp_cod}"
         ).lower()
+        cod = (p.codigo or "").strip()
+        vinculado = cod in procs_vinculados
         if ql:
             bate_direto = (
                 all(w in hay for w in palavras_q)
@@ -5162,21 +5186,25 @@ def catalogo_procedimentos(
             bate_alias = any(a in hay for a in aliases_q)
             if not bate_direto and not bate_alias:
                 continue
-        if esp_filtro and not corresponde_especialidade_sigtap(p.codigo or "", p.nome or "", esp_filtro, esp_nome):
+        if esp_filtro and not vinculado and not corresponde_especialidade_sigtap(p.codigo or "", p.nome or "", esp_filtro, esp_nome):
             continue
 
-        cod = (p.codigo or "").strip()
         if pref_hier and not cod.startswith(pref_hier):
             continue
-        if cbo_filtro:
+        if cbo_filtro and not vinculado:
             cbo_ok = (
                 (cod in cods_autorizados_cbo)
                 or (limpar_codigo_cbo(esp_cod) == cbo_filtro)
             )
             if not cbo_ok:
                 continue
-        # Se filtrando fila especializada/cirúrgica, desconsidera exames de sangue (0202)
-        if regras.get("excluir_prefixos") and any(cod.startswith(pref) for pref in regras["excluir_prefixos"]):
+        # Se filtrando fila especializada/cirúrgica, desconsidera exames de sangue (0202).
+        # Exames liberados explicitamente no serviço nunca são descartados por prefixo.
+        if (
+            not vinculado
+            and regras.get("excluir_prefixos")
+            and any(cod.startswith(pref) for pref in regras["excluir_prefixos"])
+        ):
             continue
 
         especialidade_saida = esp_nome
@@ -5241,6 +5269,7 @@ def catalogo_procedimentos(
     # 2) Tabela Oficial SIGTAP (5.103 procedimentos) com categorização e cruzamento inverso
     try:
         filtros_sig = []
+        filtros_tipo_sig = []
         if eh_laboratorial:
             habs = []
             try:
@@ -5250,27 +5279,44 @@ def catalogo_procedimentos(
             except Exception:
                 habs = []
             if habs:
-                filtros_sig.append(SigtapProcedimento.codigo.in_(habs))
+                filtros_tipo_sig.append(SigtapProcedimento.codigo.in_(habs))
             else:
-                filtros_sig.append(SigtapProcedimento.codigo.like("0202%"))
+                filtros_tipo_sig.append(SigtapProcedimento.codigo.like("0202%"))
         elif regras.get("prefixos"):
             conds = [SigtapProcedimento.codigo.like(f"{pref}%") for pref in regras["prefixos"]]
-            filtros_sig.append(or_(*conds))
+            filtros_tipo_sig.append(or_(*conds))
 
         if regras.get("excluir_prefixos"):
             for exc in regras["excluir_prefixos"]:
-                filtros_sig.append(~SigtapProcedimento.codigo.like(f"{exc}%"))
+                filtros_tipo_sig.append(~SigtapProcedimento.codigo.like(f"{exc}%"))
 
         if sg_filtro:
-            filtros_sig.append(SigtapProcedimento.codigo.like(f"{sg_filtro}%"))
+            filtros_tipo_sig.append(SigtapProcedimento.codigo.like(f"{sg_filtro}%"))
         elif g_filtro:
-            filtros_sig.append(SigtapProcedimento.codigo.like(f"{g_filtro}%"))
+            filtros_tipo_sig.append(SigtapProcedimento.codigo.like(f"{g_filtro}%"))
+
+        if procs_vinculados and filtros_tipo_sig:
+            # Exames liberados no serviço passam mesmo fora dos prefixos/grupos.
+            filtros_sig.append(
+                or_(
+                    *filtros_tipo_sig,
+                    SigtapProcedimento.codigo.in_(sorted(procs_vinculados)),
+                )
+            )
+        else:
+            filtros_sig.extend(filtros_tipo_sig)
 
         if cbo_filtro:
             if cods_autorizados_cbo:
-                filtros_sig.append(SigtapProcedimento.codigo.in_(list(cods_autorizados_cbo)[:2000]))
+                cond_cbo = SigtapProcedimento.codigo.in_(list(cods_autorizados_cbo)[:2000])
             else:
-                filtros_sig.append(SigtapProcedimento.id == -1)
+                cond_cbo = SigtapProcedimento.id == -1
+            if procs_vinculados:
+                filtros_sig.append(
+                    or_(cond_cbo, SigtapProcedimento.codigo.in_(sorted(procs_vinculados)))
+                )
+            else:
+                filtros_sig.append(cond_cbo)
 
         if ql:
             desc_sig_col = coluna_sem_acento(db, SigtapProcedimento.descricao)
@@ -5297,7 +5343,7 @@ def catalogo_procedimentos(
                 continue
             hier = decompor_codigo_sigtap(cod)
             esp_nome = hier.get("subgrupo_nome", "")
-            if esp_filtro and not corresponde_especialidade_sigtap(cod, s.descricao, esp_filtro, esp_nome):
+            if esp_filtro and cod not in procs_vinculados and not corresponde_especialidade_sigtap(cod, s.descricao, esp_filtro, esp_nome):
                 continue
 
             tipo_derivado, sigla_derivada = "", ""
@@ -7097,10 +7143,63 @@ def obter_hierarquia_sigtap_endpoint(
 
 
 # ---------- CRUD Tipos de Fila e Organização de Serviços ----------
+def _detalhes_exames_vinculados(db: Session, codigos: list[str]) -> list[dict]:
+    """Descreve os exames liberados explicitamente para um tipo de serviço.
+
+    Busca tanto no catálogo SIGTAP quanto no catálogo dinâmico do TFD para que
+    códigos locais (99...) — exames sem código SIGTAP — também sejam exibidos
+    na tela de organização das filas.
+    """
+    if not codigos:
+        return []
+    from app.models.lab_exames import SigtapProcedimento
+    from app.models.tfd import ProcedimentoCatalogo
+
+    descricoes: dict[str, dict] = {}
+    for p in db.exec(
+        select(SigtapProcedimento).where(SigtapProcedimento.codigo.in_(codigos))
+    ).all():
+        cod = (p.codigo or "").strip()
+        if cod and cod not in descricoes:
+            descricoes[cod] = {
+                "codigo": cod,
+                "nome": p.descricao or "",
+                "sem_codigo_especifico": bool(getattr(p, "sem_codigo_especifico", False)),
+                "codigo_faturamento_sigtap": getattr(p, "codigo_faturamento_sigtap", "") or "",
+            }
+    for p in db.exec(
+        select(ProcedimentoCatalogo).where(ProcedimentoCatalogo.codigo.in_(codigos))
+    ).all():
+        cod = (p.codigo or "").strip()
+        if cod and cod not in descricoes:
+            descricoes[cod] = {
+                "codigo": cod,
+                "nome": p.nome or "",
+                "sem_codigo_especifico": bool(getattr(p, "sem_codigo_especifico", False)),
+                "codigo_faturamento_sigtap": getattr(p, "codigo_faturamento_sigtap", "") or "",
+            }
+
+    out: list[dict] = []
+    for cod in codigos:
+        out.append(
+            descricoes.get(
+                cod,
+                {
+                    "codigo": cod,
+                    "nome": "",
+                    "sem_codigo_especifico": cod.startswith("99"),
+                    "codigo_faturamento_sigtap": "",
+                },
+            )
+        )
+    return out
+
+
 def _formatar_tipo_out(db: Session, obj: TipoFila) -> TipoFilaOut:
     from app.services.sigtap_hierarquia import parse_cbos_lista, obter_detalhes_cbos
     cbos = parse_cbos_lista(getattr(obj, "cbos_permitidos", "") or "")
     detalhes = obter_detalhes_cbos(db, cbos)
+    proc_codigos = parse_cbos_lista(getattr(obj, "procedimentos_vinculados", "") or "")
     return TipoFilaOut(
         id=obj.id,
         codigo=obj.codigo or "",
@@ -7115,9 +7214,11 @@ def _formatar_tipo_out(db: Session, obj: TipoFila) -> TipoFilaOut:
         cbo_padrao=getattr(obj, "cbo_padrao", "") or "",
         sinonimos=getattr(obj, "sinonimos", "") or "",
         descricao_regras=getattr(obj, "descricao_regras", "") or "",
+        procedimentos_vinculados=getattr(obj, "procedimentos_vinculados", "") or "",
         medicos_permitidos=getattr(obj, "medicos_permitidos", "") or "",
         unidades_permitidas=getattr(obj, "unidades_permitidas", "") or "",
         cbos_detalhes=detalhes,
+        procedimentos_detalhes=_detalhes_exames_vinculados(db, proc_codigos),
     )
 
 
@@ -7217,6 +7318,7 @@ def criar_tipo(data: TipoFilaIn, db: Session = Depends(get_db), _=Depends(need_a
         cbo_padrao=data.cbo_padrao or "",
         sinonimos=data.sinonimos or "",
         descricao_regras=data.descricao_regras or "",
+        procedimentos_vinculados=data.procedimentos_vinculados or "",
         medicos_permitidos=getattr(data, "medicos_permitidos", "") or "",
         unidades_permitidas=getattr(data, "unidades_permitidas", "") or "",
     )
@@ -7235,21 +7337,39 @@ def atualizar_tipo(tid: int, data: TipoFilaIn, db: Session = Depends(get_db), _=
     dup = db.exec(select(TipoFila).where(TipoFila.nome == nome, TipoFila.id != tid)).first()
     if dup:
         raise HTTPException(400, "Tipo já cadastrado")
-    tf_cat = (data.tipo_fila or obj.tipo_fila or "REGULACAO_GERAL").strip().upper()
-    obj.codigo = data.codigo.strip()
+    # Atualização parcial: campos omitidos preservam o valor atual. Evita que
+    # telas que só editam nome/código apaguem regras de CBO, prefixos ou exames
+    # liberados configurados na Organização de Tipos de Serviço.
+    enviados = set(getattr(data, "model_fields_set", set()) or set())
+    if "codigo" in enviados:
+        obj.codigo = data.codigo.strip()
     obj.nome = nome
-    obj.tipo_fila = tf_cat
-    obj.ativo = data.ativo
-    obj.cbos_permitidos = data.cbos_permitidos or ""
-    obj.exigir_cbo_estrito = bool(data.exigir_cbo_estrito)
-    obj.prefixos_sigtap = data.prefixos_sigtap or ""
-    obj.excluir_prefixos_sigtap = data.excluir_prefixos_sigtap or ""
-    obj.especialidade_padrao = data.especialidade_padrao or ""
-    obj.cbo_padrao = data.cbo_padrao or ""
-    obj.sinonimos = data.sinonimos or ""
-    obj.descricao_regras = data.descricao_regras or ""
-    obj.medicos_permitidos = getattr(data, "medicos_permitidos", "") or ""
-    obj.unidades_permitidas = getattr(data, "unidades_permitidas", "") or ""
+    if "tipo_fila" in enviados:
+        obj.tipo_fila = (data.tipo_fila or obj.tipo_fila or "REGULACAO_GERAL").strip().upper()
+    if "ativo" in enviados:
+        obj.ativo = data.ativo
+    if "cbos_permitidos" in enviados:
+        obj.cbos_permitidos = data.cbos_permitidos or ""
+    if "exigir_cbo_estrito" in enviados:
+        obj.exigir_cbo_estrito = bool(data.exigir_cbo_estrito)
+    if "prefixos_sigtap" in enviados:
+        obj.prefixos_sigtap = data.prefixos_sigtap or ""
+    if "excluir_prefixos_sigtap" in enviados:
+        obj.excluir_prefixos_sigtap = data.excluir_prefixos_sigtap or ""
+    if "especialidade_padrao" in enviados:
+        obj.especialidade_padrao = data.especialidade_padrao or ""
+    if "cbo_padrao" in enviados:
+        obj.cbo_padrao = data.cbo_padrao or ""
+    if "sinonimos" in enviados:
+        obj.sinonimos = data.sinonimos or ""
+    if "descricao_regras" in enviados:
+        obj.descricao_regras = data.descricao_regras or ""
+    if "procedimentos_vinculados" in enviados:
+        obj.procedimentos_vinculados = data.procedimentos_vinculados or ""
+    if "medicos_permitidos" in enviados:
+        obj.medicos_permitidos = getattr(data, "medicos_permitidos", "") or ""
+    if "unidades_permitidas" in enviados:
+        obj.unidades_permitidas = getattr(data, "unidades_permitidas", "") or ""
     db.add(obj)
     db.commit()
     db.refresh(obj)

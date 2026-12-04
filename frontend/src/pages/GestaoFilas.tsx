@@ -30,11 +30,14 @@ import {
   tfdRedefinirRegrasPadrao,
   tfdEspecialidades,
   sigtapCbos,
+  labSigtap,
+  labSigtapCriar,
   fetchMedicos,
   fetchUnidadesSaude,
   type TipoFila,
   type EspecialidadeCat,
   type SigtapCbo,
+  type SigtapProc,
   type Medico,
   type UnidadeSaude,
   pagData,
@@ -143,6 +146,36 @@ function extrairCbos(cbosStr: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function extrairCodigos(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const s = raw.trim();
+  if (s.startsWith("[") && s.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed)) {
+        return [
+          ...new Set(
+            parsed
+              .map((x) => String(typeof x === "object" ? x?.codigo || "" : x).trim())
+              .filter(Boolean),
+          ),
+        ];
+      }
+    } catch {
+      // fallback
+    }
+  }
+  return [
+    ...new Set(
+      s
+        .replace(/;/g, ",")
+        .split(",")
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 function extrairIdsInteiros(raw: string | undefined): number[] {
   if (!raw) return [];
   const s = raw.trim();
@@ -212,6 +245,7 @@ export default function GestaoFilas() {
     cbo_padrao: "",
     sinonimos: "",
     descricao_regras: "",
+    procedimentos_vinculados: [] as string[],
     medicos_permitidos: [] as number[],
     unidades_permitidas: [] as number[],
   });
@@ -219,6 +253,17 @@ export default function GestaoFilas() {
   // Campo auxiliar para adicionar CBO e catálogo completo de ocupações SIGTAP
   const [cboParaAdicionar, setCboParaAdicionar] = useState("");
   const [cbosSigtapCatalogo, setCbosSigtapCatalogo] = useState<SigtapCbo[]>([]);
+
+  // Vínculo explícito de exames ao serviço (inclui exames locais sem SIGTAP)
+  const [detalhesExames, setDetalhesExames] = useState<Record<string, string>>({});
+  const [buscaExameVinculo, setBuscaExameVinculo] = useState("");
+  const [resultadosExameVinculo, setResultadosExameVinculo] = useState<SigtapProc[]>([]);
+  const [buscandoExameVinculo, setBuscandoExameVinculo] = useState(false);
+  const [novoExameAberto, setNovoExameAberto] = useState(false);
+  const [novoExameDescricao, setNovoExameDescricao] = useState("");
+  const [novoExameCodigo, setNovoExameCodigo] = useState("");
+  const [salvandoNovoExame, setSalvandoNovoExame] = useState(false);
+  const [erroNovoExame, setErroNovoExame] = useState("");
 
   const { confirmar } = useConfirm();
 
@@ -240,6 +285,35 @@ export default function GestaoFilas() {
       .then((u) => setUnidadesSistema(u.filter((x) => x.ativo)))
       .catch(() => {});
   }, []);
+
+  // Busca de exames para vincular ao serviço (inclui procedimentos locais 99...).
+  useEffect(() => {
+    if (!modalAberto) return;
+    const termo = buscaExameVinculo.trim();
+    if (termo.length < 2) {
+      setResultadosExameVinculo([]);
+      setBuscandoExameVinculo(false);
+      return;
+    }
+    let vivo = true;
+    setBuscandoExameVinculo(true);
+    const t = setTimeout(() => {
+      labSigtap(termo, undefined, 1, 20, false)
+        .then((r) => {
+          if (vivo) setResultadosExameVinculo(pagData<SigtapProc>(r));
+        })
+        .catch(() => {
+          if (vivo) setResultadosExameVinculo([]);
+        })
+        .finally(() => {
+          if (vivo) setBuscandoExameVinculo(false);
+        });
+    }, 300);
+    return () => {
+      vivo = false;
+      clearTimeout(t);
+    };
+  }, [buscaExameVinculo, modalAberto]);
 
   // Lista consolidada de CBOs disponíveis (SIGTAP completo + profissionais + catálogo + padrão)
   const mapaCbosDisponiveis = useMemo(() => {
@@ -335,12 +409,20 @@ export default function GestaoFilas() {
       cbo_padrao: "",
       sinonimos: "",
       descricao_regras: "",
+      procedimentos_vinculados: [],
       medicos_permitidos: [],
       unidades_permitidas: [],
     });
     setBuscaMedicoRegra("");
     setBuscaUnidadeRegra("");
     setCboParaAdicionar("");
+    setDetalhesExames({});
+    setBuscaExameVinculo("");
+    setResultadosExameVinculo([]);
+    setNovoExameAberto(false);
+    setNovoExameDescricao("");
+    setNovoExameCodigo("");
+    setErroNovoExame("");
     setErroModal("");
     setModalAberto(true);
   }
@@ -361,12 +443,26 @@ export default function GestaoFilas() {
       cbo_padrao: f.cbo_padrao || "",
       sinonimos: f.sinonimos || "",
       descricao_regras: f.descricao_regras || "",
+      procedimentos_vinculados: extrairCodigos(f.procedimentos_vinculados),
       medicos_permitidos: extrairIdsInteiros(f.medicos_permitidos),
       unidades_permitidas: extrairIdsInteiros(f.unidades_permitidas),
     });
+    setDetalhesExames(
+      Object.fromEntries(
+        (f.procedimentos_detalhes || [])
+          .filter((p) => p.codigo)
+          .map((p) => [p.codigo, p.nome || ""]),
+      ),
+    );
     setBuscaMedicoRegra("");
     setBuscaUnidadeRegra("");
     setCboParaAdicionar("");
+    setBuscaExameVinculo("");
+    setResultadosExameVinculo([]);
+    setNovoExameAberto(false);
+    setNovoExameDescricao("");
+    setNovoExameCodigo("");
+    setErroNovoExame("");
     setErroModal("");
     setModalAberto(true);
   }
@@ -413,6 +509,59 @@ export default function GestaoFilas() {
     });
   }
 
+  function adicionarExameVinculado(codigo: string, nome?: string) {
+    const limpo = (codigo || "").trim();
+    if (!limpo) return;
+    setForm((prev) =>
+      prev.procedimentos_vinculados.includes(limpo)
+        ? prev
+        : { ...prev, procedimentos_vinculados: [...prev.procedimentos_vinculados, limpo] },
+    );
+    setDetalhesExames((prev) => ({ ...prev, [limpo]: nome || prev[limpo] || "" }));
+    setBuscaExameVinculo("");
+    setResultadosExameVinculo([]);
+  }
+
+  function removerExameVinculado(codigo: string) {
+    setForm((prev) => ({
+      ...prev,
+      procedimentos_vinculados: prev.procedimentos_vinculados.filter((c) => c !== codigo),
+    }));
+    setDetalhesExames((prev) => {
+      const copia = { ...prev };
+      delete copia[codigo];
+      return copia;
+    });
+  }
+
+  async function cadastrarExameSemSigtap() {
+    const descricao = novoExameDescricao.trim();
+    if (descricao.length < 3) {
+      setErroNovoExame("Informe a descrição do exame (mínimo 3 caracteres).");
+      return;
+    }
+    const codigo = novoExameCodigo.trim();
+    setSalvandoNovoExame(true);
+    setErroNovoExame("");
+    try {
+      const criado = await labSigtapCriar({
+        codigo,
+        descricao: descricao.toUpperCase(),
+        sem_codigo_especifico: true,
+      });
+      adicionarExameVinculado(criado.codigo, criado.descricao);
+      setNovoExameAberto(false);
+      setNovoExameDescricao("");
+      setNovoExameCodigo("");
+    } catch (e: any) {
+      setErroNovoExame(
+        e?.response?.data?.detail || "Erro ao cadastrar o exame local sem código SIGTAP.",
+      );
+    } finally {
+      setSalvandoNovoExame(false);
+    }
+  }
+
   // Remoção Rápida de CBO direto na listagem da tabela
   async function removerCboRapido(f: TipoFila, cboCode: string) {
     const cbosAtuais = extrairCbos(f.cbos_permitidos);
@@ -441,6 +590,7 @@ export default function GestaoFilas() {
         cbo_padrao: f.cbo_padrao === cboCode ? "" : f.cbo_padrao,
         sinonimos: f.sinonimos,
         descricao_regras: f.descricao_regras,
+        procedimentos_vinculados: f.procedimentos_vinculados || "",
         medicos_permitidos: f.medicos_permitidos || "",
         unidades_permitidas: f.unidades_permitidas || "",
       });
@@ -474,6 +624,10 @@ export default function GestaoFilas() {
         cbo_padrao: form.cbo_padrao.trim(),
         sinonimos: form.sinonimos.trim(),
         descricao_regras: form.descricao_regras.trim(),
+        procedimentos_vinculados:
+          form.procedimentos_vinculados.length > 0
+            ? JSON.stringify(form.procedimentos_vinculados)
+            : "",
         medicos_permitidos: form.medicos_permitidos.length > 0 ? JSON.stringify(form.medicos_permitidos) : "",
         unidades_permitidas: form.unidades_permitidas.length > 0 ? JSON.stringify(form.unidades_permitidas) : "",
       };
@@ -533,6 +687,7 @@ export default function GestaoFilas() {
         cbo_padrao: f.cbo_padrao || "",
         sinonimos: f.sinonimos || "",
         descricao_regras: f.descricao_regras || "",
+        procedimentos_vinculados: f.procedimentos_vinculados || "",
         medicos_permitidos: f.medicos_permitidos || "",
         unidades_permitidas: f.unidades_permitidas || "",
       });
@@ -856,6 +1011,15 @@ export default function GestaoFilas() {
                           </div>
                         ) : (
                           <div className="text-[11px] text-ink/40">Sem prefixos fixos</div>
+                        )}
+                        {extrairCodigos(f.procedimentos_vinculados).length > 0 && (
+                          <div
+                            className="mt-1 inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800"
+                            title={extrairCodigos(f.procedimentos_vinculados).join(", ")}
+                          >
+                            <Tag className="h-2.5 w-2.5" />
+                            {extrairCodigos(f.procedimentos_vinculados).length} exame(s) liberado(s)
+                          </div>
                         )}
                       </td>
 
@@ -1280,6 +1444,157 @@ export default function GestaoFilas() {
                     />
                     <p className="mt-0.5 text-[10px] text-ink/50">Prefixos a ignorar na busca de procedimentos.</p>
                   </div>
+                </div>
+
+                {/* Exames liberados explicitamente para o serviço */}
+                <div className="rounded-xl border border-teal-200/70 bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="!mb-0 text-xs font-bold text-sus-950">
+                      Exames liberados neste serviço
+                    </Label>
+                    <span className="text-[11px] font-semibold text-teal-800 bg-teal-100/70 px-2 py-0.5 rounded-md">
+                      {form.procedimentos_vinculados.length} exame(s)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-ink/65">
+                    Libere exames específicos para esta fila, inclusive procedimentos locais sem código SIGTAP
+                    (ex.: endoscopia na fila de GASTROENTEROLOGIA). Eles aparecem na busca mesmo fora dos prefixos acima.
+                  </p>
+
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/35" />
+                      <Input
+                        value={buscaExameVinculo}
+                        onChange={(e) => setBuscaExameVinculo(e.target.value)}
+                        placeholder="Buscar exame por nome ou código…"
+                        className="pl-8 text-xs"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => {
+                        setNovoExameAberto((v) => !v);
+                        setErroNovoExame("");
+                      }}
+                      className="text-xs h-10 px-3 gap-1 shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Exame sem SIGTAP
+                    </Button>
+                  </div>
+
+                  {buscaExameVinculo.trim().length >= 2 && (
+                    <div className="max-h-44 overflow-y-auto divide-y divide-sus-900/5 rounded-xl border border-sus-900/10">
+                      {buscandoExameVinculo ? (
+                        <p className="px-3 py-2 text-[11px] text-ink/55">Buscando exames…</p>
+                      ) : resultadosExameVinculo.length === 0 ? (
+                        <p className="px-3 py-2 text-[11px] text-ink/55">
+                          Nenhum exame encontrado. Cadastre um exame local sem código SIGTAP.
+                        </p>
+                      ) : (
+                        resultadosExameVinculo.map((proc) => {
+                          const jaVinculado = form.procedimentos_vinculados.includes(proc.codigo);
+                          return (
+                            <button
+                              key={`${proc.codigo}-${proc.descricao}`}
+                              type="button"
+                              disabled={jaVinculado}
+                              onClick={() => adicionarExameVinculado(proc.codigo, proc.descricao)}
+                              className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition ${
+                                jaVinculado ? "cursor-default opacity-55" : "hover:bg-teal-50/70"
+                              }`}
+                            >
+                              <span className="min-w-0">
+                                <span className="font-mono text-[11px] text-teal-700">{proc.codigo}</span>{" "}
+                                <span className="font-medium text-sus-950">{proc.descricao}</span>
+                              </span>
+                              <span className="shrink-0 text-[10px] font-semibold text-ink/50">
+                                {jaVinculado ? "Vinculado" : "Adicionar"}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+
+                  {novoExameAberto && (
+                    <div className="rounded-xl border border-teal-200 bg-teal-50/40 p-3 space-y-2">
+                      <p className="text-[11px] font-semibold text-teal-950">
+                        Cadastrar exame sem código SIGTAP
+                      </p>
+                      {erroNovoExame && (
+                        <p className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-800">
+                          {erroNovoExame}
+                        </p>
+                      )}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <Label className="text-[11px] font-semibold">Descrição *</Label>
+                          <Input
+                            value={novoExameDescricao}
+                            onChange={(e) => setNovoExameDescricao(e.target.value)}
+                            placeholder="Ex: ENDOSCOPIA DIGESTIVA ALTA"
+                            className="mt-1 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <Label className="text-[11px] font-semibold">Código interno</Label>
+                          <Input
+                            value={novoExameCodigo}
+                            onChange={(e) => setNovoExameCodigo(e.target.value)}
+                            placeholder="99… (automático)"
+                            className="mt-1 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => setNovoExameAberto(false)}
+                          className="text-xs h-9 px-3"
+                        >
+                          Cancelar
+                        </Button>
+                        <Button
+                          type="button"
+                          onClick={cadastrarExameSemSigtap}
+                          disabled={salvandoNovoExame}
+                          className="text-xs h-9 px-3"
+                        >
+                          {salvandoNovoExame ? "Cadastrando…" : "Cadastrar e liberar"}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {form.procedimentos_vinculados.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-sus-900/20 bg-sand/20 px-3 py-2 text-center text-[11px] text-ink/55">
+                      Nenhum exame liberado explicitamente. A fila segue apenas os prefixos SIGTAP acima.
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {form.procedimentos_vinculados.map((codigo) => (
+                        <span
+                          key={codigo}
+                          className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-semibold text-teal-950"
+                        >
+                          <span className="font-mono text-[10px] text-teal-700">{codigo}</span>
+                          <span className="truncate">{detalhesExames[codigo] || "Exame vinculado"}</span>
+                          <button
+                            type="button"
+                            onClick={() => removerExameVinculado(codigo)}
+                            className="ml-0.5 rounded p-0.5 text-teal-700 transition hover:bg-red-50 hover:text-red-700"
+                            title="Remover exame do serviço"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div>

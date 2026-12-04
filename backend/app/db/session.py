@@ -2258,6 +2258,7 @@ def _init_db_impl() -> None:
             "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS cbo_padrao VARCHAR(10) DEFAULT '' NOT NULL",
             "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS sinonimos VARCHAR(1000) DEFAULT '' NOT NULL",
             "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS descricao_regras VARCHAR(1000) DEFAULT '' NOT NULL",
+            "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS procedimentos_vinculados VARCHAR(4000) DEFAULT '' NOT NULL",
             "UPDATE tfd_tipos_fila SET tipo_fila = 'EXAME_LABORATORIAL' WHERE (nome ILIKE '%SANGUE%' OR nome ILIKE '%LABORAT%' OR nome ILIKE '%BIOQUIM%') AND (tipo_fila IS NULL OR tipo_fila = '' OR tipo_fila = 'REGULACAO_GERAL')",
             "UPDATE tfd_tipos_fila SET tipo_fila = 'ALTA_COMPLEXIDADE' WHERE (nome ILIKE '%APAC%' OR nome ILIKE '%ALTA COMPLEX%') AND (tipo_fila IS NULL OR tipo_fila = '' OR tipo_fila = 'REGULACAO_GERAL')",
             # Migrações Subagente 1: snapshot do CBO do médico requisitante na fila/mestre de exames

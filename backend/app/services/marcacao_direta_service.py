@@ -14,6 +14,8 @@ concorrentes do mesmo tipo sem tocar em tabelas legadas.
 
 from __future__ import annotations
 
+import json
+import re
 from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
@@ -1338,6 +1340,7 @@ class FiltroExamesTipo:
     codigos: frozenset[str] = frozenset()
     prefixos: tuple[str, ...] = ()
     excluir_prefixos: tuple[str, ...] = ()
+    adicionais: frozenset[str] = frozenset()
     nome_exibicao: str = ""
     origem: str = ""  # "lista" | "prefixos" | "global" | ""
 
@@ -1347,6 +1350,11 @@ class FiltroExamesTipo:
             return True
         if not cod:
             return False
+        # Exames vinculados explicitamente ao serviço sempre são liberados,
+        # mesmo quando não casam com os prefixos SIGTAP da fila (ex.: exames
+        # locais sem código SIGTAP cadastrados com código 99...).
+        if cod in self.adicionais:
+            return True
         if self.codigos:
             return cod in self.codigos
         if self.prefixos:
@@ -1363,6 +1371,23 @@ def _parse_prefixos(raw: str | None) -> tuple[str, ...]:
     return tuple(
         p for p in re.split(r"[,;\s]+", (raw or "").strip()) if p
     )
+
+
+def _parse_codigos_vinculados(raw: str | None) -> frozenset[str]:
+    """Códigos de exames liberados explicitamente no serviço (JSON ou CSV)."""
+    texto = (raw or "").strip()
+    if not texto:
+        return frozenset()
+    if texto.startswith("["):
+        try:
+            parsed = json.loads(texto)
+            if isinstance(parsed, list):
+                return frozenset(
+                    str(item).strip() for item in parsed if str(item).strip()
+                )
+        except Exception:
+            pass
+    return frozenset(p for p in re.split(r"[,;\s]+", texto) if p)
 
 
 def resolver_filtro_exames_tipo_lancamento(
@@ -1432,6 +1457,13 @@ def resolver_filtro_exames_tipo_lancamento(
 
     cfg = db.get(SystemSettings, 1)
     mapa_filas: dict = {}
+    vinculados: frozenset[str] = (
+        _parse_codigos_vinculados(
+            getattr(fila_obj, "procedimentos_vinculados", "")
+        )
+        if fila_obj is not None
+        else frozenset()
+    )
     if cfg:
         try:
             parsed = json.loads(
@@ -1470,6 +1502,7 @@ def resolver_filtro_exames_tipo_lancamento(
                 return FiltroExamesTipo(
                     tem_restricao=True,
                     codigos=permitidos,
+                    adicionais=vinculados,
                     nome_exibicao=nome_exibicao or str(chave_match),
                     origem="lista",
                 )
@@ -1484,6 +1517,7 @@ def resolver_filtro_exames_tipo_lancamento(
                 tem_restricao=True,
                 prefixos=prefixos,
                 excluir_prefixos=excluir,
+                adicionais=vinculados,
                 nome_exibicao=nome_exibicao or (fila_obj.nome or ""),
                 origem="prefixos",
             )
@@ -1524,8 +1558,12 @@ def resolver_codigos_autorizados_tipo_lancamento(
     )
     if not filtro.tem_restricao:
         return False, set(), filtro.nome_exibicao
-    if filtro.codigos:
-        return True, set(filtro.codigos), filtro.nome_exibicao
+    if filtro.codigos or filtro.adicionais:
+        return (
+            True,
+            set(filtro.codigos) | set(filtro.adicionais),
+            filtro.nome_exibicao,
+        )
     codigos = {
         (cod or "").strip()
         for (cod,) in db.exec(select(SigtapProcedimento.codigo)).all()

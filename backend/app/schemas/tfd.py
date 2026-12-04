@@ -711,6 +711,7 @@ class TipoFilaIn(BaseModel):
     cbo_padrao: str = Field(default="", max_length=10)
     sinonimos: str = Field(default="", max_length=1000)
     descricao_regras: str = Field(default="", max_length=1000)
+    procedimentos_vinculados: str = Field(default="", max_length=4000)
     medicos_permitidos: str = Field(default="", max_length=2000)
     unidades_permitidas: str = Field(default="", max_length=2000)
 
@@ -718,6 +719,7 @@ class TipoFilaIn(BaseModel):
 class TipoFilaOut(TipoFilaIn):
     id: int
     cbos_detalhes: list[dict] = []
+    procedimentos_detalhes: list[dict] = []
 
 
 class ProcedimentoIn(BaseModel):

@@ -1793,6 +1793,13 @@ export type TipoFila = {
   cbo_padrao?: string;
   sinonimos?: string;
   descricao_regras?: string;
+  procedimentos_vinculados?: string;
+  procedimentos_detalhes?: {
+    codigo: string;
+    nome: string;
+    sem_codigo_especifico?: boolean;
+    codigo_faturamento_sigtap?: string;
+  }[];
   medicos_permitidos?: string;
   unidades_permitidas?: string;
 };

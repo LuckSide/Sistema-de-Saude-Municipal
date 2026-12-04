@@ -976,6 +976,7 @@ def obter_regras_tipo_fila(db: Session, tipo_fila: str | None) -> dict:
     pref_sigtap = [p.strip() for p in (getattr(tipo_encontrado, "prefixos_sigtap", "") or "").split(",") if p.strip()]
     excl_pref = [p.strip() for p in (getattr(tipo_encontrado, "excluir_prefixos_sigtap", "") or "").split(",") if p.strip()]
     sinons = [s.strip() for s in (getattr(tipo_encontrado, "sinonimos", "") or "").split(",") if s.strip()]
+    procs_vinculados = parse_cbos_lista(getattr(tipo_encontrado, "procedimentos_vinculados", "") or "")
 
     return {
         "encontrado": True,
@@ -988,6 +989,7 @@ def obter_regras_tipo_fila(db: Session, tipo_fila: str | None) -> dict:
         "exigir_cbo_estrito": bool(getattr(tipo_encontrado, "exigir_cbo_estrito", False)),
         "prefixos": pref_sigtap,
         "excluir_prefixos": excl_pref,
+        "procedimentos_vinculados": procs_vinculados,
         "especialidade_padrao": getattr(tipo_encontrado, "especialidade_padrao", "") or "",
         "cbo_padrao": getattr(tipo_encontrado, "cbo_padrao", "") or "",
         "sinonimos": sinons,

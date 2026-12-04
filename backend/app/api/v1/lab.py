@@ -162,7 +162,7 @@ def listar_sigtap(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_sigtap", "lab_fila", "lab_marcacao", "lab", "tfd_exames", "tfd_fila_lancamento", "tfd", "tfd_catalogo", "cfg_exames", "cfg_geral")),
+    _=Depends(need_any_perm("lab_sigtap", "lab_fila", "lab_marcacao", "lab", "tfd_exames", "tfd_fila_lancamento", "tfd", "tfd_catalogo", "cfg_exames", "cfg_geral", "cfg_filas")),
 ):
     from app.services.cbo_normalizacao import limpar_codigo_cbo
 
@@ -219,9 +219,12 @@ def listar_sigtap(
             tipo_fila_id=p_fila_id,
         )
         if filtro_tipo.tem_restricao:
-            if filtro_tipo.codigos:
+            if filtro_tipo.codigos or filtro_tipo.adicionais:
+                codigos_permitidos = set(filtro_tipo.codigos) | set(
+                    filtro_tipo.adicionais
+                )
                 base = base.where(
-                    SigtapProcedimento.codigo.in_(sorted(filtro_tipo.codigos))
+                    SigtapProcedimento.codigo.in_(sorted(codigos_permitidos))
                 )
             elif filtro_tipo.prefixos:
                 condicoes = [
@@ -232,9 +235,29 @@ def listar_sigtap(
                     return {"data": [], "total": 0, "page": 1, "pages": 1}
                 from sqlalchemy import or_
 
+                if filtro_tipo.adicionais:
+                    # Exames liberados explicitamente no serviço entram mesmo
+                    # fora dos prefixos SIGTAP (ex.: códigos locais 99...).
+                    condicoes.append(
+                        SigtapProcedimento.codigo.in_(
+                            sorted(filtro_tipo.adicionais)
+                        )
+                    )
                 base = base.where(or_(*condicoes))
                 for excluir in filtro_tipo.excluir_prefixos:
-                    base = base.where(~SigtapProcedimento.codigo.like(f"{excluir}%"))
+                    if filtro_tipo.adicionais:
+                        base = base.where(
+                            or_(
+                                ~SigtapProcedimento.codigo.like(f"{excluir}%"),
+                                SigtapProcedimento.codigo.in_(
+                                    sorted(filtro_tipo.adicionais)
+                                ),
+                            )
+                        )
+                    else:
+                        base = base.where(
+                            ~SigtapProcedimento.codigo.like(f"{excluir}%")
+                        )
             else:
                 # Chave configurada com lista vazia = nenhum exame autorizado
                 return {"data": [], "total": 0, "page": 1, "pages": 1}
@@ -273,7 +296,7 @@ def listar_sigtap(
 def criar_sigtap(
     data: SigtapIn,
     db: Session = Depends(get_db),
-    user=Depends(need_any_perm("lab_sigtap", "cfg_exames", "usuarios", "tfd_catalogo", acoes=("criar",))),
+    user=Depends(need_any_perm("lab_sigtap", "cfg_exames", "usuarios", "tfd_catalogo", "cfg_filas", acoes=("criar",))),
 ):
     sem_cod = bool(data.sem_codigo_especifico)
     codigo = data.codigo.strip()
