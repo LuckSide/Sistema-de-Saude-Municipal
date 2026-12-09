@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  AlertTriangle,
+  Activity,
   CalendarDays,
   CheckCircle2,
   Clock,
@@ -19,6 +19,11 @@ import {
   FileText,
   FileCheck,
 } from "lucide-react";
+import SituacaoPacienteBadge, {
+  normalizarSituacao,
+  situacaoDescricao,
+  situacaoRotulo,
+} from "./SituacaoPacienteBadge";
 import {
   tfdPerfilPaciente,
   tfdPacienteFamilia,
@@ -162,32 +167,75 @@ export default function PerfilPaciente({
   if (!perfil) return <p className="py-6 text-center text-sm text-ink/50">Carregando perfil…</p>;
 
   const p = perfil.paciente;
-  const situacao = (p.situacao_cadastral || "ativo").toLowerCase();
-  const isInativoCadastral = situacao !== "ativo";
+  const situacaoTipo = normalizarSituacao(p.situacao_cadastral);
+  const isInativoCadastral = situacaoTipo !== "ativo";
   return (
     <div className="space-y-4">
+      {/* Situação do paciente — sempre visível, inclusive quando está ativo */}
+      <section
+        className={`rounded-2xl border p-4 ${
+          situacaoTipo === "obito"
+            ? "border-red-300 bg-red-50/50"
+            : isInativoCadastral
+              ? "border-amber-300 bg-amber-50/50"
+              : "border-emerald-200 bg-emerald-50/40"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/60">
+            <Activity className="h-3.5 w-3.5" /> Situação do paciente
+          </p>
+          <SituacaoPacienteBadge situacao={p.situacao_cadastral} />
+        </div>
+        <p
+          className={`mt-2 text-sm font-semibold ${
+            situacaoTipo === "obito"
+              ? "text-red-900"
+              : isInativoCadastral
+                ? "text-amber-900"
+                : "text-emerald-900"
+          }`}
+        >
+          {situacaoDescricao(p.situacao_cadastral, p.data_obito, p.motivo_situacao)}
+        </p>
+        <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 text-xs md:grid-cols-4">
+          <div>
+            <dt className="text-ink/45">Situação cadastral</dt>
+            <dd className="font-semibold">{situacaoRotulo(p.situacao_cadastral)}</dd>
+          </div>
+          {p.data_obito && (
+            <div>
+              <dt className="text-ink/45">Data do óbito</dt>
+              <dd className="font-semibold">{fmtNasc(p.data_obito)}</dd>
+            </div>
+          )}
+          {p.motivo_situacao && (
+            <div className="col-span-2">
+              <dt className="text-ink/45">Motivo / observação</dt>
+              <dd className="font-semibold">{p.motivo_situacao}</dd>
+            </div>
+          )}
+          {p.situacao_atualizada_em && (
+            <div className="col-span-2">
+              <dt className="text-ink/45">Última atualização da situação</dt>
+              <dd className="font-semibold">{fmtDataHora(p.situacao_atualizada_em)}</dd>
+            </div>
+          )}
+        </dl>
+        {isInativoCadastral && (
+          <div className="mt-3 rounded-xl border border-red-200 bg-white/70 px-3 py-2 text-xs text-red-900">
+            Pedidos ativos na fila de espera foram baixados automaticamente e registrados no histórico do prontuário.
+          </div>
+        )}
+      </section>
+
       {/* Cabeçalho do perfil */}
-      <section className={`rounded-2xl border p-4 ${isInativoCadastral ? "border-red-300 bg-red-50/40" : "border-sus-900/10"}`}>
+      <section className="rounded-2xl border border-sus-900/10 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/50">
             <User className="h-3.5 w-3.5" /> Dados pessoais
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {situacao === "obito" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white shadow-2xs">
-                <AlertTriangle className="h-3 w-3" /> Óbito{p.data_obito ? ` (${fmtNasc(p.data_obito)})` : ""}
-              </span>
-            )}
-            {situacao === "mudanca_municipio" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-600 px-2.5 py-0.5 text-xs font-bold text-white shadow-2xs">
-                <AlertTriangle className="h-3 w-3" /> Mudança de Município
-              </span>
-            )}
-            {isInativoCadastral && situacao !== "obito" && situacao !== "mudanca_municipio" && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-700 px-2.5 py-0.5 text-xs font-bold text-white shadow-2xs">
-                <AlertTriangle className="h-3 w-3" /> {p.situacao_cadastral}
-              </span>
-            )}
             {(p.eh_teste || p.nome?.trim().toLowerCase() === "testes") && (
               <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-bold text-amber-800 uppercase tracking-wider">
                 Ambiente de Teste
@@ -202,13 +250,6 @@ export default function PerfilPaciente({
         {(p.eh_teste || p.nome?.trim().toLowerCase() === "testes") && (
           <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
             <strong>Paciente Padrão para Testes Operacionais:</strong> Nenhum pedido, agendamento ou viagem associado a este paciente contará nos relatórios contábeis, faturamentos, limites contratuais ou BI financeiro do SUS municipal.
-          </div>
-        )}
-        {isInativoCadastral && (
-          <div className="mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
-            <strong>Situação cadastral (e-SUS PEC):</strong>{" "}
-            {p.motivo_situacao || (situacao === "obito" ? "Óbito registrado" : "Mudança de município")}.
-            {" "}Pedidos ativos na fila de espera foram baixados automaticamente e registrados no histórico do prontuário.
           </div>
         )}
         <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2.5 text-xs md:grid-cols-3">

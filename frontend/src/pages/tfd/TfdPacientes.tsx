@@ -20,6 +20,7 @@ import { Button, Card, Input, Label, Select } from "../../components/ui/primitiv
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import PerfilPaciente from "../../components/PerfilPaciente";
+import SituacaoPacienteBadge, { normalizarSituacao, situacaoDescricao } from "../../components/SituacaoPacienteBadge";
 import PacienteDocumentosLista from "../../components/PacienteDocumentosLista";
 import { useAuth } from "../../hooks/useAuth";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
@@ -50,6 +51,12 @@ export default function TfdPacientes() {
   const [abaModal, setAbaModal] = useState<"dados" | "documentos">("dados");
   const [editId, setEditId] = useState<number | null>(null);
   const [editProntuario, setEditProntuario] = useState<string>("");
+  const [editSituacao, setEditSituacao] = useState<{
+    situacao_cadastral?: string;
+    data_obito?: string | null;
+    motivo_situacao?: string;
+    situacao_atualizada_em?: string | null;
+  } | null>(null);
   const [form, setForm] = useState(vazio);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -123,6 +130,12 @@ export default function TfdPacientes() {
       if (p) {
         setEditId(p.id);
         setEditProntuario(p.codigo_prontuario || `PR-${String(p.id).padStart(5, "0")}`);
+        setEditSituacao({
+          situacao_cadastral: p.situacao_cadastral,
+          data_obito: p.data_obito ?? null,
+          motivo_situacao: p.motivo_situacao,
+          situacao_atualizada_em: p.situacao_atualizada_em ?? null,
+        });
         setForm({ nome: p.nome, cpf: p.cpf, cns: p.cns, nascimento: p.nascimento ?? "", nome_mae: p.nome_mae ?? "", nome_pai: p.nome_pai ?? "", telefone: p.telefone, endereco: p.endereco, endereco_numero: p.endereco_numero ?? "", complemento: p.complemento ?? "", bairro: p.bairro ?? "", cep: p.cep ?? "", unidade_saude_id: p.unidade_saude_id ? String(p.unidade_saude_id) : "", equipe_esf: p.equipe_esf ?? "", acs_nome: p.acs_nome ?? "", observacoes: p.observacoes });
         setUnidadesPaciente([]);
         tfdPacienteUnidades(p.id)
@@ -132,6 +145,7 @@ export default function TfdPacientes() {
     } else {
       setEditId(null);
       setEditProntuario("");
+      setEditSituacao(null);
       setForm(vazio);
       setUnidadesPaciente([]);
     }
@@ -142,6 +156,7 @@ export default function TfdPacientes() {
     setModal(false);
     setEditId(null);
     setEditProntuario("");
+    setEditSituacao(null);
     setForm(vazio);
     setUnidadesPaciente([]);
     setErro("");
@@ -289,6 +304,7 @@ export default function TfdPacientes() {
               <th className="px-4 py-3">Nome / Nascimento / Filiação / Endereço</th>
               <th className="px-4 py-3">CPF / CNS</th>
               <th className="px-4 py-3">Telefone / Unidade</th>
+              <th className="px-4 py-3">Situação</th>
               <th className="px-4 py-3">Fila de Espera</th>
               <th className="px-4 py-3 text-right">Ações</th>
             </tr>
@@ -296,7 +312,7 @@ export default function TfdPacientes() {
           <tbody>
             {!q.trim() ? (
               <tr>
-                <td colSpan={6} className="px-4 py-16 text-center">
+                <td colSpan={7} className="px-4 py-16 text-center">
                   <div className="mx-auto flex max-w-md flex-col items-center justify-center text-center">
                     <div className="mb-3 grid h-12 w-12 place-items-center rounded-2xl bg-sus-900/10 text-sus-900">
                       <Search className="h-6 w-6" />
@@ -310,13 +326,13 @@ export default function TfdPacientes() {
               </tr>
             ) : carregando ? (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-sm text-ink/60">
+                <td colSpan={7} className="px-4 py-12 text-center text-sm text-ink/60">
                   Pesquisando pacientes...
                 </td>
               </tr>
             ) : lista.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-12 text-center text-ink/45">
+                <td colSpan={7} className="px-4 py-12 text-center text-ink/45">
                   Nenhum paciente encontrado para "{q}".
                 </td>
               </tr>
@@ -360,23 +376,6 @@ export default function TfdPacientes() {
                             Exato
                           </span>
                         )}
-                        {p.situacao_cadastral && p.situacao_cadastral !== "ativo" && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              p.situacao_cadastral === "obito"
-                                ? "bg-red-100 text-red-800"
-                                : p.situacao_cadastral === "mudanca_municipio"
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-slate-200 text-slate-700"
-                            }`}
-                          >
-                            {p.situacao_cadastral === "obito"
-                              ? "Óbito"
-                              : p.situacao_cadastral === "mudanca_municipio"
-                                ? "Mudança de Município"
-                                : "Inativo PEC"}
-                          </span>
-                        )}
                       </div>
                       <p className="mt-0.5 text-xs font-normal text-ink/75">
                         Nasc.: <span className="font-mono font-medium">{fmtNasc(p.nascimento)}</span>
@@ -398,6 +397,16 @@ export default function TfdPacientes() {
                       )}
                       <div className="mt-0.5 text-[11px] text-ink/60">
                         ACS: <span className="font-medium text-ink/80">{p.acs_nome?.trim() || "—"}</span>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 align-middle">
+                      <div className="flex flex-col items-start gap-1">
+                        <SituacaoPacienteBadge situacao={p.situacao_cadastral} />
+                        {normalizarSituacao(p.situacao_cadastral) !== "ativo" && (
+                          <span className="max-w-[150px] text-[10px] leading-snug text-ink/55">
+                            {situacaoDescricao(p.situacao_cadastral, p.data_obito, p.motivo_situacao)}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 text-xs align-middle">
@@ -546,6 +555,22 @@ export default function TfdPacientes() {
                   <FileText className="h-3.5 w-3.5" />
                   Documentos (PDF &amp; Laboratório)
                 </button>
+              </div>
+            )}
+            {editId && editSituacao && (
+              <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-sus-900/10 bg-sand/40 px-3 py-2 text-xs">
+                <span className="font-semibold text-sus-900">Situação do paciente:</span>
+                <SituacaoPacienteBadge situacao={editSituacao.situacao_cadastral} />
+                <span className="text-ink/70">
+                  {situacaoDescricao(
+                    editSituacao.situacao_cadastral,
+                    editSituacao.data_obito,
+                    editSituacao.motivo_situacao,
+                  )}
+                </span>
+                <span className="w-full text-[10px] text-ink/45">
+                  Situação sincronizada pelo e-SUS PEC; não é editável por este cadastro.
+                </span>
               </div>
             )}
             {editId && abaModal === "documentos" ? (
