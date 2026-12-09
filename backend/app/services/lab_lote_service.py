@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlmodel import Session, func, or_, select
 
+from app.core.datas import hoje_local
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     FilaPsf,
@@ -211,7 +212,7 @@ def calcular_custo_exames_fila(
             if p.id is not None:
                 cache_procs[p.id] = p
 
-    dt_ref = data_referencia or date.today()
+    dt_ref = data_referencia or hoje_local()
 
     for sid in ordem_sids:
         proc = cache_procs.get(sid)
@@ -273,7 +274,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         )
         bloqueado = True
 
-    datas_brutas = sorted(list({d for d in dados.datas_agendamento if d >= date.today()}))
+    datas_brutas = sorted(list({d for d in dados.datas_agendamento if d >= hoje_local()}))
     if not datas_brutas:
         raise HTTPException(400, "Informe ao menos uma data futura válida para agendamento.")
 
@@ -668,7 +669,7 @@ def consolidar_lote_atomico(
             raise HTTPException(400, "Médico solicitante do lote está inativo.")
 
     comp = dados.competencia.strip()
-    datas_alvo = sorted(list({d for d in dados.datas_agendamento if d >= date.today()}))
+    datas_alvo = sorted(list({d for d in dados.datas_agendamento if d >= hoje_local()}))
     if not datas_alvo:
         raise HTTPException(400, "Nenhuma data futura informada para o agendamento.")
 

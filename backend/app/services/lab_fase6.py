@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlmodel import Session, func, select
 
+from app.core.datas import hoje_local
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     STATUS_AUDIT,
@@ -86,8 +87,22 @@ def validar_data_sem_feriado_bloqueante(
     )
 
 
+def vaga_encerrada(vaga: VagaLab | None, hoje: date | None = None) -> bool:
+    """True quando a vaga pertence a um dia passado e não aceita mais marcações.
+
+    A cota do dia é encerrada automaticamente na virada da data: marcações
+    diretas só podem ser feitas para hoje ou datas futuras. A verificação é
+    derivada da data (sem depender de rotina agendada/reinício do serviço).
+    """
+    if vaga is None or vaga.data is None:
+        return False
+    return vaga.data < (hoje or hoje_local())
+
+
 def _livres_por_tipo(vaga: VagaLab, origem: str) -> int:
     """Livres na cota solicitada ('direta' ou 'fila')."""
+    if vaga_encerrada(vaga):
+        return 0
     tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
     if not tem_separacao:
         return max(0, int(vaga.vagas_totais or 0) - int(vaga.vagas_ocupadas or 0))
@@ -104,8 +119,12 @@ def _livres_por_tipo(vaga: VagaLab, origem: str) -> int:
 def vaga_livre(
     db: Session, laboratorio_id: int, data: date, origem: str = "fila"
 ) -> VagaLab:
-    if data < date.today():
-        raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    if data < hoje_local():
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     vaga = db.exec(
         select(VagaLab).where(
             VagaLab.laboratorio_id == laboratorio_id, VagaLab.data == data
@@ -113,6 +132,12 @@ def vaga_livre(
     ).first()
     if not vaga:
         raise HTTPException(400, "Sem vaga cadastrada p/ laboratório+data")
+    if vaga_encerrada(vaga):
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     if _livres_por_tipo(vaga, origem) <= 0:
         rotulo = "agendamento direto" if origem == "direta" else "fila de rotina"
         raise HTTPException(400, f"Sem vaga livre de {rotulo} p/ laboratório+data")
@@ -129,8 +154,12 @@ def garantir_vaga_fila(
     cria a vaga do dia ou amplia a cota de fila na mesma transação, com lock
     pessimista, e devolve a vaga para que ``ocupar_vaga`` a preencha.
     """
-    if data < date.today():
-        raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    if data < hoje_local():
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     quantidade = max(1, int(quantidade or 1))
     vaga = db.exec(
         select(VagaLab)
@@ -211,6 +240,12 @@ def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
     vaga = db.get(VagaLab, vaga_id)
     if not vaga:
         raise HTTPException(400, "Vaga removida durante agendamento")
+    if vaga_encerrada(vaga):
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
     if not tem_separacao:
         # Cota legada sem separação: continua compartilhada (compatibilidade),
@@ -878,7 +913,7 @@ def backfill_codigos_fila_psf(db_or_conn) -> int:
                     break
                 except ValueError:
                     pass
-        cod = gerar_protocolo_lab_aleatorio(data_agendada=dt_ref or date.today(), db=None, usados=usados)
+        cod = gerar_protocolo_lab_aleatorio(data_agendada=dt_ref or hoje_local(), db=None, usados=usados)
         res = db_or_conn.execute(
             text(
                 "UPDATE lab_fila_psf SET codigo_solicitacao = :cod "

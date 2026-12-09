@@ -433,7 +433,7 @@ export default function VagasAgenda() {
     setErro("");
     setOk("");
     if (diaSel && diaSel < hojeISO()) {
-      setErro("Dia passado indisponível (sem vagas).");
+      setErro("Dia passado: as vagas de laboratório foram encerradas. Escolha hoje ou uma data futura.");
       return;
     }
     if (!diaSel || !pacienteId || !labId) {
@@ -497,7 +497,7 @@ export default function VagasAgenda() {
     setOk("");
     const diretas = Number(vagaDiretas);
     if (diaSel && diaSel < hojeISO()) {
-      setErro("Dia passado indisponível (sem vagas).");
+      setErro("Dia passado: as vagas de laboratório foram encerradas. Escolha hoje ou uma data futura.");
       return;
     }
     if (!diaSel || !labId || !Number.isFinite(diretas) || diretas < 0) {
@@ -911,7 +911,7 @@ export default function VagasAgenda() {
           onSelect={abrirDia}
         />
         {!labId && <p className="mt-2 text-xs text-ink/50">Selecione um laboratório para ver a disponibilidade.</p>}
-        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos. Dias em amarelo com bloqueio não abrem agendamento — use “Feriados &amp; Bloqueios” para editá-los.</p>
+        <p className="mt-2 text-xs text-ink/55">Clique num dia para agendar paciente, abrir/ajustar vagas ou gerenciar agendamentos. Dias passados abrem apenas o histórico: as vagas são encerradas automaticamente e não aceitam novas marcações. Dias em amarelo com bloqueio não abrem agendamento — use “Feriados &amp; Bloqueios” para editá-los.</p>
       </Card>
 
       {/* Modal de Detalhes do Dia */}
@@ -924,17 +924,25 @@ export default function VagasAgenda() {
             <div className="mb-4 flex items-center justify-between gap-2">
               <p className="font-display text-base font-bold text-sus-950">
                 {diaSel.split("-").reverse().join("/")} · {labNome}
-                {sel ? ` · ${sel.livres} livres de ${sel.total}` : " · sem vagas"}
+                {diaSel < hojeISO()
+                  ? " · encerrada"
+                  : sel
+                    ? ` · ${sel.livres} livres de ${sel.total}`
+                    : " · sem vagas"}
               </p>
               <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mb-3 grid grid-cols-3 gap-1.5 rounded-xl bg-sand/70 p-1.5">
+            <div className={`mb-3 grid gap-1.5 rounded-xl bg-sand/70 p-1.5 ${diaSel < hojeISO() ? "grid-cols-1" : "grid-cols-3"}`}>
               {(
                 [
-                  { id: "agendar", label: "Agendar" },
-                  { id: "vaga", label: "Ajustar Vagas" },
+                  ...(diaSel < hojeISO()
+                    ? []
+                    : ([
+                        { id: "agendar", label: "Agendar" },
+                        { id: "vaga", label: "Ajustar Vagas" },
+                      ] as const)),
                   { id: "agendados", label: "Agendados" },
                 ] as const
               ).map((m) => (

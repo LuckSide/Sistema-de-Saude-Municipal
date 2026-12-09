@@ -27,6 +27,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, case, func, or_
 from sqlmodel import Session, select
 
+from app.core.datas import hoje_local
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     ItemSolic,
@@ -338,7 +339,7 @@ def competencias_disponiveis(db: Session) -> list[str]:
         if comp:
             meses.add(str(comp)[:7])
 
-    hoje = date.today()
+    hoje = hoje_local()
     ano, mes = hoje.year, hoje.month
     # Próximos meses (planejamento) e 24 meses anteriores (histórico).
     for deslocamento in range(-24, 4):

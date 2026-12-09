@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, func, select, or_
 
+from app.core.datas import hoje_local
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db, get_user_from_header_or_query
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
@@ -97,6 +98,7 @@ from app.services.lab_fase6 import (
     pedir_ajuste_laboratorio,
     recepcionar_coleta,
     remover_item_solicitacao,
+    vaga_encerrada,
 )
 
 router = APIRouter()
@@ -446,7 +448,7 @@ def remover_lab(
 def _competencia_padrao(competencia: str | None) -> str:
     if competencia:
         return competencia
-    return date.today().strftime("%Y-%m")
+    return hoje_local().strftime("%Y-%m")
 
 
 def _tipo_out(db: Session, tipo: LabTipoMarcacaoDireta, competencia: str) -> LabTipoMarcacaoDiretaOut:
@@ -498,7 +500,7 @@ def competencias_tipos_marcacao_direta(
     from app.services.marcacao_direta_service import competencias_disponiveis
 
     return {
-        "competencia_atual": date.today().strftime("%Y-%m"),
+        "competencia_atual": hoje_local().strftime("%Y-%m"),
         "competencias": competencias_disponiveis(db),
     }
 
@@ -539,7 +541,7 @@ def criar_tipo_marcacao_direta(
     from app.services.marcacao_direta_service import criar_tipo
 
     tipo = criar_tipo(db, data)
-    return _tipo_out(db, tipo, date.today().strftime("%Y-%m"))
+    return _tipo_out(db, tipo, hoje_local().strftime("%Y-%m"))
 
 
 @router.put(
@@ -555,7 +557,7 @@ def atualizar_tipo_marcacao_direta(
     from app.services.marcacao_direta_service import atualizar_tipo
 
     tipo = atualizar_tipo(db, tipo_id, data)
-    return _tipo_out(db, tipo, date.today().strftime("%Y-%m"))
+    return _tipo_out(db, tipo, hoje_local().strftime("%Y-%m"))
 
 
 @router.delete("/exames/tipos-marcacao-direta/{tipo_id}", status_code=204)
@@ -716,6 +718,7 @@ def grade_vagas(
     _, ndays = monthrange(y, m)
     de = date(y, m, 1)
     ate = date(y, m, ndays)
+    hoje = hoje_local()
     filtros = [VagaLab.data >= de, VagaLab.data <= ate]
     if laboratorio_id:
         filtros.append(VagaLab.laboratorio_id == laboratorio_id)
@@ -775,6 +778,7 @@ def grade_vagas(
             dias_processados.add((d_str, 0))
         ocup = max(v.vagas_ocupadas or 0, reais)
         tot = max(v.vagas_totais or 0, ocup)
+        encerrada = vaga_encerrada(v, hoje)
         feriado_dia = feriados_por_dia.get(d_str) or []
         out.append({
             "data": d_str,
@@ -783,20 +787,22 @@ def grade_vagas(
             "laboratorio": labs.get(v.laboratorio_id, "Laboratório Municipal"),
             "total": tot,
             "ocupadas": ocup,
-            "livres": max(0, tot - ocup),
+            "livres": 0 if encerrada else max(0, tot - ocup),
             "vagas_diretas_totais": v.vagas_diretas_totais or 0,
             "vagas_diretas_ocupadas": v.vagas_diretas_ocupadas or 0,
-            "vagas_diretas_livres": max(
+            "vagas_diretas_livres": 0 if encerrada else max(
                 0, (v.vagas_diretas_totais or 0) - (v.vagas_diretas_ocupadas or 0)
             ),
             "vagas_fila_totais": v.vagas_fila_totais or 0,
             "vagas_fila_ocupadas": v.vagas_fila_ocupadas or 0,
-            "vagas_fila_livres": max(
+            "vagas_fila_livres": 0 if encerrada else max(
                 0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0)
             ),
             "tipo_servico": v.tipo_servico or "",
             "tipo_marcacao_direta_id": v.tipo_marcacao_direta_id,
             "tipo_marcacao_nome": _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id),
+            "encerrada": encerrada,
+            "passado": encerrada,
             **_info_feriado_dia(feriado_dia),
         })
 
@@ -804,6 +810,7 @@ def grade_vagas(
     for (d_str, lid), cnt in agend_map.items():
         if (d_str, lid) not in dias_processados and (d_str, 0) not in dias_processados:
             efetivo_lid = lid if lid in labs else (next(iter(labs.keys())) if labs else 1)
+            encerrada = date.fromisoformat(d_str) < hoje
             out.append({
                 "data": d_str,
                 "laboratorio_id": efetivo_lid,
@@ -821,6 +828,8 @@ def grade_vagas(
                 "tipo_servico": "",
                 "tipo_marcacao_direta_id": None,
                 "tipo_marcacao_nome": "",
+                "encerrada": encerrada,
+                "passado": encerrada,
                 **_info_feriado_dia(feriados_por_dia.get(d_str) or []),
             })
             dias_processados.add((d_str, lid))
@@ -840,6 +849,7 @@ def grade_vagas(
             (f.laboratorio_id for f in lista_f if f.laboratorio_id),
             (next(iter(labs.keys())) if labs else 1),
         )
+        encerrada = date.fromisoformat(d_str) < hoje
         out.append({
             "data": d_str,
             "laboratorio_id": lid,
@@ -857,6 +867,8 @@ def grade_vagas(
             "tipo_servico": "",
             "tipo_marcacao_direta_id": None,
             "tipo_marcacao_nome": "",
+            "encerrada": encerrada,
+            "passado": encerrada,
             **_info_feriado_dia(lista_f),
         })
         dias_processados.add((d_str, lid))
@@ -888,6 +900,16 @@ def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:
 
 
 def _vaga_out_api(obj: VagaLab) -> VagaOut:
+    encerrada = vaga_encerrada(obj)
+    livres = 0 if encerrada else (
+        max(
+            0,
+            (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0),
+        ) + max(
+            0,
+            (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
+        )
+    )
     return VagaOut(
         id=obj.id,
         laboratorio_id=obj.laboratorio_id,
@@ -900,13 +922,8 @@ def _vaga_out_api(obj: VagaLab) -> VagaOut:
         vagas_ocupadas=obj.vagas_ocupadas,
         vagas_diretas_ocupadas=obj.vagas_diretas_ocupadas,
         vagas_fila_ocupadas=obj.vagas_fila_ocupadas,
-        vagas_livres=max(
-            0,
-            (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0),
-        ) + max(
-            0,
-            (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
-        ),
+        vagas_livres=livres,
+        encerrada=encerrada,
         laboratorio_nome="",
         tipo_marcacao_nome="",
     )
@@ -1072,9 +1089,6 @@ def listar_vagas(
         item = _vaga_out_api(v)
         item.laboratorio_nome = lab.nome if lab else "?"
         item.tipo_marcacao_nome = _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
-        item.vagas_livres = max(
-            0, (v.vagas_diretas_totais or 0) - (v.vagas_diretas_ocupadas or 0)
-        ) + max(0, (v.vagas_fila_totais or 0) - (v.vagas_fila_ocupadas or 0))
         out.append(item)
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
@@ -1083,8 +1097,12 @@ def listar_vagas(
 def criar_vaga(
     data: VagaIn, db: Session = Depends(get_db), _=Depends(need_any_perm("lab_agenda", "lab_vagas", acoes=("criar",)))
 ):
-    if data.data < date.today():
-        raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    if data.data < hoje_local():
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     if (data.vagas_fila_totais or 0) > 0:
         raise HTTPException(
             400,
@@ -1248,7 +1266,7 @@ def _liberar_mes_laboratorio(
         raise HTTPException(400, "Laboratório inativo — reative em Configurações para abrir vagas")
 
     _, ndays = monthrange(ano, mes)
-    hoje = date.today()
+    hoje = hoje_local()
     criadas = atualizadas = ignoradas = mantidas = ignoradas_passado = 0
     ignoradas_feriados = mantidas_tipo = 0
     dias_alvo = 0
@@ -1357,8 +1375,12 @@ def atualizar_vaga(
     obj = db.get(VagaLab, vid)
     if not obj:
         raise HTTPException(404, "Vaga não encontrada")
-    if data.data < date.today() or obj.data < date.today():
-        raise HTTPException(400, "Dia passado indisponível (sem vagas)")
+    if data.data < hoje_local() or obj.data < hoje_local():
+        raise HTTPException(
+            400,
+            "Dia passado: as vagas de laboratório foram encerradas. "
+            "Escolha hoje ou uma data futura.",
+        )
     if (data.vagas_fila_totais or 0) > 0:
         raise HTTPException(
             400,
@@ -1437,9 +1459,6 @@ def atualizar_vaga(
     out = _vaga_out_api(obj)
     out.laboratorio_nome = lab.nome if lab else "?"
     out.tipo_marcacao_nome = _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
-    out.vagas_livres = max(
-        0, (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0)
-    ) + max(0, (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0))
     return out
 
 
@@ -2147,7 +2166,7 @@ def criar_fila(
             obs_final = obs_extra
         obs_final = obs_final[:500]
 
-    d_solic = data.data_solicitacao or date.today()
+    d_solic = data.data_solicitacao or hoje_local()
     d_ped = data.data_pedido or d_solic
     cod_solic = gerar_codigo_fila_psf_unico(db, d_ped)
     obj = FilaPsf(
@@ -3110,7 +3129,7 @@ def transferir_agendamento(
     if mestre.status in ("cancelado", "coletado", "realizado"):
         raise HTTPException(400, f"Não é possível transferir um agendamento com status '{mestre.status}'.")
 
-    hoje = date.today()
+    hoje = hoje_local()
     if data.nova_data < hoje:
         raise HTTPException(400, "A nova data de agendamento não pode ser retroativa.")
 

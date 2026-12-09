@@ -69,6 +69,11 @@ import {
 
 type ItemLote = { sigtap: SigtapProc; quantidade: number };
 
+function hojeISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export default function LabMarcacao() {
   const { notificarUndo } = useUndo();
   const { user, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos } = useAuth();
@@ -504,6 +509,13 @@ export default function LabMarcacao() {
   }
 
   function setDia(d: string) {
+    if (d < hojeISO()) {
+      setDiaSel("");
+      setErro(
+        "Dia passado: as vagas de laboratório foram encerradas. Escolha hoje ou uma data futura.",
+      );
+      return;
+    }
     setDiaSel(d);
     setErro("");
   }
@@ -590,6 +602,12 @@ export default function LabMarcacao() {
     // Data é estritamente obrigatória p/ exame de sangue/laboratório.
     if (!diaSel) {
       setErro("Escolha o dia da marcação no calendário (data obrigatória).");
+      return;
+    }
+    if (diaSel < hojeISO()) {
+      setErro(
+        "Dia passado: as vagas de laboratório foram encerradas. Escolha hoje ou uma data futura.",
+      );
       return;
     }
     if (!labId) {
@@ -1405,6 +1423,7 @@ export default function LabMarcacao() {
                       mapa={mapa}
                       diaSel={diaSel}
                       bloqueado={!labId}
+                      bloquearPassado
                       feriados={feriadosPorDia}
                       onSelect={setDia}
                     />
@@ -1423,7 +1442,7 @@ export default function LabMarcacao() {
                     {!labId ? (
                       <p>Selecione um laboratório para visualizar as vagas livres no mês.</p>
                     ) : !diaSel ? (
-                      <p>Clique em uma data verde no calendário para selecionar o dia da coleta.</p>
+                      <p>Clique em uma data de hoje em diante para selecionar o dia da coleta. Datas passadas ficam encerradas.</p>
                     ) : (
                       <div className="flex items-center justify-between">
                         <div>

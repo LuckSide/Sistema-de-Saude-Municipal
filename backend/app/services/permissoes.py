@@ -297,6 +297,8 @@ def exige_sem_retroativo(user, valor, mudou: bool = True) -> None:
     """Trava lançamentos retroativos (data < hoje) salvo permite_retroativo=True ou superuser."""
     from datetime import date as _date, datetime as _datetime
 
+    from app.core.datas import hoje_local
+
     if not mudou or valor is None:
         return
     if isinstance(valor, _datetime):
@@ -314,7 +316,7 @@ def exige_sem_retroativo(user, valor, mudou: bool = True) -> None:
     else:
         return
 
-    if dt >= _date.today():
+    if dt >= hoje_local():
         return
     if bool(getattr(user, "is_superuser", False)):
         return

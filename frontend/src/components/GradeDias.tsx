@@ -17,6 +17,7 @@ export default function GradeDias({
   diaSel,
   bloqueado,
   permitirSemVaga,
+  bloquearPassado,
   feriados,
   onSelect,
 }: {
@@ -25,6 +26,8 @@ export default function GradeDias({
   diaSel: string;
   bloqueado?: boolean;
   permitirSemVaga?: boolean;
+  /** Dias anteriores a hoje ficam desabilitados (marcação encerrada). */
+  bloquearPassado?: boolean;
   feriados?: Map<string, FeriadoInfo>;
   onSelect: (d: string) => void;
 }) {
@@ -67,6 +70,7 @@ export default function GradeDias({
           const desab =
             bloqueado ||
             feriadoBloqueia ||
+            (Boolean(bloquearPassado) && passado) ||
             (semVaga && !permitirSemVaga && !temAgendados && !feriado);
           const cheio = total > 0 && livres <= 0;
           return (
@@ -79,7 +83,11 @@ export default function GradeDias({
                 feriado
                   ? `Feriado/Bloqueio: ${feriado.descricao}${feriadoBloqueia ? " — agendamento bloqueado" : " (clique para editar)"}${passado ? " (dia passado)" : ""}`
                   : passado
-                    ? (temAgendados ? `${ocup} agendamentos no histórico` : "Dia passado")
+                    ? (bloquearPassado
+                        ? "Dia passado — marcação encerrada"
+                        : temAgendados
+                          ? `${ocup} agendamentos no histórico`
+                          : "Dia passado")
                     : semVaga
                       ? "Sem vagas cadastradas"
                       : `Total ${total} · ${ocup} ocupadas · ${livres} livres`
@@ -124,7 +132,7 @@ export default function GradeDias({
                 </span>
               ) : semVaga && !temAgendados ? (
                 <span className={cn("mt-1 block text-[10px] font-medium", ativa ? "text-white/80" : "text-sus-950/40")}>
-                  {passado ? "passado" : permitirSemVaga && !bloqueado ? "+ abrir vagas" : "sem vaga"}
+                  {passado ? (bloquearPassado ? "encerrado" : "passado") : permitirSemVaga && !bloqueado ? "+ abrir vagas" : "sem vaga"}
                 </span>
               ) : (
                 <span className="mt-1 block">
@@ -132,7 +140,7 @@ export default function GradeDias({
                     {passado ? `${ocup} agendado${ocup > 1 ? "s" : ""}` : `${livres} livres`}
                   </span>
                   <span className={cn("block text-[10px]", ativa ? "text-white/75" : "text-sus-950/55")}>
-                    {passado ? "histórico" : `${total} total · ${ocup} ocup`}
+                    {passado ? (bloquearPassado ? "encerrado" : "histórico") : `${total} total · ${ocup} ocup`}
                   </span>
                   <span className={cn("mt-1 block h-1 overflow-hidden rounded-full", ativa ? "bg-white/25" : "bg-sus-900/10")}>
                     <span

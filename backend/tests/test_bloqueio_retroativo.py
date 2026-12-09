@@ -1,10 +1,11 @@
-from datetime import date, timedelta
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
+from app.core.datas import hoje_local
 from app.core.deps import get_current_user_senha_ok, get_db
 from app.core.security import hash_password
 from app.main import app
@@ -35,7 +36,7 @@ def client_fixture(session: Session):
 
 
 def test_bloqueio_retroativo_tfd_e_sangue(client: TestClient, session: Session):
-    hoje = date.today()
+    hoje = hoje_local()
     ontem = hoje - timedelta(days=1)
 
     uni = UnidadeSaude(id=1, nome="PSF Centro", cnes="2145678", ativo=True)

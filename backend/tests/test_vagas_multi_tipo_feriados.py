@@ -9,7 +9,7 @@ Cobre:
 4. endpoint de importação manual devolve o resumo do ano.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from app.core.datas import hoje_local
 from app.core.deps import get_current_user_senha_ok, get_db
 from app.main import app
 from app.models.lab_exames import SigtapProcedimento
@@ -29,7 +30,7 @@ from app.services.feriados_nacionais import (
     feriados_nacionais,
     garantir_feriados_nacionais,
 )
-from app.services.lab_fase6 import criar_solicitacao_mestre
+from app.services.lab_fase6 import criar_solicitacao_mestre, vaga_livre
 from app.services.marcacao_direta_service import (
     atualizar_matriz_laboratorios,
     criar_tipo,
@@ -264,7 +265,9 @@ def test_api_criar_e_listar_vaga_com_tipo(db: Session, client: TestClient):
     assert lista.status_code == 200, lista.text
     dados = lista.json()
     itens = dados["data"] if isinstance(dados, dict) else dados
-    assert any(item["tipo_marcacao_direta_id"] == tipo.id for item in itens)
+    item = next(item for item in itens if item["tipo_marcacao_direta_id"] == tipo.id)
+    assert item["encerrada"] is False
+    assert item["vagas_livres"] == 4
 
 
 @pytest.mark.parametrize("tela", ["lab_marcacao", "lab_fila", "lab_recepcao", "lab_agenda"])
@@ -337,3 +340,77 @@ def test_agendamento_direto_respeita_tipo_da_cota(db: Session):
     assert mestre.tipo_marcacao_direta_id == tipo_a.id
     vaga = db.exec(select(VagaLab).where(VagaLab.data == dia)).one()
     assert vaga.vagas_diretas_ocupadas == 1
+
+
+def test_dia_passado_encerra_vagas_diretas_na_grade_e_na_listagem(
+    db: Session, client: TestClient
+):
+    """Vagas de dias anteriores deixam de ofertar cotas livres automaticamente."""
+    ontem = hoje_local() - timedelta(days=1)
+    db.add(
+        VagaLab(
+            laboratorio_id=1,
+            data=ontem,
+            vagas_totais=5,
+            vagas_ocupadas=1,
+            vagas_diretas_totais=5,
+            vagas_diretas_ocupadas=1,
+            vagas_fila_totais=0,
+        )
+    )
+    db.commit()
+
+    grade = client.get(
+        "/api/vagas/grade",
+        params={"month": ontem.strftime("%Y-%m"), "laboratorio_id": 1},
+    )
+    assert grade.status_code == 200, grade.text
+    dia = next(x for x in grade.json() if x["data"] == ontem.isoformat())
+    assert dia["encerrada"] is True
+    assert dia["livres"] == 0
+    assert dia["vagas_diretas_livres"] == 0
+    # O total histórico é preservado para conferência, sem vagas em aberto.
+    assert dia["total"] == 5
+    assert dia["ocupadas"] == 1
+
+    lista = client.get(
+        "/api/vagas", params={"de": ontem.isoformat(), "ate": ontem.isoformat()}
+    )
+    assert lista.status_code == 200, lista.text
+    item = lista.json()["data"][0]
+    assert item["encerrada"] is True
+    assert item["vagas_livres"] == 0
+
+
+def test_marcacao_direta_em_dia_passado_rejeitada_mesmo_para_superuser(
+    db: Session, client: TestClient
+):
+    """O encerramento vale também para quem pode lançar retroativo."""
+    ontem = hoje_local() - timedelta(days=1)
+    db.add(
+        VagaLab(
+            laboratorio_id=1,
+            data=ontem,
+            vagas_totais=5,
+            vagas_ocupadas=0,
+            vagas_diretas_totais=5,
+        )
+    )
+    db.commit()
+
+    r = client.post(
+        "/api/exames/solicitacoes",
+        json={
+            "paciente_id": 1,
+            "laboratorio_id": 1,
+            "data_agendada": ontem.isoformat(),
+            "itens": [{"sigtap_id": 1, "quantidade": 1}],
+        },
+    )
+    assert r.status_code == 400, r.text
+    assert "encerradas" in r.json()["detail"]
+
+    # O serviço também bloqueia diretamente, protegendo outros fluxos.
+    with pytest.raises(HTTPException) as exc:
+        vaga_livre(db, 1, ontem, origem="direta")
+    assert exc.value.status_code == 400

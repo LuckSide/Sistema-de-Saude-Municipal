@@ -2959,6 +2959,8 @@ export type VagaDia = {
   tipo_servico?: string;
   tipo_marcacao_direta_id?: number | null;
   tipo_marcacao_nome?: string;
+  encerrada?: boolean;
+  passado?: boolean;
   feriado?: boolean;
   motivo_bloqueio?: string;
   feriado_id?: number | null;
@@ -2982,6 +2984,7 @@ export type Vaga = {
   vagas_diretas_ocupadas?: number;
   vagas_fila_totais?: number;
   vagas_fila_ocupadas?: number;
+  encerrada?: boolean;
 };
 
 export function mapVaga(o: any): Vaga {
@@ -3003,6 +3006,7 @@ export function mapVaga(o: any): Vaga {
     vagas_diretas_ocupadas: o.vagas_diretas_ocupadas ?? 0,
     vagas_fila_totais: o.vagas_fila_totais ?? 0,
     vagas_fila_ocupadas: o.vagas_fila_ocupadas ?? 0,
+    encerrada: Boolean(o.encerrada),
   };
 }
 

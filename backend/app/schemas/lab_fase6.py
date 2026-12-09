@@ -121,6 +121,8 @@ class VagaOut(VagaIn):
     vagas_fila_ocupadas: int = 0
     laboratorio_nome: str = ""
     tipo_marcacao_nome: str = ""
+    # Dia passado: cota encerrada, sem vagas livres para novas marcações.
+    encerrada: bool = False
 
 
 class VagaLoteMesIn(BaseModel):
