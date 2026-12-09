@@ -390,7 +390,10 @@ def salvar_exames_permitidos(
             if getattr(p, "valor_combinado", 0.0) != novo_val:
                 p.valor_combinado = novo_val
                 alterado = True
-        elif getattr(p, "valor_combinado", 0.0) > 0 and clean_val_comb:
+        elif getattr(p, "valor_combinado", 0.0) > 0:
+            # O mapa enviado é a fonte da verdade: código sem valor no mapa
+            # precisa ser zerado também no catálogo. Sem isso, a tela voltaria
+            # a exibir o valor antigo após limpar o último contrato local.
             p.valor_combinado = 0.0
             alterado = True
 

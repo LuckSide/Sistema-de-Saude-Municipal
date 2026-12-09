@@ -14,7 +14,8 @@ from app.api.v1.settings import (
     obter_exames_permitidos,
     salvar_exames_permitidos,
 )
-from app.api.v1.lab import listar_sigtap
+from app.api.v1.lab import atualizar_sigtap, listar_sigtap
+from app.schemas.lab import SigtapIn
 from app.models.user import User
 
 
@@ -156,3 +157,120 @@ def test_configuracao_exames_por_tipo_fila_e_valores_combinados(session):
     # Verifica que o valor_combinado está exposto no retorno de listar_sigtap
     hemo_item = next(p for p in lista_rotina["data"] if p.codigo == "0202020380")
     assert hemo_item.valor_combinado == 10.00
+
+
+def test_valor_combinado_vale_para_todos_os_tipos_de_fila(session):
+    """Alterar o valor de um procedimento precisa refletir em todos os serviços.
+
+    O mesmo código pode estar liberado em vários tipos de fila. O Valor Contrato
+    Local é único por procedimento e não pode ficar preso ao contexto de uma
+    fila específica nem ser apagado ao editar os dados oficiais do SIGTAP.
+    """
+    seed_sigtap(session)
+    user = _mock_user()
+
+    filas = {
+        "EX. LAB. PSF ROTINA": ["0202020380", "0202010473"],
+        "EX. LAB. PSF PRIORIDADE": ["0202020380", "0202010473"],
+    }
+    salvar_exames_permitidos(
+        ExamesPermitidosIn(
+            codigos=["0202020380", "0202010473"],
+            exames_por_tipo_fila=filas,
+            valores_combinados={"0202020380": 10.00},
+        ),
+        db=session,
+        _user=user,
+    )
+
+    proc = session.exec(
+        select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202020380")
+    ).first()
+    assert proc is not None
+    assert proc.valor_combinado == 10.00
+    assert set(proc.tipos_fila_permitidos.split(",")) == set(filas)
+
+    # Edição na Tabela Oficial SIGTAP enviando apenas dados cadastrais:
+    # o valor e as filas liberadas devem ser preservados.
+    atualizar_sigtap(
+        proc.id,
+        SigtapIn(
+            codigo="0202020380",
+            descricao=proc.descricao,
+            complexidade="MC",
+            instrumento="BPA-C",
+            valor_sa=proc.valor_sa,
+            valor_sp=proc.valor_sp,
+            valor_sh=proc.valor_sh,
+        ),
+        db=session,
+        user=user,
+    )
+    session.refresh(proc)
+    assert proc.valor_combinado == 10.00
+    assert set(proc.tipos_fila_permitidos.split(",")) == set(filas)
+
+    # Atualização explícita do valor também sincroniza o mapa global lido
+    # pela tela de Exames Permitidos e usado por todos os tipos de fila.
+    atualizar_sigtap(
+        proc.id,
+        SigtapIn(
+            codigo="0202020380",
+            descricao=proc.descricao,
+            complexidade="MC",
+            instrumento="BPA-C",
+            valor_sa=proc.valor_sa,
+            valor_sp=proc.valor_sp,
+            valor_sh=proc.valor_sh,
+            valor_combinado=12.34,
+        ),
+        db=session,
+        user=user,
+    )
+    session.refresh(proc)
+    assert proc.valor_combinado == 12.34
+    assert set(proc.tipos_fila_permitidos.split(",")) == set(filas)
+
+    dados = obter_exames_permitidos(db=session, _user=user)
+    assert dados["valores_combinados"]["0202020380"] == 12.34
+    item = next(p for p in dados["procedimentos_sigtap"] if p["codigo"] == "0202020380")
+    assert item["valor_combinado"] == 12.34
+
+    # Uma nova gravação pela tela de Exames Permitidos continua global.
+    filas_atualizadas = {
+        "EX. LAB. PSF ROTINA": ["0202020380"],
+        "EX. LAB. PSF PRIORIDADE": ["0202020380", "0202010473"],
+    }
+    salvar_exames_permitidos(
+        ExamesPermitidosIn(
+            codigos=["0202020380", "0202010473"],
+            exames_por_tipo_fila=filas_atualizadas,
+            valores_combinados={"0202020380": 15.75, "0202010473": 3.20},
+        ),
+        db=session,
+        _user=user,
+    )
+    session.refresh(proc)
+    assert proc.valor_combinado == 15.75
+    assert set(proc.tipos_fila_permitidos.split(",")) == set(filas_atualizadas)
+    dados = obter_exames_permitidos(db=session, _user=user)
+    assert dados["valores_combinados"]["0202020380"] == 15.75
+    assert dados["valores_combinados"]["0202010473"] == 3.20
+
+    # Limpar o valor também precisa zerar o catálogo, senão a tela voltaria a
+    # mostrar o preço antigo e o faturamento continuaria usando o contrato.
+    salvar_exames_permitidos(
+        ExamesPermitidosIn(
+            codigos=["0202020380", "0202010473"],
+            exames_por_tipo_fila=filas_atualizadas,
+            valores_combinados={},
+        ),
+        db=session,
+        _user=user,
+    )
+    session.refresh(proc)
+    assert proc.valor_combinado == 0.0
+    dados = obter_exames_permitidos(db=session, _user=user)
+    assert "0202020380" not in dados["valores_combinados"]
+    item = next(p for p in dados["procedimentos_sigtap"] if p["codigo"] == "0202020380")
+    assert item["valor_combinado"] == 0.0

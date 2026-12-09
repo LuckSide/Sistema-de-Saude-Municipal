@@ -3713,6 +3713,11 @@ const EXAMES_ROTINA_PADRAO = [
   "0202010635", // DOSAGEM DE SODIO
 ];
 
+/** Códigos locais/inventados pelo município (prefixo 99...) e não oficiais do SIGTAP. */
+function ehCodigoLocal(codigo?: string | null): boolean {
+  return (codigo || "").trim().startsWith("99");
+}
+
 function AbaExamesPermitidos() {
   const [loading, setLoading] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -3729,7 +3734,7 @@ function AbaExamesPermitidos() {
   const [examesPorFila, setExamesPorFila] = useState<Record<string, Set<string>>>({});
   const [valoresCombinados, setValoresCombinados] = useState<Record<string, string>>({});
   const [busca, setBusca] = useState("");
-  const [filtro, setFiltro] = useState<"todos" | "habilitados" | "desmarcados">("todos");
+  const [filtro, setFiltro] = useState<"todos" | "habilitados" | "desmarcados" | "locais">("todos");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [alterado, setAlterado] = useState(false);
@@ -4267,6 +4272,11 @@ function AbaExamesPermitidos() {
     }
   }
 
+  const totalLocais = useMemo(
+    () => procedimentos.filter((p) => ehCodigoLocal(p.codigo)).length,
+    [procedimentos],
+  );
+
   const filtrados = useMemo(() => {
     let lista = procedimentos;
     const q = busca.trim().toLowerCase();
@@ -4282,6 +4292,8 @@ function AbaExamesPermitidos() {
       lista = lista.filter((p) => setAtual.has(p.codigo));
     } else if (filtro === "desmarcados") {
       lista = lista.filter((p) => !setAtual.has(p.codigo));
+    } else if (filtro === "locais") {
+      lista = lista.filter((p) => ehCodigoLocal(p.codigo));
     }
     return lista;
   }, [procedimentos, busca, filtro, setAtual]);
@@ -4475,6 +4487,18 @@ function AbaExamesPermitidos() {
             >
               Desmarcados ({procedimentos.length - totalAtuais})
             </button>
+            <button
+              type="button"
+              onClick={() => setFiltro("locais")}
+              className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                filtro === "locais"
+                  ? "bg-amber-600 text-white"
+                  : "bg-amber-50 text-amber-900 hover:bg-amber-100"
+              }`}
+              title="Mostra somente os códigos locais/inventados pelo município (99...), usados no contrato e não faturados no BPA SUS"
+            >
+              Códigos locais 99... ({totalLocais})
+            </button>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-1.5 md:col-span-3">
             <button
@@ -4493,6 +4517,10 @@ function AbaExamesPermitidos() {
             </button>
           </div>
         </div>
+        <p className="mt-3 rounded-lg bg-sand/60 px-2.5 py-1.5 text-[11px] text-ink/60">
+          O <strong className="font-semibold text-sus-950">Valor Contrato Local</strong> é único por
+          procedimento e se aplica a <strong className="font-semibold text-sus-950">todos os tipos de fila/serviço</strong>.
+        </p>
       </Card>
 
       {/* Lista de exames com checkboxes, valores e status */}
@@ -4513,7 +4541,7 @@ function AbaExamesPermitidos() {
                 <th className="px-3 py-3">Descrição do Procedimento</th>
                 <th className="w-20 px-3 py-3 text-center">Inst.</th>
                 <th className="w-28 px-3 py-3 text-right">Valor SIGTAP/SUS</th>
-                <th className="w-40 px-3 py-3 text-center">Valor Contrato Local</th>
+                <th className="w-40 px-3 py-3 text-center" title="O Valor Contrato Local é único por procedimento e vale para todos os tipos de fila/serviço.">Valor Contrato Local</th>
                 <th className="w-32 px-3 py-3 text-right">Disponibilidade</th>
               </tr>
             </thead>

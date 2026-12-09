@@ -55,6 +55,7 @@ from app.services.lab import (
     prontos_faturar,
     resumo_lab,
 )
+from app.services.sigtap_valores import definir_valor_combinado
 
 router = APIRouter()
 
@@ -358,6 +359,14 @@ def criar_sigtap(
     dump["competencia"] = date.today().strftime("%Y-%m")
     obj = SigtapProcedimento(**dump)
     db.add(obj)
+    # O valor do contrato local é único por código: grava também no mapa
+    # global para que todos os tipos de fila/serviço enxerguem o mesmo valor.
+    definir_valor_combinado(
+        db,
+        obj.codigo,
+        obj.valor_combinado,
+        atualizar_procedimentos=False,
+    )
     db.commit()
     db.refresh(obj)
     return _sigtap_para_out(obj)
@@ -374,6 +383,7 @@ def atualizar_sigtap(
     if not obj:
         raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
 
+    codigo_anterior = (obj.codigo or "").strip()
     sem_cod = bool(data.sem_codigo_especifico)
     codigo = (data.codigo or "").strip()
     cod_fat = (data.codigo_faturamento_sigtap or "").strip().replace(" ", "")
@@ -420,14 +430,30 @@ def atualizar_sigtap(
     obj.valor_sa = data.valor_sa
     obj.valor_sp = data.valor_sp
     obj.valor_sh = data.valor_sh
-    obj.valor_combinado = data.valor_combinado
-    obj.tipos_fila_permitidos = data.tipos_fila_permitidos
-    obj.sexo = data.sexo
+    # Campos que também controlam os tipos de fila/serviço só são alterados
+    # quando enviados explicitamente. A tela da Tabela Oficial SIGTAP edita
+    # apenas dados cadastrais e não pode apagar o Valor Contrato Local nem as
+    # liberações por fila já configuradas.
+    campos_enviados = getattr(data, "model_fields_set", set())
+    if "valor_combinado" in campos_enviados:
+        obj.valor_combinado = data.valor_combinado
+    if "tipos_fila_permitidos" in campos_enviados:
+        obj.tipos_fila_permitidos = data.tipos_fila_permitidos
+    if "sexo" in campos_enviados:
+        obj.sexo = data.sexo
     obj.sem_codigo_especifico = sem_cod
     obj.codigo_faturamento_sigtap = cod_fat
     obj.grupo_codigo = ref_codigo[:2] if len(ref_codigo) >= 2 else (obj.grupo_codigo or "99")
     obj.subgrupo_codigo = ref_codigo[:4] if len(ref_codigo) >= 4 else (obj.subgrupo_codigo or "9999")
     obj.forma_organizacao_codigo = ref_codigo[:6] if len(ref_codigo) >= 6 else (obj.forma_organizacao_codigo or "999999")
+
+    # Mantém o mapa global alinhado: o valor vale para todos os tipos de fila.
+    definir_valor_combinado(
+        db,
+        obj.codigo,
+        obj.valor_combinado,
+        codigo_anterior=codigo_anterior,
+    )
 
     db.add(obj)
     db.commit()
