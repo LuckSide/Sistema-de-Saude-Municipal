@@ -1090,8 +1090,8 @@ class LabJustificativaIn(BaseModel):
 
 
 class LabDecisaoSecretariaIn(BaseModel):
-    acao: str = Field(pattern="^(aprovar|rejeitar)$")
-    parecer: str = Field(min_length=5, max_length=2000)
+    acao: str = Field(pattern="^(aprovar|rejeitar|solicitar_reenvio)$")
+    parecer: str = Field(default="", max_length=2000)
 
 
 class LabAuditoriaItemOut(BaseModel):
@@ -1108,6 +1108,7 @@ class LabAuditoriaItemOut(BaseModel):
     status: str
     arquivo_id: int | None = None
     nome_arquivo: str | None = None
+    arquivo_disponivel: bool = True
     conferencia_id: int | None = None
     match_paciente_ok: bool = False
     paciente_criterio_match: str = ""

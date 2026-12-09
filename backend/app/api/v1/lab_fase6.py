@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse
@@ -4202,6 +4202,7 @@ def listar_auditoria_laudos(
                 status=s.status,
                 arquivo_id=arq.id if arq else None,
                 nome_arquivo=arq.nome_arquivo_original if arq else None,
+                arquivo_disponivel=bool(arq and obter_caminho_arquivo_laudo(arq)),
                 conferencia_id=conf.id if conf else None,
                 match_paciente_ok=conf.match_paciente_ok if conf else False,
                 paciente_criterio_match=conf.paciente_criterio_match if conf else "",
@@ -4227,8 +4228,9 @@ def decidir_auditoria_laudo(
     db: Session = Depends(get_db),
     user=Depends(need_any_perm("lab_auditoria_laudos", "lab_audit", "lab", "lab_orcamento", acoes=("editar",))),
 ):
-    """Decisão do auditor da Secretaria: Aprovar laudo (avança para REALIZADO e anexa ao Prontuário)
-    ou Rejeitar laudo com parecer (retorna para o laboratório corrigir e reenviar).
+    """Decisão do auditor da Secretaria: Aprovar laudo (avança para REALIZADO e anexa ao Prontuário),
+    Rejeitar laudo com parecer (retorna para o laboratório corrigir e reenviar) ou
+    Solicitar reenvio do PDF quando o binário original não está mais disponível no storage.
     """
 
     m = db.get(SolicitacaoMestre, mid)
@@ -4253,6 +4255,13 @@ def decidir_auditoria_laudo(
     if dados.acao == "aprovar":
         if not arq:
             raise HTTPException(400, "Arquivo de laudo não localizado para homologação.")
+        if not obter_caminho_arquivo_laudo(arq):
+            raise HTTPException(
+                409,
+                "O PDF do laudo não está mais disponível no storage do servidor. "
+                "Não é possível aprovar sem o documento original. "
+                "Solicite o reenvio ao laboratório para concluir este pedido.",
+            )
         if not paciente:
             raise HTTPException(404, "Paciente não encontrado.")
 
@@ -4274,20 +4283,34 @@ def decidir_auditoria_laudo(
             "mensagem": "Laudo aprovado com sucesso pela Secretaria de Saúde. Exames homologados e anexados ao prontuário do paciente.",
         }
     else:
-        # Rejeição: retorna para o laboratório corrigir
+        parecer = dados.parecer.strip()
+        if dados.acao == "rejeitar" and len(parecer) < 5:
+            raise HTTPException(400, "Para rejeitar o laudo, informe um parecer com pelo menos 5 caracteres.")
+        if dados.acao == "solicitar_reenvio" and len(parecer) < 5:
+            parecer = (
+                "PDF do laudo indisponível no storage do servidor. "
+                "Solicitamos o reenvio do documento original para conclusão da auditoria."
+            )
+
+        # Rejeição/reenvio: retorna para o laboratório corrigir e enviar novo PDF
         m.status = "recepcionado"
         m.status_auditoria = "rejeitado_secretaria"
         if just:
             just.status_revisao = "rejeitado"
-            just.parecer_secretaria = dados.parecer.strip()
+            just.parecer_secretaria = parecer
             just.revisado_por = usuario_nome
             just.revisado_em = datetime.utcnow()
             db.add(just)
         db.add(m)
         db.commit()
+        mensagem = (
+            "Reenvio de laudo solicitado ao laboratório. O pedido retornou para a fila de coleta e o laboratório poderá anexar um novo PDF."
+            if dados.acao == "solicitar_reenvio"
+            else "Laudo rejeitado com parecer registrado. O pedido retornou para o laboratório corrigir a divergência e reenviar."
+        )
         return {
             "ok": True,
             "novo_status": "recepcionado",
-            "mensagem": "Laudo rejeitado com parecer registrado. O pedido retornou para o laboratório corrigir a divergência e reenviar.",
+            "mensagem": mensagem,
         }
 

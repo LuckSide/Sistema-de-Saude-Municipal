@@ -3838,6 +3838,7 @@ export type LabAuditoriaItem = {
   status: string;
   arquivo_id?: number | null;
   nome_arquivo?: string | null;
+  arquivo_disponivel?: boolean;
   conferencia_id?: number | null;
   match_paciente_ok: boolean;
   paciente_criterio_match: string;
@@ -3926,7 +3927,7 @@ export const labAuditoriaLaudosListar = (params?: { q?: string; status?: string;
 
 export const labAuditoriaLaudoDecidir = (
   mid: number,
-  payload: { acao: "aprovar" | "rejeitar"; parecer?: string }
+  payload: { acao: "aprovar" | "rejeitar" | "solicitar_reenvio"; parecer?: string }
 ): Promise<{ ok: boolean; novo_status: string; mensagem: string }> =>
   api.post(`/api/exames/auditoria-laudos/${mid}/decisao`, payload).then((r) => r.data);
 

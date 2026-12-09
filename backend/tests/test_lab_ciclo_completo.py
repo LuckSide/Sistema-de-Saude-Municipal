@@ -518,3 +518,182 @@ def test_upload_endpoint_unifica_multiplos_pdfs(db_session, monkeypatch, tmp_pat
     assert [o["nome"] for o in originais] == ["hemograma.pdf", "glicose.pdf"]
     assert "2 laudos unificados" in arquivo.nome_arquivo_original
     assert Path(arquivo.caminho_storage).exists()
+
+
+def test_auditoria_bloqueia_aprovacao_de_laudo_sem_pdf_e_solicita_reenvio(
+    db_session, monkeypatch, tmp_path
+):
+    """Se o binário do laudo sumiu do storage, a Secretaria não pode aprovar.
+
+    O pedido precisa voltar ao laboratório com parecer automático pedindo o
+    reenvio do PDF, sem homologar um documento inexistente no prontuário.
+    """
+    from fastapi import HTTPException
+
+    from app.api.v1.lab_fase6 import decidir_auditoria_laudo, listar_auditoria_laudos
+    from app.models.lab_fase6 import LabInconsistenciaJustificativa
+    from app.schemas.lab_fase6 import LabDecisaoSecretariaIn
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[procs[0].id],
+        agendado_por="regulacao",
+        justificativa="Laudo com divergência de nomenclatura",
+    )
+    mestre.status = "em_revisao_secretaria"
+    mestre.status_auditoria = "aguardando_revisao_secretaria"
+    db_session.add(mestre)
+    db_session.commit()
+    db_session.refresh(mestre)
+
+    just = LabInconsistenciaJustificativa(
+        solicitacao_id=mestre.id,
+        conferencia_id=0,
+        motivo_inconsistencia="exames_nao_encontrados",
+        justificativa_laboratorio="Exame com nomenclatura diferente",
+        registrado_por="Laboratório",
+        status_revisao="pendente_secretaria",
+    )
+    db_session.add(just)
+
+    arquivo = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema="laudo_SL_000001_abcdef123456.pdf",
+        caminho_storage=str(tmp_path / "2026-12" / "laudo_SL_000001_abcdef123456.pdf"),
+        sha256_hash="a" * 64,
+        tamanho_bytes=100,
+    )
+    db_session.add(arquivo)
+    db_session.commit()
+    db_session.refresh(arquivo)
+    mestre.laudo_arquivo_id = arquivo.id
+    db_session.add(mestre)
+    db_session.commit()
+
+    class UsuarioAuditor:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Auditor da Secretaria"
+        telas = "lab,lab_auditoria_laudos"
+
+    itens = listar_auditoria_laudos(
+        q="", status="em_revisao_secretaria", db=db_session, user=UsuarioAuditor()
+    )
+    item = next(i for i in itens if i.solicitacao_id == mestre.id)
+    assert item.arquivo_disponivel is False
+
+    with pytest.raises(HTTPException) as exc:
+        decidir_auditoria_laudo(
+            mid=mestre.id,
+            dados=LabDecisaoSecretariaIn(acao="aprovar"),
+            db=db_session,
+            user=UsuarioAuditor(),
+        )
+    assert exc.value.status_code == 409
+    assert "reenvio" in exc.value.detail.lower()
+
+    db_session.refresh(mestre)
+    assert mestre.status == "em_revisao_secretaria"
+
+    resposta = decidir_auditoria_laudo(
+        mid=mestre.id,
+        dados=LabDecisaoSecretariaIn(acao="solicitar_reenvio"),
+        db=db_session,
+        user=UsuarioAuditor(),
+    )
+    assert resposta["ok"] is True
+    assert resposta["novo_status"] == "recepcionado"
+
+    db_session.refresh(mestre)
+    assert mestre.status == "recepcionado"
+    assert mestre.status_auditoria == "rejeitado_secretaria"
+    db_session.refresh(just)
+    assert "reenvio" in just.parecer_secretaria.lower()
+    assert just.status_revisao == "rejeitado"
+
+
+def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch, tmp_path):
+    from app.api.v1.lab_fase6 import decidir_auditoria_laudo, listar_auditoria_laudos
+    from app.schemas.lab_fase6 import LabDecisaoSecretariaIn
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[procs[0].id],
+        agendado_por="regulacao",
+        justificativa="Laudo conferido",
+    )
+    mestre.status = "em_revisao_secretaria"
+    mestre.status_auditoria = "aguardando_revisao_secretaria"
+    db_session.add(mestre)
+    db_session.commit()
+    db_session.refresh(mestre)
+
+    pasta = tmp_path / "2026-12"
+    pasta.mkdir(parents=True)
+    caminho = pasta / "laudo_SL_000002_abcdef123456.pdf"
+    caminho.write_bytes(_pdf_minimo("HEMOGRAMA COMPLETO"))
+
+    arquivo = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema=caminho.name,
+        caminho_storage=str(caminho),
+        sha256_hash="b" * 64,
+        tamanho_bytes=caminho.stat().st_size,
+    )
+    db_session.add(arquivo)
+    db_session.commit()
+    db_session.refresh(arquivo)
+    mestre.laudo_arquivo_id = arquivo.id
+    db_session.add(mestre)
+    db_session.commit()
+
+    class UsuarioAuditor:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Auditor da Secretaria"
+        telas = "lab,lab_auditoria_laudos"
+
+    itens = listar_auditoria_laudos(
+        q="", status="em_revisao_secretaria", db=db_session, user=UsuarioAuditor()
+    )
+    item = next(i for i in itens if i.solicitacao_id == mestre.id)
+    assert item.arquivo_disponivel is True
+
+    resposta = decidir_auditoria_laudo(
+        mid=mestre.id,
+        dados=LabDecisaoSecretariaIn(acao="aprovar", parecer="Laudo confere com o pedido."),
+        db=db_session,
+        user=UsuarioAuditor(),
+    )
+    assert resposta["ok"] is True
+    assert resposta["novo_status"] == "realizado"
+
+    db_session.refresh(mestre)
+    assert mestre.status == "realizado"
+    assert mestre.status_auditoria == "aprovado_secretaria"
