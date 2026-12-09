@@ -1283,7 +1283,7 @@ def api_consolidar_lote(
 ):
     """Executa a liberação atômica com lock pessimista, gerando agendamentos e artefatos."""
     from app.models.lab_fase6 import FilaPsf
-    from app.services.lab_lote_service import consolidar_lote_atomico, obter_lote_detalhe
+    from app.services.lab_lote_service import consolidar_lote_atomico
     from app.services.users import validar_acesso_tipo_fila_lab
 
     if getattr(dados, "fila_ids_confirmados", None):
@@ -1293,10 +1293,15 @@ def api_consolidar_lote(
             validar_acesso_tipo_fila_lab(
                 db, ator, fila_id=f_obj.fila_id, tipo_fila_nome=f_obj.tipo_fila
             )
+    for aloc in getattr(dados, "alocacoes_confirmadas", None) or []:
+        f_obj = db.get(FilaPsf, aloc.fila_id)
+        if f_obj is not None:
+            validar_acesso_tipo_fila_lab(
+                db, ator, fila_id=f_obj.fila_id, tipo_fila_nome=f_obj.tipo_fila
+            )
 
     usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador Lab"
-    lote = consolidar_lote_atomico(db, dados, usuario_nome=usuario_nome)
-    return obter_lote_detalhe(db, lote.id or 0)
+    return consolidar_lote_atomico(db, dados, usuario_nome=usuario_nome)
 
 
 @router.get("/lotes", response_model=list[LabLoteOut])

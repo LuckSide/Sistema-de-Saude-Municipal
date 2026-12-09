@@ -144,7 +144,7 @@ const MODULOS_NAV: ModuloNav[] = [
       { to: "/faturamento/bpa", label: "Faturamento BPA (SIA/SUS)", icon: FileCheck, tela: "faturamento_bpa" },
       { to: "/apac/faturamento", label: "Faturamento APAC-Mag", icon: ReceiptText, tela: "apac_faturamento" },
       { to: "/lab/faturamento", label: "Faturamento de Prestadores", icon: ReceiptText, tela: "lab_faturamento" },
-      { to: "/lab/orcamento", label: "Orçamento e Lotes de Exames", icon: Coins, tela: "lab_orcamento" },
+      { to: "/lab/orcamento", label: "Orçamento e Liberação de Exames de Sangue", icon: Coins, tela: "lab_orcamento" },
       { to: "/lab/tipos-marcacao", label: "Tipos de Marcação Direta", icon: Wallet, tela: "lab_orcamento" },
       { to: "/tfd/faturamento", label: "Faturamento e Custos TFD", icon: Landmark, tela: "tfd_faturamento" },
       { to: "/apac/solicitacoes", label: "Laudos e Solicitações APAC", icon: FileCheck, tela: "apac_solicitacao" },

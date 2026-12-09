@@ -156,7 +156,7 @@ export const MODULOS: NoPermissao[] = [
       { codigo: "faturamento_bpa", rotulo: "Faturamento BPA (SIA/SUS)", icone: FileCheck, rota: "/faturamento/bpa" },
       { codigo: "apac_faturamento", rotulo: "Faturamento APAC-Mag", icone: ReceiptText, rota: "/apac/faturamento" },
       { codigo: "lab_faturamento", rotulo: "Faturamento de Prestadores", icone: ReceiptText, rota: "/lab/faturamento" },
-      { codigo: "lab_orcamento", rotulo: "Orçamento e Lotes de Exames", icone: Coins, rota: "/lab/orcamento" },
+      { codigo: "lab_orcamento", rotulo: "Orçamento e Liberação de Exames de Sangue", icone: Coins, rota: "/lab/orcamento" },
       { codigo: "tfd_faturamento", rotulo: "Faturamento e Custos TFD", icone: Landmark, rota: "/tfd/faturamento" },
       { codigo: "apac_solicitacao", rotulo: "Laudos e Solicitações APAC", icone: FileCheck, rota: "/apac/solicitacoes" },
       { codigo: "apac_regulacao", rotulo: "Regulação e Autorização APAC", icone: Stethoscope, rota: "/apac/regulacao" },

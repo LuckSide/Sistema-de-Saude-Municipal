@@ -348,6 +348,34 @@ def criar_solicitacao_mestre(
         if fila.status != "na_fila":
             raise HTTPException(400, "Fila já agendada/cancelada")
 
+    # Marcação individual originada da fila de exames de sangue também respeita
+    # a verba mensal definida na tela de orçamento/liberação.
+    if origem_fila_id:
+        from app.models.lab_fase6 import LabOrcamentoMensal
+        from app.services.lab_lote_service import consumo_orcamento_competencia
+        from app.services.marcacao_direta_service import valor_estimado_itens
+
+        competencia = data_agendada.strftime("%Y-%m")
+        orc = db.exec(
+            select(LabOrcamentoMensal)
+            .where(LabOrcamentoMensal.competencia == competencia)
+            .with_for_update()
+        ).first()
+        if orc:
+            valor_estimado_fila = valor_estimado_itens(
+                db, laboratorio_id, data_agendada, totais
+            )
+            consumido = consumo_orcamento_competencia(db, competencia)
+            saldo = round(float(orc.teto_mensal) - consumido, 2)
+            if float(valor_estimado_fila) > saldo + 0.01:
+                raise HTTPException(
+                    400,
+                    f"Verba mensal de exames de sangue insuficiente para {competencia}. "
+                    f"Saldo disponível: R$ {max(0.0, saldo):,.2f}; "
+                    f"valor deste pedido: R$ {float(valor_estimado_fila):,.2f}. "
+                    "Ajuste a verba na tela de Orçamento e Liberação de Exames de Sangue.",
+                )
+
     origem_vaga = "fila" if origem_fila_id else "direta"
     if origem_fila_id:
         # Fila de espera: abre/amplia automaticamente a cota de fila.

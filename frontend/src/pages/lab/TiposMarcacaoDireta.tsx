@@ -369,7 +369,7 @@ export default function TiposMarcacaoDireta() {
             to="/lab/orcamento"
             className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-teal hover:underline"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Voltar para Orçamento e Lotes
+            <ArrowLeft className="h-3.5 w-3.5" /> Voltar para Orçamento e Liberação de Exames de Sangue
           </Link>
           <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-sus-950">
             <Coins className="h-7 w-7 text-teal" /> Tipos de Marcação Direta

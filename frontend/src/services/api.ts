@@ -3546,6 +3546,8 @@ export type LabLotePreviaItem = {
   unidade_psf: string;
   medico_solicitante: string;
   justificativa: string;
+  laboratorio_id?: number | null;
+  laboratorio_nome?: string;
   data_agendada_sugerida?: string | null;
   procedimentos: LabLotePreviaProcedimento[];
   valor_total: number;
@@ -3553,6 +3555,8 @@ export type LabLotePreviaItem = {
 
 export type LabLoteDiaDistribuicao = {
   data: string;
+  laboratorio_id?: number | null;
+  laboratorio_nome?: string;
   pacientes_alocados: number;
   valor_dia: number;
   vagas_totais: number;
@@ -3563,10 +3567,23 @@ export type LabLoteDiaDistribuicao = {
   status: "ok" | "deficit" | "sem_vaga_cadastrada" | string;
 };
 
+export type LabLoteLaboratorioResumo = {
+  laboratorio_id: number;
+  laboratorio_nome: string;
+  pacientes: number;
+  exames: number;
+  valor: number;
+  datas: string[];
+  contrato_numero?: string;
+  contrato_saldo?: number | null;
+  contrato_teto_mensal?: number | null;
+};
+
 export type LabLotePrevia = {
   competencia: string;
   laboratorio_id: number;
   laboratorio_nome: string;
+  laboratorios?: LabLoteLaboratorioResumo[];
   valor_solicitado: number;
   valor_consumido_estimado: number;
   saldo_orcamento_atual: number;
@@ -3621,6 +3638,7 @@ export type LabLote = {
   criado_por: string;
   created_at: string;
   itens?: LabLoteItem[];
+  lotes?: LabLote[];
 };
 
 export const labListarOrcamentos = (ano?: number) =>
@@ -3634,7 +3652,8 @@ export const labDefinirOrcamento = (p: { competencia: string; teto_mensal: numbe
 
 export const labCalcularPreviaLote = (p: {
   competencia: string;
-  laboratorio_id: number;
+  laboratorio_id?: number;
+  laboratorio_ids: number[];
   valor_limite: number;
   datas_agendamento: string[];
   hora_padrao?: string;
@@ -3644,11 +3663,13 @@ export const labCalcularPreviaLote = (p: {
 
 export const labConsolidarLote = (p: {
   competencia: string;
-  laboratorio_id: number;
+  laboratorio_id?: number;
+  laboratorio_ids: number[];
   valor_solicitado: number;
   datas_agendamento: string[];
   hora_padrao?: string;
   fila_ids_confirmados?: number[];
+  alocacoes_confirmadas?: { fila_id: number; laboratorio_id: number; data_agendada: string }[];
   observacoes?: string;
   medico_id?: number;
 }) => api.post<LabLote>("/api/lab/lotes/consolidar", p).then((r) => r.data);

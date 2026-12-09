@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Building2,
   Calendar,
   CalendarDays,
   Check,
@@ -92,7 +93,7 @@ export default function LabOrcamentoLotes() {
   const [etapaWizard, setEtapaWizard] = useState<1 | 2 | 3 | 4>(1);
 
   // Estado do Formulário do Wizard
-  const [formLabId, setFormLabId] = useState<number>(0);
+  const [formLabIds, setFormLabIds] = useState<number[]>([]);
   const [formValor, setFormValor] = useState<string>("");
   const [formDatas, setFormDatas] = useState<string[]>([]);
   const [novaDataInput, setNovaDataInput] = useState<string>("");
@@ -187,7 +188,9 @@ export default function LabOrcamentoLotes() {
   const handleAbrirWizard = () => {
     setWizardAberto(true);
     setEtapaWizard(1);
-    setFormLabId(laboratorios[0]?.id || 0);
+    // Todos os laboratórios ativos começam selecionados: a distribuição
+    // automática decide qual recebe cada paciente conforme as cotas do dia.
+    setFormLabIds(laboratorios.filter((l) => l.ativo).map((l) => l.id));
     setFormValor("");
     setFormDatas([]);
     setNovaDataInput("");
@@ -278,8 +281,8 @@ export default function LabOrcamentoLotes() {
 
   // Passo 1 -> Passo 2: Calcular Prévia do Lote
   const handleCalcularPrevia = async () => {
-    if (!formLabId) {
-      alert("Selecione o laboratório conveniado.");
+    if (formLabIds.length === 0) {
+      alert("Selecione ao menos um laboratório para a distribuição.");
       return;
     }
     const vLim = parseFloat(formValor.replace(",", "."));
@@ -296,7 +299,8 @@ export default function LabOrcamentoLotes() {
     try {
       const res = await labCalcularPreviaLote({
         competencia,
-        laboratorio_id: formLabId,
+        laboratorio_id: formLabIds[0],
+        laboratorio_ids: formLabIds,
         valor_limite: vLim,
         datas_agendamento: formDatas,
         hora_padrao: formHora || "07:00",
@@ -319,15 +323,24 @@ export default function LabOrcamentoLotes() {
       return;
     }
     const filaIds = previaResultado.pacientes.map((p) => p.fila_id);
+    const alocacoes = previaResultado.pacientes
+      .filter((p) => p.laboratorio_id && p.data_agendada_sugerida)
+      .map((p) => ({
+        fila_id: p.fila_id,
+        laboratorio_id: Number(p.laboratorio_id),
+        data_agendada: String(p.data_agendada_sugerida),
+      }));
     setConsolidandoLote(true);
     try {
       const loteCriado = await labConsolidarLote({
         competencia,
-        laboratorio_id: formLabId,
+        laboratorio_id: formLabIds[0],
+        laboratorio_ids: formLabIds,
         valor_solicitado: previaResultado.valor_solicitado,
         datas_agendamento: formDatas,
         hora_padrao: formHora || "07:00",
         fila_ids_confirmados: filaIds,
+        alocacoes_confirmadas: alocacoes,
         observacoes: formObs,
         medico_id: formMedicoId ? Number(formMedicoId) : undefined,
       });
@@ -379,6 +392,42 @@ export default function LabOrcamentoLotes() {
     return "text-emerald-700";
   }, [orcamento]);
 
+  const lotesDoResultado = loteSucesso
+    ? loteSucesso.lotes && loteSucesso.lotes.length > 0
+      ? loteSucesso.lotes
+      : [loteSucesso]
+    : [];
+
+  const gastoPorLaboratorio = useMemo(() => {
+    const mapa = new Map<number, { nome: string; pacientes: number; exames: number; valor: number }>();
+    for (const lote of lotes) {
+      const atual = mapa.get(lote.laboratorio_id) || {
+        nome: lote.laboratorio_nome,
+        pacientes: 0,
+        exames: 0,
+        valor: 0,
+      };
+      atual.pacientes += lote.qtd_pacientes;
+      atual.exames += lote.qtd_exames;
+      atual.valor += lote.valor_consumido;
+      mapa.set(lote.laboratorio_id, atual);
+    }
+    return Array.from(mapa.values()).sort((a, b) => b.valor - a.valor);
+  }, [lotes]);
+
+  const gastoPorDia = useMemo(() => {
+    const mapa = new Map<string, { valor: number; pacientes: number }>();
+    for (const lote of lotes) {
+      for (const dia of lote.datas_alocacao || []) {
+        const atual = mapa.get(dia.data) || { valor: 0, pacientes: 0 };
+        atual.valor += dia.valor || 0;
+        atual.pacientes += dia.pacientes || 0;
+        mapa.set(dia.data, atual);
+      }
+    }
+    return Array.from(mapa.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [lotes]);
+
   return (
     <div className="space-y-6">
       {/* Header com Navegação de Competência e Ações Principais */}
@@ -386,10 +435,11 @@ export default function LabOrcamentoLotes() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 font-display flex items-center gap-2">
             <Coins className="h-7 w-7 text-teal" />
-            Controle de Orçamento e Lotes de Exames
+            Orçamento e Liberação de Exames de Sangue
           </h1>
           <p className="mt-1 text-sm text-ink/70">
-            Definição do teto financeiro mensal, cálculo prioritário da fila por SIGTAP e agendamento atômico com distribuição de cotas.
+            Analise o gasto, defina a verba mensal e distribua a fila de exames de sangue
+            entre laboratórios e dias com cota disponível.
           </p>
         </div>
 
@@ -407,7 +457,7 @@ export default function LabOrcamentoLotes() {
             className="flex items-center gap-1.5"
           >
             <Wallet className="h-4 w-4 text-teal" />
-            {orcamento ? "Ajustar Teto Mensal" : "Definir Teto Mensal"}
+            {orcamento ? "Ajustar Verba Mensal" : "Definir Verba Mensal"}
           </Button>
 
           <Link
@@ -424,7 +474,7 @@ export default function LabOrcamentoLotes() {
             className="flex items-center gap-2 bg-teal hover:bg-teal-700 text-white shadow-xs"
           >
             <Plus className="h-4 w-4" />
-            Novo Lote de Exames
+            Liberar Exames da Fila
           </Button>
         </div>
       </div>
@@ -442,7 +492,7 @@ export default function LabOrcamentoLotes() {
         <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Teto Mensal ({competencia})
+              Verba Mensal ({competencia})
             </span>
             <div className="grid h-8 w-8 place-items-center rounded-lg bg-teal/10 text-teal">
               <Coins className="h-4 w-4" />
@@ -455,7 +505,7 @@ export default function LabOrcamentoLotes() {
             {orcamento ? (
               <span>Atualizado por: {orcamento.atualizado_por || "Secretaria de Saúde"}</span>
             ) : (
-              <span className="text-amber-700 font-medium">Defina um teto para controlar a liberação</span>
+              <span className="text-amber-700 font-medium">Defina a verba mensal para controlar a liberação</span>
             )}
           </div>
         </Card>
@@ -464,7 +514,7 @@ export default function LabOrcamentoLotes() {
         <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Valor Já Consumido
+              Gasto Realizado na Fila
             </span>
             <div className="grid h-8 w-8 place-items-center rounded-lg bg-sky-100 text-sky-800">
               <Layers className="h-4 w-4" />
@@ -484,6 +534,9 @@ export default function LabOrcamentoLotes() {
                 style={{ width: `${Math.min(100, orcamento?.percentual_consumido || 0)}%` }}
               />
             </div>
+            <p className="mt-2 text-[11px] text-ink/60">
+              Inclui as liberações em lote e os agendamentos individuais feitos pela fila.
+            </p>
           </div>
         </Card>
 
@@ -491,7 +544,7 @@ export default function LabOrcamentoLotes() {
         <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Saldo Orçamentário Restante
+              Saldo da Verba Mensal
             </span>
             <div className={`grid h-8 w-8 place-items-center rounded-lg ${
               (orcamento?.saldo_disponivel || 0) > 0 ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
@@ -504,15 +557,90 @@ export default function LabOrcamentoLotes() {
           </div>
           <div className="mt-2 text-xs text-ink/60">
             {orcamento && orcamento.saldo_disponivel <= 0 ? (
-              <span className="text-rose-600 font-semibold">Teto financeiro atingido</span>
+              <span className="text-rose-600 font-semibold">Verba mensal atingida</span>
             ) : orcamento ? (
               <span>Disponível para novos lançamentos</span>
             ) : (
-              <span>Aguardando teto</span>
+              <span>Aguardando verba mensal</span>
             )}
           </div>
         </Card>
       </div>
+
+      {/* Análise de gasto da competência */}
+      {lotes.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Card className="overflow-hidden border-sus-900/10 shadow-xs">
+            <div className="border-b border-sus-900/10 bg-sus-50/50 p-4">
+              <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+                <FlaskConical className="h-4 w-4 text-teal" />
+                Gasto dos lotes por laboratório
+              </h3>
+              <p className="text-xs text-ink/60 mt-0.5">
+                Somatório das liberações em lote por prestador no mês selecionado.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Laboratório</th>
+                    <th className="px-4 py-2.5 text-center">Pacientes</th>
+                    <th className="px-4 py-2.5 text-center">Exames</th>
+                    <th className="px-4 py-2.5 text-right">Valor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {gastoPorLaboratorio.map((lab) => (
+                    <tr key={lab.nome} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{lab.nome}</td>
+                      <td className="px-4 py-2.5 text-center">{lab.pacientes}</td>
+                      <td className="px-4 py-2.5 text-center">{lab.exames}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold text-teal">
+                        {fmtMoeda(lab.valor)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          <Card className="overflow-hidden border-sus-900/10 shadow-xs">
+            <div className="border-b border-sus-900/10 bg-sus-50/50 p-4">
+              <h3 className="font-semibold text-slate-900 flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-teal" />
+                Gasto dos lotes por dia de coleta
+              </h3>
+              <p className="text-xs text-ink/60 mt-0.5">
+                Distribuição dos pacientes e valores das liberações em lote por dia.
+              </p>
+            </div>
+            <div className="overflow-x-auto max-h-64 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 font-semibold text-slate-600 sticky top-0">
+                  <tr>
+                    <th className="px-4 py-2.5">Dia</th>
+                    <th className="px-4 py-2.5 text-center">Pacientes</th>
+                    <th className="px-4 py-2.5 text-right">Valor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {gastoPorDia.map(([dia, dados]) => (
+                    <tr key={dia} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-mono text-slate-900">{fmtDataBr(dia)}</td>
+                      <td className="px-4 py-2.5 text-center">{dados.pacientes}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-bold text-teal">
+                        {fmtMoeda(dados.valor)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
 
       {/* Histórico de Lotes do Mês */}
       <Card className="overflow-hidden border-sus-900/10 shadow-xs">
@@ -520,10 +648,10 @@ export default function LabOrcamentoLotes() {
           <div>
             <h3 className="font-semibold text-slate-900 flex items-center gap-2">
               <FileSpreadsheet className="h-4 w-4 text-teal" />
-              Lotes Liberados na Competência ({competencia})
+              Liberações da Competência ({competencia})
             </h3>
             <p className="text-xs text-ink/60 mt-0.5">
-              Histórico com relatórios, comprovantes de agendamento e prestação de contas.
+              Histórico de lotes, comprovantes de agendamento e prestação de contas por laboratório.
             </p>
           </div>
           <Button
@@ -562,7 +690,7 @@ export default function LabOrcamentoLotes() {
               ) : lotes.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-12 text-center text-sm text-ink/50">
-                    Nenhum lote liberado nesta competência. Clique em "Novo Lote de Exames" para iniciar.
+                    Nenhum lote liberado nesta competência. Clique em "Liberar Exames da Fila" para iniciar.
                   </td>
                 </tr>
               ) : (
@@ -644,7 +772,7 @@ export default function LabOrcamentoLotes() {
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <h3 className="font-bold text-lg text-slate-900 flex items-center gap-2">
                 <Coins className="h-5 w-5 text-teal" />
-                Definir Teto Financeiro Mensal
+                Definir Verba Mensal para Exames de Sangue
               </h3>
               <button
                 onClick={() => setModalOrcamentoAberto(false)}
@@ -661,7 +789,7 @@ export default function LabOrcamentoLotes() {
               </div>
 
               <div>
-                <Label htmlFor="tetoInput">Teto Orçamentário Máximo (R$) *</Label>
+                <Label htmlFor="tetoInput">Verba Mensal Máxima (R$) *</Label>
                 <div className="relative mt-1">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
                     R$
@@ -677,7 +805,7 @@ export default function LabOrcamentoLotes() {
                   />
                 </div>
                 <p className="mt-1 text-xs text-ink/60">
-                  Limite financeiro estipulado pela Secretaria para a liberação de exames laboratoriais neste mês.
+                  Valor que a Secretaria autoriza gastar na liberação dos exames de sangue da fila neste mês.
                 </p>
               </div>
 
@@ -704,7 +832,7 @@ export default function LabOrcamentoLotes() {
                 </Button>
                 <Button type="submit" disabled={salvandoOrcamento} className="bg-teal hover:bg-teal-700 text-white">
                   {salvandoOrcamento ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-                  Salvar Teto Mensal
+                  Salvar Verba Mensal
                 </Button>
               </div>
             </form>
@@ -723,7 +851,7 @@ export default function LabOrcamentoLotes() {
               <div>
                 <h3 className="font-bold text-lg text-slate-900 flex items-center gap-2">
                   <Sparkles className="h-5 w-5 text-teal" />
-                  Assistente de Lançamento em Lote de Exames
+                  Assistente de Liberação de Exames de Sangue
                 </h3>
                 <p className="text-xs text-ink/60 mt-0.5">
                   Competência: <strong>{competencia}</strong> · Saldo disponível:{" "}
@@ -773,18 +901,48 @@ export default function LabOrcamentoLotes() {
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <Label>Laboratório Conveniado *</Label>
-                      <Select
-                        value={String(formLabId)}
-                        onChange={(e) => setFormLabId(parseInt(e.target.value, 10))}
-                        className="mt-1"
-                      >
-                        {laboratorios.map((lab) => (
-                          <option key={lab.id} value={lab.id}>
-                            {lab.nome}
-                          </option>
-                        ))}
-                      </Select>
+                      <Label className="flex items-center gap-2">
+                        <Building2 className="h-4 w-4 text-teal" />
+                        Laboratórios que podem receber os pacientes *
+                      </Label>
+                      <div className="mt-1 max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 space-y-1">
+                        {laboratorios.filter((lab) => lab.ativo).length === 0 ? (
+                          <p className="text-xs text-rose-600 p-2">
+                            Nenhum laboratório ativo cadastrado.
+                          </p>
+                        ) : (
+                          laboratorios
+                            .filter((lab) => lab.ativo)
+                            .map((lab) => {
+                              const marcado = formLabIds.includes(lab.id);
+                              return (
+                                <label
+                                  key={lab.id}
+                                  className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm ${
+                                    marcado ? "bg-teal/10 text-slate-900" : "text-slate-600 hover:bg-slate-50"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={marcado}
+                                    onChange={() =>
+                                      setFormLabIds((atual) =>
+                                        marcado
+                                          ? atual.filter((id) => id !== lab.id)
+                                          : [...atual, lab.id]
+                                      )
+                                    }
+                                    className="h-4 w-4 rounded border-slate-300 text-teal focus:ring-teal"
+                                  />
+                                  <span className="font-medium">{lab.nome}</span>
+                                </label>
+                              );
+                            })
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink/60">
+                        O sistema escolhe o laboratório com menos pacientes no dia e respeita a cota de vagas.
+                      </p>
                     </div>
 
                     <div>
@@ -814,6 +972,10 @@ export default function LabOrcamentoLotes() {
                       <CalendarDays className="h-4 w-4 text-teal" />
                       Datas de Coleta e Agendamento
                     </Label>
+                    <p className="text-[11px] text-ink/60">
+                      Os pacientes serão divididos automaticamente entre estas datas e os
+                      laboratórios marcados, respeitando as cotas de cada dia.
+                    </p>
 
                     {/* Modo 1: Intervalo de Datas */}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
@@ -847,6 +1009,16 @@ export default function LabOrcamentoLotes() {
                         </Button>
                       </div>
                     </div>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-600">
+                      <input
+                        type="checkbox"
+                        checked={pularFinsSemana}
+                        onChange={(e) => setPularFinsSemana(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-teal focus:ring-teal"
+                      />
+                      Ignorar sábados e domingos ao adicionar intervalos
+                    </label>
 
                     {/* Modo 2: Data específica avulsa */}
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-200/60">
@@ -965,7 +1137,7 @@ export default function LabOrcamentoLotes() {
                       <strong className="text-sm font-mono text-slate-900">{fmtMoeda(previaResultado.valor_solicitado)}</strong>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Total Calculado (SIGTAP):</span>
+                      <span className="text-slate-500 block">Total Calculado:</span>
                       <strong className="text-sm font-mono text-teal">{fmtMoeda(previaResultado.valor_consumido_estimado)}</strong>
                     </div>
                     <div>
@@ -992,6 +1164,50 @@ export default function LabOrcamentoLotes() {
                     </div>
                   )}
 
+                  {/* Resumo do gasto por laboratório */}
+                  {(previaResultado.laboratorios || []).length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                        Gasto e distribuição por laboratório:
+                      </h4>
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-100 border-b border-slate-200 font-semibold text-slate-700">
+                            <tr>
+                              <th className="px-3 py-2">Laboratório</th>
+                              <th className="px-3 py-2 text-center">Pacientes</th>
+                              <th className="px-3 py-2 text-center">Exames</th>
+                              <th className="px-3 py-2 text-right">Custo</th>
+                              <th className="px-3 py-2">Contrato</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {(previaResultado.laboratorios || []).map((lab) => (
+                              <tr key={lab.laboratorio_id} className="hover:bg-slate-50">
+                                <td className="px-3 py-2 font-medium text-slate-900">{lab.laboratorio_nome}</td>
+                                <td className="px-3 py-2 text-center font-bold text-teal">{lab.pacientes}</td>
+                                <td className="px-3 py-2 text-center">{lab.exames}</td>
+                                <td className="px-3 py-2 text-right font-mono font-bold">{fmtMoeda(lab.valor)}</td>
+                                <td className="px-3 py-2 text-[11px] text-slate-600">
+                                  {lab.contrato_numero ? (
+                                    <span>
+                                      {lab.contrato_numero}
+                                      {lab.contrato_saldo !== null && lab.contrato_saldo !== undefined
+                                        ? ` · saldo ${fmtMoeda(lab.contrato_saldo)}`
+                                        : ""}
+                                    </span>
+                                  ) : (
+                                    <span className="text-amber-700">Sem contrato ativo — usa valor combinado/SIGTAP</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Tabela de Pacientes Contemplados */}
                   <div>
                     <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
@@ -1004,8 +1220,9 @@ export default function LabOrcamentoLotes() {
                             <th className="px-3 py-2">Prontuário / Paciente</th>
                             <th className="px-3 py-2">Prioridade</th>
                             <th className="px-3 py-2">Data Solicitação</th>
+                            <th className="px-3 py-2">Laboratório</th>
                             <th className="px-3 py-2">Dia Alocado</th>
-                            <th className="px-3 py-2">Procedimentos SIGTAP</th>
+                            <th className="px-3 py-2">Procedimentos</th>
                             <th className="px-3 py-2 text-right">Custo Total</th>
                           </tr>
                         </thead>
@@ -1031,6 +1248,9 @@ export default function LabOrcamentoLotes() {
                               </td>
                               <td className="px-3 py-2 text-slate-600">
                                 {fmtDataBr(p.data_solicitacao)}
+                              </td>
+                              <td className="px-3 py-2 text-[11px] font-medium text-slate-700">
+                                {p.laboratorio_nome || "—"}
                               </td>
                               <td className="px-3 py-2 font-mono font-semibold text-teal">
                                 {fmtDataBr(p.data_agendada_sugerida || "")}
@@ -1122,6 +1342,7 @@ export default function LabOrcamentoLotes() {
                     <table className="w-full text-left text-xs">
                       <thead className="bg-slate-100 border-b border-slate-200 font-semibold text-slate-700">
                         <tr>
+                          <th className="px-3 py-2.5">Laboratório</th>
                           <th className="px-3 py-2.5">Data Agendada</th>
                           <th className="px-3 py-2.5 text-center">Pacientes Alocados</th>
                           <th className="px-3 py-2.5 text-right">Custo do Dia</th>
@@ -1133,7 +1354,13 @@ export default function LabOrcamentoLotes() {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {previaResultado.distribuicao_dias.map((d) => (
-                          <tr key={String(d.data)} className={d.status !== "ok" ? "bg-rose-50/50" : "hover:bg-slate-50"}>
+                          <tr
+                            key={`${d.laboratorio_id || 0}-${String(d.data)}`}
+                            className={d.status !== "ok" ? "bg-rose-50/50" : "hover:bg-slate-50"}
+                          >
+                            <td className="px-3 py-2.5 font-medium text-slate-900">
+                              {d.laboratorio_nome || "—"}
+                            </td>
                             <td className="px-3 py-2.5 font-bold font-mono text-slate-900">
                               {fmtDataBr(String(d.data))}
                             </td>
@@ -1177,42 +1404,56 @@ export default function LabOrcamentoLotes() {
 
               {/* ETAPA 4: CONFIRMAÇÃO E CELEBRAÇÃO */}
               {etapaWizard === 4 && loteSucesso && (
-                <div className="py-6 text-center space-y-4">
-                  <div className="grid h-16 w-16 place-items-center rounded-2xl bg-emerald-100 text-emerald-700 mx-auto">
-                    <CheckCircle2 className="h-10 w-10" />
-                  </div>
-                  <div>
+                <div className="py-4 space-y-5">
+                  <div className="text-center space-y-2">
+                    <div className="grid h-16 w-16 place-items-center rounded-2xl bg-emerald-100 text-emerald-700 mx-auto">
+                      <CheckCircle2 className="h-10 w-10" />
+                    </div>
                     <h3 className="text-xl font-bold text-slate-900">
-                      Lote Consolidado com Sucesso!
+                      Exames liberados com sucesso!
                     </h3>
-                    <p className="text-sm font-mono font-bold text-teal mt-1">
-                      {loteSucesso.codigo_lote}
-                    </p>
-                    <p className="text-xs text-ink/70 mt-1 max-w-md mx-auto">
-                      Foram agendados <strong>{loteSucesso.qtd_pacientes} pacientes</strong> totalizando{" "}
-                      <strong>{loteSucesso.qtd_exames} exames SIGTAP</strong> e consumo de{" "}
-                      <strong>{fmtMoeda(loteSucesso.valor_consumido)}</strong>.
+                    <p className="text-xs text-ink/70 max-w-xl mx-auto">
+                      <strong>{lotesDoResultado.reduce((s, l) => s + l.qtd_pacientes, 0)} pacientes</strong>{" "}
+                      agendados em{" "}
+                      <strong>{lotesDoResultado.length} laboratório(s)</strong>, totalizando{" "}
+                      <strong>{lotesDoResultado.reduce((s, l) => s + l.qtd_exames, 0)} exames</strong> e{" "}
+                      <strong>{fmtMoeda(lotesDoResultado.reduce((s, l) => s + l.valor_consumido, 0))}</strong>.
                     </p>
                   </div>
 
-                  {/* Botões de Download Imediato */}
-                  <div className="flex flex-wrap items-center justify-center gap-3 pt-3">
-                    <Button
-                      onClick={() => handleBaixarArtefato(loteSucesso.id, "comprovantes_zip", loteSucesso.arquivo_comprovantes_nome || `comprovantes_${loteSucesso.codigo_lote}.zip`)}
-                      className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-2"
-                    >
-                      <Download className="h-4 w-4" />
-                      Baixar Todos os Comprovantes (.ZIP)
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      onClick={() => handleBaixarArtefato(loteSucesso.id, "relatorio_xlsx", loteSucesso.arquivo_excel_nome || `relatorio_${loteSucesso.codigo_lote}.xlsx`)}
-                      className="border-sky-300 text-sky-800 hover:bg-sky-50 flex items-center gap-2"
-                    >
-                      <FileSpreadsheet className="h-4 w-4 text-sky-600" />
-                      Baixar Planilha do Lote (.XLSX)
-                    </Button>
+                  <div className="space-y-3">
+                    {lotesDoResultado.map((l) => (
+                      <div key={l.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <div>
+                            <div className="text-sm font-bold text-slate-900">{l.laboratorio_nome}</div>
+                            <div className="text-xs text-ink/60 font-mono">
+                              {l.codigo_lote} · {l.qtd_pacientes} paciente(s) · {l.qtd_exames} exame(s) ·{" "}
+                              {fmtMoeda(l.valor_consumido)}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              onClick={() => handleBaixarArtefato(l.id, "comprovantes_zip", l.arquivo_comprovantes_nome || `comprovantes_${l.codigo_lote}.zip`)}
+                              className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-1.5"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Comprovantes (.ZIP)
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleBaixarArtefato(l.id, "relatorio_xlsx", l.arquivo_excel_nome || `relatorio_${l.codigo_lote}.xlsx`)}
+                              className="border-sky-300 text-sky-800 hover:bg-sky-50 flex items-center gap-1.5"
+                            >
+                              <FileSpreadsheet className="h-3.5 w-3.5 text-sky-600" />
+                              Planilha (.XLSX)
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}

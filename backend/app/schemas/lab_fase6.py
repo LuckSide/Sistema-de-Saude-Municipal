@@ -657,12 +657,22 @@ class LabOrcamentoOut(BaseModel):
 
 class LabLotePreviaIn(BaseModel):
     competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    laboratorio_id: int
+    # Compatibilidade: aceita um laboratório (formato antigo) ou vários.
+    laboratorio_id: int | None = None
+    laboratorio_ids: list[int] = Field(default_factory=list)
     valor_limite: float = Field(gt=0.0)
     datas_agendamento: list[date] = Field(min_length=1)
     hora_padrao: str = Field(default="07:00", max_length=10)
     unidade_psf: str | None = None
     medico_id: int | None = None
+
+
+class LabLoteAlocacaoIn(BaseModel):
+    """Alocação aprovada na prévia: qual paciente vai para qual laboratório/dia."""
+
+    fila_id: int
+    laboratorio_id: int
+    data_agendada: date
 
 
 class LabLotePreviaProcedimento(BaseModel):
@@ -686,6 +696,8 @@ class LabLotePreviaItemOut(BaseModel):
     unidade_psf: str
     medico_solicitante: str = ""
     justificativa: str = ""
+    laboratorio_id: int | None = None
+    laboratorio_nome: str = ""
     data_agendada_sugerida: date | None = None
     procedimentos: list[LabLotePreviaProcedimento] = []
     valor_total: float
@@ -693,6 +705,8 @@ class LabLotePreviaItemOut(BaseModel):
 
 class LabLoteDiaDistribuicaoOut(BaseModel):
     data: date
+    laboratorio_id: int | None = None
+    laboratorio_nome: str = ""
     pacientes_alocados: int
     valor_dia: float
     vagas_totais: int
@@ -703,10 +717,23 @@ class LabLoteDiaDistribuicaoOut(BaseModel):
     status: str  # "ok" | "deficit" | "sem_vaga_cadastrada"
 
 
+class LabLoteLaboratorioResumoOut(BaseModel):
+    laboratorio_id: int
+    laboratorio_nome: str
+    pacientes: int = 0
+    exames: int = 0
+    valor: float = 0.0
+    datas: list[date] = []
+    contrato_numero: str = ""
+    contrato_saldo: float | None = None
+    contrato_teto_mensal: float | None = None
+
+
 class LabLotePreviaOut(BaseModel):
     competencia: str
     laboratorio_id: int
     laboratorio_nome: str
+    laboratorios: list[LabLoteLaboratorioResumoOut] = []
     valor_solicitado: float
     valor_consumido_estimado: float
     saldo_orcamento_atual: float
@@ -726,11 +753,14 @@ class LabLotePreviaOut(BaseModel):
 
 class LabLoteConsolidarIn(BaseModel):
     competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    laboratorio_id: int
+    laboratorio_id: int | None = None
+    laboratorio_ids: list[int] = Field(default_factory=list)
     valor_solicitado: float = Field(gt=0.0)
     datas_agendamento: list[date] = Field(min_length=1)
     hora_padrao: str = Field(default="07:00", max_length=10)
     fila_ids_confirmados: list[int] | None = None
+    # Alocação exata aprovada na prévia (paciente, laboratório e dia).
+    alocacoes_confirmadas: list[LabLoteAlocacaoIn] | None = None
     observacoes: str = Field(default="", max_length=500)
     medico_id: int | None = None
 
@@ -772,6 +802,8 @@ class LabLoteOut(BaseModel):
     criado_por: str
     created_at: datetime
     itens: list[LabLoteItemOut] = []
+    # Preenchido quando uma única liberação gera lotes em mais de um laboratório.
+    lotes: list["LabLoteOut"] = []
 
 
 # ==============================================================================
@@ -1093,3 +1125,6 @@ class LabAuditoriaItemOut(BaseModel):
 
 
 
+
+# Resolve a auto-referência de LabLoteOut (grupo de lotes por laboratório).
+LabLoteOut.model_rebuild()
