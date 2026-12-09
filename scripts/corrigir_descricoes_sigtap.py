@@ -179,7 +179,9 @@ def corrigir_catalogo(
         codigo = (row.codigo or "").strip()
         atual = (row.nome or "").strip()
         oficial = oficiais.get(codigo)
-        if not oficial or len(atual) != 60 or len(oficial) <= len(atual):
+        # 59/60 caracteres indicam corte pelo campo do conector que gerou o
+        # catálogo (o 60º caractere pode ter sido apenas um espaço removido).
+        if not oficial or len(atual) < 58 or len(oficial) <= len(atual):
             continue
         if not _base(oficial).startswith(_base(atual)):
             continue
