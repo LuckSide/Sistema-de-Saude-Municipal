@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models.lab_fase6 import LabResultadoArquivo, SolicitacaoMestre
 from app.models.tfd import Paciente, PacienteHistorico
@@ -122,6 +122,49 @@ def obter_caminho_arquivo_laudo(arquivo: LabResultadoArquivo) -> Optional[Path]:
     if p.exists() and p.is_file():
         return p
     return None
+
+
+def obter_arquivo_laudo_disponivel(
+    db: Session,
+    solicitacao_id: int,
+    arquivo_id_preferido: int | None = None,
+) -> tuple[LabResultadoArquivo | None, Path | None]:
+    """Escolhe o laudo ativo cujo binário realmente existe no storage.
+
+    O pedido pode ter mais de um PDF (reenvios e retificações). Se o arquivo
+    preferido ou o mais recente sumiu do disco, tenta os demais registros ativos
+    antes de considerar o laudo indisponível. Evita que um reenvio válido fique
+    invisível só porque ``laudo_arquivo_id`` aponta para uma versão perdida.
+    """
+    candidatos: list[LabResultadoArquivo] = []
+    vistos: set[int] = set()
+
+    if arquivo_id_preferido:
+        preferido = db.get(LabResultadoArquivo, arquivo_id_preferido)
+        if preferido and preferido.id not in vistos:
+            candidatos.append(preferido)
+            vistos.add(preferido.id or 0)
+
+    ativos = db.exec(
+        select(LabResultadoArquivo)
+        .where(
+            LabResultadoArquivo.solicitacao_id == solicitacao_id,
+            LabResultadoArquivo.ativo == True,  # noqa: E712
+        )
+        .order_by(LabResultadoArquivo.id.desc())
+    ).all()
+    for arquivo in ativos:
+        if arquivo.id in vistos:
+            continue
+        candidatos.append(arquivo)
+        vistos.add(arquivo.id or 0)
+
+    for arquivo in candidatos:
+        caminho = obter_caminho_arquivo_laudo(arquivo)
+        if caminho:
+            return arquivo, caminho
+
+    return (candidatos[0] if candidatos else None), None
 
 
 def vincular_laudo_prontuario(

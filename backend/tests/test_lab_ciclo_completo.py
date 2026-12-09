@@ -626,7 +626,11 @@ def test_auditoria_bloqueia_aprovacao_de_laudo_sem_pdf_e_solicita_reenvio(
 
 
 def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch, tmp_path):
-    from app.api.v1.lab_fase6 import decidir_auditoria_laudo, listar_auditoria_laudos
+    from app.api.v1.lab_fase6 import (
+        decidir_auditoria_laudo,
+        listar_auditoria_laudos,
+        visualizar_resultado_pdf,
+    )
     from app.schemas.lab_fase6 import LabDecisaoSecretariaIn
     from app.services import laudo_storage
 
@@ -669,7 +673,23 @@ def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch
     db_session.add(arquivo)
     db_session.commit()
     db_session.refresh(arquivo)
-    mestre.laudo_arquivo_id = arquivo.id
+
+    # O ponteiro do pedido aponta para uma versão perdida; o reenvio válido
+    # abaixo não pode ficar invisível por causa disso.
+    perdido = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo_antigo.pdf",
+        nome_arquivo_sistema="laudo_SL_000002_perdido.pdf",
+        caminho_storage=str(pasta / "laudo_SL_000002_perdido.pdf"),
+        sha256_hash="c" * 64,
+        tamanho_bytes=100,
+    )
+    db_session.add(perdido)
+    db_session.commit()
+    db_session.refresh(perdido)
+    mestre.laudo_arquivo_id = perdido.id
     db_session.add(mestre)
     db_session.commit()
 
@@ -678,6 +698,11 @@ def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch
         laboratorio_id = None
         nome = "Auditor da Secretaria"
         telas = "lab,lab_auditoria_laudos"
+
+    resposta_pdf = visualizar_resultado_pdf(
+        mid=mestre.id, db=db_session, user=UsuarioAuditor()
+    )
+    assert str(resposta_pdf.path) == str(caminho)
 
     itens = listar_auditoria_laudos(
         q="", status="em_revisao_secretaria", db=db_session, user=UsuarioAuditor()

@@ -88,7 +88,12 @@ from app.services.pdf_laudo_matcher import (
     executar_conferencia_completa,
     unificar_pdfs_laudo,
 )
-from app.services.laudo_storage import salvar_arquivo_laudo, obter_caminho_arquivo_laudo, vincular_laudo_prontuario
+from app.services.laudo_storage import (
+    salvar_arquivo_laudo,
+    obter_caminho_arquivo_laudo,
+    obter_arquivo_laudo_disponivel,
+    vincular_laudo_prontuario,
+)
 from app.services.lab_fase6 import (
     agendar_lote_fila,
     analisar_pedido_ajuste,
@@ -4013,20 +4018,9 @@ def visualizar_resultado_pdf(
         if not lab_id or m.laboratorio_id != lab_id:
             raise HTTPException(403, "Sem permissão de segurança para acessar o laudo desta solicitação.")
 
-    arquivo = None
-    if m.laudo_arquivo_id:
-        arquivo = db.get(LabResultadoArquivo, m.laudo_arquivo_id)
-    if not arquivo:
-        arquivo = db.exec(
-            select(LabResultadoArquivo)
-            .where(LabResultadoArquivo.solicitacao_id == mid, LabResultadoArquivo.ativo == True)
-            .order_by(LabResultadoArquivo.id.desc())
-        ).first()
-
+    arquivo, caminho = obter_arquivo_laudo_disponivel(db, mid, m.laudo_arquivo_id)
     if not arquivo:
         raise HTTPException(404, "Nenhum arquivo de laudo anexado a esta solicitação.")
-
-    caminho = obter_caminho_arquivo_laudo(arquivo)
     if not caminho:
         raise HTTPException(404, "Arquivo binário do laudo não encontrado no storage do servidor.")
 
@@ -4070,18 +4064,9 @@ def resultado_pdf_publico(
     if not ((cpf_d and cpf_pac and cpf_d == cpf_pac) or (nasc_d and nasc_pac and nasc_d == nasc_pac)):
         raise HTTPException(403, "Confirme o CPF ou a data de nascimento do paciente para baixar o resultado.")
 
-    arquivo = None
-    if m.laudo_arquivo_id:
-        arquivo = db.get(LabResultadoArquivo, m.laudo_arquivo_id)
-    if not arquivo:
-        arquivo = db.exec(
-            select(LabResultadoArquivo)
-            .where(LabResultadoArquivo.solicitacao_id == m.id, LabResultadoArquivo.ativo == True)  # noqa: E712
-            .order_by(LabResultadoArquivo.id.desc())
-        ).first()
+    arquivo, caminho = obter_arquivo_laudo_disponivel(db, m.id, m.laudo_arquivo_id)
     if not arquivo:
         raise HTTPException(404, "Nenhum arquivo de resultado anexado a este pedido.")
-    caminho = obter_caminho_arquivo_laudo(arquivo)
     if not caminho:
         raise HTTPException(404, "Arquivo de resultado indisponível no storage.")
     return FileResponse(
@@ -4146,16 +4131,18 @@ def listar_auditoria_laudos(
     arqs = (
         db.exec(
             select(LabResultadoArquivo)
-            .where(LabResultadoArquivo.solicitacao_id.in_(solic_ids))
+            .where(
+                LabResultadoArquivo.solicitacao_id.in_(solic_ids),
+                LabResultadoArquivo.ativo == True,  # noqa: E712
+            )
             .order_by(LabResultadoArquivo.id.desc())
         ).all()
         if solic_ids
         else []
     )
-    arqs_map: dict[int, LabResultadoArquivo] = {}
+    arqs_por_solic: dict[int, list[LabResultadoArquivo]] = {}
     for a in arqs:
-        if a.solicitacao_id not in arqs_map:
-            arqs_map[a.solicitacao_id] = a
+        arqs_por_solic.setdefault(a.solicitacao_id, []).append(a)
 
     itens_out = []
     termo = q.strip().lower()
@@ -4165,7 +4152,11 @@ def listar_auditoria_laudos(
         lab = labs.get(s.laboratorio_id)
         conf = confs_map.get(s.id or 0)
         just = justs_map.get(s.id or 0)
-        arq = arqs_map.get(s.id or 0)
+        candidatos_arq = arqs_por_solic.get(s.id or 0, [])
+        arq = next((a for a in candidatos_arq if obter_caminho_arquivo_laudo(a)), None)
+        arquivo_disponivel = arq is not None
+        if arq is None and candidatos_arq:
+            arq = candidatos_arq[0]
 
         p_nome = pac.nome if pac else ""
         p_cpf = getattr(pac, "cpf", "") or ""
@@ -4202,7 +4193,7 @@ def listar_auditoria_laudos(
                 status=s.status,
                 arquivo_id=arq.id if arq else None,
                 nome_arquivo=arq.nome_arquivo_original if arq else None,
-                arquivo_disponivel=bool(arq and obter_caminho_arquivo_laudo(arq)),
+                arquivo_disponivel=arquivo_disponivel,
                 conferencia_id=conf.id if conf else None,
                 match_paciente_ok=conf.match_paciente_ok if conf else False,
                 paciente_criterio_match=conf.paciente_criterio_match if conf else "",
@@ -4243,11 +4234,7 @@ def decidir_auditoria_laudo(
         .order_by(LabInconsistenciaJustificativa.id.desc())
     ).first()
 
-    arq = db.exec(
-        select(LabResultadoArquivo)
-        .where(LabResultadoArquivo.solicitacao_id == mid, LabResultadoArquivo.ativo == True)
-        .order_by(LabResultadoArquivo.id.desc())
-    ).first()
+    arq, caminho_arq = obter_arquivo_laudo_disponivel(db, mid, m.laudo_arquivo_id)
 
     paciente = db.get(Paciente, m.paciente_id)
     usuario_nome = getattr(user, "nome", "") or getattr(user, "username", "") or "Auditor da Secretaria"
@@ -4255,7 +4242,7 @@ def decidir_auditoria_laudo(
     if dados.acao == "aprovar":
         if not arq:
             raise HTTPException(400, "Arquivo de laudo não localizado para homologação.")
-        if not obter_caminho_arquivo_laudo(arq):
+        if not caminho_arq:
             raise HTTPException(
                 409,
                 "O PDF do laudo não está mais disponível no storage do servidor. "
