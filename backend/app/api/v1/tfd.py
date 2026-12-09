@@ -6126,6 +6126,7 @@ def obter_relatorio_agendados(
             "unidade_nome": e.unidade_nome or "",
             "medico_id": e.medico_id,
             "medico_nome": e.medico_nome or "",
+            "criado_por": e.criado_por or "",
             "status": e.status or "agendado",
             "prioridade": e.prioridade or "rotina",
             "resultado": e.resultado or "",
@@ -6182,6 +6183,9 @@ def exportar_relatorio_agendados(
         q=q, page=1, limit=10000, db=db, ator=ator
     )
     itens = dados["itens"]
+    for item in itens:
+        if not item.get("criado_por"):
+            item["criado_por"] = "Importação / Sistema"
 
     cols = [
         {"chave": "codigo_curto", "rotulo": "ID Pedido", "largura": 12},
@@ -6196,6 +6200,7 @@ def exportar_relatorio_agendados(
         {"chave": "especialidade", "rotulo": "Especialidade", "largura": 22},
         {"chave": "unidade_nome", "rotulo": "Unidade / PSF", "largura": 24},
         {"chave": "medico_nome", "rotulo": "Médico(a)", "largura": 24},
+        {"chave": "criado_por", "rotulo": "Usuário que Marcou", "largura": 26},
         {"chave": "status", "rotulo": "Status", "largura": 14},
         {"chave": "prioridade", "rotulo": "Prioridade", "largura": 12},
         {"chave": "resultado", "rotulo": "Resultado / Desfecho", "largura": 35},

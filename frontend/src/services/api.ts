@@ -2286,6 +2286,7 @@ export interface ItemAgendadoRelatorio {
   unidade_nome: string;
   medico_id?: number | null;
   medico_nome: string;
+  criado_por: string;
   status: string;
   prioridade: string;
   resultado: string;

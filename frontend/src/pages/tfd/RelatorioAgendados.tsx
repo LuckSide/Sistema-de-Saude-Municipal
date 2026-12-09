@@ -597,6 +597,7 @@ export default function RelatorioAgendados() {
                 <th className="px-3 py-2.5">Procedimento / Serviço</th>
                 <th className="px-3 py-2.5">Unidade (PSF)</th>
                 <th className="px-3 py-2.5">Profissional</th>
+                <th className="px-3 py-2.5">Usuário que Marcou</th>
                 <th className="px-3 py-2.5 text-center">Status</th>
                 <th className="px-3 py-2.5">Resultado / Desfecho</th>
                 <th className="px-3 py-2.5">Recepção / Check-in</th>
@@ -638,6 +639,15 @@ export default function RelatorioAgendados() {
                     </td>
                     <td className="px-3 py-2.5 text-ink/80">{it.unidade_nome || "—"}</td>
                     <td className="px-3 py-2.5 text-ink/80">{it.medico_nome || "—"}</td>
+                    <td className="px-3 py-2.5 text-ink/80">
+                      {it.criado_por ? (
+                        <span className="font-medium text-sus-950" title={`Marcado por: ${it.criado_por}`}>
+                          {it.criado_por}
+                        </span>
+                      ) : (
+                        <span className="text-ink/40 italic">Importação / Sistema</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2.5 text-center whitespace-nowrap">
                       <span
                         className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${sConf.badge}`}
@@ -670,7 +680,7 @@ export default function RelatorioAgendados() {
 
               {itens.length === 0 && !carregando && (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-xs text-ink/60">
+                  <td colSpan={10} className="py-12 text-center text-xs text-ink/60">
                     Nenhum registro encontrado para os filtros selecionados.
                   </td>
                 </tr>

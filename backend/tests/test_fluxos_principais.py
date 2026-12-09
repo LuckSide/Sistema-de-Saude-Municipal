@@ -827,6 +827,7 @@ def test_relatorio_agendados_metricas_e_desfechos(db):
         data_agendada=hoje,
         hora_agendada="09:00",
         ativo=True,
+        criado_por="Maria Operadora",
     )
     e_faltou = ExameFila(
         paciente_id=pac.id,
@@ -870,6 +871,12 @@ def test_relatorio_agendados_metricas_e_desfechos(db):
     assert "absenteismo_pct" in metricas
     assert "comparecimento_pct" in metricas
     assert len(rel["itens"]) >= 3
+
+    # O relatório identifica o usuário que inseriu/marcou o exame na fila.
+    item_realizado = next(i for i in rel["itens"] if i["id"] == e_realizado.id)
+    assert item_realizado["criado_por"] == "Maria Operadora"
+    item_sem_usuario = next(i for i in rel["itens"] if i["id"] == e_faltou.id)
+    assert item_sem_usuario["criado_por"] == ""
 
 
 def test_lancamento_lote_fila_de_espera(db):
