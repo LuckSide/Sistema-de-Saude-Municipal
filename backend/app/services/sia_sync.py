@@ -20,6 +20,7 @@ from sqlmodel import Session, select
 
 from app.models.integracoes import IntegrationSettings
 from app.models.lab_exames import SigtapProcedimento, SigtapVersao
+from app.services.sigtap_descricoes import preservar_descricao_completa
 from app.services.sigtap_hierarquia import decompor_codigo_sigtap
 
 logger = logging.getLogger("sia_sync")
@@ -418,6 +419,12 @@ def importar_tabela_sia(
             srvs_prev = getattr(obj, "servicos_permitidos_json", "[]") or "[]"
 
             if deve_atualizar_mestre_sigtap(getattr(obj, "competencia", ""), competencia[:7]):
+                # O BDSIA usa descrição de 60 caracteres; não deixa essa versão
+                # truncada sobrescrever o nome completo vindo da Tabela Unificada.
+                dados = dict(dados)
+                dados["descricao"] = preservar_descricao_completa(
+                    getattr(obj, "descricao", ""), dados.get("descricao", "")
+                )
                 for k, v in dados.items():
                     setattr(obj, k, v)
 

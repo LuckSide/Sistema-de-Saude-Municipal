@@ -347,3 +347,66 @@ def test_sia_sync_sexo_respeita_limite_varchar10(session):
             assert len(p.competencia) <= 7
             assert p.sexo == "Ambos"
 
+
+
+def test_importar_sia_nao_trunca_nome_completo_ja_carregado(session):
+    """O BDSIA tem descrição de 60 caracteres; ela não pode encurtar o nome oficial."""
+    completo = (
+        "TESTE FTA-ABS TOTAL PARA DIAGNÓSTICO DA SÍFILIS PARA POPULAÇÃO GERAL "
+        "(EXCETO GESTANTE, PARCEIRO OU PARCERIA)"
+    )
+    truncado = "TESTE FTA-ABS TOTAL PARA DIAGNOSTICO DA SiFILIS PARA POPULAC"
+    assert len(truncado) == 60
+
+    session.add(
+        SigtapProcedimento(
+            codigo="0202031411",
+            descricao=completo,
+            complexidade="MC",
+            instrumento="BPA-C",
+            valor_sa=20.0,
+            competencia="2026-10",
+        )
+    )
+    session.commit()
+
+    fields = [
+        ("PA_ID", "C", 9, 0),
+        ("PA_DV", "C", 1, 0),
+        ("PA_DC", "C", 60, 0),
+        ("PA_CPX", "C", 4, 0),
+        ("PA_SA", "N", 12, 2),
+        ("PA_CMP", "C", 6, 0),
+    ]
+    rows = [
+        {
+            "PA_ID": "020203141",
+            "PA_DV": "1",
+            "PA_DC": truncado,
+            "PA_CPX": "2",
+            "PA_SA": "20.00",
+            "PA_CMP": "202611",
+        }
+    ]
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        proced_path = os.path.join(tmp_dir, "S_PROCED.DBF")
+        with open(proced_path, "wb") as f:
+            f.write(_create_dbf(fields, rows))
+
+        importar_tabela_sia(
+            db=session,
+            proced_dbf_path=proced_path,
+            pa_dbf_path=None,
+            competencia="2026-11",
+            nome_arquivo="BDSIA202611a.exe",
+            usuario="Auditor Testes",
+            simular=False,
+        )
+
+    atualizado = session.exec(
+        select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202031411")
+    ).first()
+    assert atualizado is not None
+    assert atualizado.descricao == completo
+    assert atualizado.valor_sa == 20.0

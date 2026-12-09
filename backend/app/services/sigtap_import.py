@@ -124,6 +124,7 @@ def importar_sigtap(db, arquivos: list[tuple[str, bytes]], competencia: str, usu
         SigtapVersao,
     )
     from app.services.cbo_normalizacao import limpar_codigo_cbo, sanitizar_texto_cbo
+    from app.services.sigtap_descricoes import preservar_descricao_completa
     from app.services.sigtap_hierarquia import GRUPOS_SIGTAP, SUBGRUPOS_SIGTAP, decompor_codigo_sigtap
 
     stats = {
@@ -514,6 +515,12 @@ def importar_sigtap(db, arquivos: list[tuple[str, bytes]], competencia: str, usu
                     tp_perm = getattr(obj, "tipos_fila_permitidos", "")
                     exige_cpf_prev = bool(getattr(obj, "exige_cpf", False))
                     exige_idade_prev = bool(getattr(obj, "exige_idade_bpa", False))
+                    # Nunca substitui um nome completo por uma versão truncada
+                    # (a carga SIA/BDSIA tem campo de descrição de 60 caracteres).
+                    dados = dict(dados)
+                    dados["descricao"] = preservar_descricao_completa(
+                        getattr(obj, "descricao", ""), dados.get("descricao", "")
+                    )
                     for k, v in dados.items():
                         setattr(obj, k, v)
                     if v_comb and v_comb > 0:
