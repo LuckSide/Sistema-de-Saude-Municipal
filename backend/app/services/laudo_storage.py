@@ -11,6 +11,7 @@ Implementa:
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 from datetime import datetime
@@ -44,8 +45,14 @@ def salvar_arquivo_laudo(
     nome_original: str,
     conteudo_bytes: bytes,
     usuario_nome: str,
+    arquivos_originais: list[dict] | None = None,
 ) -> LabResultadoArquivo:
-    """Armazena o binário do laudo no disco protegido e cria o registro na tabela."""
+    """Armazena o binário do laudo no disco protegido e cria o registro na tabela.
+
+    Quando o laboratório envia mais de um PDF, ``conteudo_bytes`` é o documento
+    já unificado e ``arquivos_originais`` registra os nomes/tamanhos/hashes de
+    cada arquivo recebido para rastreabilidade.
+    """
     if not conteudo_bytes:
         raise HTTPException(status_code=400, detail="O arquivo de laudo enviado está vazio.")
 
@@ -91,6 +98,8 @@ def salvar_arquivo_laudo(
         sha256_hash=sha256,
         tamanho_bytes=tamanho,
         mime_type="application/pdf",
+        texto_extraido=None,
+        arquivos_originais_json=json.dumps(arquivos_originais or [], ensure_ascii=False),
         enviado_por=usuario_nome or "Recepção do Laboratório",
         enviado_em=hoje,
         ativo=True,

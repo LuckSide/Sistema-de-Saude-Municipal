@@ -95,7 +95,7 @@ export default function RecepcaoLab() {
   // Modal de Upload de Laudo PDF
   const [modalUpload, setModalUpload] = useState(false);
   const [itemUpload, setItemUpload] = useState<SolicMestre | null>(null);
-  const [arquivoUpload, setArquivoUpload] = useState<File | null>(null);
+  const [arquivosUpload, setArquivosUpload] = useState<File[]>([]);
   const [processandoUpload, setProcessandoUpload] = useState(false);
   const [arrastando, setArrastando] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -127,7 +127,7 @@ export default function RecepcaoLab() {
   const backdropUpload = useBackdropClose({
     onClose: () => !processandoUpload && setModalUpload(false),
     modalAberto: modalUpload,
-    isDirty: !!arquivoUpload,
+    isDirty: arquivosUpload.length > 0,
   });
 
   const backdropInconsistencia = useBackdropClose({
@@ -334,7 +334,7 @@ export default function RecepcaoLab() {
   // Abertura do Modal de Upload
   function abrirModalUpload(item: SolicMestre) {
     setItemUpload(item);
-    setArquivoUpload(null);
+    setArquivosUpload([]);
     setModalUpload(true);
   }
 
@@ -347,15 +347,21 @@ export default function RecepcaoLab() {
     setModalInconsistencia(true);
   }
 
-  // Submissão do Upload do Laudo PDF
+  // Submissão do Upload do(s) Laudo(s) PDF
   async function submeterUploadLaudo() {
-    if (!itemUpload || !arquivoUpload) {
-      setErro("Selecione um arquivo PDF de laudo para continuar.");
+    if (!itemUpload || arquivosUpload.length === 0) {
+      setErro("Selecione ao menos um arquivo PDF de laudo para continuar.");
       return;
     }
 
-    if (!arquivoUpload.name.toLowerCase().endsWith(".pdf")) {
-      setErro("O arquivo deve estar no formato PDF (.pdf).");
+    if (arquivosUpload.some((f) => !f.name.toLowerCase().endsWith(".pdf"))) {
+      setErro("Todos os arquivos devem estar no formato PDF (.pdf).");
+      return;
+    }
+
+    const totalBytes = arquivosUpload.reduce((soma, f) => soma + f.size, 0);
+    if (totalBytes > 25 * 1024 * 1024) {
+      setErro("A soma dos PDFs do laudo não pode passar de 25MB.");
       return;
     }
 
@@ -364,15 +370,20 @@ export default function RecepcaoLab() {
     setOk("");
 
     try {
-      const resp = await labUploadLaudo(itemUpload.id, arquivoUpload);
+      const resp = await labUploadLaudo(itemUpload.id, arquivosUpload);
       setModalUpload(false);
 
+      const notaUnificacao =
+        (resp.total_arquivos ?? arquivosUpload.length) > 1
+          ? ` (${resp.total_arquivos} PDFs unificados em um único laudo)`
+          : "";
+
       if (resp.novo_status_solicitacao === "realizado" || resp.status_conferencia === "aprovado_automatico" || resp.status_pedido === "realizado") {
-        setOk(`✓ Laudo validado com sucesso! Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.`);
+        setOk(`✓ Laudo validado com sucesso!${notaUnificacao} Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.`);
         carregar();
       } else {
         // Inconsistência detectada: abre o modal de justificativa imediatamente
-        setOk("Laudo enviado. Inconsistências identificadas necessitam de justificativa técnica do laboratório.");
+        setOk(`Laudo enviado${notaUnificacao}. Inconsistências identificadas necessitam de justificativa técnica do laboratório.`);
         carregar();
         abrirModalJustificativa(itemUpload, resp.conferencia || resp);
       }
@@ -482,17 +493,39 @@ export default function RecepcaoLab() {
     }
   }
 
+  function adicionarArquivosUpload(lista: FileList | File[] | null) {
+    if (!lista) return;
+    const novos = Array.from(lista);
+    const naoPdf = novos.filter((f) => !f.name.toLowerCase().endsWith(".pdf"));
+    if (naoPdf.length > 0) {
+      setErro(`Apenas arquivos PDF são aceitos: ${naoPdf.map((f) => f.name).join(", ")}.`);
+    }
+    const pdfs = novos.filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    if (pdfs.length === 0) return;
+
+    const combinados = [...arquivosUpload];
+    for (const f of pdfs) {
+      const jaIncluido = combinados.some((a) => a.name === f.name && a.size === f.size);
+      if (!jaIncluido) combinados.push(f);
+    }
+
+    const total = combinados.reduce((soma, f) => soma + f.size, 0);
+    if (total > 25 * 1024 * 1024) {
+      setErro("A soma dos PDFs do laudo não pode passar de 25MB.");
+      return;
+    }
+    if (naoPdf.length === 0) setErro("");
+    setArquivosUpload(combinados);
+  }
+
+  function removerArquivoUpload(indice: number) {
+    setArquivosUpload((atuais) => atuais.filter((_, i) => i !== indice));
+  }
+
   function handleFileDrop(e: React.DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setArrastando(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const f = e.dataTransfer.files[0];
-      if (f.name.toLowerCase().endsWith(".pdf")) {
-        setArquivoUpload(f);
-      } else {
-        setErro("Apenas arquivos PDF são aceitos.");
-      }
-    }
+    adicionarArquivosUpload(e.dataTransfer.files);
   }
 
   return (
@@ -1129,10 +1162,11 @@ export default function RecepcaoLab() {
                 </p>
                 <p className="text-[11px] text-ink/75 leading-relaxed">
                   O sistema extrairá o texto do laudo, cruzará os dados do paciente (Nome, CPF ou CNS) e verificará automaticamente se todos os {itemUpload.itens?.length || 0} exames solicitados estão presentes no documento.
+                  Você pode anexar <strong>um ou mais PDFs</strong> (por exemplo, um arquivo por exame ou página digitalizada): eles serão unificados em um único laudo antes da conferência.
                 </p>
               </div>
 
-              {/* Área de Drag & Drop */}
+              {/* Área de Drag & Drop múltiplo */}
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -1144,7 +1178,7 @@ export default function RecepcaoLab() {
                 className={`cursor-pointer rounded-2xl border-2 border-dashed p-6 text-center transition ${
                   arrastando
                     ? "border-teal bg-teal/10"
-                    : arquivoUpload
+                    : arquivosUpload.length > 0
                     ? "border-emerald-500 bg-emerald-50/50"
                     : "border-sus-900/20 hover:border-teal/50 hover:bg-sand/30"
                 }`}
@@ -1153,24 +1187,51 @@ export default function RecepcaoLab() {
                   ref={fileInputRef}
                   type="file"
                   accept="application/pdf"
+                  multiple
                   className="hidden"
                   onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) {
-                      setArquivoUpload(e.target.files[0]);
-                    }
+                    adicionarArquivosUpload(e.target.files);
+                    e.target.value = "";
                   }}
                 />
 
-                {arquivoUpload ? (
-                  <div className="flex flex-col items-center gap-2">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
-                      <FileCheck className="h-6 w-6" />
-                    </span>
-                    <p className="font-bold text-sm text-emerald-950">{arquivoUpload.name}</p>
-                    <p className="text-[11px] text-emerald-800">
-                      {(arquivoUpload.size / 1024).toFixed(1)} KB · Arquivo PDF pronto para conferência
+                {arquivosUpload.length > 0 ? (
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-center gap-2">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                        <FileCheck className="h-5 w-5" />
+                      </span>
+                      <p className="font-bold text-sm text-emerald-950">
+                        {arquivosUpload.length} {arquivosUpload.length === 1 ? "arquivo PDF selecionado" : "arquivos PDF selecionados"}
+                      </p>
+                    </div>
+                    <ul className="space-y-1">
+                      {arquivosUpload.map((f, indice) => (
+                        <li
+                          key={`${f.name}-${f.size}-${indice}`}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5"
+                        >
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-sus-950">{f.name}</span>
+                          <span className="shrink-0 text-[10px] text-ink/55">{(f.size / 1024).toFixed(1)} KB</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removerArquivoUpload(indice);
+                            }}
+                            className="shrink-0 rounded-md p-1 text-ink/45 hover:bg-red-50 hover:text-red-600"
+                            title="Remover este arquivo"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[10px] text-emerald-800">
+                      {arquivosUpload.length > 1
+                        ? "Os PDFs serão unificados em um único laudo para conferência e guarda no prontuário."
+                        : "Clique para adicionar outros PDFs, se necessário."}
                     </p>
-                    <span className="text-[10px] text-ink/50 underline mt-1">Clique para escolher outro arquivo</span>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center gap-2">
@@ -1178,10 +1239,10 @@ export default function RecepcaoLab() {
                       <FileUp className="h-6 w-6" />
                     </span>
                     <p className="font-bold text-sm text-sus-950">
-                      Arraste e solte o arquivo PDF do laudo aqui
+                      Arraste e solte um ou mais PDFs do laudo aqui
                     </p>
                     <p className="text-[11px] text-ink/55">
-                      ou clique para selecionar do computador (Máx 15MB)
+                      ou clique para selecionar do computador (até 15 arquivos · máx. 25MB no total)
                     </p>
                   </div>
                 )}
@@ -1192,7 +1253,7 @@ export default function RecepcaoLab() {
                   <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-teal border-t-transparent" />
                   <p className="font-bold text-sus-950 text-xs">Processando documento...</p>
                   <p className="text-[11px] text-ink/65">
-                    Extraindo texto, validando CPF/CNS e cruzando nomenclaturas clínicas dos exames.
+                    Unificando os PDFs, extraindo texto, validando CPF/CNS e cruzando nomenclaturas clínicas dos exames.
                   </p>
                 </div>
               )}
@@ -1208,7 +1269,7 @@ export default function RecepcaoLab() {
                 </Button>
                 <Button
                   onClick={submeterUploadLaudo}
-                  disabled={!arquivoUpload || processandoUpload}
+                  disabled={arquivosUpload.length === 0 || processandoUpload}
                   className="bg-teal hover:bg-teal/90 text-white font-bold"
                 >
                   {processandoUpload ? "Validando Laudo..." : "Processar e Validar Laudo"}

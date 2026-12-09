@@ -1048,6 +1048,8 @@ class LabConferenciaResultadoOut(BaseModel):
     requer_justificativa: bool
     novo_status_solicitacao: str
     mensagem: str
+    total_arquivos: int = 1
+    total_paginas: int = 0
 
 
 class LabJustificativaIn(BaseModel):

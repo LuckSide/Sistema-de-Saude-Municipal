@@ -8,6 +8,11 @@
 """
 
 from datetime import date, datetime
+import asyncio
+import io
+import json
+from pathlib import Path
+
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
@@ -16,6 +21,7 @@ from app.models.lab_fase6 import (
     FilaPsf,
     Laboratorio,
     LabPedidoAjuste,
+    LabResultadoArquivo,
     SolicitacaoMestre,
     VagaLab,
 )
@@ -379,3 +385,135 @@ def test_filtros_fila_psf_periodo_unidade_e_busca(db_session: Session):
     assert res_cpf["total"] == 1
     assert res_cpf["data"][0].paciente_nome == "Carlos Eduardo Silva"
 
+
+
+# ==============================================================================
+# Anexo de múltiplos PDFs de laudo (unificação antes da conferência)
+# ==============================================================================
+
+def _pdf_minimo(texto: str) -> bytes:
+    """Gera um PDF de uma página com texto simples, para testar a unificação."""
+
+    def esc(valor: str) -> str:
+        return valor.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
+
+    conteudo = f"BT /F1 12 Tf 72 720 Td ({esc(texto)}) Tj ET".encode("latin-1")
+    objetos = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(conteudo)).encode() + b" >>\nstream\n" + conteudo + b"\nendstream",
+    ]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for indice, obj in enumerate(objetos, start=1):
+        offsets.append(len(pdf))
+        pdf += f"{indice} 0 obj\n".encode() + obj + b"\nendobj\n"
+
+    xref_pos = len(pdf)
+    pdf += f"xref\n0 {len(objetos) + 1}\n".encode()
+    pdf += b"0000000000 65535 f \n"
+    for off in offsets:
+        pdf += f"{off:010d} 00000 n \n".encode()
+    pdf += (
+        f"trailer\n<< /Size {len(objetos) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n"
+    ).encode()
+    return bytes(pdf)
+
+
+def test_unifica_varios_pdfs_do_laudo_em_um_documento():
+    import pypdf
+
+    from app.services.pdf_laudo_matcher import extrair_texto_pdf, unificar_pdfs_laudo
+
+    pdf_a = _pdf_minimo("HEMOGRAMA COMPLETO - JOSE APARECIDO")
+    pdf_b = _pdf_minimo("DOSAGEM DE GLICOSE - JOSE APARECIDO")
+
+    unificado, paginas = unificar_pdfs_laudo(
+        [("hemograma.pdf", pdf_a), ("glicose.pdf", pdf_b)]
+    )
+
+    assert paginas == 2
+    assert unificado.startswith(b"%PDF-")
+    assert len(pypdf.PdfReader(io.BytesIO(unificado)).pages) == 2
+
+    texto = extrair_texto_pdf(unificado).upper()
+    assert "HEMOGRAMA" in texto
+    assert "GLICOSE" in texto
+
+
+def test_pdf_unico_permanece_inalterado():
+    from app.services.pdf_laudo_matcher import unificar_pdfs_laudo
+
+    pdf = _pdf_minimo("LAUDO UNICO")
+
+    unificado, paginas = unificar_pdfs_laudo([("unico.pdf", pdf)])
+
+    assert unificado == pdf
+    assert paginas == 1
+
+
+def test_unificacao_rejeita_arquivo_que_nao_e_pdf():
+    from app.services.pdf_laudo_matcher import PdfUniaoError, unificar_pdfs_laudo
+
+    with pytest.raises(PdfUniaoError):
+        unificar_pdfs_laudo([("laudo.pdf", b"isto nao e um pdf")])
+
+
+def test_upload_endpoint_unifica_multiplos_pdfs(db_session, monkeypatch, tmp_path):
+    from starlette.datastructures import UploadFile
+
+    from app.api.v1.lab_fase6 import upload_e_conferir_laudo
+    from app.services import laudo_storage
+
+    # Guarda os laudos no diretório temporário do teste, não no storage real.
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[procs[0].id, procs[1].id],
+        agendado_por="regulacao",
+        justificativa="Laudo entregue em dois arquivos",
+    )
+
+    class UsuarioLab:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Laboratório Teste"
+
+    arquivos = [
+        UploadFile(file=io.BytesIO(_pdf_minimo("HEMOGRAMA COMPLETO")), filename="hemograma.pdf"),
+        UploadFile(file=io.BytesIO(_pdf_minimo("DOSAGEM DE GLICOSE")), filename="glicose.pdf"),
+    ]
+
+    resposta = asyncio.run(
+        upload_e_conferir_laudo(
+            mid=mestre.id,
+            arquivo=None,
+            arquivos=arquivos,
+            db=db_session,
+            user=UsuarioLab(),
+        )
+    )
+
+    assert resposta.total_arquivos == 2
+    assert resposta.total_paginas == 2
+
+    arquivo = db_session.exec(
+        select(LabResultadoArquivo).where(LabResultadoArquivo.solicitacao_id == mestre.id)
+    ).one()
+    originais = json.loads(arquivo.arquivos_originais_json)
+    assert [o["nome"] for o in originais] == ["hemograma.pdf", "glicose.pdf"]
+    assert "2 laudos unificados" in arquivo.nome_arquivo_original
+    assert Path(arquivo.caminho_storage).exists()

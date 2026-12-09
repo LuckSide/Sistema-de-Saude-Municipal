@@ -91,6 +91,99 @@ def extrair_texto_pdf(pdf_bytes: bytes) -> str:
     return ""
 
 
+class PdfUniaoError(ValueError):
+    """Erro amigável ao unificar vários laudos PDF enviados pelo laboratório."""
+
+
+def unificar_pdfs_laudo(arquivos: list[tuple[str, bytes]]) -> tuple[bytes, int]:
+    """Junta vários PDFs em um único documento para conferência automatizada.
+
+    O laboratório pode enviar mais de um laudo (um por exame, turno ou página
+    digitalizada). Como a conferência trabalha com um único arquivo, os PDFs
+    são concatenados na ordem recebida preservando o conteúdo original.
+
+    Retorna ``(pdf_unificado_bytes, total_de_paginas)``.
+    """
+    if not arquivos:
+        raise PdfUniaoError("Nenhum arquivo PDF foi enviado para o laudo.")
+
+    for nome, conteudo in arquivos:
+        if not conteudo:
+            raise PdfUniaoError(f"O arquivo {nome} está vazio.")
+        if not conteudo.startswith(b"%PDF-"):
+            raise PdfUniaoError(
+                f"O arquivo {nome} não é um PDF válido (cabeçalho %PDF- ausente)."
+            )
+
+    if len(arquivos) == 1:
+        # Mantém o binário original quando há apenas um documento.
+        return arquivos[0][1], contar_paginas_pdf(arquivos[0][1])
+
+    try:
+        import io
+
+        import pypdf
+    except ImportError as exc:  # pragma: no cover - pypdf é dependência obrigatória
+        raise PdfUniaoError(
+            "O servidor não possui o componente necessário para unificar os PDFs."
+        ) from exc
+
+    writer = pypdf.PdfWriter()
+    leitores = []
+    total_paginas = 0
+    for nome, conteudo in arquivos:
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(conteudo))
+            leitores.append(reader)  # mantém os objetos de origem vivos até a gravação
+            if reader.is_encrypted:
+                # Muitos laudos vêm "protegidos" apenas contra edição, sem senha.
+                try:
+                    liberado = reader.decrypt("")
+                except Exception:
+                    liberado = 0
+                if not liberado:
+                    raise PdfUniaoError(
+                        f"O arquivo {nome} está protegido por senha e não pôde ser lido."
+                    )
+            paginas = len(reader.pages)
+            if paginas == 0:
+                raise PdfUniaoError(f"O arquivo {nome} não possui páginas para unificar.")
+            for pagina in reader.pages:
+                writer.add_page(pagina)
+            total_paginas += paginas
+        except PdfUniaoError:
+            raise
+        except Exception as exc:
+            logger.warning("Falha ao ler PDF %s para unificação: %s", nome, exc)
+            raise PdfUniaoError(
+                f"Não foi possível ler o arquivo {nome}. Verifique se o PDF não está corrompido."
+            ) from exc
+
+    try:
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        unificado = buffer.getvalue()
+    except Exception as exc:
+        logger.error("Falha ao gravar PDF unificado: %s", exc)
+        raise PdfUniaoError("Falha ao unificar os PDFs do laudo.") from exc
+
+    return unificado, total_paginas
+
+
+def contar_paginas_pdf(pdf_bytes: bytes) -> int:
+    """Conta páginas de um PDF sem falhar quando o arquivo é atípico."""
+    if not pdf_bytes:
+        return 0
+    try:
+        import io
+
+        import pypdf
+
+        return len(pypdf.PdfReader(io.BytesIO(pdf_bytes)).pages)
+    except Exception:
+        return 0
+
+
 def normalizar_texto(texto: str) -> str:
     """Remove acentuações, caracteres de controle e padroniza para maiúsculas."""
     if not texto:

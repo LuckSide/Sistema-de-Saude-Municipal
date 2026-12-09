@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from datetime import date
@@ -81,7 +82,12 @@ from app.schemas.lab_fase6 import (
     VagaOut,
     VerificarDuplicidadeLabOut,
 )
-from app.services.pdf_laudo_matcher import executar_conferencia_completa
+from app.services.pdf_laudo_matcher import (
+    PdfUniaoError,
+    contar_paginas_pdf,
+    executar_conferencia_completa,
+    unificar_pdfs_laudo,
+)
 from app.services.laudo_storage import salvar_arquivo_laudo, obter_caminho_arquivo_laudo, vincular_laudo_prontuario
 from app.services.lab_fase6 import (
     agendar_lote_fila,
@@ -3766,12 +3772,17 @@ def exportar_fila_psf(
 @router.post("/exames/solicitacoes/{mid}/upload-laudo", response_model=LabConferenciaResultadoOut)
 async def upload_e_conferir_laudo(
     mid: int,
-    arquivo: UploadFile = File(...),
+    arquivo: UploadFile | None = File(default=None),
+    arquivos: list[UploadFile] | None = File(default=None),
     db: Session = Depends(get_db),
     user=Depends(get_current_user),
 ):
-    """Recebe o upload do PDF do laudo de resultados do laboratório, extrai o texto,
+    """Recebe o(s) PDF(s) de resultado do laboratório, extrai o texto,
     realiza o match do paciente e cruza os procedimentos solicitados com os encontrados.
+
+    O laboratório pode enviar mais de um PDF (um por exame, turno ou página
+    digitalizada). Os arquivos são unificados em um único documento, que é
+    armazenado e analisado como laudo oficial do pedido.
     """
     m = db.get(SolicitacaoMestre, mid)
     if not m:
@@ -3783,12 +3794,47 @@ async def upload_e_conferir_laudo(
         if lab_id and m.laboratorio_id != lab_id:
             raise HTTPException(403, "Acesso não autorizado para laudos de outro laboratório.")
 
-    if not (arquivo.filename or "").lower().endswith(".pdf"):
-        raise HTTPException(400, "Formato inválido. O arquivo do laudo deve ser obrigatoriamente um documento PDF.")
+    recebidos: list[tuple[str, bytes]] = []
+    for up in [arquivo, *(arquivos or [])]:
+        if up is None:
+            continue
+        nome = (up.filename or "").strip() or f"laudo_{len(recebidos) + 1}.pdf"
+        if not nome.lower().endswith(".pdf"):
+            raise HTTPException(
+                400,
+                f"Formato inválido ({nome}). Todos os arquivos do laudo devem ser documentos PDF.",
+            )
+        recebidos.append((nome, await up.read()))
 
-    conteudo = await arquivo.read()
-    if len(conteudo) > 25 * 1024 * 1024:
-        raise HTTPException(400, "Arquivo muito grande. O limite máximo permitido para laudos é de 25MB.")
+    if not recebidos:
+        raise HTTPException(400, "Nenhum arquivo PDF de laudo foi enviado.")
+
+    if len(recebidos) > 15:
+        raise HTTPException(
+            400,
+            "Limite de 15 arquivos PDF por laudo excedido. Una os documentos e envie novamente.",
+        )
+
+    total_bytes = sum(len(conteudo) for _, conteudo in recebidos)
+    if total_bytes > 25 * 1024 * 1024:
+        raise HTTPException(
+            400,
+            "Arquivo muito grande. A soma dos PDFs do laudo não pode passar de 25MB.",
+        )
+
+    originais_meta = [
+        {
+            "nome": nome,
+            "tamanho_bytes": len(conteudo),
+            "sha256": hashlib.sha256(conteudo).hexdigest(),
+        }
+        for nome, conteudo in recebidos
+    ]
+
+    try:
+        conteudo, total_paginas = unificar_pdfs_laudo(recebidos)
+    except PdfUniaoError as exc:
+        raise HTTPException(400, str(exc))
 
     paciente = db.get(Paciente, m.paciente_id)
     if not paciente:
@@ -3806,8 +3852,13 @@ async def upload_e_conferir_laudo(
     # 1. Executa Motor de Processamento de PDF e Match
     res_conf = executar_conferencia_completa(conteudo, paciente, itens, procs_map)
 
-    # 2. Armazena no Storage Seguro
-    nome_orig = arquivo.filename or f"laudo_SL_{mid:06d}.pdf"
+    # 2. Armazena no Storage Seguro o documento único (original ou unificado)
+    if len(recebidos) == 1:
+        nome_orig = recebidos[0][0]
+    else:
+        nomes = " + ".join(nome for nome, _ in recebidos)
+        nome_orig = f"{len(recebidos)} laudos unificados: {nomes}"
+    nome_orig = nome_orig[:250]
     usuario_nome = getattr(user, "nome", "") or getattr(user, "username", "") or "Laboratório"
     arquivo_db = salvar_arquivo_laudo(
         db=db,
@@ -3817,6 +3868,7 @@ async def upload_e_conferir_laudo(
         nome_original=nome_orig,
         conteudo_bytes=conteudo,
         usuario_nome=usuario_nome,
+        arquivos_originais=originais_meta,
     )
     arquivo_db.texto_extraido = res_conf["texto_extraido"][:50000]
     db.add(arquivo_db)
@@ -3879,6 +3931,8 @@ async def upload_e_conferir_laudo(
         requer_justificativa=res_conf["requer_justificativa"],
         novo_status_solicitacao=novo_status,
         mensagem=res_conf["mensagem"],
+        total_arquivos=len(recebidos),
+        total_paginas=total_paginas or contar_paginas_pdf(conteudo),
     )
 
 

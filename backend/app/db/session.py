@@ -2385,6 +2385,7 @@ def _init_db_impl() -> None:
             "CREATE INDEX IF NOT EXISTS ix_lab_resultado_arquivos_solicitacao_id ON lab_resultado_arquivos (solicitacao_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_resultado_arquivos_paciente_id ON lab_resultado_arquivos (paciente_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_resultado_arquivos_sha256_hash ON lab_resultado_arquivos (sha256_hash)",
+            "ALTER TABLE lab_resultado_arquivos ADD COLUMN IF NOT EXISTS arquivos_originais_json TEXT NOT NULL DEFAULT '[]'",
             """
             CREATE TABLE IF NOT EXISTS lab_conferencias_automaticas (
                 id SERIAL PRIMARY KEY,

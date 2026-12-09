@@ -548,6 +548,8 @@ class LabResultadoArquivo(SQLModel, table=True):
     tamanho_bytes: int = Field(default=0)
     mime_type: str = Field(default="application/pdf", max_length=100)
     texto_extraido: str | None = Field(default=None)
+    # Lista JSON com nome/tamanho/hash de cada PDF recebido antes da unificação.
+    arquivos_originais_json: str = Field(default="[]")
 
     enviado_por: str = Field(default="", max_length=120)
     enviado_em: datetime = Field(

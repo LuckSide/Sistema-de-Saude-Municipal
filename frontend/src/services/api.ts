@@ -3796,6 +3796,8 @@ export type LabConferenciaResultado = {
   requer_justificativa: boolean;
   novo_status_solicitacao: string;
   mensagem: string;
+  total_arquivos?: number;
+  total_paginas?: number;
   status_pedido?: string;
   conferencia?: LabConferenciaResultado;
   detalhes_paciente?: string;
@@ -3830,9 +3832,15 @@ export type LabAuditoriaItem = {
   unidade_nome?: string | null;
 };
 
-export const labUploadLaudo = (mid: number, file: File): Promise<LabConferenciaResultado> => {
+export const labUploadLaudo = (
+  mid: number,
+  files: File | File[]
+): Promise<LabConferenciaResultado> => {
+  const lista = Array.isArray(files) ? files : [files];
   const formData = new FormData();
-  formData.append("arquivo", file);
+  for (const file of lista) {
+    formData.append("arquivos", file);
+  }
   return api
     .post<LabConferenciaResultado>(`/api/exames/solicitacoes/${mid}/upload-laudo`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
