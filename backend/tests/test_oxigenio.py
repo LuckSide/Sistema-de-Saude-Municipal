@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
@@ -984,6 +985,18 @@ def test_oxigenio_resumo_escopo_empresas(client: TestClient, session: Session):
 
 
 def test_comodato_robustez_e_seed_real(client: TestClient, session: Session):
+    planilha_oficial = (
+        Path(__file__).resolve().parents[1]
+        / "app"
+        / "data"
+        / "oxigenio"
+        / "Oxigenio_Oficial.xlsx"
+    )
+    if not planilha_oficial.exists():
+        pytest.skip(
+            "Planilha oficial de oxigênio não versionada "
+            f"({planilha_oficial}); teste de carga real depende do arquivo local."
+        )
     hoje = date.today()
 
     # Cria empresa para teste

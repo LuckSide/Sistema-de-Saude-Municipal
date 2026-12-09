@@ -166,8 +166,9 @@ def test_fluxo_completo_fila_agendamento_comprovante_e_coleta(db_session):
     assert mestre_coletado.status_auditoria == "aprovado"
 
     # 5. Consolidação BPA para a competência
-    resumo_bpa = consolidar_bpa_laboratorial(db_session, "2026-11")
-    assert resumo_bpa["competencia"] == "2026-11"
+    competencia = hoje.strftime("%Y-%m")
+    resumo_bpa = consolidar_bpa_laboratorial(db_session, competencia)
+    assert resumo_bpa["competencia"] == competencia
     assert resumo_bpa["total_exames"] == 3
     assert resumo_bpa["total_pacientes"] == 1
     assert resumo_bpa["valor_total"] == pytest.approx(4.11 + 1.85 + 1.85, 0.01)
@@ -362,26 +363,26 @@ def test_filtros_fila_psf_periodo_unidade_e_busca(db_session: Session):
     db_session.commit()
 
     # 1. Filtro por PSF
-    res_psf = listar_fila(unidade="Bela Vista", db=db_session, _=None)
+    res_psf = listar_fila(unidade="Bela Vista", db=db_session, ator=None)
     assert res_psf["total"] == 1
     assert res_psf["data"][0].unidade_psf == "PSF Bela Vista"
 
     # 2. Filtro por Período (20 a 26 de Outubro)
-    res_per = listar_fila(data_de="2026-10-20", data_ate="2026-10-26", db=db_session, _=None)
+    res_per = listar_fila(data_de="2026-10-20", data_ate="2026-10-26", db=db_session, ator=None)
     assert res_per["total"] == 1
     assert res_per["data"][0].unidade_psf == "PSF Centro - Dr. Celso"
 
     # 3. Filtro por Período Total (1 a 31 de Outubro)
-    res_total = listar_fila(data_de="2026-10-01", data_ate="2026-10-31", db=db_session, _=None)
+    res_total = listar_fila(data_de="2026-10-01", data_ate="2026-10-31", db=db_session, ator=None)
     assert res_total["total"] == 2
 
     # 4. Filtro por Busca de Paciente / Justificativa
-    res_busca = listar_fila(q="anemia", db=db_session, _=None)
+    res_busca = listar_fila(q="anemia", db=db_session, ator=None)
     assert res_busca["total"] == 1
     assert res_busca["data"][0].paciente_nome == "Ana Paula Mendes"
 
     # 5. Busca por CPF
-    res_cpf = listar_fila(q="11122233344", db=db_session, _=None)
+    res_cpf = listar_fila(q="11122233344", db=db_session, ator=None)
     assert res_cpf["total"] == 1
     assert res_cpf["data"][0].paciente_nome == "Carlos Eduardo Silva"
 

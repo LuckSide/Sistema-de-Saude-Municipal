@@ -2,6 +2,7 @@ from datetime import date
 import pytest
 from sqlmodel import SQLModel, create_engine, Session, select
 from fastapi import HTTPException
+from starlette.requests import Request
 from app.models.tfd import Paciente, ExameFila
 from app.models.integracoes import IntegrationSettings, WhatsAppLog
 from app.services.whatsapp import (
@@ -147,7 +148,28 @@ def test_configuracao_e_logs_whatsapp(session):
     session.commit()
     session.refresh(ex)
 
-    prev = obter_preview_whatsapp(exame_id=ex.id, tipo="agendamento", db=session, ator=admin)
+    requisicao = Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "https",
+            "path": "/",
+            "raw_path": b"/",
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("sigsm.duckdns.org", 443),
+        }
+    )
+    prev = obter_preview_whatsapp(
+        request=requisicao,
+        exame_id=ex.id,
+        tipo="agendamento",
+        base_url="https://sigsm.duckdns.org",
+        db=session,
+        ator=admin,
+    )
     assert prev.paciente_nome == "Carlos Souza"
     assert prev.telefone_formatado == "(35) 99888-0000"
     assert prev.telefone_whatsapp == "5535998880000"

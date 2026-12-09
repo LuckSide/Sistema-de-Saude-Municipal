@@ -515,7 +515,7 @@ def test_nao_duplica_com_mae_placeholder_e_bloqueia_manual(sqlite_session: Sessi
         {
             "co_seq_cidadao": 501,
             "no_cidadao": "Carlos Souza",
-            "nu_cpf": "22233344455",
+            "nu_cpf": "52998224725",
             "nu_cns": "",
             "dt_nascimento": date(1980, 5, 5),
             "no_mae": "NAO INFORMADO",
@@ -548,14 +548,14 @@ def test_nao_duplica_com_mae_placeholder_e_bloqueia_manual(sqlite_session: Sessi
     assert log.status == "SUCESSO"
     pacs = sqlite_session.exec(select(Paciente)).all()
     assert len(pacs) == 1
-    assert pacs[0].cpf == "22233344455"
+    assert pacs[0].cpf == "52998224725"
     assert pacs[0].cns == "700000000000502"
     assert pacs[0].situacao_cadastral == "ativo"
 
     # Tentativa de criação manual com mesmo CPF formatado deve falhar (bloqueio de duplicidade)
     with pytest.raises(HTTPException) as exc:
         criar_paciente(
-            PacienteIn(nome="CARLOS SOUZA", cpf="222.333.444-55"),
+            PacienteIn(nome="CARLOS SOUZA", cpf="529.982.247-25"),
             db=sqlite_session,
         )
     assert exc.value.status_code == 400

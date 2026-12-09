@@ -9,6 +9,26 @@ from app.models.suporte import TicketSuporte
 from app.models.user import User
 
 
+def _postgres_disponivel() -> bool:
+    """Testes de integração usam o engine real; sem PostgreSQL ficam skipados."""
+    try:
+        from sqlalchemy import text
+
+        from app.db.session import engine
+
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    not _postgres_disponivel(),
+    reason="Requer PostgreSQL acessível em DATABASE_URL (integração via TestClient).",
+)
+
+
 @pytest.fixture(name="session")
 def session_fixture():
     engine = create_engine(

@@ -2081,6 +2081,19 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 and p.co_seq_cidadao_pec
                                 and int(p.co_seq_cidadao_pec) != pec_id
                             ):
+                                # Ficha secundária/inativa do mesmo cidadão: não sobrescreve
+                                # os dados do cadastro ativo, mas aproveita identificadores
+                                # que só ela possui (CNS/CPF), para não perder o vínculo.
+                                if not limpar_cpf(p.cpf) and cpf:
+                                    p.cpf = cpf
+                                if not limpar_cns(p.cns) and cns:
+                                    p.cns = cns
+                                if not limpar_nome_mae(p.nome_mae) and limpar_nome_mae(nome_mae_raw):
+                                    p.nome_mae = str(nome_mae_raw).strip()[:150]
+                                if not p.nascimento and dt_nasc:
+                                    p.nascimento = dt_nasc
+                                db.add(p)
+                                _indexar_paciente(p)
                                 total_duplicados_mesclados += 1
                                 pec_id_map[pec_id] = p.id
                                 continue

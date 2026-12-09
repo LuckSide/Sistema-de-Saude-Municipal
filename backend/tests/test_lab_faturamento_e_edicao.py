@@ -2,6 +2,11 @@ import pytest
 from datetime import date
 from sqlmodel import Session, SQLModel, create_engine, select
 
+# Datas dinâmicas: o agendamento precisa estar no dia atual ou no futuro
+# (regra "Dia passado: vagas encerradas") e o faturamento na competência corrente.
+HOJE = date.today()
+COMPETENCIA = f"{HOJE.year:04d}-{HOJE.month:02d}"
+
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     ItemSolic,
@@ -64,7 +69,7 @@ def session():
             instrumento="BPA-C",
             valor_sa=4.11,
             valor_sp=0.0,
-            competencia="2026-11",
+            competencia=COMPETENCIA,
         )
         p2 = SigtapProcedimento(
             codigo="0202010295",
@@ -73,7 +78,7 @@ def session():
             instrumento="BPA-C",
             valor_sa=1.85,
             valor_sp=0.0,
-            competencia="2026-11",
+            competencia=COMPETENCIA,
         )
         p3 = SigtapProcedimento(
             codigo="0202050017",
@@ -82,12 +87,12 @@ def session():
             instrumento="BPA-C",
             valor_sa=3.70,
             valor_sp=0.0,
-            competencia="2026-11",
+            competencia=COMPETENCIA,
         )
         s.add_all([p1, p2, p3])
 
         # Vagas para o dia
-        dt_exame = date(2026, 11, 25)
+        dt_exame = HOJE
         vaga = VagaLab(
             laboratorio_id=lab.id,
             data=dt_exame,
@@ -101,8 +106,8 @@ def session():
             laboratorio_id=lab.id,
             numero_contrato="CT-2026/001",
             status="ativo",
-            data_inicio=date(2026, 1, 1),
-            data_fim=date(2026, 12, 31),
+            data_inicio=date(HOJE.year - 1, 1, 1),
+            data_fim=date(HOJE.year + 1, 12, 31),
             valor_teto_mensal=50000.0,
         )
         s.add(contrato)
@@ -115,7 +120,7 @@ def session():
             sigtap_id=p1.id,
             codigo_sigtap=p1.codigo,
             valor_customizado=8.50,
-            vigencia_inicio=date(2026, 1, 1),
+            vigencia_inicio=date(HOJE.year - 1, 1, 1),
             ativo=True,
             justificativa="Pactuação Municipal",
         )
@@ -129,7 +134,7 @@ def test_remover_exame_com_justificativa_laboratorio(session: Session):
     pac = session.exec(select(Paciente)).first()
     lab = session.exec(select(Laboratorio)).first()
     procs = session.exec(select(SigtapProcedimento)).all()
-    dt = date(2026, 11, 25)
+    dt = HOJE
 
     # Cria pedido com 3 exames: Hemograma, Glicose e Urina I
     mestre = criar_solicitacao_mestre(
@@ -174,7 +179,7 @@ def test_editar_pedido_exames_adicionar_e_remover(session: Session):
     pac = session.exec(select(Paciente)).first()
     lab = session.exec(select(Laboratorio)).first()
     p_hemo, p_glico, p_urina = session.exec(select(SigtapProcedimento)).all()
-    dt = date(2026, 11, 25)
+    dt = HOJE
 
     # Pedido original com apenas Hemograma
     mestre = criar_solicitacao_mestre(
@@ -212,7 +217,7 @@ def test_faturamento_dois_valores_e_somente_concluidos_com_pdf(session: Session)
     pac = session.exec(select(Paciente)).first()
     lab = session.exec(select(Laboratorio)).first()
     p_hemo, p_glico, _ = session.exec(select(SigtapProcedimento)).all()
-    dt = date(2026, 11, 25)
+    dt = HOJE
 
     # 1. Pedido 1: agendado mas AINDA NÃO RECEPCIONADO/SEM PDF
     solic_pendente = criar_solicitacao_mestre(
@@ -242,7 +247,7 @@ def test_faturamento_dois_valores_e_somente_concluidos_com_pdf(session: Session)
     rel_concluidos = obter_relatorio_prestador(
         session,
         laboratorio_id=lab.id,
-        competencia="2026-11",
+        competencia=COMPETENCIA,
         visao="concluidos",
     )
 
@@ -263,7 +268,7 @@ def test_faturamento_dois_valores_e_somente_concluidos_com_pdf(session: Session)
     rel_projetado = obter_relatorio_prestador(
         session,
         laboratorio_id=lab.id,
-        competencia="2026-11",
+        competencia=COMPETENCIA,
         visao="projetado",
     )
     # Inclui ambos os pedidos agendados (Hemograma 8.50 + Glicemia 1.85 = 10.35)

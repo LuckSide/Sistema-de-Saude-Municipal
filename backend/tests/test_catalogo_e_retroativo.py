@@ -88,11 +88,9 @@ def test_catalogo_procedimentos_cirurgias_fallback_acentos_e_retorno(session: Se
         assert normalizar_tipo_fila("RETORNO CONSULTA ESPECIALIZADA") == ("RETORNO CONSULTA ESPECIALIZADA", "RCES")
 
         # 5. Rota /exames/catalogo deve vir registrada antes de /exames/{eid} e responder 200 em todos os tipos
-        paths_get = [
-            getattr(r, "path", "")
-            for r in app.routes
-            if "GET" in (getattr(r, "methods", set()) or set())
-        ]
+        #    (o FastAPI atual agrupa rotas incluídas em _IncludedRouter, então usamos a
+        #    ordem estável dos paths do OpenAPI, que segue a ordem de registro).
+        paths_get = list(app.openapi()["paths"].keys())
         assert paths_get.index("/api/tfd/exames/catalogo") < paths_get.index("/api/tfd/exames/{eid}")
 
         for tf in (

@@ -2,6 +2,7 @@ import os
 import sys
 from datetime import date, datetime, timedelta
 
+import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy.pool import StaticPool
@@ -69,6 +70,28 @@ app.dependency_overrides[get_current_user] = override_get_current_user
 app.dependency_overrides[get_current_user_senha_ok] = override_get_current_user
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _restaurar_overrides():
+    """Reaplica os overrides antes do teste.
+
+    Outros módulos de teste chamam ``app.dependency_overrides.clear()`` no
+    teardown; como os overrides aqui eram definidos só no import, o teste
+    herdava 401 quando a suíte inteira rodava.
+    """
+    deps = (get_db, get_current_user, get_current_user_senha_ok)
+    anteriores = {dep: app.dependency_overrides.get(dep) for dep in deps}
+    app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
+    app.dependency_overrides[get_current_user_senha_ok] = override_get_current_user
+    yield
+    for dep in deps:
+        valor = anteriores[dep]
+        if valor is None:
+            app.dependency_overrides.pop(dep, None)
+        else:
+            app.dependency_overrides[dep] = valor
 
 
 def test_suite_completa_lab_novas_funcionalidades():

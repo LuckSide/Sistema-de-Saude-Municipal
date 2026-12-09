@@ -5108,6 +5108,15 @@ def catalogo_procedimentos(
         filtros_cat = [ProcedimentoCatalogo.ativo == True] if ativo_apenas else []  # noqa: E712
         if not tf_up:
             return filtros_cat
+        if eh_laboratorial:
+            # Filtro genérico de laboratório: aceita as filas "EX. LAB. ..."
+            # (nomes oficiais do Vivver) e códigos de exames de sangue 0202...
+            return filtros_cat + [
+                or_(
+                    tipo_fila_col.ilike("%LAB%"),
+                    ProcedimentoCatalogo.codigo.like("0202%"),
+                )
+            ]
         if "EXAMES ESPECIALIZADOS" in tf_up or tf_up == "EXAMES":
             return filtros_cat + [
                 ~tipo_fila_col.ilike("%LAB%"),
@@ -5174,6 +5183,10 @@ def catalogo_procedimentos(
                 t_item = remover_acentos(item["tipo_fila"]).upper()
                 if not tf_up:
                     bate = True
+                elif eh_laboratorial:
+                    # Filas de laboratório do Vivver usam nomes como
+                    # "EX. LAB. GINECOLOGIA" / "EX. LAB. SECRETARIA".
+                    bate = "LAB" in t_item or item["codigo"].startswith("0202")
                 elif "EXAMES ESPECIALIZADOS" in tf_up or tf_up == "EXAMES":
                     bate = all(k not in t_item for k in ("LAB", "SANGUE", "CIRURG", "CONSULTA"))
                 elif "CIRURG" in tf_up or sigla_canonico in ("CIR", "PCIR", "AVPC"):

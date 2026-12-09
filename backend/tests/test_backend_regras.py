@@ -161,7 +161,8 @@ def test_item4_especialidade_cbo_opcional_e_duplicidade(session):
     with pytest.raises(HTTPException) as exc_info:
         criar_especialidade(EspecialidadeIn(codigo_cbo="225125", nome="Clínica Duplicada", ativo=True), db=session)
     assert exc_info.value.status_code == 400
-    assert "CBO já cadastrado" in exc_info.value.detail
+    assert "já cadastrado" in exc_info.value.detail
+    assert "225125" in exc_info.value.detail
 
     # Atualização para CBO vazio permitida
     esp_atualizada = atualizar_especialidade(esp_salva3.id, EspecialidadeIn(codigo_cbo="", nome="Clínica Atualizada", ativo=True), db=session)
@@ -223,7 +224,9 @@ def test_exportacao_endereco_ids_imutaveis_e_busca_relevancia(session):
     dummy_user = User(username="admin", is_superuser=True)
     pac = criar_paciente(pac_in, db=session)
     assert pac.id is not None
-    assert pac.codigo_prontuario.startswith("PR-") and len(pac.codigo_prontuario) == 8
+    # Formato atual: PR-XXXXXX (6 caracteres alfanuméricos, nunca derivados do id).
+    assert pac.codigo_prontuario.startswith("PR-") and len(pac.codigo_prontuario) == 9
+    assert pac.codigo_prontuario[3:].isalnum()
     assert pac.codigo_prontuario != f"PR-{pac.id:05d}" or pac.id > 10000
     assert pac.municipio == "Guapé"
 
@@ -259,7 +262,9 @@ def test_exportacao_endereco_ids_imutaveis_e_busca_relevancia(session):
     )
     ex_obj = criar_exame(ex_in, db=session, ator=dummy_user)
     assert ex_obj.id is not None
-    assert ex_obj.codigo_curto.startswith("EX-") and len(ex_obj.codigo_curto) == 9
+    # Padrão único atual: SL-XXXXXX (o antigo prefixo "EX-" foi unificado).
+    assert ex_obj.codigo_curto.startswith("SL-") and len(ex_obj.codigo_curto) == 9
+    assert ex_obj.codigo_curto[3:].isalnum()
 
     # 4. _linha_fila contém endereço completo, campos de endereço e IDs imutáveis
     linha = _linha_fila(session, {}, ex_obj, pos=1)
@@ -415,7 +420,7 @@ def test_status_desistiu_individual_e_em_lote(session):
     ator = User(username="operador", is_superuser=True)
 
     # 1. Individual
-    res1 = definir_status_atendimento(ex1.id, AtendimentoStatusIn(status="desistiu"), db=session, _=ator)
+    res1 = definir_status_atendimento(ex1.id, AtendimentoStatusIn(status="desistiu"), db=session, ator=ator)
     assert res1.status == "desistiu"
 
     # 2. Em lote
@@ -763,7 +768,9 @@ def test_etapa2_seguranca_regras_servidor(session):
     # 2. Teste Agendamento Direto: PSF tentando furar a fila é bloqueado com 403
     user_psf = User(
         username="op_psf",
-        telas="tfd,tfd_exames",
+        # Perfil exclusivo de lançamento PSF (sem telas de gestão TFD) — é o
+        # perfil que a regra de "não furar fila" precisa bloquear.
+        telas="tfd_fila_lancamento",
         unidade_saude_id=10,
         is_superuser=False,
     )

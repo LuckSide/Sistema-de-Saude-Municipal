@@ -593,7 +593,7 @@ def test_fluxo_completo_bpa_sus_vs_pagamento_contrato_laboratorio():
         )
         lab = Laboratorio(nome="LAB CONVENIADO A", cnes="2172909", ativo=True)
         med = Medico(nome="DR CLINICO", cns="701002806867994", cbo_codigo="223415", ativo=True)
-        pac = Paciente(nome="MARIA TESTE", cpf="52998224725", cns="701002806867994")
+        pac = Paciente(nome="MARIA APARECIDA DA SILVA", cpf="52998224725", cns="701002806867994")
         db.add_all([uni, lab, med, pac])
         db.commit()
         db.refresh(uni)

@@ -509,6 +509,8 @@ def test_roundtrip_completo_todos_os_modulos(engine_fk):
         db.add(Paciente(id=10, nome="Paciente Completo"))
         db.add(Medico(id=20, nome="Dr. Completo"))
         db.add(Laboratorio(id=30, nome="Lab Completo"))
+        # Pais gravados antes de filhos cujas FKs não têm relationship ORM.
+        db.flush()
         db.add(
             ExameFila(
                 id=100,
@@ -518,6 +520,9 @@ def test_roundtrip_completo_todos_os_modulos(engine_fk):
                 instrucoes_transporte="Sair às 05:30",
             )
         )
+        # Garante pais (paciente/médico) gravados antes dos filhos APAC, cujas
+        # FKs não têm relationship ORM.
+        db.flush()
         db.add(EmpresaOxigenio(id=1, razao_social="Gas Guape"))
         db.add(
             LicitacaoContratoOxigenio(
@@ -528,6 +533,7 @@ def test_roundtrip_completo_todos_os_modulos(engine_fk):
                 data_fim=None,
             )
         )
+        db.flush()
         db.add(
             EmprestimoOxigenio(
                 id=1,
@@ -552,6 +558,9 @@ def test_roundtrip_completo_todos_os_modulos(engine_fk):
                 data_solicitacao=date(2026, 11, 2),
             )
         )
+        # A FK de apac_anexos -> apac_solicitacoes não tem relationship ORM; com
+        # PRAGMA foreign_keys=ON é preciso garantir o pai gravado primeiro.
+        db.flush()
         db.add(
             AnexoLaudoAPAC(
                 id=1,
@@ -561,6 +570,7 @@ def test_roundtrip_completo_todos_os_modulos(engine_fk):
             )
         )
         db.add(Medicamento(id=1, codigo="MED-01", nome="Dipirona 500mg"))
+        db.flush()
         db.add(
             MovimentacaoMedicamento(
                 id=1, medicamento_id=1, medicamento_nome="Dipirona 500mg", tipo="ENTRADA_COMPRA"

@@ -239,7 +239,7 @@ def test_agenda_profissional_recepciona_e_fatura_bpa_uma_vez(db: Session):
     assert agenda.id
 
     horarios = prod_api.horarios_disponiveis_agenda(
-        medico_id=med.id, data_ref=alvo, db=db, _=ator
+        medico_id=med.id, data_ref=alvo, db=db, ator=ator
     )
     assert horarios and horarios[0]["hora"] == "08:00"
 

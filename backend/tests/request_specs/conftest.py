@@ -16,6 +16,19 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _exigir_banco_postgres():
+    """Estes specs são de integração real (PostgreSQL); sem banco, skip claro."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:  # pragma: no cover - depende do ambiente
+        pytest.skip(
+            "Specs de integração requerem PostgreSQL acessível em DATABASE_URL "
+            f"({exc.__class__.__name__})."
+        )
+
+
 @pytest.fixture
 def db() -> Generator[Session, None, None]:
     """Sessão direta com o banco de teste PostgreSQL para consulta e verificação de estado."""

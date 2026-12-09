@@ -291,7 +291,12 @@ def test_concorrencia_cancelar_solicitacao_laboratorio(db_engine, mock_admin):
     def worker_cancelar(thread_id):
         with Session(db_engine) as db_thread:
             try:
-                cancelar_solicitacao(mid=mid, db=db_thread, user=mock_admin)
+                cancelar_solicitacao(
+                    mid=mid,
+                    motivo="Cancelamento solicitado pelo paciente",
+                    db=db_thread,
+                    user=mock_admin,
+                )
                 return ("SUCESSO", 204)
             except HTTPException as e:
                 return ("ERRO", e.status_code)

@@ -520,7 +520,11 @@ def test_regras_tipo_fila_cbos_estrito_e_liberados(session):
     assert res_dermato_liberado["compativel"] is True
 
     # 5. Listar tipos retorna cbos_detalhes preenchidos
-    lista = listar_tipos(q="CARDIOLOGICOS", db=session, _=None)
+    lista = listar_tipos(
+        q="CARDIOLOGICOS",
+        db=session,
+        ator=User(username="admin_teste", is_superuser=True),
+    )
     assert len(lista["data"]) == 1
     detalhes = lista["data"][0].cbos_detalhes
     assert any(d["cbo"] == "225120" for d in detalhes)
