@@ -12,6 +12,7 @@ from app.models.tfd import Paciente
 from app.models.user import User
 from app.schemas.producao_ambulatorial import (
     ProducaoAmbulatorialCreate,
+    ProducaoAmbulatorialLoteCreate,
     ProducaoAmbulatorialUpdate,
     ResumoCompetenciaOut,
     ResumoTopProcedimento,
@@ -591,15 +592,100 @@ def criar_producao(
     db: Session,
     dados: ProducaoAmbulatorialCreate,
     usuario_atual: User | None = None,
+    *,
+    commit: bool = True,
 ) -> ProducaoAmbulatorial:
-    """Cria novo registro de produção ambulatorial após validação rigorosa."""
+    """Cria novo registro de produção ambulatorial após validação rigorosa.
+
+    ``commit=False`` permite compor lançamentos em lote na mesma transação.
+    """
     valores = validar_e_preparar_dados_producao(db, dados, usuario_atual=usuario_atual)
     registro = ProducaoAmbulatorial(**valores)
     registro.criado_em = datetime.utcnow()
     db.add(registro)
-    db.commit()
-    db.refresh(registro)
+    if commit:
+        db.commit()
+        db.refresh(registro)
+    else:
+        db.flush()
     return registro
+
+
+def criar_producao_lote(
+    db: Session,
+    dados: ProducaoAmbulatorialLoteCreate,
+    usuario_atual: User | None = None,
+) -> list[ProducaoAmbulatorial]:
+    """Grava o mesmo procedimento para vários pacientes em uma única transação.
+
+    Cada paciente é validado com as mesmas regras do lançamento individual
+    (SIGTAP, CBO, sexo, idade, CPF/CNS, CID, serviço). Se qualquer paciente
+    falhar, o lote inteiro é desfeito para não gerar produção parcial.
+    """
+    pacientes = dados.pacientes
+    if not pacientes:
+        raise HTTPException(status_code=422, detail="Informe ao menos um paciente para o lote.")
+
+    base = dados.model_dump(exclude={"pacientes"})
+    vistos: set[tuple[str, str]] = set()
+    registros: list[ProducaoAmbulatorial] = []
+
+    try:
+        for pac in pacientes:
+            cpf = so_digitos(pac.paciente_cpf)
+            cns = so_digitos(pac.paciente_cns)
+            if pac.paciente_id:
+                chave = ("id", str(int(pac.paciente_id)))
+            elif cpf:
+                chave = ("cpf", cpf)
+            elif cns:
+                chave = ("cns", cns)
+            else:
+                chave = ("nome", (pac.paciente_nome or "").strip().upper())
+            if chave in vistos:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Paciente '{pac.paciente_nome}' repetido no lote. Remova a duplicidade.",
+                )
+            vistos.add(chave)
+
+            payload = {
+                **base,
+                **pac.model_dump(exclude_unset=True),
+                "paciente_sem_cpf": pac.paciente_sem_cpf or ("S" if not cpf else "N"),
+                "origem": "LANCAMENTO_LOTE",
+            }
+            try:
+                registro = criar_producao(
+                    db,
+                    ProducaoAmbulatorialCreate(**payload),
+                    usuario_atual=usuario_atual,
+                    commit=False,
+                )
+            except HTTPException as exc:
+                raise HTTPException(
+                    status_code=exc.status_code,
+                    detail=f"Paciente '{pac.paciente_nome}': {exc.detail}",
+                ) from exc
+
+            if registro.instrumento_registro != "BPA-I":
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"Paciente '{pac.paciente_nome}': o lançamento em lote de pacientes "
+                        "é exclusivo de procedimentos BPA-I (individualizados). "
+                        "Para BPA-C, use o modo Grupo/Individual com a quantidade."
+                    ),
+                )
+            registros.append(registro)
+
+        db.commit()
+        for registro in registros:
+            db.refresh(registro)
+        return registros
+    except Exception:
+        db.rollback()
+        raise
 
 
 def atualizar_producao(

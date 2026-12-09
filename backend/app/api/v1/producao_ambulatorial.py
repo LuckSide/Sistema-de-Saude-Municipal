@@ -14,6 +14,7 @@ from app.services.permissoes import telas_list
 from app.schemas.producao_ambulatorial import (
     ProcedimentoSigtapItem,
     ProducaoAmbulatorialCreate,
+    ProducaoAmbulatorialLoteCreate,
     ProducaoAmbulatorialOut,
     ProducaoAmbulatorialUpdate,
     ResumoCompetenciaOut,
@@ -22,6 +23,7 @@ from app.services.producao_service import (
     atualizar_producao,
     calcular_idade_em_anos,
     criar_producao,
+    criar_producao_lote,
     excluir_producao,
     extrair_competencia,
     normalizar_cbo,
@@ -779,6 +781,25 @@ def _agendamento_out(a: AgendamentoProfissional, db: Session) -> AgendamentoProf
         recepcionado_em=a.recepcionado_em,
         recepcionado_por=a.recepcionado_por,
     )
+
+
+@router.post("/lote-pacientes", response_model=dict[str, Any], status_code=201)
+def cadastrar_producao_lote_pacientes(
+    dados: ProducaoAmbulatorialLoteCreate,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Lança o mesmo procedimento BPA-I para vários pacientes de uma só vez.
+
+    A operação é atômica: se qualquer paciente falhar na validação do
+    SIGTAP/SIA, nenhum registro do lote é gravado.
+    """
+    registros = criar_producao_lote(db, dados, usuario_atual=ator)
+    return {
+        "ok": True,
+        "total": len(registros),
+        "ids": [r.id for r in registros],
+    }
 
 
 @router.post("/lote", response_model=dict[str, Any], status_code=201)

@@ -806,3 +806,99 @@ def test_exclusao_permanente_lab_com_fechamento_produzido_bloqueia(ctx):
     assert r_del.status_code == 400
     assert "fechamento" in r_del.json()["detail"].lower()
     assert session.get(Laboratorio, lab_id) is not None
+
+
+def test_producao_lote_pacientes_bpai_e_atomico(ctx):
+    """Lote grava o mesmo procedimento para vários pacientes e desfaz tudo se um falhar."""
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+    estado_user = ctx["estado_user"]
+    estado_user["atual"] = ctx["admin"]
+
+    pac1: Paciente = ctx["pac"]
+    pac2 = Paciente(
+        nome="Beatriz Lima Rocha",
+        cpf="11144477735",
+        cns="",
+        sexo="F",
+        nascimento=date(1995, 3, 10),
+        telefone="35988887777",
+        endereco="Avenida Central",
+        endereco_numero="45",
+        bairro="Jardim",
+        municipio="312810",
+        cep="37177001",
+    )
+    session.add(pac2)
+    session.commit()
+    session.refresh(pac2)
+
+    def _paciente_payload(p: Paciente) -> dict:
+        return {
+            "paciente_id": p.id,
+            "paciente_nome": p.nome,
+            "paciente_cpf": (p.cpf or "").replace(".", "").replace("-", ""),
+            "paciente_cns": p.cns or "",
+            "paciente_sexo": (p.sexo or "").upper()[:1],
+            "paciente_data_nascimento": p.nascimento.isoformat() if p.nascimento else None,
+            "paciente_municipio_ibge": p.municipio or "312810",
+            "paciente_cep": (p.cep or "").replace("-", ""),
+            "paciente_logradouro": p.endereco or "",
+            "paciente_numero": p.endereco_numero or "",
+            "paciente_complemento": p.complemento or "",
+            "paciente_bairro": p.bairro or "",
+            "paciente_telefone": p.telefone or "",
+            "paciente_raca_cor": "01",
+            "paciente_nacionalidade": "010",
+            "carater_atendimento": "01",
+            "paciente_situacao_rua": "N",
+            "paciente_sem_cpf": "N",
+        }
+
+    base = {
+        "unidade_saude_id": ctx["unidade"].id,
+        "medico_id": ctx["medico"].id,
+        "equipe_id": ctx["equipe"].id,
+        "procedimento_id": ctx["proc_bpai"].id,
+        "procedimento_codigo": ctx["proc_bpai"].codigo,
+        "data_atendimento": "2026-11-10",
+        "instrumento_registro": "BPA-I",
+        "quantidade": 1,
+        "cid10": "Z340",
+        "servico_codigo": "121",
+        "classificacao_codigo": "001",
+        "pacientes": [_paciente_payload(pac1), _paciente_payload(pac2)],
+    }
+
+    r = client.post("/api/v1/producoes-ambulatoriais/lote-pacientes", json=base)
+    assert r.status_code == 201, r.text
+    assert r.json()["total"] == 2
+    registros = list(
+        session.exec(
+            select(ProducaoAmbulatorial).where(
+                ProducaoAmbulatorial.procedimento_codigo == ctx["proc_bpai"].codigo
+            )
+        ).all()
+    )
+    assert len(registros) == 2
+    assert {reg.paciente_id for reg in registros} == {pac1.id, pac2.id}
+    assert all(reg.origem == "LANCAMENTO_LOTE" for reg in registros)
+    assert all(reg.instrumento_registro == "BPA-I" for reg in registros)
+
+    # Um paciente inválido desfaz o lote inteiro (nenhum registro parcial).
+    base_invalido = {
+        **base,
+        "pacientes": [
+            _paciente_payload(pac1),
+            {**_paciente_payload(pac2), "paciente_cpf": "123", "paciente_cns": ""},
+        ],
+    }
+    r2 = client.post("/api/v1/producoes-ambulatoriais/lote-pacientes", json=base_invalido)
+    assert r2.status_code == 422, r2.text
+    assert "Beatriz" in r2.json()["detail"]
+    total_apos = session.exec(
+        select(ProducaoAmbulatorial).where(
+            ProducaoAmbulatorial.procedimento_codigo == ctx["proc_bpai"].codigo
+        )
+    ).all()
+    assert len(list(total_apos)) == 2

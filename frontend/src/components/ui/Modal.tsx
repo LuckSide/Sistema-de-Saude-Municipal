@@ -1,4 +1,4 @@
-import { useEffect, ReactNode } from "react";
+import { forwardRef, useEffect, useImperativeHandle, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
@@ -29,7 +29,12 @@ const TAMANHOS = {
   full: "max-w-6xl",
 };
 
-export default function Modal({
+export type ModalHandle = {
+  /** Fecha usando a mesma proteção de dados não salvos do X/backdrop/ESC. */
+  fecharProtegido: () => Promise<void>;
+};
+
+const Modal = forwardRef<ModalHandle, ModalProps>(function Modal({
   aberto,
   onClose,
   titulo,
@@ -40,13 +45,15 @@ export default function Modal({
   className,
   tamanho = "xl",
   esconderBotaoFechar = false,
-}: ModalProps) {
+}: ModalProps, ref) {
   const { onMouseDown, onMouseUp, onClick, onInputCapture, onChangeCapture, fecharProtegido } = useBackdropClose({
     onClose,
     modalAberto: aberto,
     isDirty,
     mensagemDirty,
   });
+
+  useImperativeHandle(ref, () => ({ fecharProtegido }), [fecharProtegido]);
 
   useEffect(() => {
     if (aberto) {
@@ -112,4 +119,6 @@ export default function Modal({
     </div>,
     document.body
   );
-}
+});
+
+export default Modal;

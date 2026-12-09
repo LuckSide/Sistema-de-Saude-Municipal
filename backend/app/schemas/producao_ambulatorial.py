@@ -51,6 +51,41 @@ class ProducaoAmbulatorialCreate(ProducaoAmbulatorialBase):
     pass
 
 
+class ProducaoLotePaciente(BaseModel):
+    """Identificação de um paciente dentro de um lançamento em lote (BPA-I)."""
+
+    paciente_id: int | None = None
+    paciente_nome: str = Field(..., min_length=1, max_length=150)
+    paciente_cpf: str = Field(default="", max_length=14)
+    paciente_cns: str = Field(default="", max_length=15)
+    paciente_sexo: str = Field(default="", max_length=1)
+    paciente_data_nascimento: date | None = None
+    paciente_municipio_ibge: str = Field(default="312810", max_length=10)
+    paciente_raca_cor: str = Field(default="99", max_length=2)
+    paciente_etnia: str = Field(default="", max_length=4)
+    paciente_nacionalidade: str = Field(default="010", max_length=3)
+    carater_atendimento: str = Field(default="01", max_length=2)
+    paciente_cep: str = Field(default="", max_length=10)
+    paciente_logradouro: str = Field(default="", max_length=100)
+    paciente_numero: str = Field(default="", max_length=10)
+    paciente_complemento: str = Field(default="", max_length=30)
+    paciente_bairro: str = Field(default="", max_length=60)
+    paciente_telefone: str = Field(default="", max_length=20)
+    paciente_situacao_rua: str = Field(default="N", max_length=1)
+    paciente_sem_cpf: str = Field(default="N", max_length=1)
+
+
+class ProducaoAmbulatorialLoteCreate(ProducaoAmbulatorialBase):
+    """Mesmo procedimento para vários pacientes, em uma única transação.
+
+    A lista é validada e gravada de forma atômica: se um paciente falhar,
+    nenhum lançamento do lote é persistido. Exclusivo de BPA-I, pois o
+    BPA-C consolidado não identifica pacientes individualmente.
+    """
+
+    pacientes: list[ProducaoLotePaciente] = Field(min_length=1, max_length=200)
+
+
 class ProducaoAmbulatorialUpdate(BaseModel):
     unidade_saude_id: int | None = None
     medico_id: int | None = None

@@ -6383,6 +6383,33 @@ export interface ProducaoAmbulatorialIn {
   status?: string;
 }
 
+export interface ProducaoLotePaciente {
+  paciente_id?: number | null;
+  paciente_nome: string;
+  paciente_cpf?: string;
+  paciente_cns?: string;
+  paciente_sexo?: string;
+  paciente_data_nascimento?: string | null;
+  paciente_municipio_ibge?: string;
+  paciente_raca_cor?: string;
+  paciente_etnia?: string;
+  paciente_nacionalidade?: string;
+  carater_atendimento?: string;
+  paciente_cep?: string;
+  paciente_logradouro?: string;
+  paciente_numero?: string;
+  paciente_complemento?: string;
+  paciente_bairro?: string;
+  paciente_telefone?: string;
+  paciente_situacao_rua?: string;
+  paciente_sem_cpf?: string;
+}
+
+export interface ProducaoAmbulatorialLoteIn extends Omit<ProducaoAmbulatorialIn, "paciente_id" | "paciente_nome" | "paciente_cpf" | "paciente_cns" | "paciente_sexo" | "paciente_data_nascimento" | "paciente_municipio_ibge" | "paciente_raca_cor" | "paciente_etnia" | "paciente_nacionalidade" | "carater_atendimento" | "paciente_cep" | "paciente_logradouro" | "paciente_numero" | "paciente_complemento" | "paciente_bairro" | "paciente_telefone" | "paciente_situacao_rua" | "paciente_sem_cpf" | "idade_paciente_informada"> {
+  instrumento_registro: "BPA-I";
+  pacientes: ProducaoLotePaciente[];
+}
+
 export interface ResumoTopProcedimento {
   procedimento_codigo: string;
   procedimento_nome: string;
@@ -6476,6 +6503,16 @@ export async function criarProducaoAmbulatorial(
 ): Promise<ProducaoAmbulatorial> {
   const { data } = await api.post<ProducaoAmbulatorial>(
     "/api/v1/producoes-ambulatoriais",
+    payload
+  );
+  return data;
+}
+
+export async function criarProducoesAmbulatoriaisLote(
+  payload: ProducaoAmbulatorialLoteIn
+): Promise<{ ok: boolean; total: number; ids: number[] }> {
+  const { data } = await api.post<{ ok: boolean; total: number; ids: number[] }>(
+    "/api/v1/producoes-ambulatoriais/lote-pacientes",
     payload
   );
   return data;

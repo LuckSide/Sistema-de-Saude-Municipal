@@ -24,6 +24,7 @@ import {
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import MonthPicker from "../components/MonthPicker";
 import Modal from "../components/ui/Modal";
+import type { ModalHandle } from "../components/ui/Modal";
 import { useUndo } from "../components/UndoToast";
 import { useAuth } from "../hooks/useAuth";
 import api, {
@@ -31,6 +32,7 @@ import api, {
   buscarCidsSigtapProducao,
   buscarProcedimentosSigtapProducao,
   criarProducaoAmbulatorial,
+  criarProducoesAmbulatoriaisLote,
   excluirProducaoAmbulatorial,
   listarEquipesSaudeProducao,
   listarMedicos,
@@ -45,6 +47,7 @@ import api, {
   type ProcedimentoSigtapItem,
   type ProducaoAmbulatorial,
   type ProducaoAmbulatorialIn,
+  type ProducaoLotePaciente,
   type ResumoCompetenciaProducao,
   type UnidadeSaude,
 } from "../services/api";
@@ -90,8 +93,9 @@ function formatarCompetenciaVisual(comp: string): string {
 }
 
 export default function ProducaoProfissional() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const { notificarUndo } = useUndo();
+  const modalRef = useRef<ModalHandle>(null);
 
   // Competência selecionada (AAAAMM)
   const [competencia, setCompetencia] = useState<string>(getCompetenciaAtual());
@@ -130,10 +134,16 @@ export default function ProducaoProfissional() {
     new Date().toISOString().split("T")[0]
   );
   const [formQuantidade, setFormQuantidade] = useState<number>(1);
-  const [modoLancamento, setModoLancamento] = useState<"individual" | "grupo">("individual");
+  const [modoLancamento, setModoLancamento] = useState<"individual" | "grupo" | "lote">("individual");
   const [formCbo, setFormCbo] = useState<string>("");
   const [instrumentoSelecionado, setInstrumentoSelecionado] = useState<string>("BPA-C");
   const [idadePacienteInformada, setIdadePacienteInformada] = useState<string>("");
+
+  // Lançamento em lote de pacientes (mesmo procedimento BPA-I para vários pacientes)
+  const [lotePacientes, setLotePacientes] = useState<Paciente[]>([]);
+  const [loteBuscaId, setLoteBuscaId] = useState<string | number>("");
+  const [loteBuscaObj, setLoteBuscaObj] = useState<Paciente | null>(null);
+  const [loteBuscaKey, setLoteBuscaKey] = useState<number>(0);
 
   // Autocomplete Procedimento SIGTAP
   const [buscaProcTexto, setBuscaProcTexto] = useState<string>("");
@@ -223,6 +233,11 @@ export default function ProducaoProfissional() {
   // A trava apenas de unidade/PSF não limita os profissionais disponíveis.
   const medicosFormulario = medicos;
   const isProfissionalLogado = Boolean(user?.medico_id);
+  const ehAdminProducao = Boolean(
+    user?.is_superuser || can("usuarios") || can("cfg_geral")
+  );
+  // Profissional vinculado ao próprio cadastro não vê valores financeiros.
+  const ocultarValores = isProfissionalLogado && !ehAdminProducao;
   const profissionalLogadoObj = useMemo(
     () => medicos.find((m) => m.id === Number(user?.medico_id)) ?? null,
     [medicos, user?.medico_id]
@@ -393,7 +408,54 @@ export default function ProducaoProfissional() {
     }
   };
 
-  // Abre Modal para Novo Lançamento
+  function adicionarPacienteLote(p: Paciente | null) {
+    if (!p) return;
+    if (lotePacientes.some((x) => x.id === p.id)) {
+      setErroForm(`O paciente ${p.nome} já foi adicionado ao lote.`);
+    } else {
+      setLotePacientes((atual) => [...atual, p]);
+      setErroForm("");
+    }
+    setLoteBuscaId("");
+    setLoteBuscaObj(null);
+    setLoteBuscaKey((k) => k + 1);
+  }
+
+  function removerPacienteLote(id: number) {
+    setLotePacientes((atual) => atual.filter((p) => p.id !== id));
+  }
+
+  function pacienteLotePayload(p: Paciente): ProducaoLotePaciente {
+    const cpf = (p.cpf || "").replace(/\D/g, "");
+    const cns = (p.cns || "").replace(/\D/g, "");
+    const sexo = (p.sexo || "").toUpperCase().startsWith("F")
+      ? "F"
+      : (p.sexo || "").trim()
+        ? "M"
+        : "";
+    return {
+      paciente_id: p.id,
+      paciente_nome: p.nome || "",
+      paciente_cpf: cpf,
+      paciente_cns: cns,
+      paciente_sexo: sexo,
+      paciente_data_nascimento: p.nascimento || null,
+      paciente_municipio_ibge: p.municipio || "",
+      paciente_raca_cor: pacienteRacaCor || "01",
+      paciente_etnia: pacienteRacaCor === "05" ? pacienteEtnia.trim() : "",
+      paciente_nacionalidade: pacienteNacionalidade.trim() || "010",
+      carater_atendimento: caraterAtendimento || "01",
+      paciente_cep: (p.cep || "").replace(/\D/g, ""),
+      paciente_logradouro: p.endereco || "",
+      paciente_numero: p.endereco_numero || "",
+      paciente_complemento: p.complemento || "",
+      paciente_bairro: p.bairro || "",
+      paciente_telefone: (p.telefone || "").replace(/\D/g, ""),
+      paciente_situacao_rua: pacienteSituacaoRua ? "S" : "N",
+      paciente_sem_cpf: cpf ? "N" : "S",
+    };
+  }
+
   const abrirNovoLancamento = () => {
     setEditandoId(null);
     setErroForm("");
@@ -429,6 +491,9 @@ export default function ProducaoProfissional() {
     setNumeroAutorizacao("");
     setServicoCodigo("");
     setClassificacaoCodigo("");
+    setLotePacientes([]);
+    setLoteBuscaId("");
+    setLoteBuscaObj(null);
 
     // Mantém médico e unidade atuais ou do user
     if (!formMedicoId && user?.medico_id) setFormMedicoId(user.medico_id);
@@ -453,6 +518,9 @@ export default function ProducaoProfissional() {
     setModoLancamento(
       (prod.origem || "").toUpperCase().includes("GRUPO") ? "grupo" : "individual",
     );
+    setLotePacientes([]);
+    setLoteBuscaId("");
+    setLoteBuscaObj(null);
     setFormCbo(prod.cbo_codigo);
     setInstrumentoSelecionado(prod.instrumento_registro || "BPA-C");
     setIdadePacienteInformada(
@@ -549,6 +617,138 @@ export default function ProducaoProfissional() {
       setErroForm(
         "Lançamento em grupo/coletivo é exclusivo de procedimentos BPA-C (produção consolidada). Selecione outro procedimento ou volte ao modo individual.",
       );
+      return;
+    }
+
+    if (modoLancamento === "lote") {
+      if (!ehBpaI) {
+        setErroForm(
+          "O lançamento em lote de pacientes é exclusivo de procedimentos BPA-I (individualizados). Selecione outro procedimento.",
+        );
+        return;
+      }
+      if (lotePacientes.length === 0) {
+        setErroForm("Adicione ao menos um paciente ao lote.");
+        return;
+      }
+      if (pacienteRacaCor === "05" && !pacienteEtnia.trim()) {
+        setErroForm("Código da Etnia Indígena é obrigatório quando Raça/Cor é 05 (Indígena).");
+        return;
+      }
+      if (procSelecionado.exige_cid && !cidSelecionado.trim()) {
+        setErroForm("Este procedimento exige a informação do CID-10.");
+        return;
+      }
+      if (procSelecionado.exige_servico && (!servicoCodigo.trim() || !classificacaoCodigo.trim())) {
+        setErroForm("Este procedimento exige a seleção de Serviço e Classificação (CNES).");
+        return;
+      }
+
+      const problemas: string[] = [];
+      const sexoProc = (procSelecionado.sexo || "").toUpperCase();
+      const idadeMin = procSelecionado.idade_max > 150
+        ? Math.floor(procSelecionado.idade_min / 12)
+        : procSelecionado.idade_min;
+      const idadeMax = procSelecionado.idade_max > 150
+        ? Math.floor(procSelecionado.idade_max / 12)
+        : procSelecionado.idade_max;
+      for (const p of lotePacientes) {
+        const nome = (p.nome || "").trim();
+        const cpf = (p.cpf || "").replace(/\D/g, "");
+        const cns = (p.cns || "").replace(/\D/g, "");
+        const sexo = (p.sexo || "").toUpperCase().startsWith("F")
+          ? "F"
+          : (p.sexo || "").trim()
+            ? "M"
+            : "";
+        if (!nome) {
+          problemas.push(`Paciente #${p.id || "?"}: nome não informado.`);
+          continue;
+        }
+        if (!p.nascimento) {
+          problemas.push(`${nome}: data de nascimento não informada.`);
+          continue;
+        }
+        if (!cpf && !cns) {
+          problemas.push(`${nome}: informe CPF ou CNS.`);
+          continue;
+        }
+        if (procSelecionado.exige_cpf && !cpf && cns.length !== 15) {
+          problemas.push(`${nome}: o procedimento exige CPF válido ou CNS de 15 dígitos.`);
+          continue;
+        }
+        if (sexo !== "M" && sexo !== "F") {
+          problemas.push(`${nome}: sexo não informado no cadastro.`);
+          continue;
+        }
+        if (sexoProc === "M" && sexo !== "M") {
+          problemas.push(`${nome}: procedimento exclusivo do sexo masculino.`);
+          continue;
+        }
+        if (sexoProc === "F" && sexo !== "F") {
+          problemas.push(`${nome}: procedimento exclusivo do sexo feminino.`);
+          continue;
+        }
+        const idade = calcularIdadeAnos(p.nascimento, formDataAtendimento);
+        if (procSelecionado.idade_max > 0 && (idade < idadeMin || idade > idadeMax)) {
+          problemas.push(
+            `${nome}: idade ${idade} anos fora da faixa permitida (${idadeMin} a ${idadeMax} anos).`,
+          );
+        }
+      }
+      if (problemas.length > 0) {
+        setErroForm(
+          problemas.slice(0, 4).join(" ") +
+            (problemas.length > 4 ? ` E mais ${problemas.length - 4} paciente(s) com pendência.` : ""),
+        );
+        return;
+      }
+
+      setSalvando(true);
+      try {
+        const resultado = await criarProducoesAmbulatoriaisLote({
+          medico_id: Number(formMedicoId),
+          unidade_saude_id: Number(formUnidadeId),
+          equipe_id: formEquipeId ? Number(formEquipeId) : null,
+          procedimento_id: procSelecionado.id,
+          procedimento_codigo: procSelecionado.codigo,
+          procedimento_nome: procSelecionado.descricao,
+          cbo_codigo: formCbo,
+          competencia,
+          data_atendimento: formDataAtendimento,
+          instrumento_registro: "BPA-I",
+          quantidade: Number(formQuantidade),
+          cid10: cidSelecionado.trim(),
+          numero_autorizacao: numeroAutorizacao.trim(),
+          servico_codigo: servicoCodigo.trim(),
+          classificacao_codigo: classificacaoCodigo.trim(),
+          origem: "LANCAMENTO_LOTE",
+          pacientes: lotePacientes.map(pacienteLotePayload),
+        });
+        setMensagemSucesso(
+          `${resultado.total} produção(ões) lançada(s) em lote para o procedimento ${procSelecionado.codigo}.`,
+        );
+        if (resultado.ids?.length) {
+          notificarUndo({
+            titulo: `${resultado.total} produções lançadas em lote`,
+            descricao: "Clique em Desfazer para remover todos os lançamentos deste lote.",
+            onUndo: async () => {
+              for (const id of resultado.ids) {
+                await excluirProducaoAmbulatorial(id);
+              }
+              await recarregarDados();
+            },
+          });
+        }
+        setLotePacientes([]);
+        setModalAberto(false);
+        setTimeout(() => setMensagemSucesso(""), 4000);
+        await recarregarDados();
+      } catch (err) {
+        setErroForm(msgErro(err, "Falha ao salvar o lote de produção ambulatorial."));
+      } finally {
+        setSalvando(false);
+      }
       return;
     }
 
@@ -814,7 +1014,7 @@ export default function ProducaoProfissional() {
       </div>
 
       {/* Cards de Resumo da Competência */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${ocultarValores ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}>
         <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
           <div className="p-3 bg-sky-50 text-sky-600 rounded-xl">
             <FileText className="h-5 w-5" />
@@ -833,20 +1033,22 @@ export default function ProducaoProfissional() {
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
-          <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-            <Coins className="h-5 w-5" />
+        {!ocultarValores && (
+          <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
+            <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+              <Coins className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
+                Valor Faturado Estimado
+              </p>
+              <p className="text-xl font-bold text-emerald-700">
+                {formatarMoeda(resumo?.valor_total)}
+              </p>
+              <p className="text-[11px] text-sus-900/50">Tabela Unificada DATASUS</p>
+            </div>
           </div>
-          <div>
-            <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
-              Valor Faturado Estimado
-            </p>
-            <p className="text-xl font-bold text-emerald-700">
-              {formatarMoeda(resumo?.valor_total)}
-            </p>
-            <p className="text-[11px] text-sus-900/50">Tabela Unificada DATASUS</p>
-          </div>
-        </div>
+        )}
 
         <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
           <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
@@ -858,11 +1060,15 @@ export default function ProducaoProfissional() {
             </p>
             <div className="flex items-center justify-between text-xs mt-1">
               <span className="font-medium text-sus-900">BPA-C: {resumo?.total_bpac ?? 0}</span>
-              <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpac)}</span>
+              {!ocultarValores && (
+                <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpac)}</span>
+              )}
             </div>
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-teal">BPA-I: {resumo?.total_bpai ?? 0}</span>
-              <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpai)}</span>
+              {!ocultarValores && (
+                <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpai)}</span>
+              )}
             </div>
           </div>
         </div>
@@ -1030,15 +1236,19 @@ export default function ProducaoProfissional() {
                 <th className="py-3 px-4">Paciente (BPA-I)</th>
                 <th className="py-3 px-4">Digitado por</th>
                 <th className="py-3 px-3 text-right">Qtd</th>
-                <th className="py-3 px-3 text-right">Unitário</th>
-                <th className="py-3 px-4 text-right">Total</th>
+                {!ocultarValores && (
+                  <>
+                    <th className="py-3 px-3 text-right">Unitário</th>
+                    <th className="py-3 px-4 text-right">Total</th>
+                  </>
+                )}
                 <th className="py-3 px-4 text-center">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-sus-900/5">
               {producoes.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-sus-900/40">
+                  <td colSpan={ocultarValores ? 9 : 11} className="py-12 text-center text-sus-900/40">
                     {carregando ? (
                       <div className="flex flex-col items-center gap-2">
                         <RefreshCw className="h-6 w-6 animate-spin text-teal" />
@@ -1121,12 +1331,16 @@ export default function ProducaoProfissional() {
                       <td className="py-3 px-3 text-right font-bold text-sus-950 whitespace-nowrap">
                         {p.quantidade}
                       </td>
-                      <td className="py-3 px-3 text-right text-sus-900/70 whitespace-nowrap">
-                        {formatarMoeda(p.valor_unitario)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-bold text-emerald-700 whitespace-nowrap">
-                        {formatarMoeda(p.valor_total)}
-                      </td>
+                      {!ocultarValores && (
+                        <>
+                          <td className="py-3 px-3 text-right text-sus-900/70 whitespace-nowrap">
+                            {formatarMoeda(p.valor_unitario)}
+                          </td>
+                          <td className="py-3 px-4 text-right font-bold text-emerald-700 whitespace-nowrap">
+                            {formatarMoeda(p.valor_total)}
+                          </td>
+                        </>
+                      )}
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
@@ -1156,6 +1370,7 @@ export default function ProducaoProfissional() {
 
       {/* MODAL DE NOVO LANÇAMENTO / EDIÇÃO */}
       <Modal
+        ref={modalRef}
         aberto={modalAberto}
         onClose={() => setModalAberto(false)}
         titulo={
@@ -1166,7 +1381,29 @@ export default function ProducaoProfissional() {
         }
         descricao={`Competência Ativa: ${formatarCompetenciaVisual(competencia)}`}
         tamanho="full"
-        isDirty={Boolean(buscaProcTexto || procSelecionado || pacienteId || pacienteNome || cidSelecionado)}
+        isDirty={Boolean(
+          buscaProcTexto ||
+            procSelecionado ||
+            pacienteId ||
+            pacienteNome ||
+            pacienteCpf ||
+            pacienteCns ||
+            cidSelecionado ||
+            lotePacientes.length ||
+            loteBuscaObj ||
+            formQuantidade !== 1 ||
+            formDataAtendimento !== new Date().toISOString().split("T")[0] ||
+            formEquipeId ||
+            idadePacienteInformada.trim() ||
+            numeroAutorizacao.trim() ||
+            servicoCodigo.trim() ||
+            classificacaoCodigo.trim() ||
+            pacienteRacaCor !== "01" ||
+            pacienteEtnia.trim() ||
+            pacienteNacionalidade !== "010" ||
+            caraterAtendimento !== "01" ||
+            pacienteSituacaoRua,
+        )}
       >
             {/* Formulário */}
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -1178,10 +1415,11 @@ export default function ProducaoProfissional() {
                   </p>
                 </div>
                 <div className="inline-flex rounded-xl border border-sus-900/15 bg-white p-0.5">
-                  {([
+                  {(([
                     { id: "individual", label: "Individual" },
                     { id: "grupo", label: "Grupo / Coletivo" },
-                  ] as const).map((m) => (
+                    ...(editandoId ? [] : [{ id: "lote", label: "Lote de Pacientes" }]),
+                  ]) as { id: "individual" | "grupo" | "lote"; label: string }[]).map((m) => (
                     <button
                       key={m.id}
                       type="button"
@@ -1204,6 +1442,22 @@ export default function ProducaoProfissional() {
                     Informe a quantidade total de participantes/atendimentos no campo “Quantidade de Procedimentos”.
                     O registro será gravado com origem <strong>LANCAMENTO_GRUPO</strong> e instrumento BPA-C.
                   </p>
+                </div>
+              )}
+              {modoLancamento === "lote" && (
+                <div className="rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-2.5 text-xs text-teal-950">
+                  <p className="font-bold">Lançamento em lote de pacientes ativo</p>
+                  <p className="mt-0.5 text-[11px]">
+                    O mesmo procedimento BPA-I será gravado para cada paciente adicionado.
+                    Todos passam pelas mesmas validações do SIGTAP/SIA e, se um falhar,
+                    o lote inteiro é cancelado. A quantidade informada vale para cada paciente.
+                  </p>
+                </div>
+              )}
+              {modoLancamento === "lote" && instrumentoSelecionado !== "BPA-I" && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  O lote de pacientes exige um procedimento <strong>BPA-I</strong> (individualizado).
+                  Selecione um procedimento compatível e confirme o instrumento BPA-I.
                 </div>
               )}
               {erroForm && (
@@ -1390,7 +1644,9 @@ export default function ProducaoProfissional() {
                           <p className="text-sus-900 mt-0.5">{item.descricao}</p>
                         </div>
                         <div className="text-right whitespace-nowrap shrink-0">
-                          <p className="font-bold text-emerald-700">{formatarMoeda(item.valor_total)}</p>
+                          {!ocultarValores && (
+                            <p className="font-bold text-emerald-700">{formatarMoeda(item.valor_total)}</p>
+                          )}
                           <p className="text-[10px] text-sus-900/50">{item.pontos} pts</p>
                         </div>
                       </button>
@@ -1443,9 +1699,11 @@ export default function ProducaoProfissional() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-4 text-sus-900/80">
-                        <span>
-                          Valor SUS: <strong className="text-emerald-700">{formatarMoeda(procSelecionado.valor_total)}</strong>
-                        </span>
+                        {!ocultarValores && (
+                          <span>
+                            Valor SUS: <strong className="text-emerald-700">{formatarMoeda(procSelecionado.valor_total)}</strong>
+                          </span>
+                        )}
                         <span>
                           Sexo: <strong>{procSelecionado.sexo === "I" ? "Ambos" : procSelecionado.sexo}</strong>
                         </span>
@@ -1520,7 +1778,9 @@ export default function ProducaoProfissional() {
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
                     {modoLancamento === "grupo"
                       ? "Quantidade de participantes / atendimentos do grupo *"
-                      : "Quantidade de Procedimentos *"}
+                      : modoLancamento === "lote"
+                        ? "Quantidade por paciente *"
+                        : "Quantidade de Procedimentos *"}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -1584,7 +1844,7 @@ export default function ProducaoProfissional() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-teal font-bold text-xs uppercase tracking-wide">
                       <Users className="h-4 w-4" />
-                      <span>Identificação Obrigatória do Paciente (BPA-I)</span>
+                      <span>{modoLancamento === "lote" ? "Pacientes do Lote (BPA-I)" : "Identificação Obrigatória do Paciente (BPA-I)"}</span>
                     </div>
                     <label className="flex items-center gap-1.5 text-xs font-semibold text-sus-900 cursor-pointer">
                       <input
@@ -1597,6 +1857,71 @@ export default function ProducaoProfissional() {
                     </label>
                   </div>
 
+                  {modoLancamento === "lote" ? (
+                    <div className="space-y-3">
+                      <BuscaPacienteAutocomplete
+                        key={loteBuscaKey}
+                        pacienteId={loteBuscaId}
+                        pacienteInicial={loteBuscaObj}
+                        onSelect={adicionarPacienteLote}
+                        label="Adicionar paciente ao lote"
+                        placeholder="Digite nome, CPF ou CNS e clique no paciente para adicionar…"
+                        obrigatorio={false}
+                      />
+                      <p className="text-[11px] text-ink/60">
+                        Selecione quantos pacientes precisar. O mesmo procedimento, data, unidade,
+                        CBO, CID e serviço serão aplicados a todos.
+                      </p>
+                      {lotePacientes.length > 0 ? (
+                        <div className="overflow-hidden rounded-xl border border-teal/20 bg-white">
+                          <div className="flex items-center justify-between border-b border-sus-900/10 bg-teal/5 px-3 py-2 text-xs">
+                            <span className="font-bold text-sus-950">
+                              {lotePacientes.length} paciente(s) no lote
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setLotePacientes([])}
+                              className="font-semibold text-red-600 hover:text-red-700"
+                            >
+                              Limpar lista
+                            </button>
+                          </div>
+                          <div className="max-h-56 divide-y divide-sus-900/5 overflow-y-auto">
+                            {lotePacientes.map((p) => {
+                              const cpf = (p.cpf || "").replace(/\D/g, "");
+                              const cns = (p.cns || "").replace(/\D/g, "");
+                              const sexo = (p.sexo || "").toUpperCase().startsWith("F") ? "F" : p.sexo || "—";
+                              return (
+                                <div key={p.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                                  <div className="min-w-0">
+                                    <p className="truncate font-bold text-sus-950">{p.nome}</p>
+                                    <p className="text-[10px] text-ink/60">
+                                      {cpf ? `CPF ${cpf}` : cns ? `CNS ${cns}` : "Sem CPF/CNS"}
+                                      {p.nascimento ? ` · Nasc. ${p.nascimento.split("-").reverse().join("/")}` : ""}
+                                      {` · Sexo ${sexo}`}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => removerPacienteLote(p.id)}
+                                    className="rounded-lg p-1.5 text-ink/50 hover:bg-red-50 hover:text-red-600"
+                                    title={`Remover ${p.nome}`}
+                                  >
+                                    <X className="h-4 w-4" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="rounded-xl border border-dashed border-sus-900/15 bg-white/60 px-3 py-4 text-center text-xs text-ink/50">
+                          Nenhum paciente adicionado ao lote ainda.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
                   {/* Busca Paciente Unificada do PEC */}
                   <BuscaPacienteAutocomplete
                     pacienteId={pacienteId}
@@ -1679,6 +2004,9 @@ export default function ProducaoProfissional() {
                       />
                     </div>
                   </div>
+
+                    </>
+                  )}
 
                   {/* Raça/Cor, Etnia, Nacionalidade e Caráter de Atendimento */}
                   <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -1881,7 +2209,8 @@ export default function ProducaoProfissional() {
                     </div>
                   )}
 
-                  {/* Endereço e Contato para BPA-I */}
+                  {/* Endereço e Contato para BPA-I (apenas lançamento individual) */}
+                  {modoLancamento !== "lote" && (
                   <div className="pt-1 border-t border-teal/15 space-y-2.5">
                     <p className="text-[11px] font-bold text-sus-900/75 uppercase tracking-wide">
                       Endereço e Contato do Paciente (Layout BPA-I)
@@ -1939,22 +2268,34 @@ export default function ProducaoProfissional() {
                       />
                     </div>
                   </div>
+                  )}
                 </div>
               )}
 
               {/* Rodapé com Cálculo Total e Botões */}
               <div className="pt-3 border-t border-sus-900/10 flex items-center justify-between">
-                <div>
-                  <p className="text-[11px] text-sus-900/50">Valor Financeiro Total Previsto:</p>
-                  <p className="text-lg font-bold text-emerald-700">
-                    {formatarMoeda((procSelecionado?.valor_total || 0) * formQuantidade)}
-                  </p>
-                </div>
+                {ocultarValores ? (
+                  <div>
+                    <p className="text-[11px] text-sus-900/50">
+                      {modoLancamento === "lote" ? "Pacientes no lote" : "Procedimentos"}
+                    </p>
+                    <p className="text-lg font-bold text-sus-950">
+                      {modoLancamento === "lote" ? lotePacientes.length : formQuantidade}
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <p className="text-[11px] text-sus-900/50">Valor Financeiro Total Previsto:</p>
+                    <p className="text-lg font-bold text-emerald-700">
+                      {formatarMoeda((procSelecionado?.valor_total || 0) * formQuantidade)}
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setModalAberto(false)}
+                    onClick={() => modalRef.current?.fecharProtegido()}
                     className="px-4 py-2 text-xs font-semibold rounded-xl text-sus-900/70 hover:bg-sus-900/5 transition-colors"
                   >
                     Cancelar
