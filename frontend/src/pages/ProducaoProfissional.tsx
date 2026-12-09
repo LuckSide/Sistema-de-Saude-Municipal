@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import MonthPicker from "../components/MonthPicker";
+import { Combobox } from "../components/ui/combobox";
 import Modal from "../components/ui/Modal";
 import type { ModalHandle } from "../components/ui/Modal";
 import { useUndo } from "../components/UndoToast";
@@ -40,6 +41,7 @@ import api, {
   listarUnidades,
   msgErro,
   obterResumoProducaoAmbulatorial,
+  sigtapCbos,
   type Cid10Item,
   type EquipeSaude,
   type Medico,
@@ -49,6 +51,7 @@ import api, {
   type ProducaoAmbulatorialIn,
   type ProducaoLotePaciente,
   type ResumoCompetenciaProducao,
+  type SigtapCbo,
   type UnidadeSaude,
 } from "../services/api";
 
@@ -104,6 +107,8 @@ export default function ProducaoProfissional() {
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
   const [equipes, setEquipes] = useState<EquipeSaude[]>([]);
+  const [cbosCatalogo, setCbosCatalogo] = useState<SigtapCbo[]>([]);
+  const [carregandoCbos, setCarregandoCbos] = useState<boolean>(false);
 
   // Filtros ativos da tabela
   const [medicoFiltroId, setMedicoFiltroId] = useState<number | "">("");
@@ -219,6 +224,29 @@ export default function ProducaoProfissional() {
     carregarAuxiliares();
   }, [user]);
 
+  // Catálogo de ocupações CBO (SIGTAP) para o seletor pesquisável do lançamento.
+  // Carregado sob demanda (ao abrir o modal) e uma única vez.
+  const cbosTentouCarregarRef = useRef(false);
+  useEffect(() => {
+    if (!modalAberto || cbosTentouCarregarRef.current || cbosCatalogo.length > 0) return;
+    cbosTentouCarregarRef.current = true;
+    let vivo = true;
+    setCarregandoCbos(true);
+    sigtapCbos("", undefined, undefined, undefined, 5000, false)
+      .then((lista) => {
+        if (vivo) setCbosCatalogo(lista);
+      })
+      .catch(() => {
+        if (vivo) setCbosCatalogo([]);
+      })
+      .finally(() => {
+        if (vivo) setCarregandoCbos(false);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [modalAberto, cbosCatalogo.length]);
+
   // Se o médico do formulário mudar, atualiza o CBO padrão
   useEffect(() => {
     if (formMedicoId) {
@@ -248,6 +276,73 @@ export default function ProducaoProfissional() {
     if (!formUnidadeId) return equipes;
     return equipes.filter((eq) => eq.unidade_saude_id === Number(formUnidadeId));
   }, [equipes, formUnidadeId]);
+
+  // Ao trocar de unidade, limpa a equipe vinculada que não pertence à nova unidade.
+  useEffect(() => {
+    if (!formEquipeId || equipes.length === 0) return;
+    if (!equipesDisponiveisForm.some((eq) => eq.id === Number(formEquipeId))) {
+      setFormEquipeId("");
+    }
+  }, [equipes, equipesDisponiveisForm, formEquipeId]);
+
+  // Opções pesquisáveis dos campos do lançamento (padrão Combobox do sistema)
+  const opcoesMedicoForm = useMemo(
+    () =>
+      medicosFormulario.map((m) => ({
+        value: String(m.id),
+        label: m.nome,
+        sub: m.crm
+          ? `${m.conselho_tipo || "CRM"} ${m.crm}${m.cbo_codigo ? ` · CBO ${m.cbo_codigo}` : ""}`
+          : m.cbo_codigo
+            ? `CBO ${m.cbo_codigo}${m.cbo_descricao ? ` · ${m.cbo_descricao}` : ""}`
+            : undefined,
+        keywords: `${m.nome} ${m.crm || ""} ${m.cbo_codigo || ""} ${m.cbo_descricao || ""} ${m.especialidades || ""}`,
+      })),
+    [medicosFormulario]
+  );
+
+  const opcoesCboForm = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const c of cbosCatalogo) {
+      const codigo = (c.cbo || "").trim();
+      if (codigo && !mapa.has(codigo)) mapa.set(codigo, c.descricao || "");
+    }
+    for (const m of medicosFormulario) {
+      const codigo = (m.cbo_codigo || "").trim();
+      if (codigo && !mapa.has(codigo)) mapa.set(codigo, m.cbo_descricao || "");
+    }
+    const atual = (formCbo || "").trim();
+    if (atual && !mapa.has(atual)) mapa.set(atual, "");
+    return Array.from(mapa.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([codigo, descricao]) => ({
+        value: codigo,
+        label: descricao ? `${codigo} — ${descricao}` : `CBO ${codigo}`,
+        keywords: `${codigo} ${descricao}`,
+      }));
+  }, [cbosCatalogo, medicosFormulario, formCbo]);
+
+  const opcoesUnidadeForm = useMemo(
+    () =>
+      unidades.map((u) => ({
+        value: String(u.id),
+        label: u.nome,
+        sub: u.cnes ? `CNES ${u.cnes}` : undefined,
+        keywords: `${u.nome} ${u.cnes || ""} ${u.bairro || ""}`,
+      })),
+    [unidades]
+  );
+
+  const opcoesEquipeForm = useMemo(
+    () =>
+      equipesDisponiveisForm.map((eq) => ({
+        value: String(eq.id),
+        label: eq.nome_equipe,
+        sub: eq.ine ? `INE ${eq.ine}` : undefined,
+        keywords: `${eq.nome_equipe} ${eq.ine || ""} ${eq.tipo_equipe || ""} ${eq.area || ""}`,
+      })),
+    [equipesDisponiveisForm]
+  );
 
   // 2. Busca lista de produções e resumo quando mudam os filtros
   const recarregarDados = async () => {
@@ -595,6 +690,10 @@ export default function ProducaoProfissional() {
     }
     if (!formUnidadeId) {
       setErroForm("Selecione a unidade de saúde.");
+      return;
+    }
+    if (!formCbo.trim()) {
+      setErroForm("Informe o CBO executante.");
       return;
     }
     if (!procSelecionado) {
@@ -1013,27 +1112,27 @@ export default function ProducaoProfissional() {
         </div>
       </div>
 
-      {/* Cards de Resumo da Competência */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${ocultarValores ? "lg:grid-cols-3" : "lg:grid-cols-4"}`}>
-        <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
-          <div className="p-3 bg-sky-50 text-sky-600 rounded-xl">
-            <FileText className="h-5 w-5" />
+      {/* Cards de Resumo da Competência (ocultos para o profissional não-admin) */}
+      {!ocultarValores && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4">
+          <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
+            <div className="p-3 bg-sky-50 text-sky-600 rounded-xl">
+              <FileText className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
+                Total de Atos
+              </p>
+              <p className="text-xl font-bold text-sus-950">
+                {resumo?.total_procedimentos ?? 0}{" "}
+                <span className="text-xs font-normal text-sus-900/50">procedimentos</span>
+              </p>
+              <p className="text-[11px] text-sus-900/50">
+                {resumo?.total_lancamentos ?? 0} registros gravados
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
-              Total de Atos
-            </p>
-            <p className="text-xl font-bold text-sus-950">
-              {resumo?.total_procedimentos ?? 0}{" "}
-              <span className="text-xs font-normal text-sus-900/50">procedimentos</span>
-            </p>
-            <p className="text-[11px] text-sus-900/50">
-              {resumo?.total_lancamentos ?? 0} registros gravados
-            </p>
-          </div>
-        </div>
 
-        {!ocultarValores && (
           <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
             <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
               <Coins className="h-5 w-5" />
@@ -1048,49 +1147,45 @@ export default function ProducaoProfissional() {
               <p className="text-[11px] text-sus-900/50">Tabela Unificada DATASUS</p>
             </div>
           </div>
-        )}
 
-        <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
-          <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
-            <Layers className="h-5 w-5" />
-          </div>
-          <div className="flex-1">
-            <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
-              Distribuição BPA
-            </p>
-            <div className="flex items-center justify-between text-xs mt-1">
-              <span className="font-medium text-sus-900">BPA-C: {resumo?.total_bpac ?? 0}</span>
-              {!ocultarValores && (
+          <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
+            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
+              <Layers className="h-5 w-5" />
+            </div>
+            <div className="flex-1">
+              <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
+                Distribuição BPA
+              </p>
+              <div className="flex items-center justify-between text-xs mt-1">
+                <span className="font-medium text-sus-900">BPA-C: {resumo?.total_bpac ?? 0}</span>
                 <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpac)}</span>
-              )}
-            </div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-teal">BPA-I: {resumo?.total_bpai ?? 0}</span>
-              {!ocultarValores && (
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-teal">BPA-I: {resumo?.total_bpai ?? 0}</span>
                 <span className="text-sus-900/60">{formatarMoeda(resumo?.valor_bpai)}</span>
-              )}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
+            <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
+              <UserCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
+                Cobertura
+              </p>
+              <p className="text-xl font-bold text-sus-950">
+                {resumo?.total_profissionais ?? 0}{" "}
+                <span className="text-xs font-normal text-sus-900/50">profissionais</span>
+              </p>
+              <p className="text-[11px] text-sus-900/50">
+                em {resumo?.total_unidades ?? 0} unidades de atendimento
+              </p>
             </div>
           </div>
         </div>
-
-        <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">
-          <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
-            <UserCheck className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-xs text-sus-900/60 font-semibold uppercase tracking-wider">
-              Cobertura
-            </p>
-            <p className="text-xl font-bold text-sus-950">
-              {resumo?.total_profissionais ?? 0}{" "}
-              <span className="text-xs font-normal text-sus-900/50">profissionais</span>
-            </p>
-            <p className="text-[11px] text-sus-900/50">
-              em {resumo?.total_unidades ?? 0} unidades de atendimento
-            </p>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Barra de Filtros da Produção */}
       <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs space-y-3">
@@ -1483,19 +1578,16 @@ export default function ProducaoProfissional() {
                       )}
                     </div>
                   ) : (
-                    <select
-                      value={formMedicoId}
-                      onChange={(e) => setFormMedicoId(e.target.value ? Number(e.target.value) : "")}
-                      className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
-                      required
-                    >
-                      <option value="">Selecione o profissional…</option>
-                      {medicosFormulario.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.nome} ({m.crm ? `CRM ${m.crm}` : m.cbo_codigo || "Profissional"})
-                        </option>
-                      ))}
-                    </select>
+                    <Combobox
+                      value={formMedicoId ? String(formMedicoId) : ""}
+                      onChange={(v) => setFormMedicoId(v ? Number(v) : "")}
+                      options={opcoesMedicoForm}
+                      placeholder="Selecione ou pesquise o profissional…"
+                      searchPlaceholder="Buscar por nome, CRM, CBO ou especialidade…"
+                      emptyText="Nenhum profissional encontrado"
+                      showAll={false}
+                      inputClassName="h-[38px] py-2 text-xs border-sus-900/20"
+                    />
                   )}
                 </div>
 
@@ -1503,14 +1595,16 @@ export default function ProducaoProfissional() {
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
                     CBO Executante *
                   </label>
-                  <input
-                    type="text"
+                  <Combobox
                     value={formCbo}
-                    onChange={(e) => setFormCbo(e.target.value)}
-                    placeholder="Ex: 225125"
-                    maxLength={10}
-                    className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
-                    required
+                    onChange={(v) => setFormCbo(v)}
+                    options={opcoesCboForm}
+                    placeholder={carregandoCbos ? "Carregando ocupações CBO…" : "Selecione ou pesquise a ocupação…"}
+                    searchPlaceholder="Buscar CBO por código ou ocupação…"
+                    emptyText="Nenhum CBO encontrado"
+                    showAll={false}
+                    disabled={carregandoCbos && opcoesCboForm.length === 0}
+                    inputClassName="h-[38px] py-2 text-xs border-sus-900/20"
                   />
                 </div>
               </div>
@@ -1521,37 +1615,33 @@ export default function ProducaoProfissional() {
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
                     Unidade de Saúde (CNES) *
                   </label>
-                  <select
-                    value={formUnidadeId}
-                    onChange={(e) => setFormUnidadeId(e.target.value ? Number(e.target.value) : "")}
-                    className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
-                    required
-                  >
-                    <option value="">Selecione a unidade…</option>
-                    {unidades.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.nome} {u.cnes ? `(CNES ${u.cnes})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <Combobox
+                    value={formUnidadeId ? String(formUnidadeId) : ""}
+                    onChange={(v) => setFormUnidadeId(v ? Number(v) : "")}
+                    options={opcoesUnidadeForm}
+                    placeholder="Selecione ou pesquise a unidade…"
+                    searchPlaceholder="Buscar por nome ou CNES…"
+                    emptyText="Nenhuma unidade encontrada"
+                    showAll={false}
+                    inputClassName="h-[38px] py-2 text-xs border-sus-900/20"
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
                     Equipe de Saúde (INE Opcional)
                   </label>
-                  <select
-                    value={formEquipeId}
-                    onChange={(e) => setFormEquipeId(e.target.value ? Number(e.target.value) : "")}
-                    className="w-full text-xs font-medium rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
-                  >
-                    <option value="">Sem vínculo de equipe (UBS Geral)</option>
-                    {equipesDisponiveisForm.map((eq) => (
-                      <option key={eq.id} value={eq.id}>
-                        {eq.nome_equipe} {eq.ine ? `(INE ${eq.ine})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <Combobox
+                    value={formEquipeId ? String(formEquipeId) : ""}
+                    onChange={(v) => setFormEquipeId(v ? Number(v) : "")}
+                    options={opcoesEquipeForm}
+                    placeholder="Sem vínculo de equipe (UBS Geral)"
+                    searchPlaceholder="Buscar por nome da equipe ou INE…"
+                    emptyText="Nenhuma equipe encontrada para a unidade"
+                    showAll={true}
+                    allLabel="Sem vínculo de equipe (UBS Geral)"
+                    inputClassName="h-[38px] py-2 text-xs border-sus-900/20"
+                  />
                 </div>
               </div>
 

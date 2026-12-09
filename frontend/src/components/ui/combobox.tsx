@@ -30,6 +30,7 @@ export function Combobox({
   showAll = true,
   allLabel = "Todos",
   className,
+  inputClassName,
   disabled = false,
 }: {
   value: string;
@@ -41,6 +42,7 @@ export function Combobox({
   showAll?: boolean;
   allLabel?: string;
   className?: string;
+  inputClassName?: string;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -167,7 +169,8 @@ export function Combobox({
         className={cn(
           "combo-input w-full h-11 rounded-xl border border-sus-900/15 bg-white pl-3.5 pr-10 py-2.5 text-sm text-ink outline-none transition cursor-pointer",
           "placeholder:text-ink/60 focus:border-sus-700 focus-visible:ring-2 focus-visible:ring-sus-700/20",
-          disabled && "cursor-not-allowed bg-sand/30 opacity-60"
+          disabled && "cursor-not-allowed bg-sand/30 opacity-60",
+          inputClassName
         )}
       />
       <ChevronDown
