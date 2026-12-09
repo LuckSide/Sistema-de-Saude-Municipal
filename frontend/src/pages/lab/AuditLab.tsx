@@ -3,8 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   AlertTriangle,
+  ArrowRight,
   FileSearch,
   FileCheck,
+  Minus,
+  Plus,
   Send,
   X,
   Check,
@@ -28,11 +31,68 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
+import { useConfirm } from "../../components/ConfirmDialog";
 import AuditoriaLaudos from "./AuditoriaLaudos";
 
 const STATUS = ["pendente_conferencia", "aprovado", "divergente", "aguardando_autorizacao_sec"];
 
+type ItemAjuste = {
+  item_id?: number | null;
+  sigtap_id?: number | null;
+  codigo?: string;
+  descricao?: string;
+  quantidade?: number;
+};
+
+const TIPO_AJUSTE_LABEL: Record<string, string> = {
+  divergencia_pedido: "Divergência entre pedido físico e cadastro",
+  divergencia: "Divergência no pedido",
+  inclusao_exame: "Inclusão de exame",
+  inclusao_procedimento: "Inclusão de exame",
+  cancelamento_exame: "Cancelamento / impossibilidade de coleta",
+  remocao_exame: "Remoção de exame",
+  divergencia_dados: "Divergência de dados cadastrais",
+  outro: "Outro motivo clínico / técnico",
+};
+
+function rotuloTipoAjuste(tipo: string): string {
+  const chave = (tipo || "").trim().toLowerCase().replace(/\s+/g, "_");
+  return TIPO_AJUSTE_LABEL[chave] || tipo.replace(/_/g, " ");
+}
+
+function numero(valor: unknown, padrao = 0): number {
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : padrao;
+}
+
+function diffItens(pedido: PedidoAjuste) {
+  const antes: ItemAjuste[] = Array.isArray(pedido.itens_atuais) ? pedido.itens_atuais : [];
+  const depois: ItemAjuste[] = Array.isArray(pedido.itens_finais) ? pedido.itens_finais : [];
+  const mapaAntes = new Map(antes.map((i) => [numero(i.sigtap_id), i]));
+  const mapaDepois = new Map(depois.map((i) => [numero(i.sigtap_id), i]));
+  const removidos = antes.filter((i) => !mapaDepois.has(numero(i.sigtap_id)));
+  const adicionados = depois.filter((i) => !mapaAntes.has(numero(i.sigtap_id)));
+  const alterados = depois.filter((i) => {
+    const anterior = mapaAntes.get(numero(i.sigtap_id));
+    return anterior && numero(anterior.quantidade, 1) !== numero(i.quantidade, 1);
+  });
+  return {
+    antes,
+    depois,
+    removidos,
+    adicionados,
+    alterados,
+    temAlteracao: removidos.length + adicionados.length + alterados.length > 0,
+  };
+}
+
+function descricaoItem(item: ItemAjuste): string {
+  const codigo = item.codigo ? `${item.codigo} · ` : "";
+  return `${codigo}${item.descricao || `SIGTAP #${item.sigtap_id ?? "?"}`}`;
+}
+
 export default function AuditLab() {
+  const { confirmar } = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawAba = searchParams.get("aba");
   const abaInicial: "auditoria" | "ajustes" | "laudos" =
@@ -163,14 +223,28 @@ export default function AuditLab() {
 
   async function processarAnalise(aprovado: boolean) {
     if (!pedidoModal) return;
-    setAnalisando(true);
     setErro("");
+    const diff = diffItens(pedidoModal);
+    if (aprovado && diff.temAlteracao) {
+      const confirmou = await confirmar({
+        titulo: "Aprovar e aplicar alteração no pedido",
+        descricao: `Ao aprovar, o pedido #${pedidoModal.solicitacao_id} será alterado imediatamente: ${diff.adicionados.length} exame(s) incluído(s), ${diff.removidos.length} removido(s) e ${diff.alterados.length} com quantidade alterada. Confirma a aplicação?`,
+        textoConfirmar: "Aprovar e Aplicar",
+        variante: "primary",
+      });
+      if (!confirmou) return;
+    }
+    setAnalisando(true);
     try {
       await labAnalisarPedidoAjuste(pedidoModal.id, {
         aprovado,
         resposta: respostaAnalise.trim(),
       });
-      setOk(`Pedido de ajuste ${aprovado ? "aprovado" : "rejeitado"} com sucesso.`);
+      setOk(
+        aprovado && diff.temAlteracao
+          ? "Ajuste aprovado e alterações de exames aplicadas ao pedido."
+          : `Pedido de ajuste ${aprovado ? "aprovado" : "rejeitado"} com sucesso.`
+      );
       setPedidoModal(null);
       setRespostaAnalise("");
       await carregarAjustes();
@@ -194,6 +268,8 @@ export default function AuditLab() {
       (p.tipo_ajuste && p.tipo_ajuste.toLowerCase().includes(q))
     );
   });
+
+  const diffPedido = pedidoModal ? diffItens(pedidoModal) : null;
 
   return (
     <div className="space-y-4">
@@ -425,7 +501,9 @@ export default function AuditLab() {
                     </tr>
                   </thead>
                   <tbody>
-                    {pedidosAjusteFiltrados.map((p) => (
+                    {pedidosAjusteFiltrados.map((p) => {
+                      const diff = diffItens(p);
+                      return (
                       <tr key={p.id} className="border-b border-sus-900/5 last:border-0 hover:bg-sand/30">
                         <td className="px-4 py-3">
                           <p className="font-semibold text-sus-950">{p.paciente_nome}</p>
@@ -443,16 +521,35 @@ export default function AuditLab() {
                         </td>
                         <td className="px-4 py-3 text-xs">
                           <span className="rounded bg-sand px-2 py-0.5 font-medium text-sus-950">
-                            {p.tipo_ajuste.replace(/_/g, " ")}
+                            {rotuloTipoAjuste(p.tipo_ajuste)}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-xs text-ink/75 max-w-sm">
                           <p className="truncate font-medium text-sus-900" title={p.justificativa}>
                             {p.justificativa}
                           </p>
-                          {p.itens_propostos && Array.isArray(p.itens_propostos) && p.itens_propostos.length > 0 && (
+                          {diff.temAlteracao && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {diff.adicionados.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 border border-emerald-200">
+                                  <Plus className="h-2.5 w-2.5" /> {diff.adicionados.length} incluir
+                                </span>
+                              )}
+                              {diff.removidos.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 border border-red-200">
+                                  <Minus className="h-2.5 w-2.5" /> {diff.removidos.length} remover
+                                </span>
+                              )}
+                              {diff.alterados.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 border border-amber-200">
+                                  {diff.alterados.length} qtd. alterada
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {!diff.temAlteracao && Array.isArray(p.itens_propostos) && p.itens_propostos.length > 0 && (
                             <span className="mt-0.5 inline-block text-[10px] text-teal font-semibold">
-                              + {p.itens_propostos.length} item(ns) proposto(s)
+                              {p.itens_propostos.length} item(ns) informado(s)
                             </span>
                           )}
                         </td>
@@ -482,7 +579,8 @@ export default function AuditLab() {
                           </Button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -498,7 +596,7 @@ export default function AuditLab() {
           onClick={() => setPedidoModal(null)}
         >
           <div
-            className="rise max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+            className="rise max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-4 flex items-start justify-between border-b border-sus-900/10 pb-3">
@@ -523,7 +621,7 @@ export default function AuditLab() {
             <div className="space-y-4 text-xs">
               <div className="rounded-xl bg-sand/30 p-3 border border-sus-900/10 space-y-1">
                 <p className="text-[10px] text-ink/50 uppercase font-bold">Tipo de Ajuste</p>
-                <p className="font-semibold text-sus-950">{pedidoModal.tipo_ajuste.replace(/_/g, " ")}</p>
+                <p className="font-semibold text-sus-950">{rotuloTipoAjuste(pedidoModal.tipo_ajuste)}</p>
                 <p className="text-[10px] text-ink/50 uppercase font-bold mt-2">Justificativa do Laboratório</p>
                 <p className="text-ink/85">{pedidoModal.justificativa}</p>
                 {pedidoModal.solicitado_por && (
@@ -534,19 +632,142 @@ export default function AuditLab() {
                 )}
               </div>
 
-              {pedidoModal.itens_propostos && Array.isArray(pedidoModal.itens_propostos) && pedidoModal.itens_propostos.length > 0 && (
-                <div className="rounded-xl border border-sus-900/10 p-3">
-                  <p className="text-[10px] text-ink/50 uppercase font-bold mb-2">Itens / Procedimentos Propostos</p>
-                  <div className="space-y-1.5">
-                    {pedidoModal.itens_propostos.map((it: any, idx: number) => (
-                      <div key={idx} className="flex items-center justify-between rounded-lg bg-sand/40 px-2.5 py-1.5 text-xs">
-                        <span className="font-medium text-sus-950">{it.codigo || it.sigtap_id || "Exame"} - {it.descricao || it.nome || "Item"}</span>
-                        {it.quantidade && <span className="font-semibold text-ink/60">Qtd: {it.quantidade}</span>}
-                      </div>
-                    ))}
-                  </div>
+              {/* Antes × depois das alterações de exames pedidas pelo laboratório */}
+              <div className="rounded-xl border border-sus-900/10 p-3 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] text-ink/50 uppercase font-bold">
+                    Alterações de exames solicitadas
+                  </p>
+                  {diffPedido?.temAlteracao && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      será aplicado ao aprovar
+                    </span>
+                  )}
                 </div>
-              )}
+
+                {diffPedido?.temAlteracao ? (
+                  <>
+                    <div>
+                      <p className="mb-1 text-[11px] font-bold text-ink/60">
+                        Pedido atual · {diffPedido.antes.length} exame(s)
+                      </p>
+                      <div className="space-y-1">
+                        {diffPedido.antes.map((it) => {
+                          const removido = diffPedido.removidos.some(
+                            (r) => numero(r.sigtap_id) === numero(it.sigtap_id)
+                          );
+                          return (
+                            <div
+                              key={`antes-${it.sigtap_id}`}
+                              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                                removido
+                                  ? "bg-red-50 border border-red-200 text-red-800"
+                                  : "bg-sand/40 text-sus-950"
+                              }`}
+                            >
+                              <span className={`font-medium ${removido ? "line-through" : ""}`}>
+                                {descricaoItem(it)}
+                              </span>
+                              <span className="text-[10px] font-semibold text-ink/60">
+                                Qtd: {numero(it.quantidade, 1)}
+                                {removido && " · remover"}
+                              </span>
+                            </div>
+                          );
+                        })}
+                        {diffPedido.antes.length === 0 && (
+                          <p className="text-[11px] text-ink/45">Pedido sem exames cadastrados.</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-center text-ink/40">
+                      <ArrowRight className="h-4 w-4" />
+                    </div>
+
+                    <div>
+                      <p className="mb-1 text-[11px] font-bold text-ink/60">
+                        Como ficará após aprovação · {diffPedido.depois.length} exame(s)
+                      </p>
+                      <div className="space-y-1">
+                        {diffPedido.depois.map((it) => {
+                          const incluido = diffPedido.adicionados.some(
+                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
+                          );
+                          const alterado = diffPedido.alterados.some(
+                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
+                          );
+                          const anterior = diffPedido.antes.find(
+                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
+                          );
+                          return (
+                            <div
+                              key={`depois-${it.sigtap_id}`}
+                              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                                incluido
+                                  ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
+                                  : alterado
+                                    ? "bg-amber-50 border border-amber-200 text-amber-900"
+                                    : "bg-sand/40 text-sus-950"
+                              }`}
+                            >
+                              <span className="font-medium">{descricaoItem(it)}</span>
+                              <span className="ml-2 flex items-center gap-1 text-[10px] font-semibold">
+                                {incluido && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-white">
+                                    <Plus className="h-2.5 w-2.5" /> incluído
+                                  </span>
+                                )}
+                                {alterado && anterior && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500 px-1.5 py-0.5 text-white">
+                                    qtd {numero(anterior.quantidade, 1)} → {numero(it.quantidade, 1)}
+                                  </span>
+                                )}
+                                <span className="text-ink/60">Qtd: {numero(it.quantidade, 1)}</span>
+                              </span>
+                            </div>
+                          );
+                        })}
+                        {diffPedido.depois.length === 0 && (
+                          <p className="text-[11px] text-red-600 font-semibold">
+                            O pedido ficaria sem exames — o ajuste não poderá ser aprovado.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="rounded-lg bg-sand/40 px-3 py-2 text-[11px] text-ink/70">
+                      Este pedido foi enviado no formato antigo, sem informar inclusão,
+                      remoção ou troca de exames. Aprovar apenas confirma a conferência; o
+                      pedido <strong>não será alterado</strong>. Se houver mudança de exames,
+                      rejeite e peça ao laboratório para reenviar o ajuste pelo novo formato.
+                    </div>
+                    <div>
+                      <p className="mb-1 text-[11px] font-bold text-ink/60">
+                        Exames atuais do pedido · {diffPedido?.antes.length ?? 0}
+                      </p>
+                      <div className="space-y-1">
+                        {(diffPedido?.antes ?? []).map((it) => (
+                          <div
+                            key={`atual-${it.sigtap_id}`}
+                            className="flex items-center justify-between rounded-lg bg-sand/40 px-2.5 py-1.5 text-sus-950"
+                          >
+                            <span className="font-medium">{descricaoItem(it)}</span>
+                            <span className="text-[10px] font-semibold text-ink/60">
+                              Qtd: {numero(it.quantidade, 1)}
+                            </span>
+                          </div>
+                        ))}
+                        {(diffPedido?.antes.length ?? 0) === 0 && (
+                          <p className="text-[11px] text-ink/45">Pedido sem exames cadastrados.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div>
                 <Label>Despacho / Resposta da Secretaria de Saúde</Label>
@@ -576,7 +797,8 @@ export default function AuditLab() {
                     disabled={analisando}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white !h-9 text-xs"
                   >
-                    <Check className="h-3.5 w-3.5" /> Aprovar Ajuste
+                    <Check className="h-3.5 w-3.5" />
+                    {diffPedido?.temAlteracao ? "Aprovar e Aplicar Alterações" : "Aprovar Ajuste"}
                   </Button>
                 </div>
               ) : (

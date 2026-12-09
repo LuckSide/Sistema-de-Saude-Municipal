@@ -3252,6 +3252,8 @@ export type PedidoAjuste = {
   tipo_ajuste: string;
   justificativa: string;
   itens_propostos: any[];
+  itens_atuais?: any[];
+  itens_finais?: any[];
   status: string;
   solicitado_por: string;
   resposta_secretaria: string;
@@ -3847,19 +3849,47 @@ export const labJustificarInconsistencia = (
 export const labFetchLaudoPdfBlob = (mid: number): Promise<Blob> =>
   api.get<Blob>(`/api/exames/solicitacoes/${mid}/resultado-pdf`, { responseType: "blob" }).then((r) => r.data);
 
-export const labAbrirLaudoPdf = async (mid: number): Promise<void> => {
-  const blob = await labFetchLaudoPdfBlob(mid);
-  const url = URL.createObjectURL(blob);
-  const win = window.open(url, "_blank", "noopener,noreferrer");
+/** Extrai a mensagem de erro do backend quando a resposta veio como Blob (PDF). */
+export async function msgErroBlob(
+  err: unknown,
+  fallback = "Não foi possível carregar o documento PDF."
+): Promise<string> {
+  const data = (err as { response?: { data?: unknown } })?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const texto = await data.text();
+      const json = JSON.parse(texto) as { detail?: unknown };
+      if (typeof json?.detail === "string" && json.detail.trim()) return json.detail.trim();
+    } catch {
+      /* resposta não era JSON */
+    }
+  }
+  return msgErro(err, fallback);
+}
+
+/**
+ * URL direta do laudo (autenticada pelo token da sessão na query string).
+ * Usada para abrir em outra aba sem passar por fetch assíncrono, o que evita
+ * o bloqueio de pop-up do navegador.
+ */
+export const labLaudoPdfUrl = (mid: number): string => {
+  const base = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
+  const token = localStorage.getItem("guape:token") ?? "";
+  return `${base}/api/exames/solicitacoes/${mid}/resultado-pdf?token=${encodeURIComponent(token)}`;
+};
+
+export const labAbrirLaudoPdf = (mid: number): void => {
+  const url = labLaudoPdfUrl(mid);
+  const win = window.open(url, "_blank");
   if (!win) {
     const a = document.createElement("a");
     a.href = url;
-    a.download = `laudo-${mid}.pdf`;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
     document.body.appendChild(a);
     a.click();
     a.remove();
   }
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
 export const labAuditoriaLaudosListar = (params?: { q?: string; status?: string; limit?: number }): Promise<LabAuditoriaItem[]> =>

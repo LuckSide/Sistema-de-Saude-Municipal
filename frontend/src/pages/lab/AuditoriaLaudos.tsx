@@ -21,6 +21,8 @@ import {
   labAuditoriaLaudoDecidir,
   labAbrirLaudoPdf,
   labFetchLaudoPdfBlob,
+  labLaudoPdfUrl,
+  msgErroBlob,
   type LabAuditoriaItem,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
@@ -40,6 +42,9 @@ export default function AuditoriaLaudos() {
   // Item selecionado para auditoria detalhada
   const [itemSelecionado, setItemSelecionado] = useState<LabAuditoriaItem | null>(null);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string>("");
+  const [pdfErro, setPdfErro] = useState("");
+  const [pdfCarregando, setPdfCarregando] = useState(false);
+  const [pdfTentativa, setPdfTentativa] = useState(0);
   const [parecerAuditor, setParecerAuditor] = useState("");
   const [processandoDecisao, setProcessandoDecisao] = useState(false);
 
@@ -48,8 +53,13 @@ export default function AuditoriaLaudos() {
     let urlCriada = "";
     if (!itemSelecionado) {
       setPdfBlobUrl("");
+      setPdfErro("");
+      setPdfCarregando(false);
       return;
     }
+    setPdfBlobUrl("");
+    setPdfErro("");
+    setPdfCarregando(true);
     labFetchLaudoPdfBlob(itemSelecionado.solicitacao_id)
       .then((blob) => {
         urlCriada = URL.createObjectURL(blob);
@@ -59,14 +69,17 @@ export default function AuditoriaLaudos() {
           URL.revokeObjectURL(urlCriada);
         }
       })
-      .catch(() => {
-        if (ativo) setPdfBlobUrl("");
+      .catch(async (e) => {
+        if (ativo) setPdfErro(await msgErroBlob(e));
+      })
+      .finally(() => {
+        if (ativo) setPdfCarregando(false);
       });
     return () => {
       ativo = false;
       if (urlCriada) URL.revokeObjectURL(urlCriada);
     };
-  }, [itemSelecionado?.solicitacao_id]);
+  }, [itemSelecionado?.solicitacao_id, pdfTentativa]);
 
   async function carregar() {
     setCarregando(true);
@@ -536,7 +549,51 @@ export default function AuditoriaLaudos() {
                     <ExternalLink className="h-3 w-3" /> Abrir em outra aba
                   </button>
                 </div>
-                {pdfBlobUrl ? (
+                {pdfCarregando ? (
+                  <div className="flex-1 grid place-items-center text-xs text-ink/50">
+                    <div className="text-center">
+                      <div className="mx-auto mb-2 h-6 w-6 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+                      Carregando documento PDF autenticado…
+                    </div>
+                  </div>
+                ) : pdfErro ? (
+                  <div className="flex-1 grid place-items-center p-6">
+                    <div className="max-w-md text-center">
+                      <AlertCircle className="mx-auto mb-2 h-8 w-8 text-rose-500" />
+                      <p className="text-sm font-bold text-rose-800">
+                        Não foi possível exibir o laudo anexado
+                      </p>
+                      <p className="mt-1 text-xs text-ink/70">{pdfErro}</p>
+                      <p className="mt-2 text-[11px] text-ink/55">
+                        Se o arquivo foi perdido em uma atualização do sistema, rejeite o laudo
+                        para devolver o pedido ao laboratório e solicite o reenvio do PDF.
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          type="button"
+                          onClick={() => setPdfTentativa((n) => n + 1)}
+                          className="border border-sus-900/15 bg-white text-ink hover:bg-sand !h-8 text-xs"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" /> Tentar novamente
+                        </Button>
+                        <button
+                          type="button"
+                          onClick={() => labAbrirLaudoPdf(itemSelecionado.solicitacao_id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" /> Abrir em outra aba
+                        </button>
+                        <a
+                          href={labLaudoPdfUrl(itemSelecionado.solicitacao_id)}
+                          download={`laudo-${itemSelecionado.solicitacao_id}.pdf`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-sus-900/15 bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:bg-sand"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> Baixar PDF
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                ) : pdfBlobUrl ? (
                   <iframe
                     src={pdfBlobUrl}
                     title="Laudo PDF do Paciente"
@@ -544,7 +601,7 @@ export default function AuditoriaLaudos() {
                   />
                 ) : (
                   <div className="flex-1 grid place-items-center text-xs text-ink/50">
-                    Carregando documento PDF autenticado…
+                    Documento não anexado a este pedido.
                   </div>
                 )}
               </div>

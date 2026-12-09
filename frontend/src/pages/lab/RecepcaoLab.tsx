@@ -11,6 +11,7 @@ import {
   FileText,
   FileUp,
   FlaskConical,
+  Plus,
   QrCode,
   RefreshCw,
   Search,
@@ -25,6 +26,7 @@ import {
   mapMestre,
   labRecepcionarColeta,
   labPedirAjuste,
+  labSigtap,
   labUploadLaudo,
   labJustificarInconsistencia,
   labAbrirLaudoPdf,
@@ -36,6 +38,7 @@ import {
   type SolicMestre,
   type LabConferenciaResultado,
   type Laboratorio,
+  type SigtapProc,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select, cn } from "../../components/ui/primitives";
 import ModalLeituraRapidaQR from "../../components/ModalLeituraRapidaQR";
@@ -84,6 +87,10 @@ export default function RecepcaoLab() {
   const [tipoAjuste, setTipoAjuste] = useState("divergencia_pedido");
   const [justificativaAjuste, setJustificativaAjuste] = useState("");
   const [enviandoAjuste, setEnviandoAjuste] = useState(false);
+  const [ajusteRemover, setAjusteRemover] = useState<number[]>([]);
+  const [ajusteAdicionar, setAjusteAdicionar] = useState<SigtapProc[]>([]);
+  const [buscaSigAjuste, setBuscaSigAjuste] = useState("");
+  const [resultadosSigAjuste, setResultadosSigAjuste] = useState<SigtapProc[]>([]);
 
   // Modal de Upload de Laudo PDF
   const [modalUpload, setModalUpload] = useState(false);
@@ -132,7 +139,10 @@ export default function RecepcaoLab() {
   const backdropAjuste = useBackdropClose({
     onClose: () => !enviandoAjuste && setModalAjuste(false),
     modalAberto: modalAjuste,
-    isDirty: justificativaAjuste.trim().length > 0,
+    isDirty:
+      justificativaAjuste.trim().length > 0 ||
+      ajusteRemover.length > 0 ||
+      ajusteAdicionar.length > 0,
   });
 
   const backdropCancelar = useBackdropClose({
@@ -215,7 +225,45 @@ export default function RecepcaoLab() {
     setItemAjuste(item);
     setTipoAjuste("divergencia_pedido");
     setJustificativaAjuste("");
+    setAjusteRemover([]);
+    setAjusteAdicionar([]);
+    setBuscaSigAjuste("");
+    setResultadosSigAjuste([]);
     setModalAjuste(true);
+  }
+
+  // Busca de exames SIGTAP para incluir no pedido de ajuste.
+  useEffect(() => {
+    if (!modalAjuste) return;
+    const termo = buscaSigAjuste.trim();
+    const t = setTimeout(() => {
+      labSigtap(termo || undefined, undefined, 1, 20, true)
+        .then((r) => setResultadosSigAjuste(pagData<SigtapProc>(r)))
+        .catch(() => setResultadosSigAjuste([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [buscaSigAjuste, modalAjuste]);
+
+  function adicionarExameAjuste(proc: SigtapProc) {
+    if (!itemAjuste) return;
+    const jaEstaNoPedido = (itemAjuste.itens || []).some(
+      (it: any) => Number(it.sigtap_id) === Number(proc.id)
+    );
+    if (jaEstaNoPedido) {
+      setErro("Este exame já faz parte do pedido. Para alterar, ajuste a quantidade.");
+      return;
+    }
+    setAjusteAdicionar((atual) =>
+      atual.some((p) => p.id === proc.id) ? atual : [...atual, proc]
+    );
+    setBuscaSigAjuste("");
+    setResultadosSigAjuste([]);
+  }
+
+  function alternarRemocaoAjuste(sigtapId: number) {
+    setAjusteRemover((atual) =>
+      atual.includes(sigtapId) ? atual.filter((id) => id !== sigtapId) : [...atual, sigtapId]
+    );
   }
 
   async function submeterAjuste() {
@@ -225,14 +273,57 @@ export default function RecepcaoLab() {
       return;
     }
 
+    const alteracoes: Array<Record<string, unknown>> = [];
+    for (const it of itemAjuste.itens || []) {
+      const sid = Number((it as any).sigtap_id);
+      if (ajusteRemover.includes(sid)) {
+        alteracoes.push({
+          acao: "remover",
+          sigtap_id: sid,
+          codigo: (it as any).codigo || (it as any).procedimento_codigo || "",
+          descricao: (it as any).descricao || (it as any).procedimento_descricao || "",
+        });
+      }
+    }
+    for (const proc of ajusteAdicionar) {
+      alteracoes.push({
+        acao: "adicionar",
+        sigtap_id: proc.id,
+        codigo: proc.codigo,
+        descricao: proc.descricao,
+        quantidade: 1,
+      });
+    }
+
+    if (
+      tipoAjuste === "inclusao_exame" &&
+      ajusteAdicionar.length === 0
+    ) {
+      setErro("Selecione abaixo o(s) exame(s) que o laboratório precisa incluir no pedido.");
+      return;
+    }
+    if (
+      tipoAjuste === "cancelamento_exame" &&
+      ajusteRemover.length === 0
+    ) {
+      setErro("Selecione abaixo o(s) exame(s) que devem ser removidos do pedido.");
+      return;
+    }
+
     setEnviandoAjuste(true);
     try {
       await labPedirAjuste(itemAjuste.id, {
         tipo_ajuste: tipoAjuste,
         justificativa: justificativaAjuste.trim(),
+        itens_propostos: alteracoes,
       });
       setModalAjuste(false);
-      setOk(`Pedido de ajuste para ${itemAjuste.paciente_nome} enviado para a Secretaria com sucesso.`);
+      setOk(
+        `Pedido de ajuste para ${itemAjuste.paciente_nome} enviado para a Secretaria com sucesso.` +
+          (alteracoes.length > 0
+            ? " As alterações de exames serão aplicadas após a aprovação."
+            : "")
+      );
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Erro ao registrar pedido de ajuste.");
     } finally {
@@ -1362,6 +1453,125 @@ export default function RecepcaoLab() {
                   </option>
                   <option value="outro">Outro motivo clínico / técnico</option>
                 </Select>
+              </div>
+
+              {/* Alterações concretas que o laboratório está pedindo */}
+              <div className="rounded-xl border border-sus-900/10 bg-sand/20 p-3 space-y-3">
+                <div>
+                  <p className="text-[11px] font-bold uppercase text-sus-900/70">
+                    Exames do pedido ({itemAjuste.itens?.length || 0})
+                  </p>
+                  <p className="text-[11px] text-ink/55 mb-2">
+                    Marque os exames que devem ser <strong>removidos</strong>. Ao aprovar, a
+                    Secretaria aplica exatamente estas alterações no pedido.
+                  </p>
+                  <div className="space-y-1.5">
+                    {(itemAjuste.itens || []).map((it: any) => {
+                      const sid = Number(it.sigtap_id);
+                      const remover = ajusteRemover.includes(sid);
+                      return (
+                        <div
+                          key={sid}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ${
+                            remover
+                              ? "border-red-200 bg-red-50 text-red-800"
+                              : "border-sus-900/10 bg-white text-sus-950"
+                          }`}
+                        >
+                          <span className={`min-w-0 flex-1 font-medium ${remover ? "line-through" : ""}`}>
+                            {(it.codigo || it.procedimento_codigo || "SIGTAP")} ·{" "}
+                            {it.descricao || it.procedimento_descricao || "Exame"}
+                            {Number(it.quantidade) > 1 ? ` ×${it.quantidade}` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => alternarRemocaoAjuste(sid)}
+                            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                              remover
+                                ? "bg-white text-red-700 border border-red-300 hover:bg-red-100"
+                                : "bg-red-50 text-red-700 border border-red-200 hover:bg-red-100"
+                            }`}
+                          >
+                            {remover ? "Manter no pedido" : "Remover"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {(itemAjuste.itens || []).length === 0 && (
+                      <p className="text-[11px] text-ink/50">Este pedido não possui exames cadastrados.</p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold uppercase text-sus-900/70 mb-1">
+                    Incluir exame no pedido
+                  </p>
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40 pointer-events-none" />
+                    <Input
+                      value={buscaSigAjuste}
+                      onChange={(e) => setBuscaSigAjuste(e.target.value)}
+                      placeholder="Pesquisar exame por nome ou código SIGTAP…"
+                      className="!pl-8 !h-9 text-xs"
+                    />
+                  </div>
+                  {resultadosSigAjuste.length > 0 && (
+                    <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-sus-900/10 bg-white divide-y divide-sus-900/5">
+                      {resultadosSigAjuste.map((proc) => (
+                        <button
+                          type="button"
+                          key={proc.id}
+                          onClick={() => adicionarExameAjuste(proc)}
+                          className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-sand/50"
+                        >
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-sus-950">
+                              {proc.descricao}
+                            </span>
+                            <span className="block text-[10px] text-ink/50">SIGTAP {proc.codigo}</span>
+                          </span>
+                          <Plus className="h-3.5 w-3.5 shrink-0 text-teal" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {ajusteAdicionar.length > 0 && (
+                    <div className="mt-2 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase text-emerald-700">
+                        Serão incluídos após aprovação
+                      </p>
+                      {ajusteAdicionar.map((proc) => (
+                        <div
+                          key={proc.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-900"
+                        >
+                          <span className="min-w-0 flex-1 font-medium">
+                            {proc.codigo} · {proc.descricao}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAjusteAdicionar((atual) => atual.filter((p) => p.id !== proc.id))
+                            }
+                            className="shrink-0 rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[11px] font-bold hover:bg-emerald-100"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {(ajusteRemover.length > 0 || ajusteAdicionar.length > 0) && (
+                  <p className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-sus-900 border border-sus-900/10">
+                    Resumo da alteração: {ajusteAdicionar.length} inclusão(ões) e{" "}
+                    {ajusteRemover.length} remoção(ões). A Secretaria verá o antes/depois antes de
+                    aprovar.
+                  </p>
+                )}
               </div>
 
               <div>

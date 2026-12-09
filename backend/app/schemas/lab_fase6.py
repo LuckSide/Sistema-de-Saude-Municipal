@@ -564,6 +564,9 @@ class PedidoAjusteOut(BaseModel):
     tipo_ajuste: str
     justificativa: str
     itens_propostos: list[dict] = []
+    # Fotografia do pedido antes e depois das alterações pedidas pelo laboratório.
+    itens_atuais: list[dict] = []
+    itens_finais: list[dict] = []
     status: str
     solicitado_por: str
     resposta_secretaria: str

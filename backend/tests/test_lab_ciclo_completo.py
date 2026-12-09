@@ -20,6 +20,7 @@ from app.models.lab_fase6 import (
     VagaLab,
 )
 from app.models.tfd import Paciente
+from app.models.settings import SystemSettings
 from app.models.user import User
 from app.services.lab_fase6 import (
     agendar_lote_fila,
@@ -41,6 +42,7 @@ def db_session():
         # Seed inicial de laboratório
         lab = Laboratorio(nome="Laboratório Central de Guapé", ativo=True)
         session.add(lab)
+        session.add(SystemSettings(id=1, cidade="Guapé", uf="MG"))
         session.flush()
 
         # Seed de procedimentos SIGTAP
@@ -212,6 +214,62 @@ def test_pedido_ajuste_laboratorio(db_session):
     db_session.refresh(mestre)
     assert mestre.status_auditoria == "aprovado"
     assert "[Ajuste Aprovado]" in mestre.observacao_laboratorio
+
+
+def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
+    """Aprovar um ajuste estruturado aplica o antes/depois no pedido."""
+    from app.models.lab_fase6 import ItemSolic
+    from app.services.lab_fase6 import parse_payload_ajuste
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    manter, remover, incluir = procs[0], procs[1], procs[2]
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[manter.id, remover.id],
+        agendado_por="regulacao",
+        justificativa="Pedido com exames divergentes para conferência",
+    )
+
+    ajuste = pedir_ajuste_laboratorio(
+        db_session,
+        mestre_id=mestre.id,
+        laboratorio_id=lab.id,
+        tipo_ajuste="divergencia_pedido",
+        justificativa="Eletroforese cadastrada errada e exame faltante",
+        itens_propostos=[
+            {"acao": "remover", "sigtap_id": remover.id},
+            {"acao": "adicionar", "sigtap_id": incluir.id, "quantidade": 1},
+        ],
+        solicitado_por="recepcao_lab",
+    )
+
+    payload = parse_payload_ajuste(ajuste.itens_propostos)
+    assert len(payload["alteracoes"]) == 2
+    assert {i["sigtap_id"] for i in payload["antes"]} == {manter.id, remover.id}
+    assert {i["sigtap_id"] for i in payload["depois"]} == {manter.id, incluir.id}
+
+    analisar_pedido_ajuste(
+        db_session,
+        ajuste_id=ajuste.id,
+        aprovado=True,
+        resposta="Alteração confere com o pedido físico",
+        user_nome="auditor_secretaria",
+    )
+
+    itens_finais = set(
+        db_session.exec(
+            select(ItemSolic.sigtap_id).where(ItemSolic.solicitacao_id == mestre.id)
+        ).all()
+    )
+    assert itens_finais == {manter.id, incluir.id}
+    db_session.refresh(mestre)
+    assert mestre.status_auditoria == "aprovado"
 
 
 def test_filtros_fila_psf_periodo_unidade_e_busca(db_session: Session):

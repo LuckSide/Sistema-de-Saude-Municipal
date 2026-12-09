@@ -95,9 +95,11 @@ from app.services.lab_fase6 import (
     gerar_codigo_fila_psf_unico,
     gerar_comprovante_agendamento,
     gerar_comprovante_fila_psf,
+    parse_payload_ajuste,
     pedir_ajuste_laboratorio,
     recepcionar_coleta,
     remover_item_solicitacao,
+    snapshot_itens_pedido,
     vaga_encerrada,
 )
 
@@ -3431,6 +3433,34 @@ def marcar_recepcao(
     return enriquecer_mestre(db, m)
 
 
+def _pedido_ajuste_out(db: Session, a: LabPedidoAjuste) -> PedidoAjusteOut:
+    """Serializa o pedido de ajuste já com o antes/depois dos exames."""
+    payload = parse_payload_ajuste(a.itens_propostos)
+    m = db.get(SolicitacaoMestre, a.solicitacao_id)
+    pac = db.get(Paciente, m.paciente_id) if m else None
+    lab = db.get(Laboratorio, a.laboratorio_id)
+    antes = payload["antes"] or snapshot_itens_pedido(db, a.solicitacao_id)
+    depois = payload["depois"] or antes
+    return PedidoAjusteOut(
+        id=a.id,
+        solicitacao_id=a.solicitacao_id,
+        laboratorio_id=a.laboratorio_id,
+        laboratorio_nome=lab.nome if lab else "?",
+        paciente_nome=pac.nome if pac else "?",
+        tipo_ajuste=a.tipo_ajuste,
+        justificativa=a.justificativa,
+        itens_propostos=payload["alteracoes"] + payload["informativos"],
+        itens_atuais=antes,
+        itens_finais=depois,
+        status=a.status,
+        solicitado_por=a.solicitado_por,
+        resposta_secretaria=a.resposta_secretaria,
+        analisado_por=a.analisado_por,
+        created_at=a.created_at,
+        analisado_em=a.analisado_em,
+    )
+
+
 @router.post("/exames/solicitacoes/{mid}/pedir-ajuste", response_model=PedidoAjusteOut)
 def solicitar_ajuste(
     mid: int,
@@ -3456,24 +3486,7 @@ def solicitar_ajuste(
         itens_propostos=data.itens_propostos,
         solicitado_por=user.nome or user.username,
     )
-    lab = db.get(Laboratorio, ajuste.laboratorio_id)
-    pac = db.get(Paciente, m.paciente_id)
-    return PedidoAjusteOut(
-        id=ajuste.id,
-        solicitacao_id=ajuste.solicitacao_id,
-        laboratorio_id=ajuste.laboratorio_id,
-        laboratorio_nome=lab.nome if lab else "?",
-        paciente_nome=pac.nome if pac else "?",
-        tipo_ajuste=ajuste.tipo_ajuste,
-        justificativa=ajuste.justificativa,
-        itens_propostos=json.loads(ajuste.itens_propostos or "[]"),
-        status=ajuste.status,
-        solicitado_por=ajuste.solicitado_por,
-        resposta_secretaria=ajuste.resposta_secretaria,
-        analisado_por=ajuste.analisado_por,
-        created_at=ajuste.created_at,
-        analisado_em=ajuste.analisado_em,
-    )
+    return _pedido_ajuste_out(db, ajuste)
 
 
 @router.get("/exames/pedidos-ajuste", response_model=list[PedidoAjusteOut])
@@ -3498,30 +3511,7 @@ def listar_pedidos_ajuste(
         query = query.where(*filtros)
 
     rows = list(db.exec(query).all())
-    labs = {l.id: l.nome for l in db.exec(select(Laboratorio)).all()}
-    out = []
-    for a in rows:
-        m = db.get(SolicitacaoMestre, a.solicitacao_id)
-        pac = db.get(Paciente, m.paciente_id) if m else None
-        out.append(
-            PedidoAjusteOut(
-                id=a.id,
-                solicitacao_id=a.solicitacao_id,
-                laboratorio_id=a.laboratorio_id,
-                laboratorio_nome=labs.get(a.laboratorio_id, "?"),
-                paciente_nome=pac.nome if pac else "?",
-                tipo_ajuste=a.tipo_ajuste,
-                justificativa=a.justificativa,
-                itens_propostos=json.loads(a.itens_propostos or "[]"),
-                status=a.status,
-                solicitado_por=a.solicitado_por,
-                resposta_secretaria=a.resposta_secretaria,
-                analisado_por=a.analisado_por,
-                created_at=a.created_at,
-                analisado_em=a.analisado_em,
-            )
-        )
-    return out
+    return [_pedido_ajuste_out(db, a) for a in rows]
 
 
 @router.post("/exames/pedidos-ajuste/{aid}/analisar", response_model=PedidoAjusteOut)
@@ -3539,25 +3529,7 @@ def responder_ajuste(
         resposta=data.resposta,
         user_nome=user.nome or user.username,
     )
-    m = db.get(SolicitacaoMestre, ajuste.solicitacao_id)
-    pac = db.get(Paciente, m.paciente_id) if m else None
-    lab = db.get(Laboratorio, ajuste.laboratorio_id)
-    return PedidoAjusteOut(
-        id=ajuste.id,
-        solicitacao_id=ajuste.solicitacao_id,
-        laboratorio_id=ajuste.laboratorio_id,
-        laboratorio_nome=lab.nome if lab else "?",
-        paciente_nome=pac.nome if pac else "?",
-        tipo_ajuste=ajuste.tipo_ajuste,
-        justificativa=ajuste.justificativa,
-        itens_propostos=json.loads(ajuste.itens_propostos or "[]"),
-        status=ajuste.status,
-        solicitado_por=ajuste.solicitado_por,
-        resposta_secretaria=ajuste.resposta_secretaria,
-        analisado_por=ajuste.analisado_por,
-        created_at=ajuste.created_at,
-        analisado_em=ajuste.analisado_em,
-    )
+    return _pedido_ajuste_out(db, ajuste)
 
 
 @router.get("/exames/bpa/consolidado", response_model=BpaResumoOut)
