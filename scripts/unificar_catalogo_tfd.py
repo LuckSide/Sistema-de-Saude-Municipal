@@ -147,6 +147,29 @@ def main() -> int:
             print("[CA15-3] nenhuma linha divergente ativa (já corrigido)")
 
         # ------------------------------------------------------------------
+        # 1b. USG obstétrica: código 0205020186 é USG transvaginal. A linha
+        #     "US OBSTETRICA" com esse código é rótulo errado; o exame correto
+        #     já existe em 0205020143 e não há lançamentos com o rótulo errado.
+        # ------------------------------------------------------------------
+        usg_obstetrica_errada = [
+            r
+            for r in db.exec(
+                select(ProcedimentoCatalogo).where(ProcedimentoCatalogo.ativo == True)  # noqa: E712
+            ).all()
+            if (r.codigo or "").strip() == "0205020186"
+            and normalizar(r.nome) == "US OBSTETRICA"
+        ]
+        for row in usg_obstetrica_errada:
+            row.ativo = False
+            db.add(row)
+            print(
+                f"[USG] desativar id={row.id} codigo=0205020186 nome='US OBSTETRICA' "
+                "(o correto é 0205020143, já ativo)"
+            )
+        if not usg_obstetrica_errada:
+            print("[USG] nenhuma linha 'US OBSTETRICA' com 0205020186 (já corrigido)")
+
+        # ------------------------------------------------------------------
         # 2. D-Dímero: unificar o legado 9999900271 no canônico 9999999383.
         # ------------------------------------------------------------------
         legado = db.exec(
