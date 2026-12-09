@@ -36,6 +36,36 @@ import AuditoriaLaudos from "./AuditoriaLaudos";
 
 const STATUS = ["pendente_conferencia", "aprovado", "divergente", "aguardando_autorizacao_sec"];
 
+const ROTULO_STATUS_AUDITORIA: Record<string, string> = {
+  pendente_conferencia: "Pendente de conferência",
+  aprovado: "Conferido / aprovado",
+  divergente: "Divergente",
+  aguardando_autorizacao_sec: "Aguardando autorização",
+  conferido_aprovado: "Conferido / aprovado",
+  aprovado_secretaria: "Aprovado pela Secretaria",
+  rejeitado_secretaria: "Rejeitado pela Secretaria",
+  inconsistencia_detectada: "Inconsistência detectada",
+};
+
+function rotuloStatusAuditoria(status: string): string {
+  const chave = (status || "").trim().toLowerCase();
+  return ROTULO_STATUS_AUDITORIA[chave] || (status || "—").replace(/_/g, " ");
+}
+
+function corStatusAuditoria(status: string): string {
+  const chave = (status || "").trim().toLowerCase();
+  if (chave === "aprovado" || chave === "conferido_aprovado" || chave === "aprovado_secretaria") {
+    return "bg-emerald-50 text-emerald-800 border-emerald-200";
+  }
+  if (chave === "divergente" || chave === "rejeitado_secretaria" || chave === "inconsistencia_detectada") {
+    return "bg-red-50 text-red-700 border-red-200";
+  }
+  if (chave === "aguardando_autorizacao_sec") {
+    return "bg-indigo-50 text-indigo-800 border-indigo-200";
+  }
+  return "bg-amber-50 text-amber-800 border-amber-200";
+}
+
 type ItemAjuste = {
   item_id?: number | null;
   sigtap_id?: number | null;
@@ -112,7 +142,7 @@ export default function AuditLab() {
   };
 
   // Estado da Auditoria
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState("pendente_conferencia");
   const [lista, setLista] = useState<AuditItem[]>([]);
   const [sel, setSel] = useState<AuditItem | null>(null);
   const [obs, setObs] = useState("");
@@ -362,7 +392,7 @@ export default function AuditLab() {
               <option value="">Todos os status</option>
               {STATUS.map((s) => (
                 <option key={s} value={s}>
-                  {s}
+                  {rotuloStatusAuditoria(s)}
                 </option>
               ))}
             </Select>
@@ -397,8 +427,8 @@ export default function AuditLab() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-xs">
-                        <span className="rounded-md bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 border border-amber-200">
-                          {a.status_auditoria || a.status}
+                        <span className={`rounded-md border px-2 py-0.5 font-semibold ${corStatusAuditoria(a.status_auditoria || a.status)}`}>
+                          {rotuloStatusAuditoria(a.status_auditoria || a.status)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -812,42 +842,125 @@ export default function AuditLab() {
         </div>
       )}
 
-      {/* Modal Legado de Detalhes do Pedido Físico */}
+      {/* Modal de conferência manual dos exames do pedido */}
       {sel && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={() => setSel(null)}>
-          <div className="rise max-h-[90vh] w-full max-w-xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between">
-              <p className="font-display text-base font-bold text-sus-950">Pedido físico × sistema · #{sel.id}</p>
-              <button onClick={() => setSel(null)} className="rounded-lg p-2 text-ink/50 hover:bg-sand"><X className="h-4 w-4" /></button>
+          <div className="rise max-h-[92vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-4 flex items-start justify-between gap-3 border-b border-sus-900/10 pb-3">
+              <div>
+                <p className="font-display text-base font-bold text-sus-950">
+                  Conferência dos exames do pedido #{sel.id}
+                </p>
+                <p className="mt-0.5 text-xs text-ink/65">
+                  {sel.paciente_nome} · {sel.laboratorio} ·{" "}
+                  {String(sel.data_agendada).slice(0, 10).split("-").reverse().join("/")}
+                  {sel.hora_agendada ? ` às ${sel.hora_agendada}` : ""}
+                </p>
+              </div>
+              <button onClick={() => setSel(null)} className="rounded-lg p-2 text-ink/50 hover:bg-sand">
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <p className="mb-3 text-sm text-ink/60">
-              <b>{sel.paciente_nome}</b> · {sel.laboratorio} · {String(sel.data_agendada).slice(0, 10).split("-").reverse().join("/")}
-            </p>
-            <div className="space-y-2">
+
+            <div className="grid grid-cols-2 gap-2 rounded-xl bg-sand/30 p-3 text-xs sm:grid-cols-3">
+              <div>
+                <p className="text-[10px] font-bold uppercase text-ink/45">Médico solicitante</p>
+                <p className="font-medium text-sus-950">{sel.medico_solicitante || "Não informado"}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase text-ink/45">Unidade solicitante</p>
+                <p className="font-medium text-sus-950">{sel.unidade_psf || "Não informada"}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-bold uppercase text-ink/45">Status da conferência</p>
+                <p className="mt-0.5">
+                  <span className={`rounded-md border px-2 py-0.5 font-semibold ${corStatusAuditoria(sel.status_auditoria)}`}>
+                    {rotuloStatusAuditoria(sel.status_auditoria)}
+                  </span>
+                </p>
+              </div>
+              <div className="col-span-2 sm:col-span-3">
+                <p className="text-[10px] font-bold uppercase text-ink/45">Justificativa clínica</p>
+                <p className="font-medium text-sus-950">{sel.justificativa || "Não informada"}</p>
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-[11px] text-indigo-950">
+              <strong>O que conferir:</strong> confira se os exames abaixo são exatamente os
+              solicitados na guia/pedido médico (procedimento, quantidade e paciente). Marque
+              cada item como <strong>conferido</strong> ou <strong>divergente</strong>; no fim,
+              aprove o pedido ou registre a divergência com a observação. Aprovar libera o
+              pedido para coleta/faturamento; divergente mantém o pedido bloqueado para correção.
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <p className="text-[11px] font-bold uppercase text-sus-900/70">
+                Exames do pedido ({sel.itens?.length ?? 0})
+              </p>
               {(sel.itens ?? []).map((it) => (
-                <div key={it.id ?? it.sigtap_id} className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${it.divergente ? "border-red-200 bg-red-50" : it.conferido ? "border-teal/30 bg-teal/10" : "border-sus-900/10"}`}>
+                <div
+                  key={it.id ?? it.sigtap_id}
+                  className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${
+                    it.divergente
+                      ? "border-red-200 bg-red-50"
+                      : it.conferido
+                        ? "border-teal/30 bg-teal/10"
+                        : "border-sus-900/10"
+                  }`}
+                >
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold">{it.codigo} · {it.descricao}{it.quantidade > 1 ? ` ×${it.quantidade}` : ""}</p>
-                    <p className="text-xs text-ink/55">{it.status_auditoria}{it.quantidade > 1 ? ` · qtd ${it.quantidade}` : ""}</p>
+                    <p className="font-semibold text-sus-950">
+                      {it.codigo && <span className="font-mono text-xs">{it.codigo}</span>}
+                      {it.codigo ? " · " : ""}
+                      {it.descricao || "Exame sem descrição"}
+                      {Number(it.quantidade) > 1 ? ` ×${it.quantidade}` : ""}
+                    </p>
+                    <p className="text-xs text-ink/55">
+                      Item: {rotuloStatusAuditoria(it.status_auditoria)}
+                      {Number(it.quantidade) > 1 ? ` · quantidade ${it.quantidade}` : ""}
+                    </p>
                   </div>
-                  <button onClick={() => validarItem(it.id, "aprovado")} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Validar item">
-                    <CheckCircle2 className="h-4 w-4" />
+                  <button
+                    onClick={() => validarItem(it.id, "aprovado")}
+                    className="flex items-center gap-1 rounded-lg border border-teal/30 bg-white px-2 py-1.5 text-[11px] font-bold text-teal hover:bg-teal/10"
+                    title="Confirmar este item"
+                  >
+                    <CheckCircle2 className="h-4 w-4" /> Conferir
                   </button>
-                  <button onClick={() => validarItem(it.id, "divergente")} className="rounded-lg p-2 text-red-600 hover:bg-red-100" title="Marcar divergente">
-                    <AlertTriangle className="h-4 w-4" />
+                  <button
+                    onClick={() => validarItem(it.id, "divergente")}
+                    className="flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-100"
+                    title="Marcar este item como divergente"
+                  >
+                    <AlertTriangle className="h-4 w-4" /> Divergente
                   </button>
                 </div>
               ))}
-              {(sel.itens ?? []).length === 0 && <p className="py-4 text-center text-sm text-ink/45">Pedido sem itens.</p>}
+              {(sel.itens ?? []).length === 0 && (
+                <p className="py-4 text-center text-sm text-ink/45">Pedido sem itens.</p>
+              )}
             </div>
+
             <div className="mt-4">
-              <Label>Observação do laboratório</Label>
-              <textarea value={obs} onChange={(e) => setObs(e.target.value)} rows={2} className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm" placeholder="Divergência, item incorreto, motivo…" />
+              <Label>Observação da conferência / laboratório</Label>
+              <textarea
+                value={obs}
+                onChange={(e) => setObs(e.target.value)}
+                rows={2}
+                className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm"
+                placeholder="Divergência encontrada, item incorreto, motivo da aprovação…"
+              />
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button onClick={() => marcar("aprovado")} className="bg-teal text-sus-950 !h-9 text-xs"><CheckCircle2 className="h-4 w-4" /> Aprovar pedido</Button>
-              <Button onClick={() => marcar("divergente")} className="bg-red-600 !h-9 text-xs"><AlertTriangle className="h-4 w-4" /> Marcar divergente</Button>
-              <Button onClick={solicitar} className="!h-9 text-xs"><Send className="h-4 w-4" /> Solicitar autorização</Button>
+            <div className="mt-4 flex flex-wrap gap-2 border-t border-sus-900/10 pt-3">
+              <Button onClick={() => marcar("aprovado")} className="bg-teal text-sus-950 !h-9 text-xs">
+                <CheckCircle2 className="h-4 w-4" /> Aprovar pedido
+              </Button>
+              <Button onClick={() => marcar("divergente")} className="bg-red-600 !h-9 text-xs">
+                <AlertTriangle className="h-4 w-4" /> Marcar divergente
+              </Button>
+              <Button onClick={solicitar} className="!h-9 text-xs">
+                <Send className="h-4 w-4" /> Solicitar autorização
+              </Button>
             </div>
           </div>
         </div>

@@ -3581,6 +3581,8 @@ def listar_auditoria(
         filtros.append(SolicitacaoMestre.status_auditoria == status_auditoria)
     if lab_id_efetivo:
         filtros.append(SolicitacaoMestre.laboratorio_id == lab_id_efetivo)
+    # Pedido cancelado não tem mais o que conferir: sai da fila de conferência.
+    filtros.append(SolicitacaoMestre.status != "cancelado")
 
     base = select(SolicitacaoMestre).order_by(SolicitacaoMestre.data_agendada.desc())
     if filtros:

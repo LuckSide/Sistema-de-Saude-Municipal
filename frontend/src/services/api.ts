@@ -3921,11 +3921,15 @@ export type AuditItem = {
   laboratorio_nome: string;
   laboratorio: string;
   data_agendada: string;
+  hora_agendada: string;
   data_solicitacao: string;
   status: string;
   status_auditoria: string;
   observacao_laboratorio: string;
   observacoes: string;
+  medico_solicitante: string;
+  unidade_psf: string;
+  justificativa: string;
   itens: AuditItemDet[];
 };
 
@@ -3939,11 +3943,15 @@ export function mapAudit(o: any): AuditItem {
     laboratorio_nome: m.laboratorio_nome,
     laboratorio: m.laboratorio,
     data_agendada: m.data_agendada,
+    hora_agendada: m.hora_agendada ?? "",
     data_solicitacao: m.data_agendada,
     status: m.status_auditoria || m.status,
     status_auditoria: m.status_auditoria,
     observacao_laboratorio: m.observacao_laboratorio,
     observacoes: m.observacao_laboratorio,
+    medico_solicitante: m.medico_solicitante ?? "",
+    unidade_psf: m.unidade_psf ?? "",
+    justificativa: m.justificativa ?? "",
     itens: m.itens.map((it) => ({
       id: it.id,
       sigtap_id: it.sigtap_id,
@@ -3961,11 +3969,7 @@ export function mapAudit(o: any): AuditItem {
 export const auditListar = (status_auditoria?: string, page?: number, limit?: number) =>
   api
     .get("/api/exames/auditoria", { params: { status_auditoria, page, limit } })
-    .then((r) => {
-      const d = r.data as any;
-      if (Array.isArray(d)) return d.map(mapAudit);
-      return { data: (d?.data ?? []).map(mapAudit), total: d?.total ?? 0, page: d?.page ?? 1, pages: d?.pages ?? 1 };
-    });
+    .then((r) => r.data);
 export const auditMarcar = (id: number, status_auditoria: string, observacao = "", itens: { item_id: number; status: string; obs?: string }[] = []) =>
   api.put(`/api/exames/auditoria/${id}`, { status_auditoria, observacao, itens }).then((r) => mapAudit(r.data));
 export const auditValidarItem = (id: number, payload: { item_id: number; status: string; obs?: string }) =>

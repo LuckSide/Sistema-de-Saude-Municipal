@@ -272,6 +272,56 @@ def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
     assert mestre.status_auditoria == "aprovado"
 
 
+def test_auditoria_lista_exames_com_descricao_e_sem_cancelados(db_session):
+    """A fila de conferência mostra os exames e ignora pedidos cancelados."""
+    from types import SimpleNamespace
+
+    from app.api.v1.lab_fase6 import listar_auditoria
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+
+    ativo = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[procs[0].id],
+        agendado_por="regulacao",
+        justificativa="Conferir exames do pedido ativo",
+    )
+    cancelado = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[procs[1].id],
+        agendado_por="regulacao",
+        justificativa="Pedido que foi cancelado",
+    )
+    cancelado.status = "cancelado"
+    db_session.add(cancelado)
+    db_session.commit()
+
+    auditor = SimpleNamespace(is_superuser=True, laboratorio_id=None)
+    pagina = listar_auditoria(
+        status_auditoria="pendente_conferencia",
+        page=1,
+        limit=100,
+        db=db_session,
+        user=auditor,
+    )
+
+    ids = {row["id"] for row in pagina["data"]}
+    assert ativo.id in ids
+    assert cancelado.id not in ids
+
+    linha = next(row for row in pagina["data"] if row["id"] == ativo.id)
+    assert linha["itens"][0]["procedimento_codigo"] == procs[0].codigo
+    assert linha["itens"][0]["procedimento_descricao"] == procs[0].descricao
+
+
 def test_filtros_fila_psf_periodo_unidade_e_busca(db_session: Session):
     from app.api.v1.lab_fase6 import listar_fila
 
