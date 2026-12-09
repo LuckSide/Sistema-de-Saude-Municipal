@@ -1392,6 +1392,70 @@ def _parse_codigos_vinculados(raw: str | None) -> frozenset[str]:
     return frozenset(p for p in re.split(r"[,;\s]+", texto) if p)
 
 
+def _codigos_locais_laboratoriais_permitidos(
+    db: Session, candidatos: Iterable[str | None]
+) -> frozenset[str]:
+    """Exames locais de laboratório (código 99...) liberados no contexto informado.
+
+    Exames como CA 15-3, CA 19-9 e D-Dímero não existem na tabela SIGTAP
+    oficial e, por isso, nunca estão nas listas de códigos por fila. Para que
+    continuem lançáveis pelo contrato local, liberamos os procedimentos com
+    código local (``99...``) do grupo laboratorial quando:
+
+    - o exame não tem fila restrita (``tipos_fila_permitidos`` vazio); ou
+    - a fila atual está entre as filas permitidas do exame.
+
+    Deslocamentos TFD também usam códigos 99..., mas têm de-para 0803... e não
+    são exames de sangue; ficam de fora.
+
+    A comparação é normalizada (sem acentos/caixa) e tolera o nome curto da
+    fila dentro do nome completo, ex.: ``SECRETARIA`` em ``EX. LAB. SECRETARIA``.
+    """
+    candidatos_norm = {
+        _normalizar_nome_fila(c) for c in candidatos if (c or "").strip()
+    }
+
+    locais = db.exec(
+        select(SigtapProcedimento).where(SigtapProcedimento.codigo.like("99%"))
+    ).all()
+
+    liberados: set[str] = set()
+    for proc in locais:
+        codigo = (proc.codigo or "").strip()
+        if not codigo:
+            continue
+
+        mapa = (proc.codigo_faturamento_sigtap or "").strip()
+        descricao = (proc.descricao or "").strip().upper()
+        # Deslocamento TFD não é exame laboratorial.
+        if mapa.startswith("0803") or descricao.startswith("DESLOCAMENTO"):
+            continue
+
+        # Somente grupo laboratorial (02) ou códigos locais legados (99).
+        if (proc.grupo_codigo or "") not in ("02", "99") and (
+            proc.subgrupo_codigo or ""
+        ) != "0202":
+            continue
+
+        permitidas = [
+            _normalizar_nome_fila(nome)
+            for nome in re.split(r"[,;]+", proc.tipos_fila_permitidos or "")
+            if (nome or "").strip()
+        ]
+        if not permitidas or not candidatos_norm:
+            liberados.add(codigo)
+            continue
+
+        if any(
+            per == cand or per in cand or cand in per
+            for per in permitidas
+            for cand in candidatos_norm
+        ):
+            liberados.add(codigo)
+
+    return frozenset(liberados)
+
+
 def resolver_filtro_exames_tipo_lancamento(
     db: Session,
     *,
@@ -1466,6 +1530,13 @@ def resolver_filtro_exames_tipo_lancamento(
         if fila_obj is not None
         else frozenset()
     )
+    # Exames locais de laboratório (99..., sem SIGTAP) não estão nas listas
+    # oficiais por fila. Eles entram como adicionais para continuarem
+    # lançáveis pelo contrato local, sem virar código de faturamento SUS.
+    locais_lab = _codigos_locais_laboratoriais_permitidos(
+        db, [*candidatos, nome_exibicao]
+    )
+    adicionais_locais = vinculados | locais_lab
     if cfg:
         try:
             parsed = json.loads(
@@ -1504,7 +1575,12 @@ def resolver_filtro_exames_tipo_lancamento(
                 return FiltroExamesTipo(
                     tem_restricao=True,
                     codigos=permitidos,
-                    adicionais=vinculados,
+                    # Lista vazia = nenhum exame liberado; nesse caso não
+                    # incluímos nem os locais. Com lista real, os exames
+                    # locais do contrato continuam disponíveis.
+                    adicionais=(
+                        adicionais_locais if permitidos else vinculados
+                    ),
                     nome_exibicao=nome_exibicao or str(chave_match),
                     origem="lista",
                 )
@@ -1519,7 +1595,7 @@ def resolver_filtro_exames_tipo_lancamento(
                 tem_restricao=True,
                 prefixos=prefixos,
                 excluir_prefixos=excluir,
-                adicionais=vinculados,
+                adicionais=adicionais_locais,
                 nome_exibicao=nome_exibicao or (fila_obj.nome or ""),
                 origem="prefixos",
             )
@@ -1533,6 +1609,7 @@ def resolver_filtro_exames_tipo_lancamento(
             return FiltroExamesTipo(
                 tem_restricao=True,
                 codigos=codigos_globais,
+                adicionais=adicionais_locais,
                 nome_exibicao=nome_exibicao or "Catálogo Geral",
                 origem="global",
             )

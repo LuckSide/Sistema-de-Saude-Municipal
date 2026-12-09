@@ -2386,6 +2386,12 @@ def _init_db_impl() -> None:
             "CREATE INDEX IF NOT EXISTS ix_lab_resultado_arquivos_paciente_id ON lab_resultado_arquivos (paciente_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_resultado_arquivos_sha256_hash ON lab_resultado_arquivos (sha256_hash)",
             "ALTER TABLE lab_resultado_arquivos ADD COLUMN IF NOT EXISTS arquivos_originais_json TEXT NOT NULL DEFAULT '[]'",
+            # Exames locais sem código SIGTAP não devem ser exportados ao BPA
+            # com de-para incorreto (CA 15-3 caía em Fator Von Willebrand e
+            # D-Dímero em Fator VIII). Sem código oficial, seguem apenas no
+            # contrato local e não geram BPA/SIA.
+            "UPDATE sigtap_procedimentos SET codigo_faturamento_sigtap = '' WHERE codigo = '9999900275' AND codigo_faturamento_sigtap = '0202020240'",
+            "UPDATE sigtap_procedimentos SET codigo_faturamento_sigtap = '' WHERE codigo = '9999999383' AND codigo_faturamento_sigtap = '0202020231'",
             """
             CREATE TABLE IF NOT EXISTS lab_conferencias_automaticas (
                 id SERIAL PRIMARY KEY,

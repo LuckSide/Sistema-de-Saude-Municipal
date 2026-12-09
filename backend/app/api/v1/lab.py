@@ -262,7 +262,21 @@ def listar_sigtap(
                 # Chave configurada com lista vazia = nenhum exame autorizado
                 return {"data": [], "total": 0, "page": 1, "pages": 1}
         elif p_apenas_lab:
-            base = base.where(SigtapProcedimento.codigo.like("0202%"))
+            # Laboratório: exames SIGTAP (0202...) + exames locais sem código
+            # SIGTAP usados no contrato do laboratório (CA 15-3, D-Dímero etc.).
+            from sqlalchemy import and_, or_
+
+            base = base.where(
+                or_(
+                    SigtapProcedimento.codigo.like("0202%"),
+                    and_(
+                        SigtapProcedimento.codigo.like("99%"),
+                        SigtapProcedimento.grupo_codigo.in_(["02", "99"]),
+                        ~SigtapProcedimento.descricao.ilike("DESLOCAMENTO%"),
+                        ~SigtapProcedimento.codigo_faturamento_sigtap.like("0803%"),
+                    ),
+                )
+            )
 
     rows = list(db.exec(base).all())
     if p_q.strip():
