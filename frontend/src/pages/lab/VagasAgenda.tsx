@@ -348,8 +348,9 @@ export default function VagasAgenda() {
   );
   const resumo = useMemo(() => {
     const total = grade.reduce((s, g) => s + (g.total ?? 0), 0);
+    const ocup = grade.reduce((s, g) => s + (g.ocupadas ?? 0), 0);
     const livres = grade.reduce((s, g) => s + (g.livres ?? 0), 0);
-    return { total, ocup: Math.max(0, total - livres), livres };
+    return { total, ocup, livres };
   }, [grade]);
 
   function hojeISO(): string {
