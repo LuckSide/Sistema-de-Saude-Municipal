@@ -22,12 +22,14 @@ from app.models.lab_fase6 import (
     LabLoteItem,
     LabLoteLiberacao,
     LabOrcamentoMensal,
+    LabTipoMarcacaoDireta,
     SolicitacaoMestre,
     VagaLab,
 )
 from app.models.cadastros_saude import Medico
-from app.models.tfd import Paciente
+from app.models.tfd import Paciente, TipoFila
 from app.schemas.lab_fase6 import (
+    LabFilaLiberacaoOut,
     LabLoteConsolidarIn,
     LabLoteDiaDistribuicaoOut,
     LabLoteItemOut,
@@ -350,6 +352,187 @@ def _carregar_laboratorios(db: Session, ids: list[int]) -> list[Laboratorio]:
     return [encontrados[i] for i in ids]
 
 
+# ==============================================================================
+# 2.1 TIPO DE FILA DA LIBERAÇÃO (RBAC + LABORATÓRIOS AUTORIZADOS)
+# ==============================================================================
+
+def _normalizar_nome_fila(valor: str | None) -> str:
+    return (valor or "").strip().upper()
+
+
+def _resolver_fila_liberacao(
+    db: Session, fila_id: int | None, tipo_fila: str | None
+) -> TipoFila | None:
+    """Resolve o tipo de fila selecionado, aceitando ``fila_id`` ou nome/código."""
+    if fila_id is not None:
+        fila = db.get(TipoFila, int(fila_id))
+        if fila is None:
+            raise HTTPException(404, "Tipo de fila selecionado não encontrado.")
+        return fila
+
+    nome = (tipo_fila or "").strip()
+    if not nome:
+        return None
+
+    fila = db.exec(
+        select(TipoFila).where(
+            func.upper(func.trim(TipoFila.nome)) == _normalizar_nome_fila(nome)
+        )
+    ).first()
+    if fila is None:
+        fila = db.exec(
+            select(TipoFila).where(
+                func.upper(func.trim(TipoFila.codigo)) == _normalizar_nome_fila(nome)
+            )
+        ).first()
+    if fila is None:
+        raise HTTPException(404, f"Tipo de fila '{nome}' não encontrado.")
+    return fila
+
+
+def _condicao_pedido_do_tipo_fila(fila: TipoFila):
+    """Pedidos legados podem ter só ``tipo_fila``/``especialidade``; aceita os dois."""
+    conds = [FilaPsf.fila_id == fila.id]
+    nomes = {
+        _normalizar_nome_fila(fila.nome),
+        _normalizar_nome_fila(fila.codigo),
+    }
+    for valor in nomes - {""}:
+        conds.append(func.upper(func.trim(FilaPsf.tipo_fila)) == valor)
+        conds.append(func.upper(func.trim(FilaPsf.especialidade)) == valor)
+    return or_(*conds)
+
+
+def _condicao_pedido_do_tipo_fila_confere(fila: FilaPsf, tipo: TipoFila) -> bool:
+    """Mesma regra da condição SQL, aplicada em memória a um pedido já carregado."""
+    if fila.fila_id is not None and tipo.id is not None:
+        return int(fila.fila_id) == int(tipo.id)
+    alvo = {
+        _normalizar_nome_fila(tipo.nome),
+        _normalizar_nome_fila(tipo.codigo),
+    } - {""}
+    return (
+        _normalizar_nome_fila(getattr(fila, "tipo_fila", "")) in alvo
+        or _normalizar_nome_fila(getattr(fila, "especialidade", "")) in alvo
+    )
+
+
+def _tipo_marcacao_espelho(db: Session, fila: TipoFila) -> LabTipoMarcacaoDireta | None:
+    """Localiza a configuração de marcação direta espelhada pelo tipo de fila."""
+    conds = []
+    nome = _normalizar_nome_fila(fila.nome)
+    codigo = _normalizar_nome_fila(fila.codigo)
+    if nome:
+        conds.append(func.upper(func.trim(LabTipoMarcacaoDireta.nome)) == nome)
+    if codigo:
+        conds.append(func.upper(func.trim(LabTipoMarcacaoDireta.codigo)) == codigo)
+    if not conds:
+        return None
+    return db.exec(select(LabTipoMarcacaoDireta).where(or_(*conds))).first()
+
+
+def laboratorios_permitidos_tipo_fila(db: Session, fila: TipoFila) -> list[Laboratorio]:
+    """Laboratórios autorizados para o tipo de fila.
+
+    Quando existe matriz de marcação direta espelhada, aplica exatamente as
+    restrições já cadastradas nela. Sem espelho, mantém o comportamento legado:
+    todos os laboratórios ativos podem atender a fila.
+    """
+    tipo = _tipo_marcacao_espelho(db, fila)
+    if tipo is not None and tipo.id is not None:
+        from app.services.marcacao_direta_service import laboratorios_permitidos_ids
+
+        ids = laboratorios_permitidos_ids(db, int(tipo.id))
+        if not ids:
+            return []
+        labs = db.exec(
+            select(Laboratorio)
+            .where(Laboratorio.id.in_(ids), Laboratorio.ativo == True)  # noqa: E712
+            .order_by(Laboratorio.nome)
+        ).all()
+        return list(labs)
+
+    return list(
+        db.exec(
+            select(Laboratorio)
+            .where(Laboratorio.ativo == True)  # noqa: E712
+            .order_by(Laboratorio.nome)
+        ).all()
+    )
+
+
+def _validar_laboratorios_tipo_fila(
+    db: Session, fila: TipoFila | None, laboratorios: list[Laboratorio]
+) -> None:
+    if fila is None:
+        return
+    permitidos = {
+        int(lab.id)
+        for lab in laboratorios_permitidos_tipo_fila(db, fila)
+        if lab.id is not None
+    }
+    for lab in laboratorios:
+        if int(lab.id) not in permitidos:  # type: ignore[arg-type]
+            raise HTTPException(
+                400,
+                f"O laboratório '{lab.nome}' não está autorizado para a fila "
+                f"'{fila.nome}'. Selecione apenas os laboratórios permitidos.",
+            )
+
+
+def listar_filas_liberacao(db: Session, usuario: Any = None) -> list[LabFilaLiberacaoOut]:
+    """Lista os tipos de fila de exames de sangue permitidos para o usuário.
+
+    A lista já vem filtrada pelo RBAC de tipos de fila do laboratório e traz o
+    contador de pendentes por fila e os laboratórios autorizados para cada uma.
+    """
+    from app.services.users import tipos_fila_lab_autorizados_usuario
+
+    autorizados = tipos_fila_lab_autorizados_usuario(db, usuario)
+    stmt = (
+        select(TipoFila)
+        .where(
+            TipoFila.ativo == True,  # noqa: E712
+            func.upper(func.trim(TipoFila.tipo_fila)) == "EXAME_LABORATORIAL",
+        )
+        .order_by(TipoFila.nome)
+    )
+    if autorizados is not None:
+        if not autorizados:
+            return []
+        stmt = stmt.where(TipoFila.id.in_(autorizados))
+
+    resultado: list[LabFilaLiberacaoOut] = []
+    for fila in db.exec(stmt).all():
+        if fila.id is None:
+            continue
+        pendentes = (
+            db.exec(
+                select(func.count(FilaPsf.id))
+                .join(Paciente, FilaPsf.paciente_id == Paciente.id)
+                .where(
+                    FilaPsf.status == "na_fila",
+                    (Paciente.eh_teste == False)  # noqa: E712
+                    | (Paciente.eh_teste.is_(None)),
+                    _condicao_pedido_do_tipo_fila(fila),
+                )
+            ).one()
+            or 0
+        )
+        labs = laboratorios_permitidos_tipo_fila(db, fila)
+        resultado.append(
+            LabFilaLiberacaoOut(
+                fila_id=int(fila.id),
+                nome=fila.nome,
+                codigo=fila.codigo or "",
+                pendentes=int(pendentes),
+                laboratorio_ids=[int(lab.id) for lab in labs if lab.id is not None],
+                laboratorio_nomes=[lab.nome for lab in labs],
+            )
+        )
+    return resultado
+
+
 def _livres_vaga(vaga: VagaLab | None) -> int:
     if vaga is None:
         return 0
@@ -603,6 +786,10 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     laboratório escolhido (ou o valor combinado/SIGTAP quando não há contrato).
     """
     laboratorios = _carregar_laboratorios(db, _resolver_ids_laboratorios(dados))
+    fila_liberacao = _resolver_fila_liberacao(
+        db, getattr(dados, "fila_id", None), getattr(dados, "tipo_fila", None)
+    )
+    _validar_laboratorios_tipo_fila(db, fila_liberacao, laboratorios)
 
     comp = dados.competencia.strip()
     orc = db.exec(
@@ -650,6 +837,8 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     )
     if dados.unidade_psf and dados.unidade_psf.strip():
         stmt_fila = stmt_fila.where(FilaPsf.unidade_psf.ilike(f"%{dados.unidade_psf.strip()}%"))
+    if fila_liberacao is not None:
+        stmt_fila = stmt_fila.where(_condicao_pedido_do_tipo_fila(fila_liberacao))
 
     filas_pendentes = list(db.exec(stmt_fila).all())
     pac_ids = {f.paciente_id for f in filas_pendentes if f.paciente_id}
@@ -816,6 +1005,8 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     primeiro_lab = laboratorios[0]
     return LabLotePreviaOut(
         competencia=comp,
+        fila_id=int(fila_liberacao.id) if fila_liberacao and fila_liberacao.id else None,
+        fila_nome=fila_liberacao.nome if fila_liberacao else "",
         laboratorio_id=int(primeiro_lab.id),  # type: ignore[arg-type]
         laboratorio_nome=primeiro_lab.nome,
         laboratorios=resumo_labs,
@@ -1011,6 +1202,10 @@ def consolidar_lote_atomico(
     preço usados, prontos para a coleta e o faturamento BPA.
     """
     laboratorios = _carregar_laboratorios(db, _resolver_ids_laboratorios(dados))
+    fila_liberacao = _resolver_fila_liberacao(
+        db, getattr(dados, "fila_id", None), getattr(dados, "tipo_fila", None)
+    )
+    _validar_laboratorios_tipo_fila(db, fila_liberacao, laboratorios)
     labs_map = {int(lab.id): lab for lab in laboratorios}  # type: ignore[arg-type]
     lab_ids = set(labs_map)
 
@@ -1089,10 +1284,22 @@ def consolidar_lote_atomico(
                 )
                 .with_for_update()
             )
+            if fila_liberacao is not None:
+                stmt_filas = stmt_filas.where(
+                    _condicao_pedido_do_tipo_fila(fila_liberacao)
+                )
 
         filas_candidatas = list(db.exec(stmt_filas).all())
         if fila_ids and len(filas_candidatas) != len(set(fila_ids)):
             raise HTTPException(400, "Um ou mais pacientes da lista não foram localizados na fila.")
+        if fila_liberacao is not None:
+            for f in filas_candidatas:
+                if not _condicao_pedido_do_tipo_fila_confere(f, fila_liberacao):
+                    raise HTTPException(
+                        400,
+                        f"O pedido #{f.id} não pertence ao tipo de fila "
+                        f"'{fila_liberacao.nome}'. Recalcule a prévia antes de liberar.",
+                    )
         for f in filas_candidatas:
             if f.status != "na_fila":
                 raise HTTPException(
@@ -1315,6 +1522,12 @@ def consolidar_lote_atomico(
                 codigo_lote=f"{prefixo}-{base + idx:04d}",
                 orcamento_id=orc.id if orc else None,
                 competencia=comp,
+                fila_id=(
+                    int(fila_liberacao.id)
+                    if fila_liberacao is not None and fila_liberacao.id is not None
+                    else None
+                ),
+                tipo_fila=fila_liberacao.nome if fila_liberacao is not None else "",
                 laboratorio_id=lab_id,
                 laboratorio_nome=labs_map[lab_id].nome,
                 valor_solicitado=(
@@ -1569,6 +1782,8 @@ def listar_lotes_liberacao(
                 codigo_lote=l.codigo_lote,
                 orcamento_id=l.orcamento_id,
                 competencia=l.competencia,
+                fila_id=l.fila_id,
+                tipo_fila=l.tipo_fila or "",
                 laboratorio_id=l.laboratorio_id,
                 laboratorio_nome=l.laboratorio_nome,
                 valor_solicitado=float(l.valor_solicitado),
@@ -1635,6 +1850,8 @@ def obter_lote_detalhe(db: Session, lote_id: int) -> LabLoteOut:
         codigo_lote=lote.codigo_lote,
         orcamento_id=lote.orcamento_id,
         competencia=lote.competencia,
+        fila_id=lote.fila_id,
+        tipo_fila=lote.tipo_fila or "",
         laboratorio_id=lote.laboratorio_id,
         laboratorio_nome=lote.laboratorio_nome,
         valor_solicitado=float(lote.valor_solicitado),

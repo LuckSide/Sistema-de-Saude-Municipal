@@ -655,11 +655,27 @@ class LabOrcamentoOut(BaseModel):
     lotes_count: int = 0
 
 
+class LabFilaLiberacaoOut(BaseModel):
+    """Tipo de fila de exames de sangue que o usuário pode liberar."""
+
+    fila_id: int
+    nome: str
+    codigo: str = ""
+    pendentes: int = 0
+    # Laboratórios autorizados para este tipo de fila (matriz de marcação
+    # direta quando existir; caso contrário, todos os laboratórios ativos).
+    laboratorio_ids: list[int] = []
+    laboratorio_nomes: list[str] = []
+
+
 class LabLotePreviaIn(BaseModel):
     competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     # Compatibilidade: aceita um laboratório (formato antigo) ou vários.
     laboratorio_id: int | None = None
     laboratorio_ids: list[int] = Field(default_factory=list)
+    # Tipo de fila de exames de sangue selecionado na liberação.
+    fila_id: int | None = None
+    tipo_fila: str | None = None
     valor_limite: float = Field(gt=0.0)
     datas_agendamento: list[date] = Field(min_length=1)
     hora_padrao: str = Field(default="07:00", max_length=10)
@@ -731,6 +747,8 @@ class LabLoteLaboratorioResumoOut(BaseModel):
 
 class LabLotePreviaOut(BaseModel):
     competencia: str
+    fila_id: int | None = None
+    fila_nome: str = ""
     laboratorio_id: int
     laboratorio_nome: str
     laboratorios: list[LabLoteLaboratorioResumoOut] = []
@@ -755,6 +773,9 @@ class LabLoteConsolidarIn(BaseModel):
     competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     laboratorio_id: int | None = None
     laboratorio_ids: list[int] = Field(default_factory=list)
+    # Tipo de fila de exames de sangue selecionado na liberação.
+    fila_id: int | None = None
+    tipo_fila: str | None = None
     valor_solicitado: float = Field(gt=0.0)
     datas_agendamento: list[date] = Field(min_length=1)
     hora_padrao: str = Field(default="07:00", max_length=10)
@@ -786,6 +807,8 @@ class LabLoteOut(BaseModel):
     codigo_lote: str
     orcamento_id: int | None
     competencia: str
+    fila_id: int | None = None
+    tipo_fila: str = ""
     laboratorio_id: int
     laboratorio_nome: str
     valor_solicitado: float

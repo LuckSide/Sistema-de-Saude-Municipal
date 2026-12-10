@@ -327,6 +327,8 @@ class LabLoteLiberacao(SQLModel, table=True):
     codigo_lote: str = Field(max_length=32, unique=True, index=True)  # Ex.: "LOTE-202611-0001"
     orcamento_id: int | None = Field(default=None, foreign_key="lab_orcamentos_mensais.id", index=True)
     competencia: str = Field(max_length=7, index=True)
+    fila_id: int | None = Field(default=None, foreign_key="tfd_tipos_fila.id", index=True)
+    tipo_fila: str = Field(default="", max_length=80, index=True)
     laboratorio_id: int = Field(foreign_key="lab_laboratorios.id", index=True)
     laboratorio_nome: str = Field(default="", max_length=120)
 

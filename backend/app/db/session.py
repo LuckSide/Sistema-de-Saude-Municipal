@@ -2317,6 +2317,11 @@ def _init_db_impl() -> None:
             "CREATE INDEX IF NOT EXISTS ix_lab_lotes_liberacao_competencia ON lab_lotes_liberacao (competencia)",
             "CREATE INDEX IF NOT EXISTS ix_lab_lotes_liberacao_laboratorio_id ON lab_lotes_liberacao (laboratorio_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_lotes_liberacao_orcamento_id ON lab_lotes_liberacao (orcamento_id)",
+            # Tipo de fila liberado no lote (aditivo; preserva lotes antigos sem fila).
+            "ALTER TABLE lab_lotes_liberacao ADD COLUMN IF NOT EXISTS fila_id INTEGER REFERENCES tfd_tipos_fila(id)",
+            "ALTER TABLE lab_lotes_liberacao ADD COLUMN IF NOT EXISTS tipo_fila VARCHAR(80) DEFAULT '' NOT NULL",
+            "CREATE INDEX IF NOT EXISTS ix_lab_lotes_liberacao_fila_id ON lab_lotes_liberacao (fila_id)",
+            "CREATE INDEX IF NOT EXISTS ix_lab_lotes_liberacao_tipo_fila ON lab_lotes_liberacao (tipo_fila)",
             "CREATE INDEX IF NOT EXISTS ix_lab_feriados_bloqueios_data ON lab_feriados_bloqueios (data)",
             "CREATE INDEX IF NOT EXISTS ix_lab_feriados_bloqueios_lab ON lab_feriados_bloqueios (laboratorio_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_lote_itens_lote_id ON lab_lote_itens (lote_id)",

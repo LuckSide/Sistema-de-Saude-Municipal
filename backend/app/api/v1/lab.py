@@ -34,6 +34,7 @@ from app.schemas.lab_fase6 import (
     LabContratoUpdateIn,
     LabContratosPainelOut,
     LabFaturamentoRelatorioPrestadorOut,
+    LabFilaLiberacaoOut,
     LabFPOCompetenciaIn,
     LabFPOCompetenciaOut,
     LabFPOItemIn,
@@ -1289,14 +1290,31 @@ def api_definir_orcamento(
     return definir_orcamento_mensal(db, dados, usuario_nome=usuario_nome)
 
 
+@router.get("/filas-liberacao", response_model=list[LabFilaLiberacaoOut])
+def api_listar_filas_liberacao(
+    db: Session = Depends(get_db),
+    ator=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+):
+    """Lista os tipos de fila de exames de sangue que o usuário pode liberar."""
+    from app.services.lab_lote_service import listar_filas_liberacao
+
+    return listar_filas_liberacao(db, ator)
+
+
 @router.post("/lotes/previa", response_model=LabLotePreviaOut)
 def api_calcular_previa_lote(
     dados: LabLotePreviaIn,
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+    ator=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
 ):
     """Calcula a prévia da liberação em lote (seleção da fila + cálculo SIGTAP + cruzamento com vagas)."""
     from app.services.lab_lote_service import calcular_previa_lote
+    from app.services.users import validar_acesso_tipo_fila_lab
+
+    if getattr(dados, "fila_id", None) is not None or (dados.tipo_fila or "").strip():
+        validar_acesso_tipo_fila_lab(
+            db, ator, fila_id=dados.fila_id, tipo_fila_nome=dados.tipo_fila
+        )
 
     return calcular_previa_lote(db, dados)
 
@@ -1312,6 +1330,10 @@ def api_consolidar_lote(
     from app.services.lab_lote_service import consolidar_lote_atomico
     from app.services.users import validar_acesso_tipo_fila_lab
 
+    if getattr(dados, "fila_id", None) is not None or (dados.tipo_fila or "").strip():
+        validar_acesso_tipo_fila_lab(
+            db, ator, fila_id=dados.fila_id, tipo_fila_nome=dados.tipo_fila
+        )
     if getattr(dados, "fila_ids_confirmados", None):
         for f_obj in db.exec(
             select(FilaPsf).where(FilaPsf.id.in_(dados.fila_ids_confirmados))

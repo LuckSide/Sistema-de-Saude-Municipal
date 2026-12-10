@@ -3538,6 +3538,15 @@ export type LabOrcamento = {
   lotes_count: number;
 };
 
+export type LabFilaLiberacao = {
+  fila_id: number;
+  nome: string;
+  codigo: string;
+  pendentes: number;
+  laboratorio_ids: number[];
+  laboratorio_nomes: string[];
+};
+
 export type LabLotePreviaProcedimento = {
   sigtap_id: number;
   codigo: string;
@@ -3593,6 +3602,8 @@ export type LabLoteLaboratorioResumo = {
 
 export type LabLotePrevia = {
   competencia: string;
+  fila_id?: number | null;
+  fila_nome?: string;
   laboratorio_id: number;
   laboratorio_nome: string;
   laboratorios?: LabLoteLaboratorioResumo[];
@@ -3634,6 +3645,8 @@ export type LabLote = {
   codigo_lote: string;
   orcamento_id?: number | null;
   competencia: string;
+  fila_id?: number | null;
+  tipo_fila?: string;
   laboratorio_id: number;
   laboratorio_nome: string;
   valor_solicitado: number;
@@ -3662,10 +3675,15 @@ export const labObterOrcamento = (competencia: string) =>
 export const labDefinirOrcamento = (p: { competencia: string; teto_mensal: number; observacoes?: string }) =>
   api.post<LabOrcamento>("/api/lab/orcamentos", p).then((r) => r.data);
 
+export const labListarFilasLiberacao = () =>
+  api.get<LabFilaLiberacao[]>("/api/lab/filas-liberacao").then((r) => r.data);
+
 export const labCalcularPreviaLote = (p: {
   competencia: string;
   laboratorio_id?: number;
   laboratorio_ids: number[];
+  fila_id?: number | null;
+  tipo_fila?: string;
   valor_limite: number;
   datas_agendamento: string[];
   hora_padrao?: string;
@@ -3677,6 +3695,8 @@ export const labConsolidarLote = (p: {
   competencia: string;
   laboratorio_id?: number;
   laboratorio_ids: number[];
+  fila_id?: number | null;
+  tipo_fila?: string;
   valor_solicitado: number;
   datas_agendamento: string[];
   hora_padrao?: string;

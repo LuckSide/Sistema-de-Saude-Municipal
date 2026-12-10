@@ -39,11 +39,13 @@ import {
   labDefinirOrcamento,
   labListarLotes,
   labListarOrcamentos,
+  labListarFilasLiberacao,
   labObterLote,
   labObterOrcamento,
   labsListar,
   labCriarMedicoSolicitante,
   listarMedicos,
+  type LabFilaLiberacao,
   type LabLote,
   type LabLotePrevia,
   type LabOrcamento,
@@ -78,6 +80,7 @@ export default function LabOrcamentoLotes() {
   const [orcamento, setOrcamento] = useState<LabOrcamento | null>(null);
   const [lotes, setLotes] = useState<LabLote[]>([]);
   const [laboratorios, setLaboratorios] = useState<Laboratorio[]>([]);
+  const [filasLiberacao, setFilasLiberacao] = useState<LabFilaLiberacao[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erroMsg, setErroMsg] = useState<string>("");
@@ -93,6 +96,8 @@ export default function LabOrcamentoLotes() {
   const [etapaWizard, setEtapaWizard] = useState<1 | 2 | 3 | 4>(1);
 
   // Estado do Formulário do Wizard
+  const [formFilaId, setFormFilaId] = useState<number | "">("");
+  const [buscaFila, setBuscaFila] = useState<string>("");
   const [formLabIds, setFormLabIds] = useState<number[]>([]);
   const [formValor, setFormValor] = useState<string>("");
   const [formDatas, setFormDatas] = useState<string[]>([]);
@@ -122,14 +127,16 @@ export default function LabOrcamentoLotes() {
     setCarregando(true);
     setErroMsg("");
     try {
-      const [labsRes, lotesRes, medsRes] = await Promise.all([
+      const [labsRes, lotesRes, medsRes, filasRes] = await Promise.all([
         labsListar(true),
         labListarLotes(comp),
         listarMedicos({ somente_ativos: true }),
+        labListarFilasLiberacao(),
       ]);
       setLaboratorios(labsRes);
       setLotes(lotesRes);
       setMedicos(medsRes);
+      setFilasLiberacao(filasRes);
 
       try {
         const orcRes = await labObterOrcamento(comp);
@@ -184,13 +191,57 @@ export default function LabOrcamentoLotes() {
     }
   };
 
+  // Tipo de fila selecionado e laboratórios realmente autorizados para ele.
+  const filaSelecionada = useMemo(
+    () => filasLiberacao.find((f) => f.fila_id === formFilaId) ?? null,
+    [filasLiberacao, formFilaId]
+  );
+
+  const filasFiltradas = useMemo(() => {
+    const termo = buscaFila.trim().toLowerCase();
+    if (!termo) return filasLiberacao;
+    return filasLiberacao.filter(
+      (f) =>
+        f.nome.toLowerCase().includes(termo) ||
+        (f.codigo || "").toLowerCase().includes(termo)
+    );
+  }, [filasLiberacao, buscaFila]);
+
+  const labsPermitidos = useMemo(() => {
+    const ativos = laboratorios.filter((l) => l.ativo);
+    if (!filaSelecionada) return ativos;
+    const permitidos = new Set(filaSelecionada.laboratorio_ids || []);
+    return ativos.filter((l) => permitidos.has(l.id));
+  }, [laboratorios, filaSelecionada]);
+
+  const selecionarFila = (filaId: number) => {
+    setFormFilaId(filaId);
+    setPreviaResultado(null);
+    const fila = filasLiberacao.find((f) => f.fila_id === filaId);
+    if (!fila) {
+      setFormLabIds([]);
+      return;
+    }
+    const ids = new Set(fila.laboratorio_ids || []);
+    setFormLabIds(laboratorios.filter((l) => l.ativo && ids.has(l.id)).map((l) => l.id));
+  };
+
   // Abrir Wizard
   const handleAbrirWizard = () => {
     setWizardAberto(true);
     setEtapaWizard(1);
-    // Todos os laboratórios ativos começam selecionados: a distribuição
+    setBuscaFila("");
+    // Se o usuário só pode liberar uma fila, ela já vem selecionada.
+    const filaUnica = filasLiberacao.length === 1 ? filasLiberacao[0] : null;
+    setFormFilaId(filaUnica ? filaUnica.fila_id : "");
+    const idsPermitidos = filaUnica ? new Set(filaUnica.laboratorio_ids || []) : null;
+    // Todos os laboratórios autorizados começam selecionados: a distribuição
     // automática decide qual recebe cada paciente conforme as cotas do dia.
-    setFormLabIds(laboratorios.filter((l) => l.ativo).map((l) => l.id));
+    setFormLabIds(
+      laboratorios
+        .filter((l) => l.ativo && (!idsPermitidos || idsPermitidos.has(l.id)))
+        .map((l) => l.id)
+    );
     setFormValor("");
     setFormDatas([]);
     setNovaDataInput("");
@@ -281,8 +332,12 @@ export default function LabOrcamentoLotes() {
 
   // Passo 1 -> Passo 2: Calcular Prévia do Lote
   const handleCalcularPrevia = async () => {
+    if (!formFilaId) {
+      alert("Selecione o tipo de fila de exames de sangue que deseja liberar.");
+      return;
+    }
     if (formLabIds.length === 0) {
-      alert("Selecione ao menos um laboratório para a distribuição.");
+      alert("Selecione ao menos um laboratório autorizado para o tipo de fila.");
       return;
     }
     const vLim = parseFloat(formValor.replace(",", "."));
@@ -299,6 +354,7 @@ export default function LabOrcamentoLotes() {
     try {
       const res = await labCalcularPreviaLote({
         competencia,
+        fila_id: Number(formFilaId),
         laboratorio_id: formLabIds[0],
         laboratorio_ids: formLabIds,
         valor_limite: vLim,
@@ -318,6 +374,14 @@ export default function LabOrcamentoLotes() {
   // Passo 4: Confirmar Consolidação Atômica
   const handleConfirmarConsolidacao = async () => {
     if (!previaResultado) return;
+    if (!formFilaId) {
+      alert("Selecione o tipo de fila antes de confirmar a liberação.");
+      return;
+    }
+    if (!previaResultado.pacientes.length) {
+      alert("Nenhum paciente selecionado. Recalcule a prévia do tipo de fila escolhido.");
+      return;
+    }
     if (previaResultado.bloqueado) {
       alert("Não é possível consolidar o lote enquanto houver bloqueios ou déficit de vagas.");
       return;
@@ -334,6 +398,7 @@ export default function LabOrcamentoLotes() {
     try {
       const loteCriado = await labConsolidarLote({
         competencia,
+        fila_id: Number(formFilaId),
         laboratorio_id: formLabIds[0],
         laboratorio_ids: formLabIds,
         valor_solicitado: previaResultado.valor_solicitado,
@@ -899,21 +964,103 @@ export default function LabOrcamentoLotes() {
               {/* ETAPA 1: CONFIGURAÇÃO */}
               {etapaWizard === 1 && (
                 <div className="space-y-4">
+                  {/* Seletor do Tipo de Fila (RBAC + contador de pendentes) */}
+                  <div className="rounded-xl border border-teal/30 bg-teal/5 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="flex items-center gap-2 text-slate-900 font-semibold">
+                        <FlaskConical className="h-4 w-4 text-teal" />
+                        Tipo de Fila de Exames de Sangue *
+                      </Label>
+                      <span className="text-[11px] font-semibold text-teal">
+                        {filasLiberacao.length} fila(s) liberada(s) para o seu perfil
+                      </span>
+                    </div>
+
+                    {filasLiberacao.length === 0 ? (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                        Nenhum tipo de fila de exames de sangue está liberado para o seu usuário.
+                        Solicite ao administrador a liberação em Configurações de Usuários.
+                      </div>
+                    ) : (
+                      <>
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                          <Input
+                            value={buscaFila}
+                            onChange={(e) => setBuscaFila(e.target.value)}
+                            placeholder="Pesquisar tipo de fila (ex: Rotina, Hiperdia)…"
+                            className="pl-9 h-9 text-xs"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {filasFiltradas.map((fila) => {
+                            const ativa = formFilaId === fila.fila_id;
+                            return (
+                              <button
+                                key={fila.fila_id}
+                                type="button"
+                                onClick={() => selecionarFila(fila.fila_id)}
+                                className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${
+                                  ativa
+                                    ? "border-teal bg-white shadow-sm ring-2 ring-teal/20"
+                                    : "border-slate-200 bg-white/70 hover:border-teal/40 hover:bg-white"
+                                }`}
+                              >
+                                <span className="min-w-0">
+                                  <span className="block truncate text-sm font-bold text-slate-900">
+                                    {fila.nome}
+                                  </span>
+                                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-ink/60">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                                      <Users className="h-3 w-3" />
+                                      {fila.pendentes} aguardando
+                                    </span>
+                                    <span>
+                                      {fila.laboratorio_nomes.length} laboratório(s) autorizado(s)
+                                    </span>
+                                  </span>
+                                </span>
+                                {ativa && <CheckCircle2 className="h-5 w-5 shrink-0 text-teal" />}
+                              </button>
+                            );
+                          })}
+                          {filasFiltradas.length === 0 && (
+                            <p className="col-span-full rounded-lg border border-slate-200 bg-white p-3 text-xs text-ink/60">
+                              Nenhum tipo de fila encontrado para “{buscaFila}”.
+                            </p>
+                          )}
+                        </div>
+
+                        {filaSelecionada && (
+                          <p className="rounded-lg bg-white/80 px-3 py-2 text-[11px] text-ink/70">
+                            <strong className="text-slate-900">{filaSelecionada.nome}</strong>:{" "}
+                            {filaSelecionada.pendentes} paciente(s) aguardando na fila. A prévia
+                            considerará apenas estes pedidos e os laboratórios autorizados abaixo.
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <Label className="flex items-center gap-2">
                         <Building2 className="h-4 w-4 text-teal" />
-                        Laboratórios que podem receber os pacientes *
+                        Laboratórios autorizados para a fila *
                       </Label>
                       <div className="mt-1 max-h-44 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 space-y-1">
-                        {laboratorios.filter((lab) => lab.ativo).length === 0 ? (
+                        {!formFilaId ? (
+                          <p className="text-xs text-slate-500 p-2">
+                            Selecione o tipo de fila para carregar os laboratórios autorizados.
+                          </p>
+                        ) : labsPermitidos.length === 0 ? (
                           <p className="text-xs text-rose-600 p-2">
-                            Nenhum laboratório ativo cadastrado.
+                            Nenhum laboratório ativo está autorizado para este tipo de fila.
+                            Ajuste a matriz de laboratórios da marcação/fila antes de liberar.
                           </p>
                         ) : (
-                          laboratorios
-                            .filter((lab) => lab.ativo)
-                            .map((lab) => {
+                          labsPermitidos.map((lab) => {
                               const marcado = formLabIds.includes(lab.id);
                               return (
                                 <label
@@ -1130,6 +1277,18 @@ export default function LabOrcamentoLotes() {
               {/* ETAPA 2: PROCESSAMENTO E CÁLCULO DA FILA */}
               {etapaWizard === 2 && previaResultado && (
                 <div className="space-y-4">
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-teal/25 bg-teal/5 px-4 py-2.5 text-xs">
+                    <FlaskConical className="h-4 w-4 text-teal" />
+                    <span className="font-semibold text-slate-900">
+                      Tipo de fila liberado: {previaResultado.fila_nome || filaSelecionada?.nome || "—"}
+                    </span>
+                    {filaSelecionada && (
+                      <span className="rounded-full bg-white px-2 py-0.5 font-bold text-teal">
+                        {filaSelecionada.pendentes} aguardando na fila
+                      </span>
+                    )}
+                  </div>
+
                   {/* Resumo Financeiro da Prévia */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
                     <div>
@@ -1480,7 +1639,7 @@ export default function LabOrcamentoLotes() {
                 {etapaWizard === 1 && (
                   <Button
                     onClick={handleCalcularPrevia}
-                    disabled={calculandoPrevia}
+                    disabled={calculandoPrevia || !formFilaId || formLabIds.length === 0}
                     className="bg-teal hover:bg-teal-700 text-white flex items-center gap-1.5"
                   >
                     {calculandoPrevia ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
@@ -1502,7 +1661,7 @@ export default function LabOrcamentoLotes() {
                 {etapaWizard === 3 && (
                   <Button
                     onClick={handleConfirmarConsolidacao}
-                    disabled={previaResultado?.bloqueado || consolidandoLote}
+                    disabled={!formFilaId || previaResultado?.bloqueado || consolidandoLote}
                     className="bg-emerald-700 hover:bg-emerald-800 text-white flex items-center gap-2 shadow-xs disabled:opacity-50"
                   >
                     {consolidandoLote ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : <CheckCircle2 className="h-4 w-4" />}
