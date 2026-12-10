@@ -3763,6 +3763,7 @@ function AbaExamesPermitidos() {
     selecionado: boolean;
     valor_contrato_str: string;
     criar_novo: boolean;
+    criar_oficial: boolean;
     nome_exame_novo: string;
     codigo_interno_novo: string;
   };
@@ -3774,7 +3775,7 @@ function AbaExamesPermitidos() {
   const [importAplicando, setImportAplicando] = useState(false);
   const [importErro, setImportErro] = useState("");
   const [importFiltroStatus, setImportFiltroStatus] = useState<
-    "todos" | "selecionados" | "divergentes" | "ambiguo" | "nao_encontrado"
+    "todos" | "selecionados" | "modificado" | "novo" | "nao_identificado"
   >("todos");
   const [importFiltroSecao, setImportFiltroSecao] = useState<string>("");
   const [importBusca, setImportBusca] = useState("");
@@ -3807,12 +3808,16 @@ function AbaExamesPermitidos() {
     try {
       const prev = await previewImportacaoContratoLocal(alvo);
       setImportPrevia(prev);
+      // A revisão mostra somente itens acionáveis. Os idênticos ao valor vigente
+      // (SIGTAP/contrato local) ficam ocultos e nunca são enviados na confirmação.
+      const revisao = prev.itens_revisao ?? prev.itens.filter((it) => !it.oculto_identico);
       setImportLinhas(
-        prev.itens.map((it) => ({
+        revisao.map((it) => ({
           ...it,
-          selecionado: it.selecionado_padrao && Boolean(it.codigo_sigtap),
+          selecionado: (it.selecionado_padrao || it.precisa_criar) && Boolean(it.codigo_sigtap || it.precisa_criar),
           valor_contrato_str: it.valor_contrato.toFixed(2).replace(".", ","),
-          criar_novo: false,
+          criar_novo: Boolean(it.precisa_criar),
+          criar_oficial: Boolean(it.precisa_criar),
           nome_exame_novo: it.nome_arquivo,
           codigo_interno_novo: "",
         })),
@@ -3848,6 +3853,11 @@ function AbaExamesPermitidos() {
           valor_combinado_atual: valorCombAtual,
           diferenca_sigtap: Math.round((vNum - valorSigtap) * 100) / 100,
           criar_novo: false,
+          criar_oficial: false,
+          precisa_criar: false,
+          // Vínculo feito manualmente pelo gestor entra na revisão como item acionável.
+          classificacao: "modificado",
+          oculto_identico: false,
           selecionado: Boolean(codigo),
         };
       }),
@@ -3863,7 +3873,11 @@ function AbaExamesPermitidos() {
         return {
           ...l,
           criar_novo: ativar,
-          selecionado: ativar ? true : Boolean(l.codigo_sigtap) && l.selecionado_padrao,
+          // O botão manual sempre cria código local 99..., nunca o código oficial do arquivo.
+          criar_oficial: false,
+          selecionado: ativar
+            ? true
+            : Boolean(l.codigo_sigtap) && l.selecionado_padrao && l.classificacao !== "novo",
         };
       }),
     );
@@ -3877,6 +3891,7 @@ function AbaExamesPermitidos() {
         return {
           ...l,
           criar_novo: ativar,
+          criar_oficial: false,
           selecionado: ativar,
         };
       }),
@@ -3888,11 +3903,9 @@ function AbaExamesPermitidos() {
     return importLinhas.filter((l) => {
       if (importFiltroSecao && l.secao !== importFiltroSecao) return false;
       if (importFiltroStatus === "selecionados" && !l.selecionado) return false;
-      if (importFiltroStatus === "divergentes") {
-        if (!l.codigo_sigtap || Math.abs(l.valor_contrato - l.valor_sigtap_atual) < 0.01) return false;
-      }
-      if (importFiltroStatus === "ambiguo" && l.status !== "ambiguo" && !l.conflito_mesmo_sigtap) return false;
-      if (importFiltroStatus === "nao_encontrado" && l.status !== "nao_encontrado") return false;
+      if (importFiltroStatus === "modificado" && l.classificacao !== "modificado") return false;
+      if (importFiltroStatus === "novo" && l.classificacao !== "novo") return false;
+      if (importFiltroStatus === "nao_identificado" && l.classificacao !== "nao_identificado") return false;
       if (q) {
         const hit =
           l.nome_arquivo.toLowerCase().includes(q) ||
@@ -3915,7 +3928,13 @@ function AbaExamesPermitidos() {
 
   const codigosSelecionadosMapa = useMemo(() => {
     const mapa = new Map<string, number>();
-    const novos: { nome_exame: string; codigo_interno: string; valor_contrato: number }[] = [];
+    const novos: {
+      nome_exame: string;
+      codigo_interno: string;
+      codigo_sigtap?: string;
+      criar_sigtap?: boolean;
+      valor_contrato: number;
+    }[] = [];
     let duplicadosSelecionados = 0;
     for (const l of importLinhas) {
       if (!l.selecionado) continue;
@@ -3924,7 +3943,16 @@ function AbaExamesPermitidos() {
       const valRound = Math.round(val * 100) / 100;
       if (l.criar_novo) {
         const nomeEx = (l.nome_exame_novo || l.nome_arquivo || "").trim();
-        if (nomeEx.length >= 2) {
+        if (l.criar_oficial && l.codigo_sigtap) {
+          // Código SIGTAP válido lido do arquivo e ainda ausente do catálogo local.
+          novos.push({
+            nome_exame: nomeEx || l.descricao_sigtap || l.codigo_sigtap,
+            codigo_interno: "",
+            codigo_sigtap: l.codigo_sigtap,
+            criar_sigtap: true,
+            valor_contrato: valRound,
+          });
+        } else if (nomeEx.length >= 2) {
           novos.push({
             nome_exame: nomeEx,
             codigo_interno: (l.codigo_interno_novo || "").trim(),
@@ -3953,14 +3981,32 @@ function AbaExamesPermitidos() {
     setImportAplicando(true);
     setImportErro("");
     try {
+      // No modo "substituir", os itens idênticos ocultados que já possuem
+      // contrato local precisam ser reenviados para NÃO serem zerados.
+      // Itens ocultos sem contrato local permanecem como estão (sem escrita extra).
+      const mapaFinal = new Map(codigosSelecionadosMapa.mapa);
+      if (importModo === "substituir" && importPrevia) {
+        for (const it of importPrevia.itens) {
+          if (
+            it.classificacao === "identico" &&
+            it.codigo_sigtap &&
+            it.valor_combinado_atual > 0 &&
+            !mapaFinal.has(it.codigo_sigtap)
+          ) {
+            mapaFinal.set(it.codigo_sigtap, Math.round(it.valor_contrato * 100) / 100);
+          }
+        }
+      }
       const itens = [
-        ...Array.from(codigosSelecionadosMapa.mapa.entries()).map(([codigo_sigtap, valor_contrato]) => ({
+        ...Array.from(mapaFinal.entries()).map(([codigo_sigtap, valor_contrato]) => ({
           codigo_sigtap,
           valor_contrato,
         })),
         ...codigosSelecionadosMapa.novos.map((n) => ({
           valor_contrato: n.valor_contrato,
-          criar_novo: true,
+          criar_novo: !n.criar_sigtap,
+          criar_sigtap: Boolean(n.criar_sigtap),
+          codigo_sigtap: n.codigo_sigtap || "",
           nome_exame: n.nome_exame,
           codigo_interno: n.codigo_interno,
         })),
@@ -3971,8 +4017,12 @@ function AbaExamesPermitidos() {
         resp.total_criados_sem_sigtap && resp.total_criados_sem_sigtap > 0
           ? `, ${resp.total_criados_sem_sigtap} novo(s) criado(s) com código próprio 99... (não faturáveis no BPA)`
           : "";
+      const criadosSigtapInfo =
+        resp.total_criados_sigtap && resp.total_criados_sigtap > 0
+          ? `, ${resp.total_criados_sigtap} código(s) SIGTAP do arquivo cadastrado(s) no catálogo local`
+          : "";
       setOk(
-        `Valor Contrato Local atualizado com sucesso para ${resp.total_recebidos} exame(s) (${resp.total_atualizados} alterado(s)${criadosInfo}, ${resp.total_valores_combinados_ativos} ativo(s) no município). Os valores oficiais SIGTAP/SUS foram preservados.`,
+        `Valor Contrato Local atualizado com sucesso para ${resp.total_recebidos} exame(s) (${resp.total_atualizados} alterado(s)${criadosInfo}${criadosSigtapInfo}, ${resp.total_valores_combinados_ativos} ativo(s) no município). Os valores oficiais SIGTAP/SUS foram preservados.`,
       );
       await carregar();
     } catch (e: unknown) {
@@ -4993,26 +5043,26 @@ function AbaExamesPermitidos() {
                     <span className="rounded-full bg-sus-900/10 px-2.5 py-1 font-bold text-sus-950">
                       Extraídos: {importPrevia.estatisticas.total_extraidos} ({importPrevia.formato.toUpperCase()})
                     </span>
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
-                      Exatos: {importPrevia.estatisticas.exatos}
+                    {importPrevia.estatisticas.identicos_ocultados > 0 && (
+                      <span
+                        className="rounded-full border border-sus-900/15 bg-white px-2.5 py-1 font-semibold text-ink/60"
+                        title="O arquivo foi processado por inteiro; estes exames já têm o mesmo valor vigente e não precisam de gravação."
+                      >
+                        {importPrevia.estatisticas.identicos_ocultados} exame(s) idêntico(s) ao SIGTAP ocultado(s) automaticamente
+                      </span>
+                    )}
+                    <span className="rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-800">
+                      Valores alterados: {importPrevia.estatisticas.modificados}
                     </span>
                     <span className="rounded-full bg-teal/15 px-2.5 py-1 font-bold text-teal">
-                      Sugeridos: {importPrevia.estatisticas.sugeridos}
-                    </span>
-                    <span className="rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-800">
-                      Ambíguos / Revisar: {importPrevia.estatisticas.ambiguos}
+                      Novos a criar: {importPrevia.estatisticas.novos}
                     </span>
                     <span className="rounded-full bg-slate-100 px-2.5 py-1 font-bold text-slate-700">
-                      Não encontrados: {importPrevia.estatisticas.nao_encontrados}
+                      Não identificados: {importPrevia.estatisticas.nao_identificados}
                     </span>
                     {importPrevia.estatisticas.conflitos_sigtap > 0 && (
                       <span className="rounded-full bg-orange-100 px-2.5 py-1 font-bold text-orange-800">
                         Duplicados no arquivo (PPI vs Lab): {importPrevia.estatisticas.conflitos_sigtap}
-                      </span>
-                    )}
-                    {codigosSelecionadosMapa.novos.length > 0 && (
-                      <span className="rounded-full bg-amber-100 px-2.5 py-1 font-bold text-amber-900">
-                        Novos sem SIGTAP (99...): {codigosSelecionadosMapa.novos.length}
                       </span>
                     )}
                     <span className="ml-auto rounded-full bg-teal px-3 py-1 font-bold text-white">
@@ -5059,11 +5109,11 @@ function AbaExamesPermitidos() {
                     </div>
                     {(
                       [
-                        ["todos", "Todos"],
+                        ["todos", `Todos da revisão (${importPrevia.estatisticas.itens_revisao})`],
+                        ["modificado", `Valores alterados (${importPrevia.estatisticas.modificados})`],
+                        ["novo", `Novos a criar (${importPrevia.estatisticas.novos})`],
+                        ["nao_identificado", `Não identificados (${importPrevia.estatisticas.nao_identificados})`],
                         ["selecionados", "Selecionados"],
-                        ["divergentes", "Diferentes do SIGTAP"],
-                        ["ambiguo", "Revisar / Conflitos"],
-                        ["nao_encontrado", "Não encontrados"],
                       ] as const
                     ).map(([chave, rotulo]) => (
                       <button
@@ -5103,14 +5153,20 @@ function AbaExamesPermitidos() {
                           <th className="w-10 px-2.5 py-2 text-center">Aplicar</th>
                           <th className="px-2.5 py-2">Exame no Contrato</th>
                           <th className="px-2.5 py-2">Vínculo SIGTAP (Somente Valor Contrato Local)</th>
-                          <th className="w-24 px-2.5 py-2 text-right">SIGTAP</th>
-                          <th className="w-32 px-2.5 py-2 text-right">Valor Contrato (R$)</th>
+                          <th className="w-24 px-2.5 py-2 text-right">SIGTAP atual</th>
+                          <th className="w-24 px-2.5 py-2 text-right">Diferença</th>
+                          <th className="w-32 px-2.5 py-2 text-right">Novo valor contrato (R$)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-sus-900/5">
                         {importLinhasFiltradas.map((l) => {
-                          const semSigtap = !l.codigo_sigtap && !l.criar_novo;
+                          const semSigtap =
+                            (!l.codigo_sigtap && !l.criar_novo) || (l.precisa_criar && !l.criar_oficial);
                           const editando = importEditandoLinhaId === l.linha_id;
+                          const valorDigitado = parseFloat(l.valor_contrato_str.replace(/\./g, "").replace(",", "."));
+                          const diffCentavos = Number.isFinite(valorDigitado)
+                            ? Math.round(valorDigitado * 100) - Math.round(l.valor_sigtap_atual * 100)
+                            : 0;
                           return (
                             <tr
                               key={l.linha_id}
@@ -5164,6 +5220,21 @@ function AbaExamesPermitidos() {
                                       Sem vínculo
                                     </span>
                                   )}
+                                  {l.classificacao === "modificado" && (
+                                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                      Valor alterado
+                                    </span>
+                                  )}
+                                  {l.classificacao === "novo" && (
+                                    <span className="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-bold text-teal">
+                                      Novo — a cadastrar
+                                    </span>
+                                  )}
+                                  {l.classificacao === "nao_identificado" && (
+                                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                      Não identificado
+                                    </span>
+                                  )}
                                   {l.conflito_mesmo_sigtap && (
                                     <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-bold text-orange-800">
                                       Mesmo SIGTAP em outra seção
@@ -5174,7 +5245,31 @@ function AbaExamesPermitidos() {
                               </td>
                               <td className="px-2.5 py-2 align-top">
                                 {!editando ? (
-                                  l.criar_novo ? (
+                                  l.criar_novo && l.criar_oficial ? (
+                                    <div className="space-y-1.5 rounded-lg border border-teal/40 bg-teal/5 p-2">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[10px] font-bold uppercase text-teal">
+                                          Novo código SIGTAP identificado no arquivo
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => alternarCriarNovoLinha(l.linha_id, false)}
+                                          className="text-[10px] font-bold text-ink/60 hover:text-red-600"
+                                        >
+                                          Ignorar
+                                        </button>
+                                      </div>
+                                      <div className="text-ink/85">
+                                        <span className="font-mono font-bold text-sus-950">{l.codigo_sigtap}</span>{" "}
+                                        <span>— {l.nome_arquivo}</span>
+                                      </div>
+                                      <p className="text-[10px] leading-relaxed text-ink/60">
+                                        Ainda não cadastrado no catálogo local. Será criado com este código SIGTAP, com os
+                                        valores oficiais zerados (preservados para a próxima carga oficial) e o Valor
+                                        Contrato Local deste arquivo.
+                                      </p>
+                                    </div>
+                                  ) : l.criar_novo ? (
                                     <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50/80 p-2">
                                       <div className="flex items-center justify-between gap-2">
                                         <span className="text-[10px] font-bold uppercase text-amber-900">
@@ -5320,7 +5415,28 @@ function AbaExamesPermitidos() {
                                 )}
                               </td>
                               <td className="px-2.5 py-2 text-right font-mono text-ink/65 align-top">
-                                {l.codigo_sigtap ? `R$ ${l.valor_sigtap_atual.toFixed(2)}` : "—"}
+                                {l.codigo_sigtap && l.classificacao !== "novo"
+                                  ? `R$ ${l.valor_sigtap_atual.toFixed(2)}`
+                                  : "—"}
+                              </td>
+                              <td className="px-2.5 py-2 text-right align-top">
+                                {l.classificacao === "modificado" ? (
+                                  <span
+                                    className={`font-mono font-bold ${
+                                      diffCentavos > 0
+                                        ? "text-red-700"
+                                        : diffCentavos < 0
+                                          ? "text-emerald-700"
+                                          : "text-ink/50"
+                                    }`}
+                                    title="Diferença entre o novo valor do contrato e o valor SIGTAP atual"
+                                  >
+                                    {diffCentavos > 0 ? "+" : diffCentavos < 0 ? "−" : ""} R${" "}
+                                    {(Math.abs(diffCentavos) / 100).toFixed(2).replace(".", ",")}
+                                  </span>
+                                ) : (
+                                  <span className="text-ink/35">—</span>
+                                )}
                               </td>
                               <td className="px-2.5 py-2 text-right align-top">
                                 <div className="flex items-center justify-end gap-1">
@@ -5348,8 +5464,10 @@ function AbaExamesPermitidos() {
                         })}
                         {importLinhasFiltradas.length === 0 && (
                           <tr>
-                            <td colSpan={5} className="py-8 text-center text-xs text-ink/45">
-                              Nenhum item exibido com o filtro atual.
+                            <td colSpan={6} className="py-8 text-center text-xs text-ink/45">
+                              {importLinhas.length === 0
+                                ? "Nenhum exame exige alteração: todos os itens identificados já estão com o valor vigente do SIGTAP/contrato local."
+                                : "Nenhum item exibido com o filtro atual."}
                             </td>
                           </tr>
                         )}
@@ -5369,7 +5487,11 @@ function AbaExamesPermitidos() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-sus-900/10 bg-sand/30 px-6 py-4">
               <span className="text-xs text-ink/65">
                 {importPrevia
-                  ? `${codigosSelecionadosMapa.mapa.size} vinculado(s) ao SIGTAP + ${codigosSelecionadosMapa.novos.length} novo(s) com código próprio 99... (fora do BPA).`
+                  ? `${codigosSelecionadosMapa.mapa.size} vinculado(s) ao SIGTAP + ${codigosSelecionadosMapa.novos.length} novo(s) a cadastrar. ${
+                      importPrevia.estatisticas.identicos_ocultados > 0
+                        ? `${importPrevia.estatisticas.identicos_ocultados} idêntico(s) ocultado(s) sem gravação.`
+                        : ""
+                    }`
                   : "Envie o arquivo para conferir os valores antes de gravar."}
               </span>
               <div className="flex items-center gap-2">

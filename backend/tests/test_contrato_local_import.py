@@ -202,6 +202,129 @@ def _construir_ole2_doc_sintetico(texto_word: str) -> bytes:
     return bytes(header) + struct.pack("<128I", *fat) + bytes(dir_sec) + word_padded + tbl_padded
 
 
+def test_previa_contrato_local_oculta_identicos_e_mantem_apenas_acionaveis():
+    """A revisão lista apenas valores alterados, novos a cadastrar e não identificados.
+
+    Itens já idênticos ao valor vigente (SIGTAP/contrato local) ficam ocultos,
+    sem enviar sobrescrita na confirmação. A comparação é feita em centavos.
+    """
+    engine = _criar_db_memoria()
+    with Session(engine) as db:
+        admin, _ = _seed_basico(db)
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user_senha_ok] = lambda: admin
+        client = TestClient(app)
+        try:
+            csv_bytes = (
+                "EXAME;VALOR\n"
+                "Dosagem de glicose;1,85\n"
+                "Dosagem de potassio;19,60\n"
+                "Hemograma completo;8,50\n"
+                "Amostra ZZZ inexistente qqq;3,33\n"
+                "0202019999 - Dosagem incomum;5,00\n"
+            ).encode("latin-1")
+
+            r_prev = client.post(
+                "/api/settings/exames-permitidos/importar-contrato/preview",
+                files={"file": ("tabela_contrato.csv", csv_bytes, "text/csv")},
+            )
+            assert r_prev.status_code == 200, r_prev.text
+            prev = r_prev.json()
+            est = prev["estatisticas"]
+
+            assert est["total_extraidos"] == 5
+            # Glicose: arquivo R$ 1,85 == valor vigente SIGTAP -> oculta.
+            assert est["identicos_ocultados"] == 1
+            # Potássio (1,85 -> 19,60) e Hemograma (4,11 -> 8,50).
+            assert est["modificados"] == 2
+            # Código SIGTAP válido (0202019999) ausente do catálogo local.
+            assert est["novos"] == 1
+            # Descrição sem correspondência clínica.
+            assert est["nao_identificados"] == 1
+            assert est["itens_revisao"] == 4
+
+            # O arquivo inteiro continua disponível para auditoria/transparência.
+            assert len(prev["itens"]) == 5
+            assert any(it["nome_arquivo"] == "Dosagem de glicose" for it in prev["itens"])
+
+            revisao = prev["itens_revisao"]
+            nomes = {it["nome_arquivo"] for it in revisao}
+            assert "Dosagem de glicose" not in nomes  # idêntico oculto
+
+            por_nome = {it["nome_arquivo"]: it for it in revisao}
+            potassio = por_nome["Dosagem de potassio"]
+            assert potassio["classificacao"] == "modificado"
+            assert potassio["codigo_sigtap"] == "0202010600"
+            assert potassio["valor_sigtap_atual"] == 1.85
+            assert potassio["oculto_identico"] is False
+
+            hemograma = por_nome["Hemograma completo"]
+            assert hemograma["classificacao"] == "modificado"
+            assert hemograma["valor_combinado_atual"] == 5.00
+
+            nao_identificado = por_nome["Amostra ZZZ inexistente qqq"]
+            assert nao_identificado["classificacao"] == "nao_identificado"
+
+            novo = next(it for it in revisao if it["codigo_sigtap"] == "0202019999")
+            assert novo["classificacao"] == "novo"
+            assert novo["precisa_criar"] is True
+            assert novo["valor_contrato"] == 5.00
+
+            # Confirmação grava somente os itens acionáveis. A glicose (idêntica)
+            # não é enviada e permanece sem sobrescrita.
+            r_conf = client.post(
+                "/api/settings/exames-permitidos/importar-contrato/confirmar",
+                json={
+                    "itens": [
+                        {"codigo_sigtap": "0202010600", "valor_contrato": 19.60},
+                        {"codigo_sigtap": "0202020380", "valor_contrato": 8.50},
+                        {
+                            "codigo_sigtap": "0202019999",
+                            "valor_contrato": 5.00,
+                            "criar_sigtap": True,
+                            "nome_exame": "DOSAGEM INCOMUM",
+                        },
+                    ],
+                    "modo": "mesclar",
+                },
+            )
+            assert r_conf.status_code == 200, r_conf.text
+            conf = r_conf.json()
+            assert conf["total_recebidos"] == 3
+            assert conf["total_criados_sigtap"] == 1
+            assert conf["codigos_criados_sigtap"] == ["0202019999"]
+
+            glicose = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202010473")
+            ).first()
+            assert glicose is not None and glicose.valor_combinado == 0.0
+
+            pot = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202010600")
+            ).first()
+            assert pot is not None
+            assert pot.valor_combinado == 19.60
+            assert pot.valor_sa == 1.85  # SIGTAP oficial preservado
+
+            hemo = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202020380")
+            ).first()
+            assert hemo is not None
+            assert hemo.valor_combinado == 8.50
+            assert hemo.valor_sa == 4.11
+
+            novo_proc = db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202019999")
+            ).first()
+            assert novo_proc is not None
+            assert novo_proc.descricao == "DOSAGEM INCOMUM"
+            assert novo_proc.valor_combinado == 5.00
+            assert novo_proc.valor_sa == 0.0  # valor oficial nunca é inventado
+            assert novo_proc.grupo_codigo == "02"
+        finally:
+            app.dependency_overrides.clear()
+
+
 def test_importacao_doc_ole2_preserva_sigtap_e_atualiza_valor_combinado():
     """Importar `.doc` atualiza exclusivamente `valor_combinado`, preservando `valor_sa` e bloqueando IgG->IgM."""
     engine = _criar_db_memoria()

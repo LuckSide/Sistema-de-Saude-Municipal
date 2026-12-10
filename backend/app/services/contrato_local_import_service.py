@@ -13,6 +13,8 @@ Regra de Ouro (Risco Zero):
 - Atualiza exclusivamente o campo `valor_combinado` ("Valor Contrato Local") em `SigtapProcedimento`
   e sincroniza `SystemSettings.valores_combinados_sigtap_json`, dentro de transação atômica
   protegida por `pg_advisory_xact_lock`.
+- A prévia expõe `itens_revisao` (somente itens acionáveis) e mantém `itens` com o arquivo
+  inteiro para auditoria; comparações monetárias são feitas em centavos (`Decimal`).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import unicodedata
 import zipfile
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from html import unescape
 from typing import Any
@@ -38,6 +41,27 @@ from app.models.settings import SystemSettings
 
 MAX_CONTRATO_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MB
 LOCK_CONTRATO_LOCAL_IMPORT = 847292311
+
+
+def _centavos(valor: Any) -> int:
+    """Converte um valor monetário em centavos inteiros, sem erros de ponto flutuante.
+
+    Todas as comparações monetárias deste serviço devem passar por aqui
+    (`Decimal` -> centavos) para que R$ 1,85 e R$ 1,8500000001 sejam iguais.
+    """
+    try:
+        dec = Decimal(str(valor if valor is not None else 0)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except (InvalidOperation, ValueError, TypeError):
+        return 0
+    return int(dec * 100)
+
+
+def _reais(valor: Any) -> float:
+    """Normaliza um valor monetário para 2 casas decimais (representação de banco)."""
+    return float(Decimal(_centavos(valor)) / Decimal(100))
+
 
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _RE_VALOR_BRL = re.compile(r"(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+[,\.]\d{2})$", re.IGNORECASE)
@@ -1153,6 +1177,20 @@ def gerar_previa_importacao_contrato_local(
 
     por_codigo, indice = _preparar_indice_sigtap(procs)
 
+    # Códigos SIGTAP citados explicitamente no arquivo podem estar fora do
+    # recorte do catálogo carregado acima (ex.: grupo 03). Busca-os para não
+    # classificá-los erroneamente como "novo".
+    codigos_arquivo = {ln.codigo_sigtap for ln in linhas if ln.codigo_sigtap}
+    faltantes_no_recorte = sorted(c for c in codigos_arquivo if c and c not in por_codigo)
+    if faltantes_no_recorte:
+        extras = db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.codigo.in_(faltantes_no_recorte))
+        ).all()
+        if extras:
+            por_codigo_extra, indice_extra = _preparar_indice_sigtap(extras)
+            por_codigo.update(por_codigo_extra)
+            indice.extend(indice_extra)
+
     # Prévia cruzada + detecção de conflitos quando duas linhas apontam ao mesmo SIGTAP
     itens_previa: list[dict[str, Any]] = []
     ocorrencias_por_sigtap: dict[str, list[int]] = {}
@@ -1180,6 +1218,13 @@ def gerar_previa_importacao_contrato_local(
                     "score": 1.0,
                 }
             ]
+        elif ln.codigo_sigtap:
+            # Código SIGTAP válido informado no arquivo, porém ainda ausente do
+            # catálogo local. Não tenta adivinhar outro procedimento por
+            # similaridade: o item é sinalizado como "novo" para cadastro.
+            status = "novo"
+            confianca = 1.0
+            candidatos_out = []
         else:
             norm_q = _normalizar_texto_clinico(ln.nome_arquivo)
             core_list_q = _tokens_nucleo(norm_q)
@@ -1230,8 +1275,13 @@ def gerar_previa_importacao_contrato_local(
                 else:
                     status = "nao_encontrado"
 
-        cod_sel = melhor.proc.codigo if melhor and status in ("exato", "sugerido", "ambiguo") else ""
-        if cod_sel and status in ("exato", "sugerido"):
+        if status == "novo":
+            cod_sel = ln.codigo_sigtap
+        elif melhor and status in ("exato", "sugerido", "ambiguo"):
+            cod_sel = melhor.proc.codigo
+        else:
+            cod_sel = ""
+        if cod_sel and status in ("exato", "sugerido", "novo"):
             ocorrencias_por_sigtap.setdefault(cod_sel, []).append(len(itens_previa))
 
         itens_previa.append(
@@ -1240,19 +1290,26 @@ def gerar_previa_importacao_contrato_local(
                 "secao": ln.secao,
                 "item_numero": ln.item_numero,
                 "nome_arquivo": ln.nome_arquivo,
-                "valor_contrato": round(float(ln.valor_contrato), 2),
+                "valor_contrato": _reais(ln.valor_contrato),
                 "status": status,
                 "confianca": confianca,
                 "codigo_sigtap": cod_sel,
-                "descricao_sigtap": melhor.proc.descricao if cod_sel and melhor else "",
-                "valor_sigtap_atual": melhor.valor_sigtap if cod_sel and melhor else 0.0,
-                "valor_combinado_atual": melhor.valor_combinado if cod_sel and melhor else 0.0,
-                "diferenca_sigtap": round(ln.valor_contrato - melhor.valor_sigtap, 2)
-                if cod_sel and melhor
+                "descricao_sigtap": (
+                    melhor.proc.descricao
+                    if cod_sel and melhor and status != "novo"
+                    else (ln.nome_arquivo if status == "novo" else "")
+                ),
+                "valor_sigtap_atual": melhor.valor_sigtap if cod_sel and melhor and status != "novo" else 0.0,
+                "valor_combinado_atual": melhor.valor_combinado if cod_sel and melhor and status != "novo" else 0.0,
+                "diferenca_sigtap": _reais(ln.valor_contrato - melhor.valor_sigtap)
+                if cod_sel and melhor and status != "novo"
                 else 0.0,
-                "selecionado_padrao": status in ("exato", "sugerido"),
+                "selecionado_padrao": status in ("exato", "sugerido", "novo"),
                 "conflito_mesmo_sigtap": False,
                 "candidatos": candidatos_out,
+                "precisa_criar": status == "novo",
+                "classificacao": "nao_identificado",
+                "oculto_identico": False,
             }
         )
 
@@ -1272,12 +1329,39 @@ def gerar_previa_importacao_contrato_local(
             if p != pos_preferida:
                 itens_previa[p]["selecionado_padrao"] = False
 
+    # Classificação para a revisão: apenas itens acionáveis vão para `itens_revisao`.
+    # "Valor vigente" = Valor Contrato Local quando já cadastrado; senão, SIGTAP oficial.
+    # A comparação é feita em centavos para não gerar falso positivo de ponto flutuante.
+    for it in itens_previa:
+        if it["status"] == "novo":
+            it["classificacao"] = "novo"
+        elif it["codigo_sigtap"] and it["status"] in ("exato", "sugerido"):
+            if it["conflito_mesmo_sigtap"]:
+                it["classificacao"] = "modificado"
+            else:
+                cent_combinado = _centavos(it["valor_combinado_atual"])
+                cent_vigente = cent_combinado if cent_combinado > 0 else _centavos(it["valor_sigtap_atual"])
+                if abs(_centavos(it["valor_contrato"]) - cent_vigente) < 1:
+                    it["classificacao"] = "identico"
+                else:
+                    it["classificacao"] = "modificado"
+        else:
+            it["classificacao"] = "nao_identificado"
+        it["oculto_identico"] = it["classificacao"] == "identico"
+
+    itens_revisao = [it for it in itens_previa if not it["oculto_identico"]]
+
     stats = {
         "total_extraidos": len(itens_previa),
         "exatos": sum(1 for it in itens_previa if it["status"] == "exato"),
         "sugeridos": sum(1 for it in itens_previa if it["status"] == "sugerido"),
         "ambiguos": sum(1 for it in itens_previa if it["status"] == "ambiguo"),
         "nao_encontrados": sum(1 for it in itens_previa if it["status"] == "nao_encontrado"),
+        "novos": sum(1 for it in itens_previa if it["classificacao"] == "novo"),
+        "modificados": sum(1 for it in itens_previa if it["classificacao"] == "modificado"),
+        "nao_identificados": sum(1 for it in itens_previa if it["classificacao"] == "nao_identificado"),
+        "identicos_ocultados": sum(1 for it in itens_previa if it["oculto_identico"]),
+        "itens_revisao": len(itens_revisao),
         "selecionados_padrao": sum(1 for it in itens_previa if it["selecionado_padrao"]),
         "conflitos_sigtap": conflitos_sigtap,
     }
@@ -1297,7 +1381,10 @@ def gerar_previa_importacao_contrato_local(
         "formato": formato,
         "secoes_encontradas": secoes_encontradas,
         "estatisticas": stats,
+        # `itens` mantém o arquivo inteiro (transparência/auditoria);
+        # `itens_revisao` é exatamente o que a tela deve listar.
         "itens": itens_previa,
+        "itens_revisao": itens_revisao,
         "catalogo_opcoes": catalogo_opcoes,
     }
 
@@ -1328,19 +1415,40 @@ def confirmar_importacao_contrato_local(
     *,
     modo: str = "mesclar",
 ) -> dict[str, Any]:
-    """Grava apenas `valor_combinado` (Valor Contrato Local) e cria códigos locais `99...` sem modificar SIGTAP oficial."""
+    """Grava apenas `valor_combinado` (Valor Contrato Local).
+
+    Cria códigos locais `99...` para exames sem SIGTAP e, quando o arquivo traz
+    um código SIGTAP válido ainda ausente do catálogo, cadastra a referência
+    com valores oficiais zerados. Nunca altera valores oficiais existentes
+    (`valor_sa`, `valor_sp`, `valor_sh`).
+    """
     if db.get_bind() is not None and db.get_bind().dialect.name == "postgresql":
         db.execute(text(f"SELECT pg_advisory_xact_lock({LOCK_CONTRATO_LOCAL_IMPORT})"))
 
     mapa_novos: dict[str, float] = {}
     itens_criar: list[dict[str, Any]] = []
+    itens_criar_sigtap: list[dict[str, Any]] = []
     for it in itens:
-        val = round(float(it.get("valor_contrato") or 0.0), 2)
+        val = _reais(it.get("valor_contrato") or 0.0)
         if val <= 0:
             raise ValueError("Todos os itens selecionados precisam ter valor maior que zero.")
         cod = _normalizar_espacos(str(it.get("codigo_sigtap") or ""))
         criar_novo = bool(it.get("criar_novo"))
-        if cod and not criar_novo:
+        criar_sigtap = bool(it.get("criar_sigtap"))
+        if criar_sigtap:
+            # Código SIGTAP válido lido do arquivo e ainda ausente do catálogo local:
+            # cadastra o procedimento com o código oficial e grava o valor do contrato.
+            if not re.fullmatch(r"\d{10}", cod):
+                raise ValueError("Informe um código SIGTAP de 10 dígitos para cadastrar o novo procedimento.")
+            nome_ex = _normalizar_espacos(str(it.get("nome_exame") or "")).upper() or f"PROCEDIMENTO SIGTAP {cod}"
+            itens_criar_sigtap.append(
+                {
+                    "codigo": cod,
+                    "nome_exame": nome_ex[:1000],
+                    "valor_contrato": val,
+                }
+            )
+        elif cod and not criar_novo:
             mapa_novos[cod] = val
         elif criar_novo:
             nome_ex = _normalizar_espacos(str(it.get("nome_exame") or "")).upper()
@@ -1359,15 +1467,58 @@ def confirmar_importacao_contrato_local(
                 }
             )
 
-    if not mapa_novos and not itens_criar:
+    if not mapa_novos and not itens_criar and not itens_criar_sigtap:
         raise ValueError("Nenhum procedimento válido selecionado para aplicar o Valor Contrato Local.")
 
     procs_por_cod: dict[str, SigtapProcedimento] = {}
+    codigos_criados_sigtap: list[str] = []
+    if itens_criar_sigtap:
+        from app.services.sigtap_hierarquia import decompor_codigo_sigtap
+
+        comp_cadastro = date.today().strftime("%Y-%m")
+        for item in itens_criar_sigtap:
+            cod_oficial = item["codigo"]
+            val = item["valor_contrato"]
+            existente = procs_por_cod.get(cod_oficial) or db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod_oficial)
+            ).first()
+            if existente is not None:
+                # Corrida/duplicidade: o código passou a existir; apenas atualiza o valor.
+                procs_por_cod[cod_oficial] = existente
+                mapa_novos[cod_oficial] = val
+                continue
+
+            hier = decompor_codigo_sigtap(cod_oficial)
+            novo_proc = SigtapProcedimento(
+                codigo=cod_oficial,
+                descricao=item["nome_exame"],
+                complexidade="NA",
+                instrumento="BPA-C",
+                valor_sa=0.0,
+                valor_sp=0.0,
+                valor_sh=0.0,
+                valor_combinado=val,
+                competencia=comp_cadastro,
+                grupo_codigo=hier["grupo_codigo"][:2],
+                grupo_nome=hier["grupo_nome"],
+                subgrupo_codigo=hier["subgrupo_codigo"][:4],
+                subgrupo_nome=hier["subgrupo_nome"],
+                forma_organizacao_codigo=hier["forma_organizacao"][:6],
+                origem_manual=False,
+                sem_codigo_especifico=False,
+                codigo_faturamento_sigtap="",
+            )
+            db.add(novo_proc)
+            procs_por_cod[cod_oficial] = novo_proc
+            mapa_novos[cod_oficial] = val
+            codigos_criados_sigtap.append(cod_oficial)
+
     if mapa_novos:
         procs_alvo = db.exec(
             select(SigtapProcedimento).where(SigtapProcedimento.codigo.in_(sorted(mapa_novos.keys())))
         ).all()
-        procs_por_cod = {p.codigo: p for p in procs_alvo}
+        for p in procs_alvo:
+            procs_por_cod[p.codigo] = p
         faltantes = [c for c in mapa_novos if c not in procs_por_cod]
         if faltantes:
             raise ValueError(f"Código(s) SIGTAP não encontrados no catálogo: {', '.join(faltantes[:5])}")
@@ -1468,22 +1619,24 @@ def confirmar_importacao_contrato_local(
                 db.add(p)
     else:
         valores_finais = {
-            str(k).strip(): round(float(v), 2)
+            str(k).strip(): _reais(v)
             for k, v in valores_existentes.items()
-            if str(k).strip() and float(v or 0.0) > 0
+            if str(k).strip() and _centavos(v) > 0
         }
         valores_finais.update(mapa_novos)
 
     atualizados = 0
-    criados_set = set(codigos_criados)
+    criados_set = set(codigos_criados) | set(codigos_criados_sigtap)
     for cod, novo_val in mapa_novos.items():
         proc = procs_por_cod[cod]
         if cod in criados_set:
             continue
-        if round(float(getattr(proc, "valor_combinado", 0.0) or 0.0), 2) != novo_val:
+        # Comparação decimal: só grava quando o valor realmente muda.
+        # Itens idênticos ao valor vigente não geram escrita desnecessária.
+        if _centavos(getattr(proc, "valor_combinado", 0.0)) != _centavos(novo_val):
             atualizados += 1
-        proc.valor_combinado = novo_val
-        db.add(proc)
+            proc.valor_combinado = novo_val
+            db.add(proc)
 
     s.valores_combinados_sigtap_json = json.dumps(valores_finais, ensure_ascii=False)
     db.add(s)
@@ -1496,6 +1649,8 @@ def confirmar_importacao_contrato_local(
         "total_atualizados": atualizados,
         "total_criados_sem_sigtap": len(codigos_criados),
         "codigos_criados": codigos_criados,
+        "total_criados_sigtap": len(codigos_criados_sigtap),
+        "codigos_criados_sigtap": codigos_criados_sigtap,
         "total_valores_combinados_ativos": len(valores_finais),
         "valores_combinados": valores_finais,
     }

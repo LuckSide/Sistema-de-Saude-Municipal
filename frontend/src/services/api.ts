@@ -2134,7 +2134,7 @@ export type ContratoLocalPreviewItem = {
   item_numero: string;
   nome_arquivo: string;
   valor_contrato: number;
-  status: "exato" | "sugerido" | "ambiguo" | "nao_encontrado";
+  status: "exato" | "sugerido" | "ambiguo" | "nao_encontrado" | "novo";
   confianca: number;
   codigo_sigtap: string;
   descricao_sigtap: string;
@@ -2144,6 +2144,9 @@ export type ContratoLocalPreviewItem = {
   selecionado_padrao: boolean;
   conflito_mesmo_sigtap: boolean;
   candidatos: ContratoLocalCandidato[];
+  classificacao: "identico" | "modificado" | "novo" | "nao_identificado";
+  oculto_identico: boolean;
+  precisa_criar: boolean;
 };
 
 export type ContratoLocalCatalogoOpcao = {
@@ -2163,10 +2166,16 @@ export type ContratoLocalPreviewOut = {
     sugeridos: number;
     ambiguos: number;
     nao_encontrados: number;
+    novos: number;
+    modificados: number;
+    nao_identificados: number;
+    identicos_ocultados: number;
+    itens_revisao: number;
     selecionados_padrao: number;
     conflitos_sigtap: number;
   };
   itens: ContratoLocalPreviewItem[];
+  itens_revisao: ContratoLocalPreviewItem[];
   catalogo_opcoes: ContratoLocalCatalogoOpcao[];
 };
 
@@ -2177,6 +2186,8 @@ export type ContratoLocalConfirmarOut = {
   total_atualizados: number;
   total_criados_sem_sigtap?: number;
   codigos_criados?: string[];
+  total_criados_sigtap?: number;
+  codigos_criados_sigtap?: string[];
   total_valores_combinados_ativos: number;
   valores_combinados: Record<string, number>;
 };
@@ -2197,6 +2208,7 @@ export type ContratoLocalConfirmarItemIn = {
   codigo_sigtap?: string;
   valor_contrato: number;
   criar_novo?: boolean;
+  criar_sigtap?: boolean;
   nome_exame?: string;
   codigo_interno?: string;
 };

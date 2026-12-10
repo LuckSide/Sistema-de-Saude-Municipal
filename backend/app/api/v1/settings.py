@@ -549,6 +549,7 @@ class ContratoLocalItemConfirmarIn(BaseModel):
     codigo_sigtap: str = Field(default="", max_length=20)
     valor_contrato: float = Field(..., gt=0)
     criar_novo: bool = False
+    criar_sigtap: bool = False
     nome_exame: str = Field(default="", max_length=1000)
     codigo_interno: str = Field(default="", max_length=20)
 
