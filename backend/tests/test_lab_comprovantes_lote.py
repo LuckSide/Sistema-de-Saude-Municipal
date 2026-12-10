@@ -522,6 +522,16 @@ def test_pacote_zip_contem_resumos_e_comprovantes(ambiente):
                 assert conteudo.startswith(b"%PDF-1.4")
                 assert len(conteudo) > 200
 
+        from pypdf import PdfReader
+
+        comprovante = zf.read(
+            "por_psf/esf-cidade-nova/comprovantes/SL-000001_Maria_Silva.pdf"
+        )
+        texto = PdfReader(io.BytesIO(comprovante)).pages[0].extract_text()
+        assert "PREFEITURA MUNICIPAL DE GUAPÉ" in texto
+        assert "IDENTIFICAÇÃO DO PACIENTE" in texto
+        assert "HEMOGRAMA COMPLETO" in texto
+
     # Filtro também se aplica ao pacote.
     resp = client.get(
         f"/api/lab/lotes/comprovantes-lote/pacote.zip?lote_ids={lote_id}"
@@ -538,3 +548,93 @@ def test_exige_ao_menos_um_lote_id(ambiente):
     client, _ = ambiente
     resp = client.get("/api/lab/lotes/comprovantes-lote")
     assert resp.status_code == 422
+
+
+def test_zip_do_artefato_usa_padrao_oficial_e_pastas_por_psf():
+    """O ZIP gravado na consolidação deve ter o mesmo padrão visual do sistema.
+
+    Regressão: antes ele gerava PDFs de texto soltos na raiz do ZIP, o que
+    obrigava baixar paciente por paciente e não seguia o comprovante oficial.
+    """
+    from pypdf import PdfReader
+
+    from app.services.lab_lote_service import gerar_zip_comprovantes
+
+    itens = [
+        {
+            "protocolo": "SL-000001",
+            "status": "agendado",
+            "paciente_id": 1,
+            "paciente_nome": "Maria Silva",
+            "paciente_cpf": "111.111.111-11",
+            "paciente_cns": "000000000001",
+            "paciente_prontuario": "PR-001",
+            "paciente_nascimento": date(1990, 1, 1),
+            "data_agendada": DATA_COLETA,
+            "hora_agendada": "07:00",
+            "laboratorio_nome": "Laboratório Central",
+            "unidade_id": 10,
+            "unidade_psf": "ESF Cidade Nova",
+            "tipo_fila": "ROTINA",
+            "itens": [
+                {
+                    "codigo": "0202010473",
+                    "descricao": "HEMOGRAMA COMPLETO",
+                    "quantidade": 1,
+                }
+            ],
+            "preparo_instrucoes": ["Jejum de 8 a 12 horas."],
+        },
+        {
+            "protocolo": "SL-000002",
+            "status": "agendado",
+            "paciente_id": 2,
+            "paciente_nome": "João Souza",
+            "paciente_cpf": "222.222.222-22",
+            "paciente_cns": "000000000002",
+            "paciente_prontuario": "PR-002",
+            "data_agendada": DATA_COLETA,
+            "hora_agendada": "07:30",
+            "laboratorio_nome": "Laboratório Central",
+            "unidade_id": 10,
+            "unidade_psf": "ESF Cidade Nova",
+            "tipo_fila": "ROTINA",
+            "itens": [
+                {
+                    "codigo": "0202020380",
+                    "descricao": "GLICOSE",
+                    "quantidade": 1,
+                }
+            ],
+        },
+        {
+            "protocolo": "SL-000003",
+            "status": "agendado",
+            "paciente_id": 3,
+            "paciente_nome": "Pedro Alves",
+            "paciente_prontuario": "PR-003",
+            "data_agendada": DATA_COLETA,
+            "hora_agendada": "08:00",
+            "laboratorio_nome": "Laboratório Central",
+            "unidade_id": 20,
+            "unidade_psf": "ESF Central",
+            "itens": [],
+        },
+    ]
+
+    conteudo = gerar_zip_comprovantes(itens)
+    with zipfile.ZipFile(io.BytesIO(conteudo)) as zf:
+        nomes = set(zf.namelist())
+        assert nomes == {
+            "por_psf/esf-cidade-nova/comprovantes/SL-000001_Maria_Silva.pdf",
+            "por_psf/esf-cidade-nova/comprovantes/SL-000002_Joao_Souza.pdf",
+            "por_psf/esf-central/comprovantes/SL-000003_Pedro_Alves.pdf",
+        }
+        pdf = zf.read(
+            "por_psf/esf-cidade-nova/comprovantes/SL-000001_Maria_Silva.pdf"
+        )
+        texto = PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
+        assert "PREFEITURA MUNICIPAL DE GUAPÉ" in texto
+        assert "IDENTIFICAÇÃO DO PACIENTE" in texto
+        assert "PROCEDIMENTOS / EXAMES SOLICITADOS" in texto
+        assert "HEMOGRAMA COMPLETO" in texto

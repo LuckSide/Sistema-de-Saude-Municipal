@@ -1,7 +1,5 @@
 import hashlib
-import io
 import json
-import zipfile
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -1183,123 +1181,17 @@ def _escape_pdf(text_val: str) -> str:
 
 
 def gerar_pdf_comprovante_bytes(dados: dict) -> bytes:
-    """Gera comprovante PDF 1.4 oficial puro (sem bibliotecas nativas externas)."""
-    protocolo = dados.get("protocolo", "—")
-    pac_nome = dados.get("paciente_nome", "—")
-    pac_cpf = dados.get("paciente_cpf", "—")
-    pac_cns = dados.get("paciente_cns", "—")
-    pac_pront = dados.get("paciente_prontuario", "—")
-    dt_agendada = dados.get("data_agendada", "—")
-    hora_agendada = dados.get("hora_agendada", "07:00")
-    lab_nome = dados.get("laboratorio_nome", "—")
-    unidade_psf = dados.get("unidade_psf", "Secretaria de Saúde")
-    itens = dados.get("itens", [])
-    preparo_lista = dados.get("preparo_instrucoes", [])
-    agora_fmt = datetime.now().strftime("%d/%m/%Y %H:%M")
+    """Gera o comprovante oficial A4 no mesmo padrão visual do sistema."""
+    from app.services.comprovante_pdf_oficial import gerar_pdf_comprovante_oficial
 
-    lines = [
-        "BT",
-        "/F1 14 Tf",
-        "50 800 Td",
-        f"({_escape_pdf('MUNICÍPIO DE GUAPÉ - SECRETARIA MUNICIPAL DE SAÚDE')}) Tj",
-        "/F1 11 Tf",
-        "0 -22 Td",
-        f"({_escape_pdf('COMPROVANTE OFICIAL DE AGENDAMENTO DE EXAMES DE SANGUE')}) Tj",
-        "/F1 9 Tf",
-        "0 -18 Td",
-        f"({_escape_pdf(f'Protocolo: {protocolo}   ·   Emitido em: {agora_fmt}')}) Tj",
-        "0 -22 Td",
-        f"({_escape_pdf('------------------------------------------------------------------------------------------------------------------------')}) Tj",
-        "/F1 10 Tf",
-        "0 -18 Td",
-        f"({_escape_pdf('DADOS DO PACIENTE:')}) Tj",
-        "/F1 9 Tf",
-        "0 -15 Td",
-        f"({_escape_pdf(f'Nome: {pac_nome}')}) Tj",
-        "0 -14 Td",
-        f"({_escape_pdf(f'CPF: {pac_cpf}   |   CNS: {pac_cns}   |   Prontuário: {pac_pront}')}) Tj",
-        "0 -20 Td",
-        f"({_escape_pdf('DADOS DA COLETA / AGENDAMENTO:')}) Tj",
-        "/F1 9 Tf",
-        "0 -15 Td",
-        f"({_escape_pdf(f'Data Agendada: {dt_agendada} às {hora_agendada}')}) Tj",
-        "0 -14 Td",
-        f"({_escape_pdf(f'Local / Laboratório: {lab_nome}')}) Tj",
-        "0 -14 Td",
-        f"({_escape_pdf(f'Unidade de Saúde Solicitante: {unidade_psf}')}) Tj",
-        "0 -20 Td",
-        "/F1 10 Tf",
-        f"({_escape_pdf('EXAMES AUTORIZADOS:')}) Tj",
-        "/F1 9 Tf",
-    ]
-
-    for it in itens[:18]:
-        cod = it.get("procedimento_codigo", "")
-        desc = it.get("procedimento_descricao", "")
-        lines.append("0 -13 Td")
-        lines.append(f"({_escape_pdf(f'• {cod} - {desc}')}) Tj")
-
-    lines.append("0 -20 Td")
-    lines.append("/F1 10 Tf")
-    lines.append(f"({_escape_pdf('ORIENTAÇÕES DE PREPARO CLÍNICO:')}) Tj")
-    lines.append("/F1 9 Tf")
-
-    if preparo_lista:
-        for p_txt in preparo_lista[:5]:
-            lines.append("0 -13 Td")
-            lines.append(f"({_escape_pdf(f'* {p_txt}')}) Tj")
-    else:
-        lines.append("0 -13 Td")
-        lines.append(f"({_escape_pdf('* Jejum obrigatório de 8 a 12 horas. Água pode ser consumida com moderação.')}) Tj")
-
-    lines.append("0 -35 Td")
-    lines.append(f"({_escape_pdf('____________________________________________________')}) Tj")
-    lines.append("0 -13 Td")
-    lines.append(f"({_escape_pdf('Assinatura do Responsável / Secretaria Municipal de Saúde')}) Tj")
-    lines.append("ET")
-
-    stream_content = "\n".join(lines).encode("latin-1", "replace")
-    stream_len = len(stream_content)
-
-    objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-        f"<< /Length {stream_len} >>\nstream\n".encode("ascii") + stream_content + b"\nendstream",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-    ]
-
-    out = b"%PDF-1.4\n"
-    offsets = []
-    for i, obj in enumerate(objs, start=1):
-        offsets.append(len(out))
-        if isinstance(obj, str):
-            out += f"{i} 0 obj\n{obj}\nendobj\n".encode("latin-1")
-        else:
-            out += f"{i} 0 obj\n".encode("ascii") + obj + b"\nendobj\n"
-    xref_offset = len(out)
-    out += b"xref\n"
-    out += f"0 {len(objs) + 1}\n".encode("ascii")
-    out += b"0000000000 65535 f \n"
-    for off in offsets:
-        out += f"{off:010d} 00000 n \n".encode("ascii")
-    out += (
-        f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_offset}\n%%EOF\n"
-    ).encode("ascii")
-    return out
+    return gerar_pdf_comprovante_oficial(dados)
 
 
 def gerar_zip_comprovantes(itens_lote: list[dict]) -> bytes:
-    """Gera arquivo ZIP contendo o comprovante PDF de cada paciente do lote."""
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for it in itens_lote:
-            pdf_bytes = gerar_pdf_comprovante_bytes(it)
-            pront = it.get("paciente_prontuario", "paciente").replace("/", "_")
-            nome_arq = f"comprovante_{pront}_{it.get('paciente_id', 0)}.pdf"
-            zf.writestr(nome_arq, pdf_bytes)
-    return buf.getvalue()
+    """Gera ZIP com um comprovante oficial por paciente, separado por PSF."""
+    from app.services.comprovante_pdf_oficial import gerar_zip_comprovantes_por_psf
+
+    return gerar_zip_comprovantes_por_psf(itens_lote)
 
 
 def gerar_excel_lote_bytes(codigo_lote: str, usuario_nome: str, linhas_excel: list[dict]) -> bytes:
@@ -1978,18 +1870,32 @@ def consolidar_lote_atomico(
                 comprovantes_dados.append(
                     {
                         "protocolo": mestre.codigo_solicitacao,
+                        "status": "agendado",
+                        "public_token": pub_tok,
                         "paciente_id": f.paciente_id,
                         "paciente_nome": pac.nome if pac else "?",
                         "paciente_cpf": getattr(pac, "cpf", "") or "",
                         "paciente_cns": getattr(pac, "cns", "") or "",
                         "paciente_prontuario": pront,
-                        "data_agendada": dt_agenda.strftime("%d/%m/%Y"),
+                        "paciente_nascimento": getattr(pac, "nascimento", None),
+                        "data_pedido": f.data_pedido or f.data_solicitacao,
+                        "data_agendada": dt_agenda,
                         "hora_agendada": dados.hora_padrao or "07:00",
                         "laboratorio_nome": labs_map[lab_id].nome,
+                        "unidade_id": unidade_saude_id,
                         "unidade_psf": unidade_psf,
+                        "medico_solicitante": mestre.medico_solicitante,
                         "paciente_acs": acs_nome,
+                        "tipo_fila": getattr(f, "tipo_fila", "") or "",
+                        "prioridade": getattr(f, "prioridade", "rotina") or "rotina",
+                        "justificativa": f.justificativa or "",
+                        "lote_codigo": lote.codigo_lote or "",
                         "itens": [
-                            {"procedimento_codigo": p.codigo, "procedimento_descricao": p.descricao}
+                            {
+                                "codigo": p.codigo,
+                                "descricao": p.descricao,
+                                "quantidade": max(1, int(getattr(p, "quantidade", 1) or 1)),
+                            }
                             for p in procs
                         ],
                         "preparo_instrucoes": prep_inst,

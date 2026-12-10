@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  baixarPacoteComprovantesLote,
   labBaixarArtefato,
   labCalcularPreviaLote,
   labConsolidarLote,
@@ -740,7 +741,13 @@ export default function LabOrcamentoLotes() {
   // Download de artefatos
   const handleBaixarArtefato = async (loteId: number, tipo: "comprovantes_zip" | "relatorio_xlsx", nomeFallback: string) => {
     try {
-      const blob = await labBaixarArtefato(loteId, tipo);
+      // Comprovantes são gerados na hora, no padrão oficial do sistema e
+      // separados por PSF. O artefato antigo gravado na consolidação usava
+      // um PDF de texto sem pastas.
+      const blob =
+        tipo === "comprovantes_zip"
+          ? await baixarPacoteComprovantesLote({ lote_ids: [loteId] })
+          : await labBaixarArtefato(loteId, tipo);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;

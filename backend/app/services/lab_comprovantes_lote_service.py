@@ -31,6 +31,8 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
 )
 from app.models.tfd import Paciente
+from app.services.lab_preparo import determinar_preparo
+from app.services.comprovante_pdf_oficial import gerar_pdf_comprovante_oficial
 
 CENTAVO = Decimal("0.01")
 _PAGINA_LINHAS = 46
@@ -488,10 +490,23 @@ def montar_comprovantes_lote(
             or (getattr(fila, "tipo_fila", "") or "").strip()
         )
 
+        _, preparo_instrucoes, _ = determinar_preparo(
+            [str(exame.get("descricao") or "") for exame in exames]
+        )
         paciente_out = {
             "fila_psf_id": int(item.fila_psf_id),
             "solicitacao_mestre_id": int(item.solicitacao_mestre_id),
             "pedido": pedido,
+            "protocolo": pedido,
+            "status": (
+                (getattr(mestre, "status", "") or "").strip()
+                or (getattr(fila, "status", "") or "").strip()
+                or "agendado"
+            ),
+            "public_token": (
+                (getattr(mestre, "public_token", "") or "").strip()
+                or (getattr(fila, "public_token", "") or "").strip()
+            ),
             "paciente_id": int(item.paciente_id),
             "paciente_nome": paciente_nome,
             "paciente_cpf": paciente_cpf,
@@ -501,11 +516,20 @@ def montar_comprovantes_lote(
             "unidade_id": unidade_id_pac if unidade_id_pac is not None else 0,
             "unidade_nome": unidade_nome,
             "acs_nome": acs_nome,
+            "medico_solicitante": (getattr(mestre, "medico_solicitante", "") or "").strip(),
+            "data_pedido": _iso(getattr(fila, "data_pedido", None) or getattr(fila, "data_solicitacao", None)),
             "data_agendada": _iso(data_agendada),
             "hora_agendada": hora_agendada,
             "tipo_fila": tipo_fila,
+            "prioridade": (getattr(fila, "prioridade", "") or "").strip(),
+            "justificativa": (
+                (getattr(fila, "justificativa", "") or "").strip()
+                or (getattr(mestre, "justificativa", "") or "").strip()
+            ),
             "laboratorio_nome": laboratorio_nome,
             "exames": exames,
+            "itens": exames,
+            "preparo_instrucoes": preparo_instrucoes,
             "qtd_exames": qtd_exames,
             "valor_total": money(valor_pac),
         }
@@ -922,9 +946,11 @@ def gerar_pacote_zip_comprovantes_lote(
                 pedido = _nome_arquivo_pessoa(paciente["pedido"], f"pedido_{paciente['fila_psf_id']}")
                 nome = _nome_arquivo_pessoa(paciente["paciente_nome"], f"paciente_{paciente['paciente_id']}")
                 nome_arquivo = _nome_unico(nomes_usados, f"{pedido}_{nome}.pdf")
+                dados_pdf = dict(paciente)
+                dados_pdf["lote_codigo"] = lotes_codigos[0] if lotes_codigos else ""
                 zf.writestr(
                     f"por_psf/{slug}/comprovantes/{nome_arquivo}",
-                    _montar_pdf(_linhas_comprovante(paciente, lotes_codigos[0] if lotes_codigos else "")),
+                    gerar_pdf_comprovante_oficial(dados_pdf),
                 )
 
     if len(lotes_codigos) == 1:
