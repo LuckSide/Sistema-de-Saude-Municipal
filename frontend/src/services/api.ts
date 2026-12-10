@@ -6676,6 +6676,7 @@ export interface AgendaProfissionalConfig {
   hora_inicio: string;
   hora_fim: string;
   duracao_minutos: number;
+  vagas_por_dia?: number | null;
   procedimento_id?: number | null;
   cbo_codigo?: string;
   ativo: boolean;
@@ -6684,6 +6685,46 @@ export interface AgendaProfissionalConfig {
   unidade_nome?: string;
   procedimento_codigo?: string;
   procedimento_nome?: string;
+}
+
+export type AgendaProfissionalPayload = Omit<
+  AgendaProfissionalConfig,
+  "id" | "medico_nome" | "unidade_nome" | "procedimento_codigo" | "procedimento_nome"
+>;
+
+export interface AgendaGradeSemanalPayload {
+  medico_id: number;
+  unidade_saude_id?: number;
+  dias_semana: number[];        // 0=Seg ... 6=Dom
+  hora_inicio: string;          // HH:MM
+  hora_fim: string;             // HH:MM
+  duracao_minutos: number;
+  vagas_por_dia?: number | null;
+  procedimento_id?: number | null;
+  cbo_codigo?: string;
+  observacoes?: string;
+  data_inicio: string;          // YYYY-MM-DD
+  data_fim: string;             // YYYY-MM-DD
+}
+
+export interface AgendaGradeSemanalResult {
+  ok: boolean;
+  criados: number;
+  atualizados: number;
+  dias_configurados: number;
+  vagas_por_semana: number;
+  vagas_no_periodo: number;
+  datas_ignoradas_feriado: string[];
+  agendas: AgendaProfissionalConfig[];
+}
+
+export interface DisponibilidadeDia {
+  data: string;
+  dia_semana: number;
+  vagas_totais: number;
+  vagas_ocupadas: number;
+  feriado: boolean;
+  bloqueado: boolean;
 }
 
 export interface AgendamentoProfissional {
@@ -6727,11 +6768,26 @@ export interface HorarioAgenda {
 export const listarAgendasProfissionais = (params?: { medico_id?: number; unidade_saude_id?: number; somente_ativas?: boolean }) =>
   api.get<AgendaProfissionalConfig[]>("/api/v1/producoes-ambulatoriais/agendas", { params }).then((r) => r.data);
 
-export const criarAgendaProfissional = (payload: Omit<AgendaProfissionalConfig, "id" | "medico_nome" | "unidade_nome" | "procedimento_codigo" | "procedimento_nome">) =>
+export const criarAgendaProfissional = (payload: AgendaProfissionalPayload) =>
   api.post<AgendaProfissionalConfig>("/api/v1/producoes-ambulatoriais/agendas", payload).then((r) => r.data);
 
-export const atualizarAgendaProfissional = (id: number, payload: Omit<AgendaProfissionalConfig, "id" | "medico_nome" | "unidade_nome" | "procedimento_codigo" | "procedimento_nome">) =>
+export const atualizarAgendaProfissional = (id: number, payload: AgendaProfissionalPayload) =>
   api.put<AgendaProfissionalConfig>(`/api/v1/producoes-ambulatoriais/agendas/${id}`, payload).then((r) => r.data);
+
+export const gerarGradeSemanalAgenda = (payload: AgendaGradeSemanalPayload) =>
+  api
+    .post<AgendaGradeSemanalResult>("/api/v1/producoes-ambulatoriais/agendas/grade-semanal", payload)
+    .then((r) => r.data);
+
+export const disponibilidadeAgendaProfissional = (params: {
+  data_de: string;
+  data_ate: string;
+  medico_id: number;
+  unidade_saude_id?: number;
+}) =>
+  api
+    .get<DisponibilidadeDia[]>("/api/v1/producoes-ambulatoriais/agendas/disponibilidade", { params })
+    .then((r) => r.data);
 
 export const excluirAgendaProfissional = (id: number) =>
   api.delete(`/api/v1/producoes-ambulatoriais/agendas/${id}`);
@@ -6773,6 +6829,12 @@ export const alterarStatusAgendamentoProfissional = (id: number, status: string,
   api.patch<AgendamentoProfissional>(
     `/api/v1/producoes-ambulatoriais/agendamentos-profissionais/${id}/status`,
     { status, motivo: motivo || "" }
+  ).then((r) => r.data);
+
+export const cancelarAgendamentoProfissional = (id: number, motivo: string) =>
+  api.post<{ ok: boolean; agendamento: AgendamentoProfissional; producao_estornada: boolean }>(
+    `/api/v1/producoes-ambulatoriais/agendamentos-profissionais/${id}/cancelar`,
+    { motivo }
   ).then((r) => r.data);
 
 // ==================== DOCUMENTOS DE PACIENTES (PDF + UNIFICADO LAB) ====================

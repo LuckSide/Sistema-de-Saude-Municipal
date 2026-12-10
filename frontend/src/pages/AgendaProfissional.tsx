@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CalendarCheck,
   CalendarDays,
+  CalendarRange,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -17,24 +18,30 @@ import {
   Settings,
   Stethoscope,
   Trash2,
+  TriangleAlert,
   UserCheck,
   X,
   XCircle,
 } from "lucide-react";
 import api, {
   alterarStatusAgendamentoProfissional,
+  cancelarAgendamentoProfissional,
   criarAgendaProfissional,
+  disponibilidadeAgendaProfissional,
   excluirAgendaProfissional,
   fetchMedicos,
   fetchUnidadesSaude,
+  gerarGradeSemanalAgenda,
   horariosAgendaProfissional,
   listarAgendasProfissionais,
   listarAgendamentosProfissionais,
   marcarAgendamentoProfissional,
   msgErro,
   recepcionarAgendamentoProfissional,
+  type AgendaGradeSemanalResult,
   type AgendaProfissionalConfig,
   type AgendamentoProfissional,
+  type DisponibilidadeDia,
   type HorarioAgenda,
   type Medico,
   type Paciente,
@@ -55,6 +62,44 @@ import { Button, Card, Input, Label, Select } from "../components/ui/primitives"
 type FormatoTela = "lista" | "calendario" | "config";
 
 const DIAS_SEMANA = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"];
+const DIAS_SEMANA_CURTOS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+
+const MOTIVOS_CANCELAMENTO = [
+  "Paciente desistiu",
+  "Não compareceu",
+  "Erro de agendamento",
+  "Outro",
+];
+
+type PeriodoModo = "semana" | "mes" | "intervalo";
+
+function minutosHHMM(valor: string): number {
+  const [h, m] = (valor || "00:00").split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function segundaDaSemana(iso: string): string {
+  const d = new Date(`${iso}T12:00:00`);
+  const desloc = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - desloc);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function intervaloPeriodo(modo: PeriodoModo, referencia: string, inicio: string, fim: string) {
+  if (modo === "intervalo") {
+    const de = inicio || referencia;
+    const ate = fim && fim >= de ? fim : de;
+    return { de, ate };
+  }
+  if (modo === "semana") {
+    const de = segundaDaSemana(referencia);
+    return { de, ate: somaDias(de, 6) };
+  }
+  const [y, m] = referencia.slice(0, 7).split("-").map(Number);
+  const de = `${y}-${String(m).padStart(2, "0")}-01`;
+  const ultimoDia = new Date(y, m, 0).getDate();
+  return { de, ate: `${y}-${String(m).padStart(2, "0")}-${String(ultimoDia).padStart(2, "0")}` };
+}
 
 const COR_STATUS: Record<string, string> = {
   agendado: "bg-blue-100 text-blue-800 border-blue-200",
@@ -143,7 +188,7 @@ export default function AgendaProfissional() {
   const [agendamentoSel, setAgendamentoSel] = useState<AgendamentoProfissional | null>(null);
   const [recepcionandoId, setRecepcionandoId] = useState<number | null>(null);
 
-  // Modal Configurar Agenda
+  // Modal Configuração Semanal da Agenda
   const [modalAgenda, setModalAgenda] = useState(false);
   const [agMedico, setAgMedico] = useState("");
   const [agUnidade, setAgUnidade] = useState("");
@@ -158,6 +203,30 @@ export default function AgendaProfissional() {
   const [erroAgProc, setErroAgProc] = useState("");
   const [erroModalAgenda, setErroModalAgenda] = useState("");
   const [salvandoAgenda, setSalvandoAgenda] = useState(false);
+  const [faixaIndividualAberta, setFaixaIndividualAberta] = useState(false);
+
+  // Configuração semanal (grade)
+  const [semDias, setSemDias] = useState<number[]>([0, 1, 2, 3, 4]);
+  const [semInicio, setSemInicio] = useState("08:00");
+  const [semFim, setSemFim] = useState("12:00");
+  const [semDuracao, setSemDuracao] = useState("30");
+  const [semVagasDia, setSemVagasDia] = useState("");
+  const [periodoModo, setPeriodoModo] = useState<PeriodoModo>("semana");
+  const [periodoInicio, setPeriodoInicio] = useState(hojeISO());
+  const [periodoFim, setPeriodoFim] = useState(somaDias(hojeISO(), 6));
+  const [resultadoGrade, setResultadoGrade] = useState<AgendaGradeSemanalResult | null>(null);
+  const [erroGrade, setErroGrade] = useState("");
+  const [gerandoGrade, setGerandoGrade] = useState(false);
+  const [gradeDirty, setGradeDirty] = useState(false);
+
+  // Disponibilidade (vagas por dia) do período visível
+  const [disponibilidade, setDisponibilidade] = useState<Record<string, DisponibilidadeDia>>({});
+
+  // Modal de cancelamento (justificativa obrigatória)
+  const [cancelando, setCancelando] = useState<AgendamentoProfissional | null>(null);
+  const [motivoCancelamento, setMotivoCancelamento] = useState("");
+  const [erroCancelar, setErroCancelar] = useState("");
+  const [salvandoCancelar, setSalvandoCancelar] = useState(false);
 
   // Modal Marcar Consulta
   const [modalMarcar, setModalMarcar] = useState(false);
@@ -263,6 +332,34 @@ export default function AgendaProfissional() {
   useEffect(() => {
     carregar();
   }, [carregar]);
+
+  const carregarDisponibilidade = useCallback(async () => {
+    if (!medicoId) {
+      setDisponibilidade({});
+      return;
+    }
+    try {
+      const dias = await disponibilidadeAgendaProfissional({
+        data_de: periodoBusca.de,
+        data_ate: periodoBusca.ate,
+        medico_id: Number(medicoId),
+        unidade_saude_id: unidadeFiltro ? Number(unidadeFiltro) : undefined,
+      });
+      const mapa: Record<string, DisponibilidadeDia> = {};
+      for (const d of dias) {
+        const iso = (d.data || "").slice(0, 10);
+        if (iso) mapa[iso] = d;
+      }
+      setDisponibilidade(mapa);
+    } catch {
+      // Endpoint pode ainda não estar disponível; o calendário funciona sem contadores.
+      setDisponibilidade({});
+    }
+  }, [medicoId, unidadeFiltro, periodoBusca.de, periodoBusca.ate]);
+
+  useEffect(() => {
+    carregarDisponibilidade();
+  }, [carregarDisponibilidade]);
 
   // Lista filtrada localmente por status e busca textual
   const agendamentosFiltrados = useMemo(() => {
@@ -404,6 +501,38 @@ export default function AgendaProfissional() {
       });
   }, [modalMarcar, marcMedico, marcData, marcUnidade]);
 
+  const vagasDiaPreview = useMemo(() => {
+    const informado = Number(semVagasDia);
+    if (semVagasDia.trim() && Number.isFinite(informado)) return Math.max(0, Math.floor(informado));
+    const [hi, mi] = semInicio.split(":").map(Number);
+    const [hf, mf] = semFim.split(":").map(Number);
+    const minutos = hf * 60 + mf - (hi * 60 + mi);
+    const duracao = Number(semDuracao);
+    if (!Number.isFinite(minutos) || !Number.isFinite(duracao) || duracao <= 0) return 0;
+    return Math.max(0, Math.floor(minutos / duracao));
+  }, [semVagasDia, semInicio, semFim, semDuracao]);
+
+  function aplicarPeriodo(modo: PeriodoModo) {
+    setPeriodoModo(modo);
+    if (modo === "intervalo") {
+      if (periodoModo !== "intervalo") setGradeDirty(true);
+      return;
+    }
+    const { de, ate } = intervaloPeriodo(modo, dia || hojeISO(), periodoInicio, periodoFim);
+    if (de !== periodoInicio || ate !== periodoFim || modo !== periodoModo) setGradeDirty(true);
+    setPeriodoInicio(de);
+    setPeriodoFim(ate);
+    setResultadoGrade(null);
+  }
+
+  function toggleDiaSemana(diaId: number) {
+    setSemDias((prev) =>
+      prev.includes(diaId) ? prev.filter((d) => d !== diaId) : [...prev, diaId].sort((a, b) => a - b),
+    );
+    setGradeDirty(true);
+    setResultadoGrade(null);
+  }
+
   function abrirNovaAgenda() {
     const medPadrao = profissionalVinculadoId || medicoId || (medicos[0]?.id ? String(medicos[0].id) : "");
     const medObj = medicos.find((m) => String(m.id) === medPadrao);
@@ -423,7 +552,100 @@ export default function AgendaProfissional() {
     setSugestoesAgProc([]);
     setErroAgProc("");
     setErroModalAgenda("");
+    setSemDias([0, 1, 2, 3, 4]);
+    setSemInicio("08:00");
+    setSemFim("12:00");
+    setSemDuracao("30");
+    setSemVagasDia("");
+    setPeriodoModo("semana");
+    const semanaAtual = intervaloPeriodo("semana", dia || hojeISO(), "", "");
+    setPeriodoInicio(semanaAtual.de);
+    setPeriodoFim(semanaAtual.ate);
+    setResultadoGrade(null);
+    setErroGrade("");
+    setGradeDirty(false);
+    setFaixaIndividualAberta(false);
     setModalAgenda(true);
+  }
+
+  async function gerarGrade() {
+    if (!agMedico || !agUnidade) {
+      setErroGrade("Selecione o profissional e a unidade de saúde.");
+      return;
+    }
+    if (semDias.length === 0) {
+      setErroGrade("Selecione pelo menos um dia da semana.");
+      return;
+    }
+    if (semFim <= semInicio) {
+      setErroGrade("O horário final deve ser maior que o inicial.");
+      return;
+    }
+    const duracao = Number(semDuracao);
+    if (!Number.isFinite(duracao) || duracao < 5) {
+      setErroGrade("Informe a duração do atendimento em minutos (mínimo 5).");
+      return;
+    }
+    const vagasInformadas = semVagasDia.trim() ? Number(semVagasDia) : null;
+    if (vagasInformadas !== null && (!Number.isFinite(vagasInformadas) || vagasInformadas < 1)) {
+      setErroGrade("Vagas por dia deve ser um número maior que zero ou ficar em branco.");
+      return;
+    }
+    const faixaMinutos = minutosHHMM(semFim) - minutosHHMM(semInicio);
+    if (vagasInformadas !== null && vagasInformadas * 5 > faixaMinutos) {
+      setErroGrade(
+        "Vagas por dia acima da capacidade da faixa: são necessários ao menos 5 minutos por atendimento.",
+      );
+      return;
+    }
+    if (!periodoInicio || !periodoFim || periodoFim < periodoInicio) {
+      setErroGrade("O período final deve ser igual ou posterior ao inicial.");
+      return;
+    }
+    setGerandoGrade(true);
+    setErroGrade("");
+    try {
+      const r = await gerarGradeSemanalAgenda({
+        medico_id: Number(agMedico),
+        unidade_saude_id: Number(agUnidade),
+        dias_semana: semDias,
+        hora_inicio: semInicio,
+        hora_fim: semFim,
+        duracao_minutos: duracao,
+        vagas_por_dia: vagasInformadas !== null ? Math.floor(vagasInformadas) : null,
+        procedimento_id: agProc?.id ?? null,
+        cbo_codigo: agCbo.trim(),
+        observacoes: "",
+        data_inicio: periodoInicio,
+        data_fim: periodoFim,
+      });
+      setResultadoGrade(r);
+      setGradeDirty(false);
+      setOk(
+        `Grade semanal gerada: ${r.dias_configurados} dia(s), ${r.criados} criado(s) e ${r.atualizados} atualizado(s).`,
+      );
+      await carregar();
+      await carregarDisponibilidade();
+    } catch (e) {
+      setErroGrade(msgErro(e, "Falha ao gerar / liberar a grade semanal."));
+    } finally {
+      setGerandoGrade(false);
+    }
+  }
+
+  async function fecharModalAgenda() {
+    if (isDirtyAgenda) {
+      const okConf = await confirmar({
+        titulo: "Descartar alterações?",
+        descricao:
+          "Há alterações na configuração semanal que ainda não foram geradas. Deseja realmente descartar e fechar?",
+        textoConfirmar: "Descartar e Fechar",
+        textoCancelar: "Continuar Editando",
+        variante: "danger",
+      });
+      if (!okConf) return;
+    }
+    setModalAgenda(false);
   }
 
   async function salvarAgenda() {
@@ -558,11 +780,12 @@ export default function AgendaProfissional() {
       const r = await recepcionarAgendamentoProfissional(a.id);
       setOk(
         r.ja_faturado
-          ? `Atendimento de ${a.paciente_nome} já estava faturado (BPA #${r.producao_id}).`
-          : `Paciente ${a.paciente_nome} recepcionado e BPA lançado automaticamente (produção #${r.producao_id}).`,
+          ? "Atendimento confirmado. Este agendamento já constava na Produção BPA."
+          : "Atendimento confirmado e lançado na Produção BPA",
       );
-      setAgendamentoSel(null);
+      setAgendamentoSel((prev) => (prev && prev.id === a.id ? r.agendamento : prev));
       await carregar();
+      await carregarDisponibilidade();
     } catch (e) {
       setErro(msgErro(e, "Falha ao recepcionar e faturar o atendimento."));
     } finally {
@@ -570,19 +793,68 @@ export default function AgendaProfissional() {
     }
   }
 
-  async function mudarStatus(a: AgendamentoProfissional, status: "faltou" | "cancelado") {
+  function abrirCancelamento(a: AgendamentoProfissional) {
+    setCancelando(a);
+    setMotivoCancelamento("");
+    setErroCancelar("");
+  }
+
+  async function fecharCancelamento() {
+    if (isDirtyCancelar) {
+      const okConf = await confirmar({
+        titulo: "Descartar justificativa?",
+        descricao: "A justificativa do cancelamento foi preenchida. Deseja descartá-la e fechar?",
+        textoConfirmar: "Descartar e Fechar",
+        textoCancelar: "Continuar Editando",
+        variante: "danger",
+      });
+      if (!okConf) return;
+    }
+    setCancelando(null);
+  }
+
+  async function confirmarCancelamento() {
+    if (!cancelando) return;
+    const motivo = motivoCancelamento.trim();
+    if (motivo.length < 3) {
+      setErroCancelar("Informe a justificativa do cancelamento (mínimo 3 caracteres).");
+      return;
+    }
+    setSalvandoCancelar(true);
+    setErroCancelar("");
+    try {
+      const r = await cancelarAgendamentoProfissional(cancelando.id, motivo);
+      setOk(
+        r.producao_estornada
+          ? `Agendamento de ${cancelando.paciente_nome} cancelado. O lançamento BPA pendente foi estornado.`
+          : `Agendamento de ${cancelando.paciente_nome} cancelado.`,
+      );
+      setAgendamentoSel((prev) => (prev && prev.id === cancelando.id ? r.agendamento : prev));
+      setCancelando(null);
+      setMotivoCancelamento("");
+      await carregar();
+      await carregarDisponibilidade();
+    } catch (e) {
+      setErroCancelar(msgErro(e, "Falha ao cancelar o atendimento."));
+    } finally {
+      setSalvandoCancelar(false);
+    }
+  }
+
+  async function mudarStatus(a: AgendamentoProfissional, status: "faltou") {
     const okConf = await confirmar({
-      titulo: status === "faltou" ? "Registrar falta?" : "Cancelar atendimento?",
-      descricao: `Marcar o agendamento de ${a.paciente_nome} como ${status === "faltou" ? "Faltou" : "Cancelado"}?`,
-      textoConfirmar: status === "faltou" ? "Registrar Falta" : "Cancelar Atendimento",
-      variante: status === "faltou" ? "warning" : "danger",
+      titulo: "Registrar falta?",
+      descricao: `Marcar o agendamento de ${a.paciente_nome} como Faltou?`,
+      textoConfirmar: "Registrar Falta",
+      variante: "warning",
     });
     if (!okConf) return;
     try {
-      await alterarStatusAgendamentoProfissional(a.id, status);
+      const atualizado = await alterarStatusAgendamentoProfissional(a.id, status);
       setOk(`Status de ${a.paciente_nome} atualizado para ${ROTULO_STATUS[status]}.`);
-      setAgendamentoSel(null);
+      setAgendamentoSel((prev) => (prev && prev.id === a.id ? atualizado : prev));
       await carregar();
+      await carregarDisponibilidade();
     } catch (e) {
       setErro(msgErro(e, "Falha ao atualizar status."));
     }
@@ -682,8 +954,9 @@ export default function AgendaProfissional() {
     }
   }
 
-  const isDirtyAgenda = Boolean(buscaAgProc.trim() || agProc);
+  const isDirtyAgenda = gradeDirty || Boolean(buscaAgProc.trim() || agProc);
   const isDirtyMarcar = Boolean(pacienteId || buscaProcMarc.trim() || procMarc || cid10.trim() || obsMarc.trim());
+  const isDirtyCancelar = motivoCancelamento.trim().length > 0;
 
   return (
     <div className="space-y-4">
@@ -746,7 +1019,7 @@ export default function AgendaProfissional() {
           </div>
 
           <Button variant="outline" onClick={abrirNovaAgenda}>
-            <CalendarDays className="h-4 w-4" /> Configurar agenda
+            <CalendarRange className="h-4 w-4" /> Configuração semanal
           </Button>
           <Button onClick={() => abrirMarcacao(dia)} className="!bg-teal !text-sus-950 font-bold">
             <Plus className="h-4 w-4" /> Marcar consulta
@@ -1189,7 +1462,7 @@ export default function AgendaProfissional() {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => mudarStatus(a, "cancelado")}
+                                  onClick={() => abrirCancelamento(a)}
                                   className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
                                   title="Cancelar atendimento"
                                 >
@@ -1223,22 +1496,31 @@ export default function AgendaProfissional() {
           }}
           onAgendarNoDia={(d) => abrirMarcacao(d)}
           onSelecionarAgendamento={(a) => setAgendamentoSel(a)}
+          onRecepcionar={recepcionar}
+          onCancelar={abrirCancelamento}
+          disponibilidade={disponibilidade}
+          processandoId={recepcionandoId}
         />
       )}
 
       {/* VISÃO 3: CONFIGURAÇÕES DE AGENDA */}
       {formato === "config" && (
         <Card className="overflow-hidden shadow-xs">
-          <div className="border-b border-sus-900/10 px-4 py-3">
-            <p className="font-display text-sm font-bold text-sus-950">
-              Agendas configuradas · {agendas.length}
-            </p>
-            <p className="text-xs text-ink/55">
-              Cada faixa gera horários disponíveis automaticamente conforme a duração e o CBO do profissional.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 px-4 py-3">
+            <div>
+              <p className="font-display text-sm font-bold text-sus-950">
+                Agendas configuradas · {agendas.length}
+              </p>
+              <p className="text-xs text-ink/55">
+                Cada faixa gera horários disponíveis automaticamente conforme a duração e o CBO do profissional.
+              </p>
+            </div>
+            <Button onClick={abrirNovaAgenda} className="!bg-teal !text-sus-950 font-bold text-xs">
+              <CalendarRange className="h-4 w-4" /> Configuração semanal
+            </Button>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className="w-full min-w-[980px] text-left text-sm">
               <thead>
                 <tr className="border-b border-sus-900/10 bg-sand/50 text-[11px] uppercase text-sus-900/60">
                   <th className="px-4 py-2.5">Profissional</th>
@@ -1247,6 +1529,7 @@ export default function AgendaProfissional() {
                   <th className="px-4 py-2.5">Dia</th>
                   <th className="px-4 py-2.5">Faixa</th>
                   <th className="px-4 py-2.5">Duração</th>
+                  <th className="px-4 py-2.5">Vagas/dia</th>
                   <th className="px-4 py-2.5">Procedimento padrão</th>
                   <th className="px-4 py-2.5 text-right">Ação</th>
                 </tr>
@@ -1254,7 +1537,7 @@ export default function AgendaProfissional() {
               <tbody>
                 {agendas.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-xs text-ink/50">
+                    <td colSpan={9} className="px-4 py-10 text-center text-xs text-ink/50">
                       Nenhuma agenda configurada.
                     </td>
                   </tr>
@@ -1269,6 +1552,7 @@ export default function AgendaProfissional() {
                         {a.hora_inicio}–{a.hora_fim}
                       </td>
                       <td className="px-4 py-3">{a.duracao_minutos} min</td>
+                      <td className="px-4 py-3">{a.vagas_por_dia ?? "—"}</td>
                       <td className="px-4 py-3">
                         {a.procedimento_codigo ? (
                           <span className="text-xs">
@@ -1365,7 +1649,7 @@ export default function AgendaProfissional() {
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={() => mudarStatus(agendamentoSel, "cancelado")}
+                    onClick={() => abrirCancelamento(agendamentoSel)}
                     className="!text-red-600 !border-red-200 hover:!bg-red-50 text-xs"
                   >
                     <X className="h-3.5 w-3.5" /> Cancelar
@@ -1458,16 +1742,17 @@ export default function AgendaProfissional() {
         </div>
       </Modal>
 
-      {/* MODAL 3: CONFIGURAR AGENDA */}
+      {/* MODAL 3: CONFIGURAÇÃO SEMANAL DA AGENDA */}
       <Modal
         aberto={modalAgenda}
-        onClose={() => setModalAgenda(false)}
+        onClose={fecharModalAgenda}
         titulo={
           <span className="flex items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-teal" /> Nova agenda de profissional
+            <CalendarRange className="h-4 w-4 text-teal" /> Configuração Semanal da Agenda
           </span>
         }
-        tamanho="3xl"
+        descricao="Defina os dias, a faixa de horário e as vagas; a grade é criada ou atualizada de uma só vez. Feriados são ignorados automaticamente."
+        tamanho="4xl"
         isDirty={isDirtyAgenda}
       >
         <div className="space-y-4">
@@ -1500,35 +1785,77 @@ export default function AgendaProfissional() {
                 ))}
               </Select>
             </div>
+          </div>
+
+          <div>
+            <Label>Dias da semana *</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {DIAS_SEMANA_CURTOS.map((nome, i) => {
+                const ativo = semDias.includes(i);
+                return (
+                  <button
+                    key={nome}
+                    type="button"
+                    aria-pressed={ativo}
+                    onClick={() => toggleDiaSemana(i)}
+                    className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      ativo
+                        ? "border-teal bg-teal text-white shadow-xs"
+                        : "border-sus-900/15 bg-white text-sus-900/70 hover:border-teal/50 hover:text-teal"
+                    }`}
+                  >
+                    {nome}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[11px] text-ink/55">
+              {semDias.length === 0
+                ? "Nenhum dia selecionado."
+                : `${semDias.length} dia(s) por semana: ${semDias.map((d) => DIAS_SEMANA[d]).join(", ")}.`}
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
             <div>
-              <Label>Dia da semana *</Label>
-              <Select value={agDia} onChange={(e) => setAgDia(e.target.value)}>
-                {DIAS_SEMANA.map((d, i) => (
-                  <option key={d} value={i}>
-                    {d}
-                  </option>
-                ))}
-              </Select>
+              <Label>Início *</Label>
+              <Input type="time" value={semInicio} onChange={(e) => setSemInicio(e.target.value)} />
             </div>
             <div>
-              <Label>Duração de cada atendimento (min) *</Label>
+              <Label>Fim *</Label>
+              <Input type="time" value={semFim} onChange={(e) => setSemFim(e.target.value)} />
+            </div>
+            <div>
+              <Label>Duração (min) *</Label>
               <Input
                 type="number"
                 min={5}
                 max={480}
-                value={agDuracao}
-                onChange={(e) => setAgDuracao(e.target.value)}
+                value={semDuracao}
+                onChange={(e) => setSemDuracao(e.target.value)}
               />
             </div>
             <div>
-              <Label>Início *</Label>
-              <Input type="time" value={agInicio} onChange={(e) => setAgInicio(e.target.value)} />
+              <Label>Vagas por dia (opcional)</Label>
+              <Input
+                type="number"
+                min={1}
+                max={200}
+                value={semVagasDia}
+                onChange={(e) => setSemVagasDia(e.target.value)}
+                placeholder="Automático"
+              />
             </div>
+          </div>
+
+          <p className="rounded-xl border border-teal/25 bg-teal/5 px-3 py-2 text-[11px] font-semibold text-teal-800">
+            {semVagasDia.trim()
+              ? `A grade terá exatamente ${vagasDiaPreview} vaga(s) por dia.`
+              : `Sem limite fixo: estimativa de ${vagasDiaPreview} vaga(s) por dia, calculada pelas horas ÷ duração.`}
+          </p>
+
+          <div className="grid gap-3 md:grid-cols-2">
             <div>
-              <Label>Fim *</Label>
-              <Input type="time" value={agFim} onChange={(e) => setAgFim(e.target.value)} />
-            </div>
-            <div className="md:col-span-2">
               <Label>CBO do profissional</Label>
               <Input
                 value={agCbo}
@@ -1537,7 +1864,7 @@ export default function AgendaProfissional() {
                 maxLength={10}
               />
             </div>
-            <div className="md:col-span-2">
+            <div>
               <Label>Procedimento SIGTAP padrão (filtrado pelo CBO)</Label>
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-sus-900/40" />
@@ -1546,6 +1873,7 @@ export default function AgendaProfissional() {
                   onChange={(e) => {
                     setBuscaAgProc(e.target.value);
                     setAgProc(null);
+                    setResultadoGrade(null);
                   }}
                   placeholder="Buscar por código ou descrição…"
                   className="pl-9"
@@ -1562,6 +1890,7 @@ export default function AgendaProfissional() {
                         setAgProc(p);
                         setBuscaAgProc(`${p.codigo} - ${p.descricao}`);
                         setSugestoesAgProc([]);
+                        setResultadoGrade(null);
                       }}
                       className="block w-full border-b border-sus-900/5 px-3 py-2 text-left text-xs last:border-0 hover:bg-sand"
                     >
@@ -1581,22 +1910,190 @@ export default function AgendaProfissional() {
             </div>
           </div>
 
+          <div className="rounded-xl border border-sus-900/10 bg-sand/30 p-3 space-y-2">
+            <Label>Período de liberação *</Label>
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-sus-900/10 bg-white p-1">
+              {(
+                [
+                  ["semana", "Semana atual"],
+                  ["mes", "Mês atual"],
+                  ["intervalo", "Intervalo"],
+                ] as const
+              ).map(([modo, rotulo]) => (
+                <button
+                  key={modo}
+                  type="button"
+                  onClick={() => aplicarPeriodo(modo)}
+                  aria-pressed={periodoModo === modo}
+                  className={`min-h-[34px] rounded-lg px-3 py-1 text-xs font-bold transition ${
+                    periodoModo === modo
+                      ? "bg-sus-900 text-white shadow-xs"
+                      : "text-sus-900 hover:bg-sand"
+                  }`}
+                >
+                  {rotulo}
+                </button>
+              ))}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <Label>Data inicial</Label>
+                <Input
+                  type="date"
+                  value={periodoInicio}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    setPeriodoInicio(v);
+                    if (periodoFim && v > periodoFim) setPeriodoFim(v);
+                    setPeriodoModo("intervalo");
+                    setGradeDirty(true);
+                    setResultadoGrade(null);
+                  }}
+                />
+              </div>
+              <div>
+                <Label>Data final</Label>
+                <Input
+                  type="date"
+                  value={periodoFim}
+                  min={periodoInicio}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (!v) return;
+                    setPeriodoFim(v);
+                    if (periodoInicio && v < periodoInicio) setPeriodoInicio(v);
+                    setPeriodoModo("intervalo");
+                    setGradeDirty(true);
+                    setResultadoGrade(null);
+                  }}
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-ink/55">
+              A grade vale de {fmtData(periodoInicio)} até {fmtData(periodoFim)}.
+            </p>
+          </div>
+
+          {erroGrade && (
+            <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{erroGrade}</p>
+          )}
+
+          {resultadoGrade && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 space-y-2.5">
+              <p className="flex items-center gap-1.5 font-display text-xs font-bold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4" /> Grade liberada com sucesso
+              </p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  ["Dias configurados", resultadoGrade.dias_configurados],
+                  ["Criadas / Atualizadas", `${resultadoGrade.criados} / ${resultadoGrade.atualizados}`],
+                  ["Vagas / semana", resultadoGrade.vagas_por_semana],
+                  ["Vagas no período", resultadoGrade.vagas_no_periodo],
+                ].map(([rotulo, valor]) => (
+                  <div key={String(rotulo)} className="rounded-lg bg-white/80 px-2.5 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-700/70">
+                      {rotulo}
+                    </p>
+                    <p className="font-display text-sm font-extrabold text-emerald-900">{valor}</p>
+                  </div>
+                ))}
+              </div>
+              {resultadoGrade.datas_ignoradas_feriado.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800">
+                    <TriangleAlert className="h-3.5 w-3.5" /> Feriados ignorados:
+                  </span>
+                  {resultadoGrade.datas_ignoradas_feriado.map((d) => (
+                    <span
+                      key={d}
+                      className="rounded-md bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800"
+                    >
+                      {fmtData(d).slice(0, 5)}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-emerald-800/70">Nenhum feriado no período.</p>
+              )}
+            </div>
+          )}
+
           {erroModalAgenda && (
             <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
               {erroModalAgenda}
             </p>
           )}
 
-          <div className="flex justify-end gap-2 pt-2 border-t border-sus-900/10">
-            <Button variant="outline" onClick={() => setModalAgenda(false)}>
-              Cancelar
+          <div className="rounded-xl border border-sus-900/10">
+            <button
+              type="button"
+              onClick={() => setFaixaIndividualAberta((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-bold text-sus-900/70 hover:bg-sand/40"
+            >
+              <span>Adicionar faixa individual (dia específico)</span>
+              <ChevronRight
+                className={`h-4 w-4 transition-transform ${faixaIndividualAberta ? "rotate-90" : ""}`}
+              />
+            </button>
+            {faixaIndividualAberta && (
+              <div className="space-y-3 border-t border-sus-900/10 p-3">
+                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
+                  <div>
+                    <Label>Dia da semana</Label>
+                    <Select value={agDia} onChange={(e) => setAgDia(e.target.value)}>
+                      {DIAS_SEMANA.map((d, i) => (
+                        <option key={d} value={i}>
+                          {d}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>Início</Label>
+                    <Input type="time" value={agInicio} onChange={(e) => setAgInicio(e.target.value)} />
+                  </div>
+                  <div>
+                    <Label>Fim</Label>
+                    <Input type="time" value={agFim} onChange={(e) => setAgFim(e.target.value)} />
+                  </div>
+                  <div>
+                    <Label>Duração (min)</Label>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={480}
+                      value={agDuracao}
+                      onChange={(e) => setAgDuracao(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <Button
+                    variant="outline"
+                    onClick={salvarAgenda}
+                    disabled={salvandoAgenda}
+                    className="text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {salvandoAgenda ? "Salvando…" : "Criar faixa individual"}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-sus-900/10">
+            <Button variant="outline" onClick={fecharModalAgenda}>
+              Fechar
             </Button>
             <Button
-              onClick={salvarAgenda}
-              disabled={salvandoAgenda}
+              onClick={gerarGrade}
+              disabled={gerandoGrade}
               className="!bg-teal !text-sus-950 font-bold"
             >
-              {salvandoAgenda ? "Salvando…" : "Criar agenda"}
+              <CalendarRange className="h-4 w-4" />
+              {gerandoGrade ? "Gerando grade…" : "Gerar / Liberar Grade"}
             </Button>
           </div>
         </div>
@@ -1809,6 +2306,102 @@ export default function AgendaProfissional() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* MODAL 5: CANCELAMENTO COM JUSTIFICATIVA OBRIGATÓRIA */}
+      <Modal
+        aberto={Boolean(cancelando)}
+        onClose={() => setCancelando(null)}
+        titulo={
+          <span className="flex items-center gap-2">
+            <XCircle className="h-4 w-4 text-red-600" /> Cancelar atendimento
+          </span>
+        }
+        descricao={
+          cancelando
+            ? `${cancelando.paciente_nome} · ${fmtData(cancelando.data)} às ${cancelando.hora}`
+            : undefined
+        }
+        tamanho="lg"
+        isDirty={isDirtyCancelar}
+        mensagemDirty="A justificativa do cancelamento foi preenchida. Deseja descartá-la e fechar?"
+      >
+        {cancelando && (
+          <div className="space-y-4">
+            <div>
+              <Label>Motivo do cancelamento *</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {MOTIVOS_CANCELAMENTO.map((m) => {
+                  const ativo =
+                    m === "Outro"
+                      ? motivoCancelamento.trim().length > 0 &&
+                        !MOTIVOS_CANCELAMENTO.includes(motivoCancelamento)
+                      : motivoCancelamento === m;
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => {
+                        setMotivoCancelamento(m === "Outro" ? "" : m);
+                        setErroCancelar("");
+                      }}
+                      className={`min-h-[34px] rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                        ativo
+                          ? "border-red-600 bg-red-600 text-white"
+                          : "border-sus-900/15 bg-white text-sus-900/70 hover:border-red-300 hover:text-red-700"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  );
+                })}
+              </div>
+              <textarea
+                value={motivoCancelamento}
+                onChange={(e) => {
+                  setMotivoCancelamento(e.target.value);
+                  setErroCancelar("");
+                }}
+                rows={3}
+                maxLength={500}
+                placeholder="Descreva a justificativa (obrigatória, mínimo 3 caracteres)…"
+                className="mt-2 w-full rounded-xl border border-sus-900/15 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition placeholder:text-ink/50 focus:border-sus-700 focus-visible:ring-2 focus-visible:ring-sus-700/20"
+              />
+              <p className="mt-1 text-[11px] text-ink/55">
+                {motivoCancelamento.trim().length}/3 caracteres mínimos
+              </p>
+            </div>
+
+            {cancelando.producao_id && (
+              <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                Este atendimento possui lançamento na Produção BPA. Ao cancelar, o lançamento pendente será
+                estornado.
+              </p>
+            )}
+
+            {erroCancelar && (
+              <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {erroCancelar}
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-sus-900/10">
+              <Button variant="outline" onClick={fecharCancelamento}>
+                Voltar
+              </Button>
+              <Button
+                variant="danger"
+                onClick={confirmarCancelamento}
+                disabled={salvandoCancelar || motivoCancelamento.trim().length < 3}
+              >
+                <XCircle className="h-4 w-4" />
+                {salvandoCancelar ? "Cancelando…" : "Confirmar cancelamento"}
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

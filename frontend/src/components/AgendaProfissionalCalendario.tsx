@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { CalendarPlus, CheckCircle2, Clock } from "lucide-react";
-import type { AgendamentoProfissional } from "../services/api";
+import { CalendarPlus, CheckCircle2, Clock, TriangleAlert, UserCheck, X } from "lucide-react";
+import type { AgendamentoProfissional, DisponibilidadeDia } from "../services/api";
 
 export type VisaoCalendario = "mes" | "semana" | "dia";
 
@@ -33,6 +33,10 @@ export function somaDias(iso: string, n: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function fmtCurta(d: string): string {
+  return `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+}
+
 interface AgendaProfissionalCalendarioProps {
   visao: VisaoCalendario;
   qtdDias: number;
@@ -42,6 +46,10 @@ interface AgendaProfissionalCalendarioProps {
   onSelecionarDia: (iso: string) => void;
   onAgendarNoDia: (iso: string) => void;
   onSelecionarAgendamento: (a: AgendamentoProfissional) => void;
+  onRecepcionar: (a: AgendamentoProfissional) => void;
+  onCancelar: (a: AgendamentoProfissional) => void;
+  disponibilidade?: Record<string, DisponibilidadeDia>;
+  processandoId?: number | null;
 }
 
 export default function AgendaProfissionalCalendario({
@@ -53,6 +61,10 @@ export default function AgendaProfissionalCalendario({
   onSelecionarDia,
   onAgendarNoDia,
   onSelecionarAgendamento,
+  onRecepcionar,
+  onCancelar,
+  disponibilidade,
+  processandoId,
 }: AgendaProfissionalCalendarioProps) {
   const porDia = useMemo(() => {
     const mapa = new Map<string, AgendamentoProfissional[]>();
@@ -85,6 +97,7 @@ export default function AgendaProfissionalCalendario({
         <div className="grid min-w-[700px] grid-cols-7 gap-1.5">
           {diasVisiveis.map((d) => {
             const itens = porDia.get(d) ?? [];
+            const disp = disponibilidade?.[d];
             const qtdAgendados = itens.filter((e) => e.status === "agendado").length;
             const qtdRecepcionados = itens.filter(
               (e) => e.status === "recepcionado" || Boolean(e.producao_id),
@@ -95,6 +108,7 @@ export default function AgendaProfissionalCalendario({
             const ehHoje = d === hojeISO();
             const foraMes = d.slice(0, 7) !== dia.slice(0, 7);
             const selecionado = d === dia;
+            const bloqueado = Boolean(disp?.feriado || disp?.bloqueado);
 
             return (
               <div
@@ -118,6 +132,22 @@ export default function AgendaProfissionalCalendario({
                     {d.slice(8, 10)}
                   </button>
                   <div className="flex items-center gap-1">
+                    {bloqueado && (
+                      <span
+                        className="rounded bg-amber-100 px-1 py-0.5 text-[9px] font-bold text-amber-800"
+                        title={disp?.feriado ? "Feriado" : "Dia bloqueado"}
+                      >
+                        <TriangleAlert className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+                    {disp && (
+                      <span
+                        className="rounded-full bg-teal/10 px-1.5 py-0.5 text-[9px] font-bold text-teal"
+                        title="Vagas ocupadas / totais"
+                      >
+                        {disp.vagas_ocupadas}/{disp.vagas_totais}
+                      </span>
+                    )}
                     {itens.length > 0 && (
                       <span className="rounded-full bg-sus-900/10 px-1.5 py-0.5 text-[9px] font-bold text-sus-900">
                         {itens.length}
@@ -126,7 +156,7 @@ export default function AgendaProfissionalCalendario({
                     <button
                       type="button"
                       onClick={() => onAgendarNoDia(d)}
-                      title={`Agendar em ${d.split("-").reverse().join("/")}`}
+                      title={`Agendar em ${fmtCurta(d)}`}
                       className="rounded-md p-1 text-teal opacity-70 hover:bg-teal/15 hover:opacity-100 transition"
                     >
                       <CalendarPlus className="h-3.5 w-3.5" />
@@ -168,6 +198,12 @@ export default function AgendaProfissionalCalendario({
                     + Agendar
                   </button>
                 )}
+
+                {disp && (
+                  <p className="mt-1 text-right text-[9px] font-semibold text-ink/50">
+                    {disp.vagas_ocupadas}/{disp.vagas_totais} vagas
+                  </p>
+                )}
               </div>
             );
           })}
@@ -190,6 +226,8 @@ export default function AgendaProfissionalCalendario({
     >
       {diasVisiveis.map((d) => {
         const itens = porDia.get(d) ?? [];
+        const disp = disponibilidade?.[d];
+        const bloqueado = Boolean(disp?.feriado || disp?.bloqueado);
         const di = (new Date(`${d}T12:00:00`).getDay() + 6) % 7;
         const ehHoje = d === hojeISO();
         const selecionado = d === dia;
@@ -198,7 +236,9 @@ export default function AgendaProfissionalCalendario({
           <div
             key={d}
             className={`flex flex-col rounded-2xl border p-2.5 transition ${
-              selecionado && visao === "semana"
+              bloqueado
+                ? "border-amber-200 bg-amber-50/50"
+                : selecionado && visao === "semana"
                 ? "border-sus-900 ring-2 ring-sus-900/20 bg-sus-900/[0.02] shadow-sm"
                 : ehHoje
                 ? "border-teal/60 bg-teal/5 hover:border-teal"
@@ -227,10 +267,26 @@ export default function AgendaProfissionalCalendario({
                   {d.slice(8, 10)}/{d.slice(5, 7)}
                 </span>
               </button>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-end gap-1">
                 {ehHoje && (
                   <span className="rounded-full bg-teal/15 px-1.5 py-0.5 text-[9px] font-bold text-teal uppercase">
                     Hoje
+                  </span>
+                )}
+                {bloqueado && (
+                  <span
+                    className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800"
+                    title={disp?.feriado ? "Feriado" : "Dia bloqueado"}
+                  >
+                    <TriangleAlert className="h-2.5 w-2.5" /> {disp?.feriado ? "Feriado" : "Bloqueado"}
+                  </span>
+                )}
+                {disp && (
+                  <span
+                    className="rounded-full bg-teal/10 px-1.5 py-0.5 text-[9px] font-bold text-teal"
+                    title="Vagas ocupadas / totais"
+                  >
+                    {disp.vagas_ocupadas}/{disp.vagas_totais}
                   </span>
                 )}
                 <span
@@ -249,7 +305,7 @@ export default function AgendaProfissionalCalendario({
                 <button
                   type="button"
                   onClick={() => onAgendarNoDia(d)}
-                  title={`Agendar paciente em ${d.split("-").reverse().join("/")}`}
+                  title={`Agendar paciente em ${fmtCurta(d)}`}
                   className="rounded-lg p-1 text-teal hover:bg-teal/15 transition"
                 >
                   <CalendarPlus className="h-3.5 w-3.5" />
@@ -261,12 +317,21 @@ export default function AgendaProfissionalCalendario({
             <div className="flex-1 space-y-2">
               {itens.map((a) => {
                 const temBpa = Boolean(a.producao_id);
+                const processando = processandoId === a.id;
                 return (
-                  <button
+                  <div
                     key={a.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSelecionarAgendamento(a)}
-                    className="group block w-full rounded-xl border border-sus-900/15 bg-white p-2.5 text-left transition-all hover:border-teal hover:shadow-md"
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelecionarAgendamento(a);
+                      }
+                    }}
+                    className="group block w-full cursor-pointer rounded-xl border border-sus-900/15 bg-white p-2.5 text-left transition-all hover:border-teal hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal"
                   >
                     <div className="flex items-start justify-between gap-1.5">
                       <p className="flex items-center gap-1.5 min-w-0 text-xs font-bold text-sus-950">
@@ -277,11 +342,7 @@ export default function AgendaProfissionalCalendario({
                           {a.paciente_nome}
                         </span>
                       </p>
-                      {temBpa ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
-                          <CheckCircle2 className="h-2.5 w-2.5" /> BPA #{a.producao_id}
-                        </span>
-                      ) : a.status === "agendado" && a.procedimento_codigo ? (
+                      {!temBpa && a.status === "agendado" && a.procedimento_codigo ? (
                         <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-teal/10 px-1.5 py-0.5 text-[9px] font-bold text-teal">
                           <Clock className="h-2.5 w-2.5" /> Pronto p/ BPA
                         </span>
@@ -314,7 +375,44 @@ export default function AgendaProfissionalCalendario({
                         {a.medico_nome || "Profissional"}
                       </span>
                     </div>
-                  </button>
+
+                    {a.status === "agendado" && (
+                      <div className="mt-2 flex flex-wrap items-center justify-end gap-1 border-t border-sus-900/10 pt-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!processando) onRecepcionar(a);
+                          }}
+                          disabled={processando || temBpa}
+                          title={temBpa ? "Atendimento já lançado no BPA" : "Recepcionar atendimento"}
+                          aria-label={`Recepcionar ${a.paciente_nome}`}
+                          className="inline-flex min-h-[28px] items-center gap-1 rounded-lg bg-teal/10 px-2 py-1 text-[10px] font-bold text-teal transition hover:bg-teal/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <UserCheck className="h-3.5 w-3.5" />
+                          {processando ? "Processando…" : "Recepcionar"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCancelar(a);
+                          }}
+                          title="Cancelar atendimento"
+                          aria-label={`Cancelar atendimento de ${a.paciente_nome}`}
+                          className="inline-flex min-h-[28px] items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold text-red-600 transition hover:bg-red-50"
+                        >
+                          <X className="h-3.5 w-3.5" /> Cancelar
+                        </button>
+                      </div>
+                    )}
+
+                    {temBpa && (
+                      <p className="mt-1.5 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
+                        <CheckCircle2 className="h-2.5 w-2.5" /> Recepcionado · Na Produção BPA
+                      </p>
+                    )}
+                  </div>
                 );
               })}
 

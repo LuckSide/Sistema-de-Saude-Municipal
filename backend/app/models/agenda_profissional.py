@@ -23,6 +23,9 @@ class AgendaProfissional(SQLModel, table=True):
     hora_inicio: str = Field(default="08:00", max_length=5)
     hora_fim: str = Field(default="12:00", max_length=5)
     duracao_minutos: int = Field(default=30)
+    # Quantidade de vagas/horários por dia. Quando nulo, usa ``duracao_minutos``
+    # para derivar os horários (comportamento legado).
+    vagas_por_dia: int | None = Field(default=None)
     procedimento_id: int | None = Field(
         default=None, foreign_key="sigtap_procedimentos.id", index=True
     )

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -602,12 +602,17 @@ def listar_equipes_saude(
 # ==============================================================================
 
 from datetime import datetime as _dt  # noqa: E402
-from pydantic import BaseModel, Field  # noqa: E402
+from pydantic import BaseModel, Field, field_validator  # noqa: E402
 from app.models.agenda_profissional import (  # noqa: E402
     AgendaProfissional,
     AgendamentoProfissional,
 )
 from app.services.producao_service import validar_e_preparar_dados_producao  # noqa: E402
+from app.services.agenda_profissional_service import (  # noqa: E402
+    datas_feriado,
+    gerar_grade_semanal,
+    slots_na_faixa,
+)
 
 
 class ProducaoLoteIn(BaseModel):
@@ -622,6 +627,7 @@ class AgendaProfissionalIn(BaseModel):
     hora_inicio: str = Field(pattern=r"^\d{2}:\d{2}$")
     hora_fim: str = Field(pattern=r"^\d{2}:\d{2}$")
     duracao_minutos: int = Field(default=30, ge=5, le=480)
+    vagas_por_dia: int | None = Field(default=None, ge=1, le=200)
     procedimento_id: int | None = None
     cbo_codigo: str = Field(default="", max_length=10)
     ativo: bool = True
@@ -707,6 +713,58 @@ class RecepcionarLoteIn(BaseModel):
     status_final: str = Field(default="recepcionado", pattern=r"^(recepcionado|atendido)$")
 
 
+class AgendaGradeSemanalIn(BaseModel):
+    medico_id: int | None = None
+    unidade_saude_id: int | None = None
+    dias_semana: list[int] = Field(min_length=1)
+    hora_inicio: str = Field(pattern=r"^\d{2}:\d{2}$")
+    hora_fim: str = Field(pattern=r"^\d{2}:\d{2}$")
+    duracao_minutos: int = Field(default=30, ge=5, le=480)
+    vagas_por_dia: int | None = Field(default=None, ge=1, le=200)
+    procedimento_id: int | None = None
+    cbo_codigo: str = Field(default="", max_length=10)
+    observacoes: str = Field(default="", max_length=500)
+    data_inicio: date
+    data_fim: date
+
+    @field_validator("dias_semana")
+    @classmethod
+    def _validar_dias_semana(cls, dias: list[int]) -> list[int]:
+        if any(int(d) < 0 or int(d) > 6 for d in dias):
+            raise ValueError("Os dias da semana devem estar entre 0 (segunda) e 6 (domingo).")
+        return dias
+
+
+class AgendaGradeSemanalOut(BaseModel):
+    ok: bool = True
+    criados: int = 0
+    atualizados: int = 0
+    dias_configurados: int = 0
+    vagas_por_semana: int = 0
+    vagas_no_periodo: int = 0
+    datas_ignoradas_feriado: list[str] = Field(default_factory=list)
+    agendas: list[AgendaProfissionalOut] = Field(default_factory=list)
+
+
+class DisponibilidadeDiaOut(BaseModel):
+    data: str
+    dia_semana: int
+    vagas_totais: int = 0
+    vagas_ocupadas: int = 0
+    feriado: bool = False
+    bloqueado: bool = False
+
+
+class AgendamentoCancelarIn(BaseModel):
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+class CancelamentoAgendamentoOut(BaseModel):
+    ok: bool = True
+    agendamento: AgendamentoProfissionalOut
+    producao_estornada: bool = False
+
+
 def _hhmm_min(valor: str) -> int:
     h, m = (valor or "00:00").split(":")
     return int(h) * 60 + int(m)
@@ -728,6 +786,7 @@ def _agenda_out(a: AgendaProfissional, db: Session) -> AgendaProfissionalOut:
         hora_inicio=a.hora_inicio,
         hora_fim=a.hora_fim,
         duracao_minutos=a.duracao_minutos,
+        vagas_por_dia=a.vagas_por_dia,
         procedimento_id=a.procedimento_id,
         cbo_codigo=a.cbo_codigo,
         ativo=a.ativo,
@@ -883,6 +942,71 @@ def criar_agenda_profissional(
     return _agenda_out(obj, db)
 
 
+@router.post("/agendas/grade-semanal", response_model=AgendaGradeSemanalOut)
+def criar_grade_semanal_profissional(
+    dados: AgendaGradeSemanalIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Gera/atualiza a grade semanal em lote sem duplicar linhas existentes.
+
+    O período informado serve para calcular as vagas e ignorar feriados
+    nacionais; as linhas de molde semanal são únicas por dia/horário.
+    """
+    medico_id_eff = _resolver_medico_id_escopo(ator, dados.medico_id, exigir=True)
+    med = db.get(Medico, medico_id_eff)
+    if not med:
+        raise HTTPException(404, "Profissional não encontrado.")
+    unidade_id_eff = dados.unidade_saude_id or resolver_unidade_padrao_medico(db, ator, med)
+    if not unidade_id_eff:
+        raise HTTPException(422, "Unidade de saúde é obrigatória.")
+    if not db.get(UnidadeSaude, unidade_id_eff):
+        raise HTTPException(404, "Unidade de saúde não encontrada.")
+
+    cbo_eff = normalizar_cbo(dados.cbo_codigo) or normalizar_cbo(getattr(med, "cbo_codigo", ""))
+    if dados.procedimento_id:
+        proc = db.get(SigtapProcedimento, dados.procedimento_id)
+        if not proc:
+            raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
+        if cbo_eff:
+            validar_compatibilidade_cbo_procedimento(db, proc, cbo_eff)
+
+    try:
+        resumo = gerar_grade_semanal(
+            db,
+            medico_id=medico_id_eff,
+            unidade_saude_id=unidade_id_eff,
+            dias_semana=dados.dias_semana,
+            hora_inicio=dados.hora_inicio,
+            hora_fim=dados.hora_fim,
+            duracao_minutos=dados.duracao_minutos,
+            vagas_por_dia=dados.vagas_por_dia,
+            procedimento_id=dados.procedimento_id,
+            cbo_codigo=cbo_eff,
+            observacoes=dados.observacoes,
+            data_inicio=dados.data_inicio,
+            data_fim=dados.data_fim,
+            criado_por=getattr(ator, "nome", "") or ator.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+    db.commit()
+    for agenda in resumo["agendas"]:
+        db.refresh(agenda)
+
+    return AgendaGradeSemanalOut(
+        ok=True,
+        criados=resumo["criados"],
+        atualizados=resumo["atualizados"],
+        dias_configurados=resumo["dias_configurados"],
+        vagas_por_semana=resumo["vagas_por_semana"],
+        vagas_no_periodo=resumo["vagas_no_periodo"],
+        datas_ignoradas_feriado=resumo["datas_ignoradas_feriado"],
+        agendas=[_agenda_out(a, db) for a in resumo["agendas"]],
+    )
+
+
 @router.put("/agendas/{aid}", response_model=AgendaProfissionalOut)
 def atualizar_agenda_profissional(
     aid: int,
@@ -958,6 +1082,8 @@ def horarios_disponiveis_agenda(
     ator: User = Depends(get_current_user),
 ):
     medico_id_eff = _resolver_medico_id_escopo(ator, medico_id, exigir=True)
+    if datas_feriado(db, data_ref, data_ref):
+        return []
     filtros = [
         AgendaProfissional.medico_id == medico_id_eff,
         AgendaProfissional.ativo == True,  # noqa: E712
@@ -979,10 +1105,9 @@ def horarios_disponiveis_agenda(
     out: list[dict] = []
     vistos: set[str] = set()
     for ag in agendas:
-        slot = _hhmm_min(ag.hora_inicio)
-        fim = _hhmm_min(ag.hora_fim)
-        while slot < fim:
-            hora = _min_to_hhmm(slot)
+        for hora in slots_na_faixa(
+            ag.hora_inicio, ag.hora_fim, ag.duracao_minutos, ag.vagas_por_dia
+        ):
             if hora not in ocupados and hora not in vistos:
                 vistos.add(hora)
                 proc = db.get(SigtapProcedimento, ag.procedimento_id) if ag.procedimento_id else None
@@ -997,8 +1122,82 @@ def horarios_disponiveis_agenda(
                         "cbo_codigo": ag.cbo_codigo,
                     }
                 )
-            slot += max(5, int(ag.duracao_minutos or 30))
     out.sort(key=lambda x: x["hora"])
+    return out
+
+
+@router.get("/agendas/disponibilidade", response_model=list[DisponibilidadeDiaOut])
+def disponibilidade_agenda_profissional(
+    data_de: date = Query(..., description="Data inicial do intervalo"),
+    data_ate: date = Query(..., description="Data final do intervalo"),
+    medico_id: int | None = None,
+    unidade_saude_id: int | None = None,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Retorna vagas totais/ocupadas por dia, sinalizando feriados bloqueados."""
+    medico_id_eff = _resolver_medico_id_escopo(ator, medico_id, exigir=True)
+    if data_ate < data_de:
+        raise HTTPException(400, "A data final deve ser maior ou igual à data inicial.")
+    if (data_ate - data_de).days + 1 > 62:
+        raise HTTPException(
+            400, "O período de consulta de disponibilidade não pode exceder 62 dias."
+        )
+
+    feriados = datas_feriado(db, data_de, data_ate)
+
+    filtros = [
+        AgendaProfissional.medico_id == medico_id_eff,
+        AgendaProfissional.ativo == True,  # noqa: E712
+    ]
+    if unidade_saude_id:
+        filtros.append(AgendaProfissional.unidade_saude_id == unidade_saude_id)
+    agendas = list(db.exec(select(AgendaProfissional).where(*filtros)).all())
+    agendas_por_dia: dict[int, list[AgendaProfissional]] = {}
+    for ag in agendas:
+        agendas_por_dia.setdefault(ag.dia_semana, []).append(ag)
+
+    ocup_stmt = (
+        select(AgendamentoProfissional.data, func.count(AgendamentoProfissional.id))
+        .where(
+            AgendamentoProfissional.medico_id == medico_id_eff,
+            AgendamentoProfissional.data >= data_de,
+            AgendamentoProfissional.data <= data_ate,
+            AgendamentoProfissional.status != "cancelado",
+        )
+        .group_by(AgendamentoProfissional.data)
+    )
+    if unidade_saude_id:
+        ocup_stmt = ocup_stmt.where(
+            AgendamentoProfissional.unidade_saude_id == unidade_saude_id
+        )
+    ocupadas_por_dia = {
+        linha[0]: int(linha[1] or 0) for linha in db.exec(ocup_stmt).all()
+    }
+
+    out: list[DisponibilidadeDiaOut] = []
+    dia = data_de
+    while dia <= data_ate:
+        feriado = dia in feriados
+        vagas_totais = 0
+        if not feriado:
+            for ag in agendas_por_dia.get(dia.weekday(), []):
+                vagas_totais += len(
+                    slots_na_faixa(
+                        ag.hora_inicio, ag.hora_fim, ag.duracao_minutos, ag.vagas_por_dia
+                    )
+                )
+        out.append(
+            DisponibilidadeDiaOut(
+                data=dia.isoformat(),
+                dia_semana=dia.weekday(),
+                vagas_totais=vagas_totais,
+                vagas_ocupadas=ocupadas_por_dia.get(dia, 0),
+                feriado=feriado,
+                bloqueado=feriado,
+            )
+        )
+        dia += timedelta(days=1)
     return out
 
 
@@ -1099,6 +1298,10 @@ def marcar_agendamento_profissional(
 
     if dados.data < date.today():
         raise HTTPException(400, "Não é permitido agendar em data passada.")
+    if datas_feriado(db, dados.data, dados.data):
+        raise HTTPException(
+            400, "Data bloqueada por feriado global. Escolha outra data para o agendamento."
+        )
     if agenda and agenda.dia_semana != dados.data.weekday():
         raise HTTPException(400, "A data não corresponde ao dia da agenda selecionada.")
     if agenda and not (agenda.hora_inicio <= dados.hora < agenda.hora_fim):
@@ -1282,6 +1485,69 @@ def alterar_status_agendamento_profissional(
     db.commit()
     db.refresh(obj)
     return _agendamento_out(obj, db)
+
+
+@router.post(
+    "/agendamentos-profissionais/{aid}/cancelar",
+    response_model=CancelamentoAgendamentoOut,
+)
+def cancelar_agendamento_profissional(
+    aid: int,
+    dados: AgendamentoCancelarIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Cancela o agendamento com justificativa e estorna a produção pendente.
+
+    A produção só é removida quando ainda está ``VALIDADO`` (não exportada).
+    Registros já exportados/fechados exigem estorno manual no faturamento.
+    """
+    obj = db.exec(
+        select(AgendamentoProfissional)
+        .where(AgendamentoProfissional.id == aid)
+        .with_for_update()
+    ).first()
+    if not obj:
+        raise HTTPException(404, "Agendamento não encontrado.")
+    _resolver_medico_id_escopo(ator, obj.medico_id, exigir=True)
+
+    if obj.status == "cancelado":
+        return CancelamentoAgendamentoOut(
+            ok=True,
+            agendamento=_agendamento_out(obj, db),
+            producao_estornada=False,
+        )
+
+    producao_estornada = False
+    if obj.producao_id:
+        producao = db.get(ProducaoAmbulatorial, obj.producao_id)
+        if producao is not None:
+            if producao.status != "VALIDADO":
+                raise HTTPException(
+                    400,
+                    (
+                        "A produção vinculada já foi exportada/fechada "
+                        f"(status '{producao.status}') e deve ser estornada manualmente "
+                        "no faturamento antes de cancelar o agendamento."
+                    ),
+                )
+            db.delete(producao)
+            producao_estornada = True
+        obj.producao_id = None
+
+    motivo = (dados.motivo or "").strip()
+    observacoes = (obj.observacoes or "").strip()
+    novo = f"{observacoes} | Cancelamento: {motivo}" if observacoes else f"Cancelamento: {motivo}"
+    obj.observacoes = novo[:500]
+    obj.status = "cancelado"
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    return CancelamentoAgendamentoOut(
+        ok=True,
+        agendamento=_agendamento_out(obj, db),
+        producao_estornada=producao_estornada,
+    )
 
 
 @router.post("/agendamentos-profissionais/recepcionar-lote", response_model=dict[str, Any])

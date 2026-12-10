@@ -2673,6 +2673,7 @@ def _init_db_impl() -> None:
             "ALTER TABLE tfd_tipos_fila ADD COLUMN IF NOT EXISTS unidades_permitidas VARCHAR(2000) DEFAULT '' NOT NULL",
             "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
             "ALTER TABLE lab_solic_mestre ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
+            "ALTER TABLE agendas_profissionais ADD COLUMN IF NOT EXISTS vagas_por_dia INTEGER",
         ]:
             try:
                 with conn.begin_nested():
