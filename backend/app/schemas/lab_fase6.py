@@ -797,6 +797,8 @@ class LabLotePreviaProcedimento(BaseModel):
     origem_preco: str = "sigtap_padrao"
     quantidade: int = 1
     valor_total: float
+    # Contrato efetivamente usado na resolução do preço (persistido no item).
+    contrato_id: int | None = None
 
 
 class LabLotePreviaItemOut(BaseModel):
@@ -808,6 +810,7 @@ class LabLotePreviaItemOut(BaseModel):
     data_solicitacao: date
     prioridade: str
     unidade_psf: str
+    acs_nome: str = ""
     medico_solicitante: str = ""
     justificativa: str = ""
     laboratorio_id: int | None = None

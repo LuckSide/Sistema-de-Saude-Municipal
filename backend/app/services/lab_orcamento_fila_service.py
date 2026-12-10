@@ -66,6 +66,36 @@ def _status_nao_cancelado():
     )
 
 
+def _condicao_fila_do_pedido(tipo_fila_id: int, tipo: TipoFila | None):
+    """Mesma identificação de fila usada na prévia/consolidação do lote.
+
+    Pedidos legados podem ter apenas ``tipo_fila``/``especialidade`` em texto,
+    sem ``fila_id``. A prévia os inclui; o consumo do teto isolado também
+    precisa incluí-los para o abatimento bater centavo a centavo.
+    """
+    conds = [FilaPsf.fila_id == tipo_fila_id]
+    alvos = {
+        (getattr(tipo, "nome", "") or "").strip().upper(),
+        (getattr(tipo, "codigo", "") or "").strip().upper(),
+    } - {""}
+    for valor in alvos:
+        conds.append(func.upper(func.trim(FilaPsf.tipo_fila)) == valor)
+        conds.append(func.upper(func.trim(FilaPsf.especialidade)) == valor)
+    return or_(*conds)
+
+
+def _condicao_lote_da_fila(tipo_fila_id: int, tipo: TipoFila | None):
+    """Lotes antigos podem ter só o nome em ``tipo_fila``, sem ``fila_id``."""
+    conds = [LabLoteLiberacao.fila_id == tipo_fila_id]
+    alvos = {
+        (getattr(tipo, "nome", "") or "").strip().upper(),
+        (getattr(tipo, "codigo", "") or "").strip().upper(),
+    } - {""}
+    for valor in alvos:
+        conds.append(func.upper(func.trim(LabLoteLiberacao.tipo_fila)) == valor)
+    return or_(*conds)
+
+
 def _item_valido():
     return or_(
         ItemSolic.status_auditoria != "removido_laboratorio",
@@ -82,6 +112,7 @@ def consumo_orcamento_fila(
     comp = str(competencia).strip()
     de, ate = _intervalo_competencia(comp)
     filtro_teste = (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None))  # noqa: E712
+    tipo = db.get(TipoFila, int(tipo_fila_id))
 
     # Liberações em lote vinculadas à competência e ao tipo de fila.
     stmt_lotes = (
@@ -97,7 +128,7 @@ def consumo_orcamento_fila(
         .where(
             LabLoteLiberacao.competencia == comp,
             LabLoteLiberacao.status == "consolidado",
-            LabLoteLiberacao.fila_id == tipo_fila_id,
+            _condicao_lote_da_fila(int(tipo_fila_id), tipo),
             _status_nao_cancelado(),
             _item_valido(),
             filtro_teste,
@@ -117,7 +148,7 @@ def consumo_orcamento_fila(
         .join(FilaPsf, FilaPsf.id == SolicitacaoMestre.origem_fila_id)
         .join(Paciente, Paciente.id == SolicitacaoMestre.paciente_id, isouter=True)
         .where(
-            FilaPsf.fila_id == tipo_fila_id,
+            _condicao_fila_do_pedido(int(tipo_fila_id), tipo),
             SolicitacaoMestre.lote_id == None,  # noqa: E711
             SolicitacaoMestre.data_agendada >= de,
             SolicitacaoMestre.data_agendada <= ate,

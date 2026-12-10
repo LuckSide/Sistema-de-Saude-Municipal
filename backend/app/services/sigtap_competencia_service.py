@@ -8,11 +8,25 @@ relatórios de competências anteriores (ex.: competência 2026-11).
 from __future__ import annotations
 
 import re
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Mapping, Optional
 
 from sqlmodel import Session, select
 
 from app.models.lab_exames import SigtapProcedimento, SigtapProcedimentoCompetencia
+
+
+_CENTAVO = Decimal("0.01")
+
+
+def _money(valor) -> float:
+    """Arredonda dinheiro em 2 casas com HALF_UP (nunca banker's rounding)."""
+    try:
+        return float(Decimal(str(valor if valor is not None else 0)).quantize(
+            _CENTAVO, rounding=ROUND_HALF_UP
+        ))
+    except (InvalidOperation, ValueError, TypeError):
+        return 0.0
 
 
 def normalizar_competencia_sigtap(competencia: Optional[str]) -> str:
@@ -136,9 +150,9 @@ def carregar_mapa_sigtap_competencia(
     mapa: dict[str, tuple[float, float, float]] = {}
     for r in rows:
         mapa[r.codigo] = (
-            round(float(r.valor_sa or 0.0), 2),
-            round(float(r.valor_sp or 0.0), 2),
-            round(float(r.valor_sh or 0.0), 2),
+            _money(r.valor_sa),
+            _money(r.valor_sp),
+            _money(r.valor_sh),
         )
     return mapa
 
@@ -176,13 +190,13 @@ def resolver_valor_sigtap_competencia(
             ).first()
             if row:
                 return (
-                    round(float(row.valor_sa or 0.0), 2),
-                    round(float(row.valor_sp or 0.0), 2),
-                    round(float(row.valor_sh or 0.0), 2),
+                    _money(row.valor_sa),
+                    _money(row.valor_sp),
+                    _money(row.valor_sh),
                 )
 
     return (
-        round(float(getattr(proc, "valor_sa", 0.0) or 0.0), 2),
-        round(float(getattr(proc, "valor_sp", 0.0) or 0.0), 2),
-        round(float(getattr(proc, "valor_sh", 0.0) or 0.0), 2),
+        _money(getattr(proc, "valor_sa", 0.0)),
+        _money(getattr(proc, "valor_sp", 0.0)),
+        _money(getattr(proc, "valor_sh", 0.0)),
     )

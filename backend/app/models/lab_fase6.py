@@ -162,6 +162,8 @@ class SolicitacaoMestre(SQLModel, table=True):
     medico_cbo_descricao: str = Field(default="", max_length=120)
     unidade_saude_id: int | None = Field(default=None, index=True)
     unidade_psf: str = Field(default="", max_length=150)
+    # Snapshot do ACS do cadastro vigente (e-SUS/PEC) no momento da marcação.
+    acs_nome: str = Field(default="", max_length=150)
     justificativa: str = Field(default="", max_length=500)
     instrucoes_transporte: str = Field(default="", max_length=500)
     hora_agendada: str = Field(default="07:00", max_length=10)

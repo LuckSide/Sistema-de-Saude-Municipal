@@ -58,6 +58,7 @@ import { Button, Card, Input, Label, Select } from "../../components/ui/primitiv
 import MonthPicker from "../../components/MonthPicker";
 import Modal from "../../components/ui/Modal";
 import type { ModalHandle } from "../../components/ui/Modal";
+import ComprovantesLoteModal from "../../components/lab/ComprovantesLoteModal";
 
 function getMesAtualIso(): string {
   const d = new Date();
@@ -152,6 +153,11 @@ export default function LabOrcamentoLotes() {
   // Modal Visualizar Detalhes do Lote
   const [loteDetalhe, setLoteDetalhe] = useState<LabLote | null>(null);
   const [carregandoDetalhe, setCarregandoDetalhe] = useState<boolean>(false);
+
+  // Entrega operacional: comprovantes consolidados por PSF (pós-liberação e histórico)
+  const [entregaAberta, setEntregaAberta] = useState<boolean>(false);
+  const [entregaLoteIds, setEntregaLoteIds] = useState<number[]>([]);
+  const [entregaDescricao, setEntregaDescricao] = useState<string>("");
 
   // Carrega dados iniciais
   const carregarDados = async (comp: string) => {
@@ -664,6 +670,21 @@ export default function LabOrcamentoLotes() {
     }
   };
 
+  // Abre a entrega operacional para um conjunto de lotes (consolidação ou histórico).
+  const abrirEntregaOperacional = (lotesBase: LabLote[], descricao?: string) => {
+    const expandidos = lotesBase.flatMap((l) =>
+      l.lotes && l.lotes.length > 0 ? l.lotes : [l]
+    );
+    const ids = Array.from(new Set(expandidos.map((l) => l.id).filter((id) => Number.isFinite(id))));
+    if (ids.length === 0) {
+      alert("Nenhum lote disponível para gerar a entrega operacional.");
+      return;
+    }
+    setEntregaLoteIds(ids);
+    setEntregaDescricao(descricao || "");
+    setEntregaAberta(true);
+  };
+
   // Passo 4: Confirmar Consolidação Atômica
   const handleConfirmarConsolidacao = async () => {
     if (!previaResultado) return;
@@ -704,6 +725,10 @@ export default function LabOrcamentoLotes() {
       });
       setLoteSucesso(loteCriado);
       setEtapaWizard(4);
+      abrirEntregaOperacional(
+        loteCriado.lotes && loteCriado.lotes.length > 0 ? loteCriado.lotes : [loteCriado],
+        "Entrega gerada na consolidação"
+      );
       carregarDados(competencia);
     } catch (err: any) {
       alert(err?.response?.data?.detail || "Erro ao consolidar lote atômico.");
@@ -2350,6 +2375,30 @@ export default function LabOrcamentoLotes() {
                     </p>
                   </div>
 
+                  <div className="flex flex-col items-center gap-2 rounded-xl border border-teal/30 bg-teal/5 p-3 text-center sm:flex-row sm:justify-between sm:text-left">
+                    <div>
+                      <p className="font-display text-sm font-bold text-sus-950">
+                        Entrega operacional dos comprovantes
+                      </p>
+                      <p className="text-[11px] text-ink/60">
+                        Imprima todos os comprovantes em A4 ou gere os resumos com códigos SIGTAP por PSF.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      onClick={() =>
+                        abrirEntregaOperacional(
+                          lotesDoResultado,
+                          "Confirmação da liberação"
+                        )
+                      }
+                      className="bg-sus-900 text-white hover:bg-sus-800 flex items-center gap-1.5"
+                    >
+                      <FileText className="h-4 w-4" />
+                      Entrega Operacional / Comprovantes por PSF
+                    </Button>
+                  </div>
+
                   <div className="space-y-3">
                     {lotesDoResultado.map((l) => (
                       <div key={l.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
@@ -2517,6 +2566,18 @@ export default function LabOrcamentoLotes() {
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   Baixar Planilha (.XLSX)
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    abrirEntregaOperacional([loteDetalhe], `Lote ${loteDetalhe.codigo_lote}`)
+                  }
+                  className="text-xs text-teal border-teal/40 hover:bg-teal/5 flex items-center gap-1.5"
+                  title="Abrir a entrega operacional com comprovantes e resumos por PSF deste lote"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  Entrega Operacional / Comprovantes por PSF
+                </Button>
               </div>
 
               {/* Lista de Pacientes do Lote */}
@@ -2574,6 +2635,15 @@ export default function LabOrcamentoLotes() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* ENTREGA OPERACIONAL: COMPROVANTES POR PSF */}
+      {entregaAberta && entregaLoteIds.length > 0 && (
+        <ComprovantesLoteModal
+          loteIds={entregaLoteIds}
+          descricao={entregaDescricao}
+          onClose={() => setEntregaAberta(false)}
+        />
       )}
 
       {/* CADASTRO RÁPIDO DE MÉDICO NO LANÇAMENTO EM LOTE */}

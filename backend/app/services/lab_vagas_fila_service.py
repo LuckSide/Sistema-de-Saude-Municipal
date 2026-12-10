@@ -380,7 +380,7 @@ def liberar_vagas_fila(
     total_liberadas = total_atualizadas = total_ignoradas = 0
     for item in itens:
         dia = item["data"] if isinstance(item["data"], date) else date.fromisoformat(str(item["data"]))
-        quantidade = int(item.get("vagas") or 0)
+        quantidade = max(0, int(item.get("vagas") or 0))
         avaliacao = avaliar_dia(db, laboratorio, dia, feriados_por_dia=feriados)
         if not avaliacao["valido"]:
             resultado_dias.append(

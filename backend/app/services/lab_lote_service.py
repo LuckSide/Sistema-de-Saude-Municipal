@@ -266,11 +266,17 @@ def calcular_custo_exames_fila(
     laboratorio_id: int | None = None,
     data_referencia: date | None = None,
 ) -> tuple[float, list[LabLotePreviaProcedimento]]:
-    """Calcula o custo monetário considerando contrato do laboratório (se houver) ou SIGTAP."""
+    """Calcula o custo monetário considerando contrato do laboratório (se houver) ou SIGTAP.
+
+    Usa exatamente a mesma resolução da consolidação (``resolver_preco_procedimento``)
+    e a data agendada como referência, arredondando cada valor em ``Decimal``
+    HALF_UP. Assim a prévia exibida é idêntica ao valor gravado depois.
+    """
+    from app.services.lab_contratos_service import money as money_contrato
     from app.services.lab_contratos_service import resolver_preco_procedimento
+    from app.services.sigtap_competencia_service import resolver_valor_sigtap_competencia
 
     procs_out: list[LabLotePreviaProcedimento] = []
-    custo_total = 0.0
 
     # A fila codifica quantidade repetindo o mesmo sigtap_id. Agrega para que
     # o mesmo exame não seja cobrado/autorizado duas vezes (uma linha com
@@ -290,40 +296,46 @@ def calcular_custo_exames_fila(
                 cache_procs[p.id] = p
 
     dt_ref = data_referencia or hoje_local()
+    custo_total = Decimal("0.00")
 
     for sid in ordem_sids:
         proc = cache_procs.get(sid)
         if not proc:
             continue
         qtd = qtd_por_sid.get(sid, 1)
+        contrato_id: int | None = None
         if laboratorio_id:
-            v_un, origem_preco, _ = resolver_preco_procedimento(
+            v_un, origem_preco, contrato_id = resolver_preco_procedimento(
                 db, laboratorio_id, sid, dt_ref, proc_padrao=proc
             )
         else:
-            v_comb = float(getattr(proc, "valor_combinado", 0.0) or 0.0)
-            if v_comb > 0:
-                v_un = v_comb
+            v_comb = money_contrato(getattr(proc, "valor_combinado", 0.0))
+            if v_comb > Decimal("0.00"):
+                v_un = float(v_comb)
                 origem_preco = "combinado_local"
             else:
-                v_un = float(proc.valor_sa or proc.valor_sp or 0.0)
+                v_sa, v_sp, _ = resolver_valor_sigtap_competencia(
+                    db, proc, dt_ref.strftime("%Y-%m")
+                )
+                v_un = float(money_contrato(v_sa) if v_sa else money_contrato(v_sp))
                 origem_preco = "sigtap_padrao"
-        v_un = round(v_un, 2)
-        v_total = round(v_un * qtd, 2)
+        v_un_dec = money_contrato(v_un)
+        v_total_dec = money_contrato(v_un_dec * int(qtd))
         procs_out.append(
             LabLotePreviaProcedimento(
                 sigtap_id=proc.id or sid,
                 codigo=proc.codigo,
                 descricao=proc.descricao,
-                valor_unitario=v_un,
+                valor_unitario=float(v_un_dec),
                 origem_preco=origem_preco,
                 quantidade=qtd,
-                valor_total=v_total,
+                valor_total=float(v_total_dec),
+                contrato_id=contrato_id,
             )
         )
-        custo_total += v_total
+        custo_total += v_total_dec
 
-    return round(custo_total, 2), procs_out
+    return float(money_contrato(custo_total)), procs_out
 
 
 # ==============================================================================
@@ -692,7 +704,8 @@ def _alocar_pacientes(
     )
     cache_custo: dict[tuple[int, date, tuple[int, ...]], tuple[float, list[LabLotePreviaProcedimento]]] = {}
     selecionados: list[dict[str, Any]] = []
-    valor_total = 0.0
+    valor_total = Decimal("0.00")
+    valor_limite_dec = money_fila(valor_limite)
     total_exames = 0
     total_filas = len(filas)
     parou_por_vagas = False
@@ -714,7 +727,7 @@ def _alocar_pacientes(
 
         candidatos.sort(key=lambda s: (s["data"], s["alocados"], s["laboratorio_id"]))
         escolhido: dict[str, Any] | None = None
-        custo_escolhido = 0.0
+        custo_escolhido = Decimal("0.00")
         procs_escolhidos: list[LabLotePreviaProcedimento] = []
         encontrou_procs = False
 
@@ -734,10 +747,11 @@ def _alocar_pacientes(
             if not procs:
                 continue
             encontrou_procs = True
-            if valor_total + custo > valor_limite + 0.01:
+            custo_dec = money_fila(custo)
+            if valor_total + custo_dec > valor_limite_dec:
                 continue
             escolhido = slot
-            custo_escolhido = custo
+            custo_escolhido = custo_dec
             procs_escolhidos = procs
             break
 
@@ -756,11 +770,11 @@ def _alocar_pacientes(
                 "laboratorio_id": int(escolhido["laboratorio_id"]),
                 "laboratorio_nome": escolhido["laboratorio_nome"],
                 "data_agendada": escolhido["data"],
-                "custo": custo_escolhido,
+                "custo": float(custo_escolhido),
                 "procedimentos": procs_escolhidos,
             }
         )
-        valor_total = round(valor_total + custo_escolhido, 2)
+        valor_total += custo_escolhido
         total_exames += sum(
             max(1, int(getattr(p, "quantidade", 1) or 1)) for p in procs_escolhidos
         )
@@ -769,7 +783,7 @@ def _alocar_pacientes(
     return {
         "selecionados": selecionados,
         "slots": slots,
-        "valor_total": round(valor_total, 2),
+        "valor_total": float(money_fila(valor_total)),
         "total_exames": total_exames,
         "tem_deficit_vagas": deficit_total > 0,
         "deficit_total_vagas": deficit_total,
@@ -801,14 +815,23 @@ def _gasto_total_contrato(db: Session, contrato: LabContrato) -> float:
             )
         )
         .join(SolicitacaoMestre, SolicitacaoMestre.id == ItemSolic.solicitacao_id)
+        .join(Paciente, Paciente.id == SolicitacaoMestre.paciente_id, isouter=True)
         .where(
             SolicitacaoMestre.laboratorio_id == contrato.laboratorio_id,
             SolicitacaoMestre.data_agendada >= contrato.data_inicio,
             SolicitacaoMestre.data_agendada <= contrato.data_fim,
-            SolicitacaoMestre.status != "cancelado",
+            or_(
+                SolicitacaoMestre.status != "cancelado",
+                SolicitacaoMestre.status.is_(None),
+            ),
+            or_(
+                ItemSolic.status_auditoria != "removido_laboratorio",
+                ItemSolic.status_auditoria.is_(None),
+            ),
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),  # noqa: E712
         )
     ).one()
-    return round(float(total or 0.0), 2)
+    return float(money_fila(total or 0.0))
 
 
 def _gasto_mes_laboratorio(db: Session, laboratorio_id: int, data_ref: date) -> float:
@@ -824,14 +847,23 @@ def _gasto_mes_laboratorio(db: Session, laboratorio_id: int, data_ref: date) -> 
             )
         )
         .join(SolicitacaoMestre, SolicitacaoMestre.id == ItemSolic.solicitacao_id)
+        .join(Paciente, Paciente.id == SolicitacaoMestre.paciente_id, isouter=True)
         .where(
             SolicitacaoMestre.laboratorio_id == laboratorio_id,
             SolicitacaoMestre.data_agendada >= inicio,
             SolicitacaoMestre.data_agendada < proximo,
-            SolicitacaoMestre.status != "cancelado",
+            or_(
+                SolicitacaoMestre.status != "cancelado",
+                SolicitacaoMestre.status.is_(None),
+            ),
+            or_(
+                ItemSolic.status_auditoria != "removido_laboratorio",
+                ItemSolic.status_auditoria.is_(None),
+            ),
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),  # noqa: E712
         )
     ).one()
-    return round(float(total or 0.0), 2)
+    return float(money_fila(total or 0.0))
 
 
 def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOut:
@@ -856,9 +888,12 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     orc = db.exec(
         select(LabOrcamentoMensal).where(LabOrcamentoMensal.competencia == comp)
     ).first()
-    teto_atual = float(orc.teto_mensal) if orc else 0.0
-    consumido_atual = consumo_orcamento_competencia(db, comp) if orc else 0.0
-    saldo_atual = max(0.0, round(teto_atual - consumido_atual, 2)) if orc else 0.0
+    saldo_atual_dec = money_fila(0)
+    if orc:
+        consumido_atual_dec = money_fila(consumo_orcamento_competencia(db, comp))
+        saldo_atual_dec = max(
+            money_fila(0), money_fila(orc.teto_mensal) - consumido_atual_dec
+        )
 
     # Teto próprio da fila (aditivo): quando configurado, substitui o teto
     # compartilhado apenas no cálculo desta liberação. Sem linha, o
@@ -868,21 +903,22 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         resumo_fila = resumo_orcamento_fila(db, comp, fila_tipo_id)
     fila_configurada = bool(resumo_fila and resumo_fila["configurado"])
     if fila_configurada and resumo_fila is not None:
-        teto_atual = float(resumo_fila["teto_mensal"])
-        consumido_atual = float(resumo_fila["valor_consumido"])
-        saldo_atual = float(resumo_fila["saldo_disponivel"])
+        saldo_atual_dec = money_fila(resumo_fila["saldo_disponivel"])
+    saldo_atual = float(saldo_atual_dec)
 
     motivos_bloqueio: list[str] = []
     bloqueado = False
 
-    limite_efetivo = float(dados.valor_limite)
-    if (fila_configurada or orc) and dados.valor_limite > saldo_atual + 0.01:
+    valor_solicitado_dec = money_fila(dados.valor_limite)
+    limite_efetivo_dec = valor_solicitado_dec
+    if (fila_configurada or orc) and valor_solicitado_dec > saldo_atual_dec:
         motivos_bloqueio.append(
-            f"O valor solicitado (R$ {dados.valor_limite:,.2f}) excede o saldo "
-            f"disponível no mês (R$ {saldo_atual:,.2f}). O cálculo será limitado ao saldo."
+            f"O valor solicitado (R$ {valor_solicitado_dec:,.2f}) excede o saldo "
+            f"disponível no mês (R$ {saldo_atual_dec:,.2f}). O cálculo será limitado ao saldo."
         )
         bloqueado = True
-        limite_efetivo = min(limite_efetivo, saldo_atual)
+        limite_efetivo_dec = min(limite_efetivo_dec, saldo_atual_dec)
+    limite_efetivo = float(limite_efetivo_dec)
     if not orc and not fila_configurada:
         motivos_bloqueio.append(
             f"Nenhuma verba mensal definida para a competência {comp}. "
@@ -952,7 +988,12 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
                 paciente_prontuario=pront,
                 data_solicitacao=f.data_solicitacao,
                 prioridade=getattr(f, "prioridade", "rotina") or "rotina",
-                unidade_psf=f.unidade_psf or "Secretaria de Saúde",
+                unidade_psf=(
+                    (getattr(f, "unidade_psf", "") or "").strip()
+                    or (getattr(pac, "unidade_nome", "") or "").strip()
+                    or "Secretaria de Saúde"
+                ),
+                acs_nome=(getattr(pac, "acs_nome", "") or "").strip(),
                 medico_solicitante=f.medico_solicitante or "",
                 justificativa=f.justificativa or "",
                 laboratorio_id=item["laboratorio_id"],
@@ -1001,7 +1042,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
                 laboratorio_id=int(slot["laboratorio_id"]),
                 laboratorio_nome=slot["laboratorio_nome"],
                 pacientes_alocados=qtd,
-                valor_dia=round(sum(it.valor_total for it in alocados), 2),
+                valor_dia=float(money_fila(sum(money_fila(it.valor_total) for it in alocados))),
                 vagas_totais=int(slot["vagas_totais"]),
                 vagas_ocupadas=int(slot["vagas_ocupadas"]),
                 vagas_livres=v_livres,
@@ -1016,7 +1057,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     for lab in laboratorios:
         lab_id = int(lab.id)  # type: ignore[arg-type]
         alocados = [p for p in pacientes_selecionados if int(p.laboratorio_id or 0) == lab_id]
-        subtotal = round(sum(p.valor_total for p in alocados), 2)
+        subtotal = float(money_fila(sum(money_fila(p.valor_total) for p in alocados)))
         datas_lab = sorted({p.data_agendada_sugerida for p in alocados if p.data_agendada_sugerida})
         contrato = None
         if datas_lab:
@@ -1026,12 +1067,14 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         contrato_teto = None
         if contrato:
             total_gasto_contrato = _gasto_total_contrato(db, contrato)
-            contrato_saldo = max(
-                0.0,
-                round(float(contrato.valor_total_contrato) - total_gasto_contrato, 2),
+            contrato_saldo = float(
+                max(
+                    money_fila(0),
+                    money_fila(contrato.valor_total_contrato) - money_fila(total_gasto_contrato),
+                )
             )
-            contrato_teto = float(contrato.valor_mensal_teto or 0.0)
-            if contrato.valor_total_contrato > 0 and subtotal > contrato_saldo + 0.01:
+            contrato_teto = float(money_fila(contrato.valor_mensal_teto or 0.0))
+            if contrato.valor_total_contrato > 0 and money_fila(subtotal) > money_fila(contrato_saldo):
                 bloqueado = True
                 motivos_bloqueio.append(
                     f"O valor de R$ {subtotal:,.2f} em {lab.nome} excede o saldo do contrato "
@@ -1039,7 +1082,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
                 )
             if contrato_teto > 0 and alocados:
                 gasto_mes = _gasto_mes_laboratorio(db, lab_id, datas_lab[0])
-                if round(gasto_mes + subtotal, 2) > contrato_teto + 0.01:
+                if money_fila(gasto_mes) + money_fila(subtotal) > money_fila(contrato_teto):
                     bloqueado = True
                     motivos_bloqueio.append(
                         f"O valor deste lote em {lab.nome} (R$ {subtotal:,.2f}) somado ao gasto "
@@ -1064,7 +1107,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         )
 
     saldo_apos = (
-        max(0.0, round(saldo_atual - valor_acumulado, 2))
+        float(max(money_fila(0), saldo_atual_dec - money_fila(valor_acumulado)))
         if (orc or fila_configurada)
         else 0.0
     )
@@ -1118,7 +1161,8 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
 def _escape_pdf(text_val: str) -> str:
     """Escapa caracteres especiais para strings em stream PDF."""
     clean = text_val.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    return "".join(c if ord(c) < 128 else "?" for c in clean)
+    # WinAnsi/Latin-1 cobre os acentos do português; preserva o texto impresso.
+    return "".join(c if 32 <= ord(c) <= 255 else "?" for c in clean)
 
 
 def gerar_pdf_comprovante_bytes(dados: dict) -> bytes:
@@ -1205,7 +1249,7 @@ def gerar_pdf_comprovante_bytes(dados: dict) -> bytes:
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
         f"<< /Length {stream_len} >>\nstream\n".encode("ascii") + stream_content + b"\nendstream",
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ]
 
     out = b"%PDF-1.4\n"
@@ -1357,10 +1401,12 @@ def consolidar_lote_atomico(
                     )
 
         if orc and config_fila is None:
-            saldo_livre = round(
-                float(orc.teto_mensal) - consumo_orcamento_competencia(db, comp), 2
+            saldo_livre = max(
+                money_fila(0),
+                money_fila(orc.teto_mensal)
+                - money_fila(consumo_orcamento_competencia(db, comp)),
             )
-            if float(dados.valor_solicitado) > saldo_livre + 0.01:
+            if money_fila(dados.valor_solicitado) > saldo_livre + CENTAVO_FILA:
                 raise HTTPException(
                     400,
                     f"Saldo orçamentário insuficiente. Saldo disponível: R$ {saldo_livre:,.2f}, "
@@ -1510,8 +1556,10 @@ def consolidar_lote_atomico(
                 )
             raise HTTPException(400, "Nenhum paciente pendente apto para agendamento neste lote.")
 
-        valor_acumulado = round(sum(float(s["custo"]) for s in selecionados), 2)
-        if valor_acumulado > float(dados.valor_solicitado) + 0.01:
+        valor_acumulado = float(
+            money_fila(sum(money_fila(s["custo"]) for s in selecionados))
+        )
+        if money_fila(valor_acumulado) > money_fila(dados.valor_solicitado) + CENTAVO_FILA:
             raise HTTPException(
                 400,
                 f"O valor calculado (R$ {valor_acumulado:,.2f}) excede o valor solicitado "
@@ -1519,10 +1567,12 @@ def consolidar_lote_atomico(
             )
 
         if orc and config_fila is None:
-            saldo_livre = round(
-                float(orc.teto_mensal) - consumo_orcamento_competencia(db, comp), 2
+            saldo_livre = max(
+                money_fila(0),
+                money_fila(orc.teto_mensal)
+                - money_fila(consumo_orcamento_competencia(db, comp)),
             )
-            if valor_acumulado > saldo_livre + 0.01:
+            if money_fila(valor_acumulado) > saldo_livre + CENTAVO_FILA:
                 raise HTTPException(
                     400,
                     f"Saldo orçamentário insuficiente. Saldo disponível: R$ {saldo_livre:,.2f}, "
@@ -1608,8 +1658,23 @@ def consolidar_lote_atomico(
                 )
 
         # 5. Resolve o contrato de cada alocação e valida os limites por contrato.
+        # Usa o contrato efetivamente aplicado na resolução do preço; se o item
+        # não tiver preço de contrato, mantém o contrato vigente daquela data.
         for item in selecionados:
-            item["contrato"] = _contrato_laboratorio_na_data(
+            contrato_id_item = next(
+                (
+                    int(p.contrato_id)
+                    for p in item["procedimentos"]
+                    if getattr(p, "contrato_id", None) is not None
+                ),
+                None,
+            )
+            contrato_item = (
+                db.get(LabContrato, contrato_id_item)
+                if contrato_id_item is not None
+                else None
+            )
+            item["contrato"] = contrato_item or _contrato_laboratorio_na_data(
                 db, int(item["laboratorio_id"]), item["data_agendada"]
             )
 
@@ -1622,19 +1687,24 @@ def consolidar_lote_atomico(
                 int(contrato.id),
                 {"contrato": contrato, "subtotal": 0.0, "datas": []},
             )
-            info["subtotal"] = round(float(info["subtotal"]) + float(item["custo"]), 2)
+            info["subtotal"] = float(
+                money_fila(money_fila(info["subtotal"]) + money_fila(item["custo"]))
+            )
             info["datas"].append(item["data_agendada"])
 
         for info in contratos_usados.values():
             contrato: LabContrato = info["contrato"]
-            subtotal = round(float(info["subtotal"]), 2)
+            subtotal = float(money_fila(info["subtotal"]))
             total_gasto_antes = _gasto_total_contrato(db, contrato)
             info["total_gasto_antes"] = total_gasto_antes
-            saldo_contrato = max(
-                0.0,
-                round(float(contrato.valor_total_contrato) - total_gasto_antes, 2),
+            saldo_contrato = float(
+                max(
+                    money_fila(0),
+                    money_fila(contrato.valor_total_contrato)
+                    - money_fila(total_gasto_antes),
+                )
             )
-            if contrato.valor_total_contrato > 0 and subtotal > saldo_contrato + 0.01:
+            if contrato.valor_total_contrato > 0 and money_fila(subtotal) > money_fila(saldo_contrato):
                 raise HTTPException(
                     400,
                     f"O valor estimado do lote (R$ {subtotal:,.2f}) excede o saldo remanescente "
@@ -1644,7 +1714,7 @@ def consolidar_lote_atomico(
             if contrato.valor_mensal_teto > 0:
                 ref = min(info["datas"])
                 gasto_mes = _gasto_mes_laboratorio(db, contrato.laboratorio_id, ref)
-                if round(gasto_mes + subtotal, 2) > float(contrato.valor_mensal_teto) + 0.01:
+                if money_fila(gasto_mes) + money_fila(subtotal) > money_fila(contrato.valor_mensal_teto):
                     raise HTTPException(
                         400,
                         f"O valor deste lote (R$ {subtotal:,.2f}) somado aos gastos do mês "
@@ -1670,7 +1740,7 @@ def consolidar_lote_atomico(
         lotes_por_lab: dict[int, LabLoteLiberacao] = {}
         for idx, lab_id in enumerate(labs_com_itens, start=1):
             itens_lab = [s for s in selecionados if int(s["laboratorio_id"]) == lab_id]
-            subtotal = round(sum(float(s["custo"]) for s in itens_lab), 2)
+            subtotal = float(money_fila(sum(money_fila(s["custo"]) for s in itens_lab)))
             datas_resumo = []
             for d in sorted({s["data_agendada"] for s in itens_lab}):
                 pacs_dia = [s for s in itens_lab if s["data_agendada"] == d]
@@ -1678,7 +1748,9 @@ def consolidar_lote_atomico(
                     {
                         "data": d.isoformat(),
                         "pacientes": len(pacs_dia),
-                        "valor": round(sum(float(s["custo"]) for s in pacs_dia), 2),
+                        "valor": float(
+                            money_fila(sum(money_fila(s["custo"]) for s in pacs_dia))
+                        ),
                     }
                 )
             lote = LabLoteLiberacao(
@@ -1694,7 +1766,9 @@ def consolidar_lote_atomico(
                 laboratorio_id=lab_id,
                 laboratorio_nome=labs_map[lab_id].nome,
                 valor_solicitado=(
-                    float(dados.valor_solicitado) if len(labs_com_itens) == 1 else subtotal
+                    float(money_fila(dados.valor_solicitado))
+                    if len(labs_com_itens) == 1
+                    else subtotal
                 ),
                 valor_consumido=subtotal,
                 qtd_pacientes=len(itens_lab),
@@ -1720,26 +1794,68 @@ def consolidar_lote_atomico(
             for ordem, item in enumerate(itens_lab, start=1):
                 f: FilaPsf = item["fila"]
                 dt_agenda: date = item["data_agendada"]
-                custo_pac = float(item["custo"])
+                custo_pac = float(money_fila(item["custo"]))
                 procs: list[LabLotePreviaProcedimento] = item["procedimentos"]
                 pac = pacs_map.get(f.paciente_id)
                 pront = obter_prontuario_real(pac, pac.id if pac else None, db)
                 contrato_obj = item.get("contrato")
                 contrato_ativo_id = int(contrato_obj.id) if contrato_obj else None
+                # Contrato realmente usado na resolução do preço (pode ser nulo).
+                contrato_resolvido_id = next(
+                    (
+                        int(p.contrato_id)
+                        for p in procs
+                        if getattr(p, "contrato_id", None) is not None
+                    ),
+                    contrato_ativo_id,
+                )
 
                 import secrets as _secrets
 
+                # Código único SL-XXXXXX: preserva o da fila; se ela ainda não
+                # tiver, herda o da solicitação mestre já vinculada; só gera um
+                # novo quando realmente não existe identificador.
+                cod_fila = (getattr(f, "codigo_solicitacao", "") or "").strip()
+                cod_herdado = ""
+                if not cod_fila:
+                    mestre_vinculado = db.exec(
+                        select(SolicitacaoMestre)
+                        .where(
+                            SolicitacaoMestre.origem_fila_id == f.id,
+                            SolicitacaoMestre.codigo_solicitacao != "",
+                        )
+                        .order_by(SolicitacaoMestre.id)
+                    ).first()
+                    if mestre_vinculado is not None:
+                        cod_herdado = (mestre_vinculado.codigo_solicitacao or "").strip()
                 cod_solic = (
-                    (getattr(f, "codigo_solicitacao", "") or "").strip()
+                    cod_fila
+                    or cod_herdado
                     or gerar_protocolo_lab_aleatorio(dt_agenda, db=db)
                 )
-                if not (getattr(f, "codigo_solicitacao", "") or "").strip():
+                if (getattr(f, "codigo_solicitacao", "") or "").strip() != cod_solic:
                     f.codigo_solicitacao = cod_solic
                     db.add(f)
                 pub_tok = (
                     (getattr(f, "public_token", "") or "").strip()
                     or _secrets.token_urlsafe(24)
                 )
+
+                # Preserva PSF/unidade e ACS do cadastro vigente (e-SUS/PEC) sem
+                # sobrescrever o snapshot já gravado no pedido da fila.
+                unidade_saude_id = (
+                    f.unidade_saude_id
+                    if getattr(f, "unidade_saude_id", None) is not None
+                    else getattr(pac, "unidade_saude_id", None)
+                )
+                unidade_psf = (
+                    (getattr(f, "unidade_psf", "") or "").strip()
+                    or (getattr(pac, "unidade_nome", "") or "").strip()
+                    or "Secretaria de Saúde"
+                )
+                acs_nome = (getattr(pac, "acs_nome", "") or "").strip()
+
+                lab_snap = labs_map[lab_id]
                 mestre = SolicitacaoMestre(
                     codigo_solicitacao=cod_solic,
                     public_token=pub_tok,
@@ -1747,7 +1863,14 @@ def consolidar_lote_atomico(
                     data_agendada=dt_agenda,
                     hora_agendada=dados.hora_padrao or "07:00",
                     laboratorio_id=lab_id,
-                    contrato_id=contrato_ativo_id,
+                    contrato_id=contrato_resolvido_id,
+                    laboratorio_nome_snapshot=lab_snap.nome or "",
+                    laboratorio_responsavel_snapshot=getattr(lab_snap, "responsavel_tecnico", "") or "",
+                    laboratorio_horario_snapshot=getattr(lab_snap, "horario_funcionamento", "") or "",
+                    laboratorio_cnpj_snapshot=getattr(lab_snap, "cnpj", "") or "",
+                    laboratorio_cnes_snapshot=getattr(lab_snap, "cnes", "") or "",
+                    laboratorio_telefone_snapshot=getattr(lab_snap, "telefone", "") or "",
+                    laboratorio_endereco_snapshot=getattr(lab_snap, "endereco", "") or "",
                     status="agendado",
                     agendado_por=usuario_nome or "Liberação em Lote",
                     origem_fila_id=f.id,
@@ -1759,26 +1882,36 @@ def consolidar_lote_atomico(
                         or f.medico_solicitante
                         or ""
                     ),
-                    medico_cbo_codigo=getattr(f, "medico_cbo_codigo", "") or "",
-                    medico_cbo_descricao=getattr(f, "medico_cbo_descricao", "") or "",
-                    unidade_saude_id=getattr(f, "unidade_saude_id", None),
-                    unidade_psf=f.unidade_psf or "Secretaria de Saúde",
+                    medico_cbo_codigo=(getattr(f, "medico_cbo_codigo", "") or "")[:10],
+                    medico_cbo_descricao=(getattr(f, "medico_cbo_descricao", "") or "")[:120],
+                    unidade_saude_id=unidade_saude_id,
+                    unidade_psf=unidade_psf,
+                    acs_nome=acs_nome,
                     justificativa=f.justificativa or f"Agendamento via {lote.codigo_lote}",
                 )
                 db.add(mestre)
                 db.flush()
 
                 for p_info in procs:
-                    val_un_item = 0.0 if item["eh_teste"] else float(p_info.valor_unitario or 0.0)
+                    val_un_item = (
+                        0.0
+                        if item["eh_teste"]
+                        else float(money_fila(p_info.valor_unitario or 0.0))
+                    )
+                    item_contrato_id = (
+                        int(p_info.contrato_id)
+                        if getattr(p_info, "contrato_id", None) is not None
+                        else contrato_ativo_id
+                    )
                     db.add(
                         ItemSolic(
                             solicitacao_id=mestre.id,
                             sigtap_id=p_info.sigtap_id,
-                            contrato_id=contrato_ativo_id,
+                            contrato_id=item_contrato_id,
                             quantidade=max(1, int(getattr(p_info, "quantidade", 1) or 1)),
                             valor_unitario_aplicado=val_un_item,
                             origem_preco=getattr(p_info, "origem_preco", None)
-                            or ("contrato_custom" if contrato_ativo_id else "sigtap_padrao"),
+                            or ("contrato_custom" if item_contrato_id else "sigtap_padrao"),
                             status_auditoria="pendente_conferencia",
                         )
                     )
@@ -1836,7 +1969,8 @@ def consolidar_lote_atomico(
                         "data_agendada": dt_agenda.strftime("%d/%m/%Y"),
                         "hora_agendada": dados.hora_padrao or "07:00",
                         "laboratorio_nome": labs_map[lab_id].nome,
-                        "unidade_psf": f.unidade_psf or "Secretaria de Saúde",
+                        "unidade_psf": unidade_psf,
+                        "paciente_acs": acs_nome,
                         "itens": [
                             {"procedimento_codigo": p.codigo, "procedimento_descricao": p.descricao}
                             for p in procs
@@ -1906,8 +2040,11 @@ def consolidar_lote_atomico(
             db.add(config_fila)
         for info in contratos_usados.values():
             contrato: LabContrato = info["contrato"]
-            contrato.valor_total_gasto = round(
-                float(info.get("total_gasto_antes", 0.0)) + float(info["subtotal"]), 2
+            contrato.valor_total_gasto = float(
+                money_fila(
+                    money_fila(info.get("total_gasto_antes", 0.0))
+                    + money_fila(info["subtotal"])
+                )
             )
             contrato.updated_at = datetime.utcnow()
             db.add(contrato)

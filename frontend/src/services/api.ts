@@ -3854,6 +3854,108 @@ export const labBaixarArtefatoUrl = (lote_id: number, tipo: "comprovantes_zip" |
 export const labBaixarArtefato = (lote_id: number, tipo: "comprovantes_zip" | "relatorio_xlsx") =>
   api.get<Blob>(`/api/lab/lotes/${lote_id}/artefatos/${tipo}`, { responseType: "blob" }).then((r) => r.data);
 
+// ---------- Entrega operacional: comprovantes consolidados por PSF ----------
+export type LabComprovanteExameOut = {
+  sigtap_id: number;
+  codigo: string;
+  descricao: string;
+  sigla: string;
+  quantidade: number;
+  valor_unitario: string;
+  valor_total: string;
+  /** Preparo específico do procedimento, quando o backend informar. */
+  preparo?: string | null;
+};
+
+export type LabComprovantePacienteOut = {
+  fila_psf_id: number;
+  solicitacao_mestre_id: number;
+  pedido: string;
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_cpf: string;
+  paciente_cns: string;
+  paciente_data_nascimento: string;
+  paciente_prontuario: string;
+  unidade_id: number;
+  unidade_nome: string;
+  acs_nome: string;
+  data_agendada: string;
+  hora_agendada: string;
+  tipo_fila: string;
+  laboratorio_nome: string;
+  exames: LabComprovanteExameOut[];
+  qtd_exames: number;
+  valor_total: string;
+  /** Preparo/orientações gerais do pedido, quando o backend informar. */
+  preparo?: string | null;
+};
+
+export type LabComprovantePsfTotaisCodigo = {
+  codigo: string;
+  descricao: string;
+  sigla: string;
+  quantidade: number;
+};
+
+export type LabComprovantePsfOut = {
+  unidade_id: number;
+  unidade_nome: string;
+  acs_nomes: string[];
+  qtd_pacientes: number;
+  qtd_exames: number;
+  valor_consumido: string;
+  datas_coleta: string[];
+  pacientes: LabComprovantePacienteOut[];
+  totais_por_codigo: LabComprovantePsfTotaisCodigo[];
+};
+
+export type LabComprovanteLoteResumo = {
+  id: number;
+  codigo_lote: string;
+  competencia: string;
+  tipo_fila: string;
+  laboratorio_id: number;
+  laboratorio_nome: string;
+  valor_consumido: string;
+  qtd_pacientes: number;
+  qtd_exames: number;
+  datas_coleta: string[];
+};
+
+export type LabComprovantesLoteOut = {
+  lotes: LabComprovanteLoteResumo[];
+  psfs: LabComprovantePsfOut[];
+  totais_gerais: {
+    qtd_pacientes: number;
+    qtd_exames: number;
+    valor_consumido: string;
+  };
+};
+
+/** Serializa arrays repetindo a chave (`lote_ids=1&lote_ids=2`), como o FastAPI espera. */
+const LAB_LOTE_IDS_PARAMS = { indexes: null } as const;
+
+export const obterComprovantesLote = (params: { lote_ids: number[]; unidade_id?: number }) =>
+  api
+    .get<LabComprovantesLoteOut>("/api/lab/lotes/comprovantes-lote", {
+      params,
+      paramsSerializer: LAB_LOTE_IDS_PARAMS,
+    })
+    .then((r) => r.data);
+
+export const baixarPacoteComprovantesLote = (params: {
+  lote_ids: number[];
+  unidade_id?: number;
+}): Promise<Blob> =>
+  api
+    .get<Blob>("/api/lab/lotes/comprovantes-lote/pacote.zip", {
+      params,
+      paramsSerializer: LAB_LOTE_IDS_PARAMS,
+      responseType: "blob",
+    })
+    .then((r) => r.data);
+
 
 export function normalizarItens(itens: ExameLoteItem[]): ExameLoteItem[] {
   const total = new Map<number, number>();

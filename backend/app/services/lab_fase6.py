@@ -363,7 +363,8 @@ def criar_solicitacao_mestre(
     Para marcação direta com tipo configurado, valida o teto mensal e a
     matriz de laboratórios antes de gravar, usando lock pessimista no tipo.
     """
-    if not db.get(Paciente, paciente_id):
+    paciente = db.get(Paciente, paciente_id)
+    if not paciente:
         raise HTTPException(404, "Paciente não encontrado")
     get_lab_or_404(db, laboratorio_id)
     validar_data_sem_feriado_bloqueante(db, data_agendada, laboratorio_id)
@@ -531,6 +532,19 @@ def criar_solicitacao_mestre(
         if not pub_tok:
             pub_tok = _secrets.token_urlsafe(24)
         lab_obj = get_lab_or_404(db, laboratorio_id)
+        # Preserva PSF/unidade e ACS do cadastro vigente (e-SUS/PEC) quando o
+        # chamador não informou explicitamente a unidade.
+        unidade_saude_id = (
+            unidade_saude_id
+            if unidade_saude_id is not None
+            else getattr(paciente, "unidade_saude_id", None)
+        )
+        unidade_psf = (
+            (unidade_psf or "").strip()
+            or (getattr(paciente, "unidade_nome", "") or "").strip()
+            or "Secretaria de Saúde"
+        )
+        acs_nome = (getattr(paciente, "acs_nome", "") or "").strip()
         # Propaga o CBO snapshot da fila de origem quando não informado pelo chamador.
         cbo_cod_mestre = (medico_cbo_codigo or "").strip()
         cbo_desc_mestre = (medico_cbo_descricao or "").strip()
@@ -561,6 +575,7 @@ def criar_solicitacao_mestre(
             medico_cbo_descricao=cbo_desc_mestre[:120],
             unidade_saude_id=unidade_saude_id,
             unidade_psf=unidade_psf,
+            acs_nome=acs_nome,
             justificativa=justificativa,
             tipo_marcacao_direta_id=tipo_marcacao_id,
         )

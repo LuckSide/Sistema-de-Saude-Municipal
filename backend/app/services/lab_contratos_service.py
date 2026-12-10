@@ -6,6 +6,7 @@ preços SIGTAP sob regras transacionais seguras (ACID).
 """
 
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Optional
 
 from fastapi import HTTPException
@@ -37,6 +38,29 @@ from app.schemas.lab_fase6 import (
 # 1. RESOLUÇÃO DE PREÇO (CONTRATO CUSTOMIZADO VS TABELA SIGTAP)
 # ==============================================================================
 
+CENTAVO = Decimal("0.01")
+ZERO = Decimal("0.00")
+
+
+def money(valor) -> Decimal:
+    """Converte dinheiro em ``Decimal`` de 2 casas com arredondamento HALF_UP.
+
+    É a única forma de arredondar valores monetários no fluxo de liberação de
+    exames: prévia, gravação e consumo do teto precisam produzir exatamente o
+    mesmo centavo (o ``round`` do Python usa banker's rounding e diverge).
+    """
+    if valor is None:
+        return ZERO
+    if isinstance(valor, Decimal):
+        base = valor
+    else:
+        try:
+            base = Decimal(str(valor))
+        except (InvalidOperation, ValueError, TypeError):
+            return ZERO
+    return base.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+
+
 def resolver_preco_procedimento(
     db: Session,
     laboratorio_id: int,
@@ -51,8 +75,13 @@ def resolver_preco_procedimento(
     Regra de Negócio:
     1. Busca contrato ativo do laboratório na data especificada.
     2. Se existir preço customizado ativo no contrato para o procedimento, usa esse valor.
-    3. Caso contrário, aplica o valor ambulatorial padrão da Tabela Unificada SIGTAP (valor_sa)
-       vigente na competência de `data_referencia` (nunca de competências futuras).
+    3. Caso contrário, aplica o valor combinado/local do procedimento (acordo local).
+    4. Sem valor local, aplica o valor ambulatorial padrão da Tabela Unificada SIGTAP
+       (valor_sa) vigente na competência de `data_referencia` (nunca de competências futuras).
+
+    O valor é sempre arredondado em ``Decimal`` HALF_UP para 2 casas, tanto na
+    prévia quanto na consolidação, garantindo que o centavo exibido seja o
+    mesmo gravado em ``ItemSolic.valor_unitario_aplicado``.
     """
     if proc_padrao is None:
         proc_padrao = db.get(SigtapProcedimento, sigtap_id)
@@ -66,9 +95,10 @@ def resolver_preco_procedimento(
             LabContrato.data_fim >= data_referencia,
         )
     ).first()
+    contrato_id = int(contrato.id) if contrato and contrato.id is not None else None
 
     if contrato:
-        # 2. Busca preço customizado
+        # 2. Busca preço customizado vigente na data de referência
         preco_custom = db.exec(
             select(LabContratoPrecoCustomizado).where(
                 LabContratoPrecoCustomizado.contrato_id == contrato.id,
@@ -82,23 +112,23 @@ def resolver_preco_procedimento(
             )
         ).first()
 
-        if preco_custom and preco_custom.valor_customizado > 0:
-            return round(float(preco_custom.valor_customizado), 2), "contrato_custom", contrato.id
+        if preco_custom and money(preco_custom.valor_customizado) > ZERO:
+            return float(money(preco_custom.valor_customizado)), "contrato_custom", contrato_id
 
     # 3. Fallback: Valor Contrato Local ou Tabela SIGTAP/SUS Federal da competência
     if proc_padrao:
-        if getattr(proc_padrao, "valor_combinado", 0.0) > 0:
-            return round(float(proc_padrao.valor_combinado), 2), "combinado_local", (contrato.id if contrato else None)
+        if money(getattr(proc_padrao, "valor_combinado", 0.0)) > ZERO:
+            return float(money(proc_padrao.valor_combinado)), "combinado_local", contrato_id
         from app.services.sigtap_competencia_service import resolver_valor_sigtap_competencia
 
         comp_alvo = competencia or (data_referencia.strftime("%Y-%m") if data_referencia else None)
         v_sa, v_sp, _ = resolver_valor_sigtap_competencia(
             db, proc_padrao, comp_alvo, mapa_comp=sigtap_comp_map
         )
-        val_sigtap = float(v_sa or v_sp or 0.0)
-        return round(val_sigtap, 2), "sigtap_padrao", (contrato.id if contrato else None)
+        val_sigtap = money(v_sa) if v_sa else money(v_sp)
+        return float(val_sigtap), "sigtap_padrao", contrato_id
 
-    return 0.0, "sigtap_padrao", (contrato.id if contrato else None)
+    return 0.0, "sigtap_padrao", contrato_id
 
 
 # ==============================================================================
@@ -125,10 +155,14 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
             SolicitacaoMestre.laboratorio_id == contrato.laboratorio_id,
             SolicitacaoMestre.data_agendada >= inicio_mes,
             SolicitacaoMestre.status != "cancelado",
+            or_(
+                ItemSolic.status_auditoria != "removido_laboratorio",
+                ItemSolic.status_auditoria.is_(None),
+            ),
             (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
         )
     ).one()
-    valor_gasto_mes = round(float(gasto_mes or 0.0), 2)
+    valor_gasto_mes = float(money(gasto_mes or 0.0))
 
     # Total histórico gasto pelo contrato (exclui paciente padrão de testes)
     total_gasto = db.exec(
@@ -145,13 +179,17 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
             SolicitacaoMestre.data_agendada >= contrato.data_inicio,
             SolicitacaoMestre.data_agendada <= contrato.data_fim,
             SolicitacaoMestre.status != "cancelado",
+            or_(
+                ItemSolic.status_auditoria != "removido_laboratorio",
+                ItemSolic.status_auditoria.is_(None),
+            ),
             (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
         )
     ).one()
-    valor_total_gasto = round(float(total_gasto or 0.0), 2)
+    valor_total_gasto = float(money(total_gasto or 0.0))
 
     # Atualiza no registro caso divirja
-    if abs(contrato.valor_total_gasto - valor_total_gasto) > 0.01:
+    if abs(money(contrato.valor_total_gasto) - money(valor_total_gasto)) > CENTAVO:
         contrato.valor_total_gasto = valor_total_gasto
         contrato.updated_at = datetime.utcnow()
         db.add(contrato)
@@ -161,8 +199,12 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
     lab = db.get(Laboratorio, contrato.laboratorio_id)
     lab_nome = lab.nome if lab else ""
 
-    saldo_total = max(0.0, round(contrato.valor_total_contrato - valor_total_gasto, 2))
-    saldo_mes = max(0.0, round(contrato.valor_mensal_teto - valor_gasto_mes, 2)) if contrato.valor_mensal_teto > 0 else 0.0
+    saldo_total = float(max(ZERO, money(money(contrato.valor_total_contrato) - money(valor_total_gasto))))
+    saldo_mes = (
+        float(max(ZERO, money(money(contrato.valor_mensal_teto) - money(valor_gasto_mes))))
+        if contrato.valor_mensal_teto > 0
+        else 0.0
+    )
 
     pct_total = (
         round((valor_total_gasto / contrato.valor_total_contrato) * 100, 1)
@@ -256,8 +298,8 @@ def criar_contrato(db: Session, dados: LabContratoIn) -> LabContratoOut:
         objeto=dados.objeto.strip(),
         data_inicio=dados.data_inicio,
         data_fim=dados.data_fim,
-        valor_total_contrato=round(float(dados.valor_total_contrato), 2),
-        valor_mensal_teto=round(float(dados.valor_mensal_teto), 2),
+        valor_total_contrato=float(money(dados.valor_total_contrato)),
+        valor_mensal_teto=float(money(dados.valor_mensal_teto)),
         valor_total_gasto=0.0,
         cota_exames_mensal=dados.cota_exames_mensal,
         status=dados.status,
@@ -294,9 +336,9 @@ def atualizar_contrato(db: Session, contrato_id: int, dados: LabContratoUpdateIn
     if dados.data_fim is not None:
         contrato.data_fim = dados.data_fim
     if dados.valor_total_contrato is not None:
-        contrato.valor_total_contrato = round(float(dados.valor_total_contrato), 2)
+        contrato.valor_total_contrato = float(money(dados.valor_total_contrato))
     if dados.valor_mensal_teto is not None:
-        contrato.valor_mensal_teto = round(float(dados.valor_mensal_teto), 2)
+        contrato.valor_mensal_teto = float(money(dados.valor_mensal_teto))
     if dados.cota_exames_mensal is not None:
         contrato.cota_exames_mensal = dados.cota_exames_mensal
     if dados.status is not None:
@@ -381,7 +423,7 @@ def definir_preco_customizado(
             contrato_id=contrato_id,
             sigtap_id=dados.sigtap_id,
             codigo_sigtap=proc.codigo,
-            valor_customizado=round(float(dados.valor_customizado), 2),
+            valor_customizado=float(money(dados.valor_customizado)),
             vigencia_inicio=dados.vigencia_inicio,
             vigencia_fim=dados.vigencia_fim,
             ativo=dados.ativo,
@@ -389,7 +431,7 @@ def definir_preco_customizado(
         )
         db.add(existente)
     else:
-        existente.valor_customizado = round(float(dados.valor_customizado), 2)
+        existente.valor_customizado = float(money(dados.valor_customizado))
         existente.vigencia_inicio = dados.vigencia_inicio
         existente.vigencia_fim = dados.vigencia_fim
         existente.ativo = dados.ativo
