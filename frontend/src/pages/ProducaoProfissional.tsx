@@ -312,8 +312,9 @@ export default function ProducaoProfissional() {
       can("tfd_faturamento") ||
       can("lab_faturamento")
   );
-  // Profissional vinculado ao próprio cadastro não vê valores financeiros.
-  const ocultarValores = isProfissionalLogado && !ehAdminProducao;
+  // Qualquer usuário sem permissão administrativa não vê valores financeiros,
+  // inclusive digitadores/profissionais sem vínculo de medico_id.
+  const ocultarValores = !ehAdminProducao;
   const profissionalLogadoObj = useMemo(
     () => medicos.find((m) => m.id === Number(user?.medico_id)) ?? null,
     [medicos, user?.medico_id]
@@ -1294,7 +1295,7 @@ export default function ProducaoProfissional() {
         </div>
       </div>
 
-      {/* Cards de Resumo da Competência (ocultos para o profissional não-admin) */}
+      {/* Cards de Resumo da Competência (ocultos para usuários não-admin) */}
       {!ocultarValores && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:grid-cols-4">
           <div className="bg-white p-4 rounded-2xl border border-sus-900/10 shadow-xs flex items-center gap-3.5">

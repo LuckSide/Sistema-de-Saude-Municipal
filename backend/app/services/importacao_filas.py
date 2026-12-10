@@ -1391,9 +1391,8 @@ def processar_linhas(
             db.flush()
             filas_map[tipo_u] = tf_obj
             tipos_cat[tipo_u] = cat_tf
-        elif tf_obj and eh_lab_nome and getattr(tf_obj, "tipo_fila", None) != "EXAME_LABORATORIAL":
-            tf_obj.tipo_fila = "EXAME_LABORATORIAL"
-            db.add(tf_obj)
+        # Não reclassifica um tipo já existente: a categoria pode ter sido
+        # ajustada pelo gestor (ex.: fila legada migrada para marcação direta).
         fila_id = tf_obj.id if tf_obj else None
         eh_lab = bool(
             (tf_obj and tf_obj.tipo_fila == "EXAME_LABORATORIAL")

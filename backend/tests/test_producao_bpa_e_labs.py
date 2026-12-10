@@ -275,10 +275,17 @@ def test_producao_historico_por_usuario_e_visao_admin(ctx):
     assert body_b["somente_proprios"] is True
     assert body_b["total"] == 1
     assert body_b["itens"][0]["usuario_id"] == user_b.id
+    # Não-admin não recebe valores financeiros no payload.
+    assert body_b["itens"][0]["valor_unitario"] == 0.0
+    assert body_b["itens"][0]["valor_total"] == 0.0
 
     res_b = client.get("/api/v1/producoes-ambulatoriais/resumo-competencia", params={"competencia": "202611"})
     assert res_b.status_code == 200
     assert res_b.json()["total_procedimentos"] == 3
+    assert res_b.json()["valor_total"] == 0.0
+    assert res_b.json()["valor_bpac"] == 0.0
+    assert res_b.json()["valor_bpai"] == 0.0
+    assert all(t["valor_total"] == 0.0 for t in res_b.json()["top_procedimentos"])
 
     # Digitador B não pode alterar nem excluir lançamento de Digitador A
     put_b = client.put(
@@ -297,10 +304,13 @@ def test_producao_historico_por_usuario_e_visao_admin(ctx):
     assert body_adm["somente_proprios"] is False
     assert body_adm["total"] == 2
     assert {it["usuario_nome"] for it in body_adm["itens"]} == {"Maria Digitadora", "Joao Digitador"}
+    # Admin continua recebendo os valores financeiros.
+    assert all(it["valor_total"] > 0 for it in body_adm["itens"])
 
     res_adm = client.get("/api/v1/producoes-ambulatoriais/resumo-competencia", params={"competencia": "202611"})
     assert res_adm.status_code == 200
     assert res_adm.json()["total_procedimentos"] == 5
+    assert res_adm.json()["valor_total"] > 0
 
     # Edição pelo admin preserva usuario_id original (user_a)
     put_adm = client.put(
@@ -310,6 +320,33 @@ def test_producao_historico_por_usuario_e_visao_admin(ctx):
     assert put_adm.status_code == 200
     assert put_adm.json()["usuario_id"] == user_a.id
     assert put_adm.json()["usuario_nome"] == "Maria Digitadora"
+
+
+def test_procedimentos_sigtap_mascara_valores_para_nao_admin(ctx):
+    client: TestClient = ctx["client"]
+    estado_user = ctx["estado_user"]
+    user_a: User = ctx["user_a"]
+    admin: User = ctx["admin"]
+
+    estado_user["atual"] = user_a
+    r = client.get(
+        "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+        params={"termo": "0301010072"},
+    )
+    assert r.status_code == 200, r.text
+    item = next(i for i in r.json() if i["codigo"] == "0301010072")
+    assert item["valor_sa"] == 0.0
+    assert item["valor_sp"] == 0.0
+    assert item["valor_total"] == 0.0
+
+    estado_user["atual"] = admin
+    r_adm = client.get(
+        "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+        params={"termo": "0301010072"},
+    )
+    assert r_adm.status_code == 200, r_adm.text
+    item_adm = next(i for i in r_adm.json() if i["codigo"] == "0301010072")
+    assert item_adm["valor_total"] > 0
 
 
 def test_producao_validacoes_bpa_e_exportacao_out(ctx):

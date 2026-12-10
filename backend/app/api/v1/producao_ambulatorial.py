@@ -45,6 +45,27 @@ def _eh_admin_producao(user: User) -> bool:
     return "usuarios" in telas or "cfg_geral" in telas
 
 
+def _mascarar_valores_producao(out: ProducaoAmbulatorialOut) -> ProducaoAmbulatorialOut:
+    """Zera os valores financeiros para quem não é administrador da produção.
+
+    A tela já oculta os valores, mas o mascaramento no payload evita que eles
+    sejam lidos diretamente na resposta da API por um usuário não-admin.
+    """
+    out.valor_unitario = 0.0
+    out.valor_total = 0.0
+    return out
+
+
+def _mascarar_valores_resumo(resumo: ResumoCompetenciaOut) -> ResumoCompetenciaOut:
+    """Zera os valores financeiros do resumo para usuários não-administradores."""
+    resumo.valor_total = 0.0
+    resumo.valor_bpac = 0.0
+    resumo.valor_bpai = 0.0
+    for top in resumo.top_procedimentos:
+        top.valor_total = 0.0
+    return resumo
+
+
 def _medico_id_vinculado(user: User) -> int | None:
     """Retorna o medico_id do profissional autenticado quando não for administrador."""
     if _eh_admin_producao(user):
@@ -372,6 +393,10 @@ def listar_producoes(
         _enriquecer_producao_out(p, map_medicos, map_unidades, map_equipes, map_usuarios)
         for p in itens
     ]
+    if not eh_admin:
+        # Profissional/digitador não-admin não recebe valores financeiros.
+        for item in itens_out:
+            _mascarar_valores_producao(item)
 
     return {
         "total": total,
@@ -399,20 +424,24 @@ def resumo_competencia(
                 status_code=403,
                 detail="Acesso negado: o profissional autenticado só pode visualizar o próprio resumo de produção.",
             )
-        return obter_resumo_competencia(
+        resumo = obter_resumo_competencia(
             db=db,
             competencia=competencia,
             medico_id=mid_vinc,
             unidade_saude_id=unidade_saude_id,
             usuario_id=None,
         )
-    return obter_resumo_competencia(
-        db=db,
-        competencia=competencia,
-        medico_id=medico_id,
-        unidade_saude_id=unidade_saude_id,
-        usuario_id=None if eh_admin else ator.id,
-    )
+    else:
+        resumo = obter_resumo_competencia(
+            db=db,
+            competencia=competencia,
+            medico_id=medico_id,
+            unidade_saude_id=unidade_saude_id,
+            usuario_id=None if eh_admin else ator.id,
+        )
+    if not eh_admin:
+        _mascarar_valores_resumo(resumo)
+    return resumo
 
 
 @router.post("", response_model=ProducaoAmbulatorialOut, status_code=201)
@@ -435,7 +464,10 @@ def cadastrar_producao(
     map_equipes = {equipe.id: (equipe.nome_equipe, equipe.ine)} if equipe else {}
     map_usuarios = {ator.id: ator.nome or ator.username} if ator else {}
 
-    return _enriquecer_producao_out(registro, map_medicos, map_unidades, map_equipes, map_usuarios)
+    out = _enriquecer_producao_out(registro, map_medicos, map_unidades, map_equipes, map_usuarios)
+    if not _eh_admin_producao(ator):
+        _mascarar_valores_producao(out)
+    return out
 
 
 @router.put("/{producao_id}", response_model=ProducaoAmbulatorialOut)
@@ -471,7 +503,10 @@ def alterar_producao(
     map_equipes = {equipe.id: (equipe.nome_equipe, equipe.ine)} if equipe else {}
     map_usuarios = {autor.id: autor.nome or autor.username} if autor else {}
 
-    return _enriquecer_producao_out(registro, map_medicos, map_unidades, map_equipes, map_usuarios)
+    out = _enriquecer_producao_out(registro, map_medicos, map_unidades, map_equipes, map_usuarios)
+    if not _eh_admin_producao(ator):
+        _mascarar_valores_producao(out)
+    return out
 
 
 @router.delete("/{producao_id}", status_code=204)
@@ -512,6 +547,7 @@ def buscar_procedimentos_sigtap(
     """Busca rápida de procedimentos do SIGTAP com filtro estrito por CBO do profissional."""
     termo_limpo = termo.strip()
     termo_num = normalizar_cbo(termo_limpo)
+    pode_ver_valores = _eh_admin_producao(ator)
 
     mid_vinc = _medico_id_vinculado(ator)
     cbo_efetivo = ""
@@ -579,6 +615,11 @@ def buscar_procedimentos_sigtap(
         vl_tot = round(vl_sa + vl_sp, 2)
         if vl_tot <= 0.0 and vl_comb > 0.0:
             vl_tot = round(vl_comb, 2)
+        if not pode_ver_valores:
+            # Usuário não-admin não recebe valores financeiros no catálogo.
+            vl_sa = 0.0
+            vl_sp = 0.0
+            vl_tot = 0.0
 
         instr_raw = (getattr(p, "instrumentos_permitidos", "") or p.instrumento or "BPA-C").upper()
         instr_list = [x.strip() for x in instr_raw.split(",") if x.strip() in ("BPA-C", "BPA-I")]

@@ -255,6 +255,32 @@ def test_validar_cbo_endpoint(session):
     assert res["exige_cbo_estrito"] is True
 
 
+def test_seed_nao_recria_tipos_excluidos_pelo_gestor(session):
+    """Filas legadas excluídas não podem voltar no boot (só no "Restaurar Regras")."""
+    from app.services.sigtap_hierarquia import seed_regras_padrao_tipos_servico
+
+    # Simula um banco já povoado: o catálogo não está vazio.
+    session.add(
+        TipoFila(
+            codigo="25",
+            nome="EX. LAB. PSF ROTINA",
+            tipo_fila="EXAME_LABORATORIAL",
+            ativo=True,
+        )
+    )
+    session.commit()
+
+    seed_regras_padrao_tipos_servico(session, criar_ausentes=False)
+    seed_vivver_procedimentos(session)
+
+    nomes = {t.nome for t in session.exec(select(TipoFila)).all()}
+    assert "EX. LAB. PRÉ-NATAL" not in nomes
+    assert "EX. LAB. SECRETARIA" not in nomes
+    assert "LAB EX CAPS" not in nomes
+    # O tipo existente permanece.
+    assert "EX. LAB. PSF ROTINA" in nomes
+
+
 def test_seed_vivver_procedimentos(session):
     from app.models.tfd import Especialidade
 

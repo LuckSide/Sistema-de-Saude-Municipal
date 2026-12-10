@@ -1791,7 +1791,11 @@ def _init_db_impl() -> None:
                 seed_regras_padrao_tipos_servico,
             )
             seed_vivver_procedimentos(db)
-            seed_regras_padrao_tipos_servico(db)
+            # No boot, só atualiza os tipos existentes: não recria serviços
+            # excluídos pelo gestor (ex.: filas legadas substituídas pela
+            # marcação direta). A recriação explícita continua no endpoint
+            # "Restaurar Regras".
+            seed_regras_padrao_tipos_servico(db, criar_ausentes=False)
             if not db.exec(select(SigtapGrupo.id)).first():
                 seed_arvore_sigtap(db)
         except Exception:
@@ -2585,26 +2589,6 @@ def _init_db_impl() -> None:
             """,
             "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS data_agendada date",
             "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS hora_agendada varchar(10)",
-            """
-            INSERT INTO tfd_tipos_fila (codigo, nome, tipo_fila, ativo)
-            VALUES 
-                ('', 'EX. LAB. PSF ROTINA', 'EXAME_LABORATORIAL', true),
-                ('', 'EX. LAB. SECRETARIA', 'EXAME_LABORATORIAL', true),
-                ('', 'EX. LAB. HIPERDIA', 'EXAME_LABORATORIAL', true),
-                ('', 'EX. LAB. PEDIATRIA', 'EXAME_LABORATORIAL', true),
-                ('', 'EX. LAB. PRÉ-NATAL', 'EXAME_LABORATORIAL', true),
-                ('', 'EX. LAB. GINECOLOGIA', 'EXAME_LABORATORIAL', true),
-                ('', 'LAB EX CAPS', 'EXAME_LABORATORIAL', true)
-            ON CONFLICT DO NOTHING
-            """,
-            """
-            UPDATE tfd_tipos_fila
-            SET tipo_fila = 'EXAME_LABORATORIAL'
-            WHERE UPPER(TRIM(nome)) IN (
-                'EX. LAB. PSF ROTINA', 'EX. LAB. SECRETARIA', 'EX. LAB. HIPERDIA',
-                'EX. LAB. PEDIATRIA', 'EX. LAB. PRÉ-NATAL', 'EX. LAB. GINECOLOGIA', 'LAB EX CAPS'
-            ) AND tipo_fila != 'EXAME_LABORATORIAL'
-            """,
             """
             INSERT INTO lab_laboratorios (nome, ativo)
             SELECT 'Labcon Análises Clínicas', true

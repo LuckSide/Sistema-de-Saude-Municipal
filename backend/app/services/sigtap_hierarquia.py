@@ -725,10 +725,16 @@ REGRAS_PADRAO_TIPOS_SERVICO: dict[str, dict] = {
 }
 
 
-def seed_regras_padrao_tipos_servico(db: Session, sobrescrever: bool = False) -> dict:
+def seed_regras_padrao_tipos_servico(
+    db: Session, sobrescrever: bool = False, criar_ausentes: bool = True
+) -> dict:
     """
     Popula ou atualiza as regras padrão de organização, CBOs autorizados e vínculos
     SIGTAP para todos os tipos de serviço conhecidos do SUS/Vivver na tabela tfd_tipos_fila.
+
+    ``criar_ausentes=False`` atualiza apenas os tipos que já existem. É usado no
+    boot para que um tipo de serviço excluído pelo gestor não seja recriado a
+    cada reinício; o endpoint "Restaurar Regras" mantém o padrão ``True``.
     """
     from app.models.tfd import TipoFila
 
@@ -798,6 +804,9 @@ def seed_regras_padrao_tipos_servico(db: Session, sobrescrever: bool = False) ->
                 db.add(item)
                 atualizados += 1
         else:
+            if not criar_ausentes:
+                # No boot, não recria tipos que o gestor excluiu do catálogo.
+                continue
             novo = TipoFila(
                 codigo=regras.get("codigo", ""),
                 nome=nome_servico,
@@ -1465,10 +1474,13 @@ def seed_vivver_procedimentos(db: Session, caminho_csv: str | None = None) -> di
     if not arquivo_encontrado:
         return {"ok": False, "mensagem": "Arquivo CSV do Vivver não encontrado.", "inseridos": 0}
 
-    # 1. Garante o cadastro prévio de todos os 26 Tipos de Serviço do Vivver com siglas oficiais
+    # 1. Garante o cadastro prévio de todos os 26 Tipos de Serviço do Vivver com siglas oficiais.
+    # Só cria tipos quando o catálogo está vazio (primeiro boot). Em bancos já
+    # existentes, tipos removidos pelo gestor não são recriados a cada boot.
     tipos_existentes = {t.nome.strip().upper(): t for t in db.exec(select(TipoFila)).all()}
+    catalogo_tipos_vazio = not tipos_existentes
     caminho_tipos = os.path.join(os.path.dirname(arquivo_encontrado), "tipos_servico.csv")
-    if os.path.exists(caminho_tipos):
+    if catalogo_tipos_vazio and os.path.exists(caminho_tipos):
         try:
             with open(caminho_tipos, "r", encoding="utf-8") as ft:
                 for row_t in csv.DictReader(ft):
@@ -1481,12 +1493,13 @@ def seed_vivver_procedimentos(db: Session, caminho_csv: str | None = None) -> di
         except Exception:
             pass
     # Garante via lista estática TIPOS_SERVICO_VIVVER se faltar algum
-    for t_info in TIPOS_SERVICO_VIVVER:
-        t_nome = t_info["nome"]
-        if t_nome not in tipos_existentes:
-            novo_tipo = TipoFila(codigo=str(t_info["id"]), nome=t_nome, ativo=True)
-            db.add(novo_tipo)
-            tipos_existentes[t_nome] = novo_tipo
+    if catalogo_tipos_vazio:
+        for t_info in TIPOS_SERVICO_VIVVER:
+            t_nome = t_info["nome"]
+            if t_nome not in tipos_existentes:
+                novo_tipo = TipoFila(codigo=str(t_info["id"]), nome=t_nome, ativo=True)
+                db.add(novo_tipo)
+                tipos_existentes[t_nome] = novo_tipo
 
     # 2. Pré-carrega mapa de CBOs médicos oficiais do SIGTAP para enriquecer especialidades
     todos_cbos_db = db.exec(select(SigtapCbo)).all()
@@ -1516,8 +1529,9 @@ def seed_vivver_procedimentos(db: Session, caminho_csv: str | None = None) -> di
             if not cod or not nome:
                 continue
 
-            # Garante tipo de fila
-            if tipo_nome and tipo_nome not in tipos_existentes:
+            # Garante tipo de fila (somente no primeiro povoamento do catálogo;
+            # não ressuscita tipos excluídos pelo gestor em bancos existentes).
+            if catalogo_tipos_vazio and tipo_nome and tipo_nome not in tipos_existentes:
                 novo_tipo = TipoFila(codigo=tipo_id, nome=tipo_nome, ativo=True)
                 db.add(novo_tipo)
                 tipos_existentes[tipo_nome] = novo_tipo
