@@ -13,6 +13,7 @@ import {
   Filter,
   Layers,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Stethoscope,
@@ -23,9 +24,11 @@ import {
 } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import MonthPicker from "../components/MonthPicker";
+import ComprovanteProducaoFormal from "../components/ComprovanteProducaoFormal";
 import { Combobox } from "../components/ui/combobox";
 import Modal from "../components/ui/Modal";
 import type { ModalHandle } from "../components/ui/Modal";
+import { Button, Input, Label, Select } from "../components/ui/primitives";
 import { useUndo } from "../components/UndoToast";
 import { useAuth } from "../hooks/useAuth";
 import api, {
@@ -40,6 +43,7 @@ import api, {
   listarProducoesAmbulatoriais,
   listarUnidades,
   msgErro,
+  obterComprovanteProducaoProfissional,
   obterResumoProducaoAmbulatorial,
   sigtapCbos,
   type Cid10Item,
@@ -49,6 +53,8 @@ import api, {
   type ProcedimentoSigtapItem,
   type ProducaoAmbulatorial,
   type ProducaoAmbulatorialIn,
+  type ProducaoComprovanteParams,
+  type ProducaoComprovanteProfissional,
   type ProducaoLotePaciente,
   type ResumoCompetenciaProducao,
   type SigtapCbo,
@@ -93,6 +99,19 @@ function formatarCompetenciaVisual(comp: string): string {
     return `${comp.substring(4, 6)}/${comp.substring(0, 4)}`;
   }
   return comp;
+}
+
+/** Primeiro e último dia (ISO) da competência AAAAMM. */
+function intervaloCompetencia(comp: string): { inicio: string; fim: string } {
+  const agora = new Date();
+  const ano = parseInt(comp.substring(0, 4), 10) || agora.getFullYear();
+  const mes = parseInt(comp.substring(4, 6), 10) || agora.getMonth() + 1;
+  const mesStr = String(mes).padStart(2, "0");
+  const ultimoDia = new Date(ano, mes, 0).getDate();
+  return {
+    inicio: `${ano}-${mesStr}-01`,
+    fim: `${ano}-${mesStr}-${String(ultimoDia).padStart(2, "0")}`,
+  };
 }
 
 export default function ProducaoProfissional() {
@@ -195,6 +214,20 @@ export default function ProducaoProfissional() {
   // Exclusão modal
   const [excluindoId, setExcluindoId] = useState<number | null>(null);
 
+  // Comprovante Formal de Produção (impressão / PDF institucional)
+  const [comprovanteProducao, setComprovanteProducao] =
+    useState<ProducaoComprovanteProfissional | null>(null);
+  const [carregandoComprovante, setCarregandoComprovante] = useState<boolean>(false);
+  const [erroComprovante, setErroComprovante] = useState<string>("");
+  const [ultimaEmissao, setUltimaEmissao] = useState<{ ids: number[]; data?: string } | null>(null);
+  const [modalRelatorio, setModalRelatorio] = useState<boolean>(false);
+  const [relatorioModo, setRelatorioModo] = useState<"competencia" | "dia" | "intervalo">("competencia");
+  const [relatorioData, setRelatorioData] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [relatorioInicio, setRelatorioInicio] = useState<string>("");
+  const [relatorioFim, setRelatorioFim] = useState<string>("");
+  const [relatorioMedicoId, setRelatorioMedicoId] = useState<number | "">("");
+  const [relatorioUnidadeId, setRelatorioUnidadeId] = useState<number | "">("");
+
   // 1. Carrega listas iniciais de Médicos, Unidades e Equipes
   useEffect(() => {
     async function carregarAuxiliares() {
@@ -263,6 +296,21 @@ export default function ProducaoProfissional() {
   const isProfissionalLogado = Boolean(user?.medico_id);
   const ehAdminProducao = Boolean(
     user?.is_superuser || can("usuarios") || can("cfg_geral")
+  );
+  // Emissão do relatório formal: próprio profissional ou gestão de faturamento.
+  const podeEmitirRelatorioProducao = Boolean(
+    isProfissionalLogado ||
+      ehAdminProducao ||
+      can("faturamento_bpa") ||
+      can("tfd_faturamento") ||
+      can("lab_faturamento")
+  );
+  const podeEscolherProfissionalRelatorio = Boolean(
+    !isProfissionalLogado ||
+      ehAdminProducao ||
+      can("faturamento_bpa") ||
+      can("tfd_faturamento") ||
+      can("lab_faturamento")
   );
   // Profissional vinculado ao próprio cadastro não vê valores financeiros.
   const ocultarValores = isProfissionalLogado && !ehAdminProducao;
@@ -389,6 +437,61 @@ export default function ProducaoProfissional() {
     const novoAno = d.getFullYear();
     const novoMes = String(d.getMonth() + 1).padStart(2, "0");
     setCompetencia(`${novoAno}${novoMes}`);
+  };
+
+  // Carrega o comprovante formal de produção a partir dos filtros informados.
+  const abrirComprovante = async (params: ProducaoComprovanteParams) => {
+    setCarregandoComprovante(true);
+    setErroComprovante("");
+    try {
+      const dados = await obterComprovanteProducaoProfissional(params);
+      setComprovanteProducao(dados);
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      setErroComprovante(
+        status === 403
+          ? "Sem permissão para emitir a produção de outro profissional."
+          : msgErro(err, "Falha ao gerar o comprovante formal da produção.")
+      );
+    } finally {
+      setCarregandoComprovante(false);
+    }
+  };
+
+  // Abre o modal de opções do Relatório Formal.
+  const abrirRelatorioFormal = () => {
+    setErroComprovante("");
+    const { inicio, fim } = intervaloCompetencia(competencia);
+    setRelatorioModo("competencia");
+    setRelatorioData(formDataAtendimento || new Date().toISOString().split("T")[0]);
+    setRelatorioInicio(inicio);
+    setRelatorioFim(fim);
+    setRelatorioMedicoId(isProfissionalLogado ? (user?.medico_id ?? "") : medicoFiltroId);
+    setRelatorioUnidadeId(unidadeFiltroId);
+    setModalRelatorio(true);
+  };
+
+  // Gera o comprovante conforme o modo de período escolhido.
+  const gerarRelatorioFormal = () => {
+    const params: ProducaoComprovanteParams = {};
+    if (relatorioModo === "competencia") {
+      params.competencia = competencia;
+    } else if (relatorioModo === "dia") {
+      params.data = relatorioData;
+    } else {
+      const inicio = relatorioInicio <= relatorioFim ? relatorioInicio : relatorioFim;
+      const fim = relatorioInicio <= relatorioFim ? relatorioFim : relatorioInicio;
+      params.data_inicio = inicio;
+      params.data_fim = fim;
+    }
+    if (podeEscolherProfissionalRelatorio && relatorioMedicoId) {
+      params.medico_id = Number(relatorioMedicoId);
+    }
+    if (relatorioUnidadeId) {
+      params.unidade_saude_id = Number(relatorioUnidadeId);
+    }
+    setModalRelatorio(false);
+    void abrirComprovante(params);
   };
 
   // Autocomplete SIGTAP com debounce (restrito estritamente ao CBO do profissional)
@@ -554,6 +657,7 @@ export default function ProducaoProfissional() {
   const abrirNovoLancamento = () => {
     setEditandoId(null);
     setErroForm("");
+    setUltimaEmissao(null);
     setProcSelecionado(null);
     setBuscaProcTexto("");
     setSugestoesProc([]);
@@ -605,6 +709,7 @@ export default function ProducaoProfissional() {
   const abrirEdicao = (prod: ProducaoAmbulatorial) => {
     setEditandoId(prod.id);
     setErroForm("");
+    setUltimaEmissao(null);
     setFormMedicoId(prod.medico_id);
     setFormUnidadeId(prod.unidade_saude_id);
     setFormEquipeId(prod.equipe_id || "");
@@ -828,6 +933,7 @@ export default function ProducaoProfissional() {
           `${resultado.total} produção(ões) lançada(s) em lote para o procedimento ${procSelecionado.codigo}.`,
         );
         if (resultado.ids?.length) {
+          setUltimaEmissao({ ids: resultado.ids, data: formDataAtendimento });
           notificarUndo({
             titulo: `${resultado.total} produções lançadas em lote`,
             descricao: "Clique em Desfazer para remover todos os lançamentos deste lote.",
@@ -941,10 +1047,12 @@ export default function ProducaoProfissional() {
       if (editandoId) {
         await atualizarProducaoAmbulatorial(editandoId, payload);
         setMensagemSucesso("Lançamento atualizado com sucesso!");
+        setUltimaEmissao(null);
       } else {
         const criado = await criarProducaoAmbulatorial(payload);
         setMensagemSucesso("Produção lançada e validada com sucesso no SIA/SUS!");
         if (criado?.id) {
+          setUltimaEmissao({ ids: [criado.id], data: payload.data_atendimento });
           notificarUndo({
             titulo: `Produção ${payload.procedimento_codigo} lançada`,
             descricao: "Clique em Desfazer para remover este lançamento.",
@@ -1049,11 +1157,68 @@ export default function ProducaoProfissional() {
 
   return (
     <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto">
-      {/* Mensagem de Sucesso Flutuante */}
-      {mensagemSucesso && (
-        <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl shadow-sm animate-fade-in">
+      {/* Mensagem de Sucesso Flutuante + Impressão do Comprovante Formal */}
+      {(mensagemSucesso || (ultimaEmissao?.ids.length ?? 0) > 0) && (
+        <div className="flex flex-wrap items-center gap-3 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl shadow-sm animate-fade-in">
           <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-          <span className="text-sm font-medium">{mensagemSucesso}</span>
+          <div className="min-w-[180px] flex-1">
+            <p className="text-sm font-medium">
+              {mensagemSucesso || "Lançamento salvo com sucesso."}
+            </p>
+            {ultimaEmissao?.ids.length ? (
+              <p className="text-[11px] text-emerald-700/80">
+                Período:{" "}
+                {ultimaEmissao.data
+                  ? formatarDataBr(ultimaEmissao.data)
+                  : formatarCompetenciaVisual(competencia)}
+                {" · "}
+                {ultimaEmissao.ids.length} lançamento(s) pronto(s) para o comprovante formal.
+              </p>
+            ) : null}
+          </div>
+          {ultimaEmissao?.ids.length ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                onClick={() => void abrirComprovante({ ids: ultimaEmissao.ids })}
+                disabled={carregandoComprovante}
+                className="!h-9 gap-1.5 text-xs"
+              >
+                <Printer className="h-4 w-4" />
+                {carregandoComprovante ? "Gerando…" : "Imprimir Comprovante Formal da Produção"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => setUltimaEmissao(null)}
+                className="rounded-lg p-1.5 text-emerald-700/60 hover:bg-emerald-600/10"
+                title="Dispensar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {/* Feedback do carregamento do comprovante formal */}
+      {carregandoComprovante && (
+        <div className="flex items-center gap-2 rounded-xl border border-teal/30 bg-teal/5 px-4 py-2.5 text-xs font-semibold text-teal">
+          <RefreshCw className="h-4 w-4 animate-spin" />
+          Gerando o comprovante formal da produção…
+        </div>
+      )}
+      {erroComprovante && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-700">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{erroComprovante}</span>
+          <button
+            type="button"
+            onClick={() => setErroComprovante("")}
+            className="rounded-lg p-1 hover:bg-red-600/10"
+            title="Dispensar"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -1085,6 +1250,23 @@ export default function ProducaoProfissional() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={abrirRelatorioFormal}
+            disabled={!podeEmitirRelatorioProducao || carregandoComprovante}
+            title={
+              !podeEmitirRelatorioProducao
+                ? "Seu usuário não está vinculado a um profissional nem possui permissão de faturamento."
+                : "Imprimir relatório formal da produção ambulatorial"
+            }
+            className="!h-9 gap-1.5 text-xs"
+          >
+            <FileText className="h-4 w-4" />
+            <span>Imprimir Relatório Formal</span>
+          </Button>
+
           {/* Seletor de Competência */}
           <MonthPicker
             value={`${competencia.substring(0, 4)}-${competencia.substring(4, 6)}`}
@@ -2447,6 +2629,165 @@ export default function ProducaoProfissional() {
             </div>
           </div>
       </Modal>
+
+      {/* MODAL DE OPÇÕES DO RELATÓRIO FORMAL DE PRODUÇÃO */}
+      <Modal
+        aberto={modalRelatorio}
+        onClose={() => setModalRelatorio(false)}
+        titulo={
+          <span className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-teal" />
+            Relatório Formal de Produção
+          </span>
+        }
+        descricao="Escolha o período e o profissional para gerar o comprovante institucional em A4 paisagem."
+        tamanho="lg"
+      >
+        <div className="space-y-4">
+          <div>
+            <Label>Profissional</Label>
+            {!podeEscolherProfissionalRelatorio ? (
+              <div className="flex items-center justify-between rounded-xl border border-teal/30 bg-teal/5 px-3 py-2.5 text-xs font-bold text-sus-950">
+                <span className="truncate">{profissionalLogadoObj?.nome || user?.nome || "Profissional"}</span>
+                {profissionalLogadoObj?.cbo_codigo && (
+                  <span className="ml-2 shrink-0 rounded bg-teal/15 px-1.5 py-0.5 font-mono text-[10px] text-teal">
+                    CBO {profissionalLogadoObj.cbo_codigo}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <Select
+                value={relatorioMedicoId}
+                onChange={(e) => setRelatorioMedicoId(e.target.value ? Number(e.target.value) : "")}
+              >
+                <option value="">Selecione o profissional…</option>
+                {medicos.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.nome}
+                    {m.cbo_codigo ? ` (CBO ${m.cbo_codigo})` : ""}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </div>
+
+          <div>
+            <Label>Período</Label>
+            <div className="inline-flex rounded-xl border border-sus-900/15 bg-white p-0.5">
+              {(
+                [
+                  { id: "competencia", label: "Competência" },
+                  { id: "dia", label: "Dia" },
+                  { id: "intervalo", label: "Intervalo" },
+                ] as { id: "competencia" | "dia" | "intervalo"; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setRelatorioModo(m.id)}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    relatorioModo === m.id
+                      ? "bg-sus-900 text-white"
+                      : "text-sus-900/65 hover:text-sus-950"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {relatorioModo === "competencia" && (
+            <div className="rounded-xl border border-sus-900/10 bg-sand/40 px-3.5 py-2.5 text-sm font-bold text-sus-950">
+              {formatarCompetenciaVisual(competencia)}
+              <span className="ml-2 text-[11px] font-normal text-ink/60">
+                Competência selecionada na tela
+              </span>
+            </div>
+          )}
+
+          {relatorioModo === "dia" && (
+            <div>
+              <Label>Dia do atendimento</Label>
+              <Input
+                type="date"
+                value={relatorioData}
+                max={new Date().toISOString().split("T")[0]}
+                onChange={(e) => setRelatorioData(e.target.value)}
+              />
+            </div>
+          )}
+
+          {relatorioModo === "intervalo" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <Label>Data inicial</Label>
+                <Input
+                  type="date"
+                  value={relatorioInicio}
+                  onChange={(e) => setRelatorioInicio(e.target.value)}
+                />
+              </div>
+              <div>
+                <Label>Data final</Label>
+                <Input
+                  type="date"
+                  value={relatorioFim}
+                  min={relatorioInicio}
+                  onChange={(e) => setRelatorioFim(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <div>
+            <Label>Unidade de saúde (opcional)</Label>
+            <Select
+              value={relatorioUnidadeId}
+              onChange={(e) => setRelatorioUnidadeId(e.target.value ? Number(e.target.value) : "")}
+            >
+              <option value="">Todas as unidades</option>
+              {unidades.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.nome}
+                  {u.cnes ? ` (CNES ${u.cnes})` : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          {erroComprovante && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {erroComprovante}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-sus-900/10 pt-2">
+            <Button type="button" variant="outline" onClick={() => setModalRelatorio(false)}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={gerarRelatorioFormal}
+              disabled={
+                carregandoComprovante ||
+                (podeEscolherProfissionalRelatorio && !relatorioMedicoId) ||
+                (relatorioModo === "dia" && !relatorioData) ||
+                (relatorioModo === "intervalo" && (!relatorioInicio || !relatorioFim))
+              }
+            >
+              <FileText className="h-4 w-4" /> Gerar e Visualizar
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {comprovanteProducao && (
+        <ComprovanteProducaoFormal
+          dados={comprovanteProducao}
+          onClose={() => setComprovanteProducao(null)}
+        />
+      )}
     </div>
   );
 }

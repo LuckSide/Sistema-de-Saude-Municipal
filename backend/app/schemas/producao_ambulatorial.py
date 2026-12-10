@@ -226,3 +226,95 @@ class ProcedimentoSigtapItem(BaseModel):
     exige_cbo: bool = True
     exige_servico: bool = False
     servicos_permitidos: list[dict[str, str]] = []
+
+
+class ProducaoComprovanteItem(BaseModel):
+    """Item do comprovante formal de produção de um profissional.
+
+    Espelha exatamente o contrato consumido pelo frontend
+    (``ProducaoComprovanteItem`` em ``frontend/src/services/api.ts``).
+    """
+
+    sequencial: int
+    producao_id: int
+    data_atendimento: date
+    hora_atendimento: str = ""
+    procedimento_codigo: str
+    procedimento_nome: str
+    instrumento_registro: str
+    paciente_nome: str = ""
+    paciente_cns: str = ""
+    paciente_cpf: str = ""
+    paciente_data_nascimento: date | None = None
+    paciente_idade: int | None = None
+    paciente_sexo: str = ""
+    paciente_municipio_ibge: str = ""
+    cid10: str = ""
+    carater_atendimento: str = ""
+    quantidade: int = 0
+    valor_unitario: float = 0.0
+    valor_total: float = 0.0
+    status: str = ""
+    cbo_codigo: str = ""
+    unidade_nome: str = ""
+    unidade_cnes: str = ""
+    equipe_ine: str = ""
+
+
+class ProducaoComprovanteResumo(BaseModel):
+    """Totalização por procedimento + instrumento de registro."""
+
+    procedimento_codigo: str
+    procedimento_nome: str
+    instrumento_registro: str
+    lancamentos: int = 0
+    quantidade: int = 0
+
+
+class ProducaoComprovanteProfissional(BaseModel):
+    """Payload completo do comprovante formal de produção ambulatorial."""
+
+    # Identificação institucional
+    municipio: str
+    uf: str
+    secretaria: str
+    brasao_url: str = ""
+
+    # Profissional executante
+    medico_id: int
+    profissional_nome: str
+    profissional_cns: str = ""
+    profissional_cbo: str = ""
+    profissional_cbo_descricao: str = ""
+    profissional_especialidade: str = ""
+    conselho_tipo: str = ""
+    conselho_numero: str = ""
+    conselho_uf: str = ""
+
+    # Estabelecimento / equipe
+    unidade_nome: str = ""
+    unidade_cnes: str = ""
+    equipe_nome: str = ""
+    equipe_ine: str = ""
+
+    # Período
+    competencia: str
+    data_inicio: date
+    data_fim: date
+    data_referencia: date | None = None
+    tipo_periodo: str
+    periodo_label: str
+
+    # Emissão e verificação
+    emitido_em: datetime
+    emitido_por: str
+    codigo_verificador: str
+    hash_verificador: str
+
+    # Conteúdo
+    itens: list[ProducaoComprovanteItem] = []
+    resumo_procedimentos: list[ProducaoComprovanteResumo] = []
+    total_lancamentos: int = 0
+    total_procedimentos: int = 0
+    total_valor: float = 0.0
+    observacoes: str = ""

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -6,13 +6,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
-  Calendar,
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
   Coins,
   Download,
   Eye,
@@ -27,7 +23,6 @@ import {
   Sparkles,
   Stethoscope,
   Ticket,
-  User,
   Users,
   Wallet,
   X,
@@ -37,11 +32,15 @@ import {
   labCalcularPreviaLote,
   labConsolidarLote,
   labDefinirOrcamento,
+  labDefinirOrcamentoFila,
   labListarLotes,
-  labListarOrcamentos,
   labListarFilasLiberacao,
   labObterLote,
   labObterOrcamento,
+  labObterOrcamentoFila,
+  labCalendarioFila,
+  labLiberarVagasFila,
+  labRemoverVagasFila,
   labsListar,
   labCriarMedicoSolicitante,
   listarMedicos,
@@ -49,12 +48,16 @@ import {
   type LabLote,
   type LabLotePrevia,
   type LabOrcamento,
+  type LabOrcamentoFila,
+  type LabCalendarioFila,
+  type LabCalendarioDia,
   type Laboratorio,
   type Medico,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import MonthPicker from "../../components/MonthPicker";
-import { useAuth } from "../../hooks/useAuth";
+import Modal from "../../components/ui/Modal";
+import type { ModalHandle } from "../../components/ui/Modal";
 
 function getMesAtualIso(): string {
   const d = new Date();
@@ -74,10 +77,22 @@ function fmtDataBr(iso?: string): string {
   return y && m && d ? `${d}/${m}/${y}` : iso;
 }
 
+const DIAS_SEMANA_CABECALHO = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+
+function diaDoMesIso(iso: string): number {
+  return Number(iso.slice(8, 10));
+}
+
+function clampPercentual(valor: number | undefined | null): number {
+  if (valor === undefined || valor === null || isNaN(valor)) return 0;
+  return Math.max(0, Math.min(100, valor));
+}
+
 export default function LabOrcamentoLotes() {
-  const { user } = useAuth();
   const [competencia, setCompetencia] = useState<string>(getMesAtualIso());
   const [orcamento, setOrcamento] = useState<LabOrcamento | null>(null);
+  const [orcamentoFila, setOrcamentoFila] = useState<LabOrcamentoFila | null>(null);
+  const [carregandoOrcamentoFila, setCarregandoOrcamentoFila] = useState<boolean>(false);
   const [lotes, setLotes] = useState<LabLote[]>([]);
   const [laboratorios, setLaboratorios] = useState<Laboratorio[]>([]);
   const [filasLiberacao, setFilasLiberacao] = useState<LabFilaLiberacao[]>([]);
@@ -87,8 +102,11 @@ export default function LabOrcamentoLotes() {
 
   // Modal Definir Orçamento
   const [modalOrcamentoAberto, setModalOrcamentoAberto] = useState<boolean>(false);
+  const modalOrcamentoRef = useRef<ModalHandle>(null);
+  const [modalOrcamentoModo, setModalOrcamentoModo] = useState<"fila" | "legado">("fila");
   const [valorTetoInput, setValorTetoInput] = useState<string>("");
   const [obsOrcamentoInput, setObsOrcamentoInput] = useState<string>("");
+  const [erroOrcamento, setErroOrcamento] = useState<string>("");
   const [salvandoOrcamento, setSalvandoOrcamento] = useState<boolean>(false);
 
   // Modal Assistente de Lançamento em Lote (Wizard)
@@ -111,6 +129,19 @@ export default function LabOrcamentoLotes() {
   const [modalNovoMedico, setModalNovoMedico] = useState<boolean>(false);
   const [novoMedico, setNovoMedico] = useState({ nome: "", crm: "", cbo_codigo: "", especialidade: "" });
   const [salvandoMedico, setSalvandoMedico] = useState<boolean>(false);
+
+  // Calendário de Datas de Coleta / Liberação de Vagas
+  const [calMes, setCalMes] = useState<string>(getMesAtualIso());
+  const [calLabId, setCalLabId] = useState<number | "">("");
+  const [calendario, setCalendario] = useState<LabCalendarioFila | null>(null);
+  const [carregandoCalendario, setCarregandoCalendario] = useState<boolean>(false);
+  const [erroCalendario, setErroCalendario] = useState<string>("");
+  const [vagasQtdInput, setVagasQtdInput] = useState<string>("");
+  const [complementarVagas, setComplementarVagas] = useState<boolean>(false);
+  const [liberandoVagas, setLiberandoVagas] = useState<boolean>(false);
+  const [calFeedback, setCalFeedback] = useState<{ tipo: "sucesso" | "erro"; msg: string } | null>(null);
+  const [modalRemoverVagas, setModalRemoverVagas] = useState<boolean>(false);
+  const [removendoVagas, setRemovendoVagas] = useState<boolean>(false);
 
   // Prévia e Consolidação
   const [calculandoPrevia, setCalculandoPrevia] = useState<boolean>(false);
@@ -156,36 +187,95 @@ export default function LabOrcamentoLotes() {
     carregarDados(competencia);
   }, [competencia]);
 
-  // Navegação de mês
-  const navegarMes = (delta: number) => {
-    const [yStr, mStr] = competencia.split("-");
-    const d = new Date(parseInt(yStr, 10), parseInt(mStr, 10) - 1 + delta, 1);
-    const novoY = d.getFullYear();
-    const novoM = String(d.getMonth() + 1).padStart(2, "0");
-    setCompetencia(`${novoY}-${novoM}`);
+  // Mantém sempre uma fila selecionada quando o perfil só pode liberar uma.
+  useEffect(() => {
+    if (filasLiberacao.length === 0) {
+      if (formFilaId !== "") setFormFilaId("");
+      return;
+    }
+    const existe = filasLiberacao.some((f) => f.fila_id === formFilaId);
+    if (!existe) {
+      setFormFilaId(filasLiberacao.length === 1 ? filasLiberacao[0].fila_id : "");
+    }
+  }, [filasLiberacao, formFilaId]);
+
+  // Verba da fila selecionada (independe da verba compartilhada legada).
+  useEffect(() => {
+    if (typeof formFilaId !== "number") {
+      setOrcamentoFila(null);
+      return;
+    }
+    let vivo = true;
+    setCarregandoOrcamentoFila(true);
+    setOrcamentoFila(null);
+    labObterOrcamentoFila({ competencia, tipo_fila_id: formFilaId })
+      .then((res) => {
+        if (vivo) setOrcamentoFila(res);
+      })
+      .catch(() => {
+        if (vivo) setOrcamentoFila(null);
+      })
+      .finally(() => {
+        if (vivo) setCarregandoOrcamentoFila(false);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [competencia, formFilaId]);
+
+  // Salvar Orçamento Mensal (verba da fila selecionada ou verba legada).
+  const abrirModalOrcamento = (modo: "fila" | "legado") => {
+    setModalOrcamentoModo(modo);
+    setErroOrcamento("");
+    if (modo === "fila") {
+      setValorTetoInput(
+        orcamentoFila && orcamentoFila.teto_mensal > 0 ? String(orcamentoFila.teto_mensal) : ""
+      );
+      setObsOrcamentoInput(orcamentoFila?.observacoes || "");
+    } else {
+      setValorTetoInput(orcamento?.teto_mensal ? String(orcamento.teto_mensal) : "");
+      setObsOrcamentoInput(orcamento?.observacoes || "");
+    }
+    setModalOrcamentoAberto(true);
   };
 
-  // Salvar Orçamento Mensal
   const handleSalvarOrcamento = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErroOrcamento("");
     const num = parseFloat(valorTetoInput.replace(",", "."));
     if (isNaN(num) || num < 0) {
-      alert("Informe um valor numérico válido para o teto financeiro.");
+      setErroOrcamento("Informe um valor numérico válido para o teto financeiro.");
+      return;
+    }
+    // Centavos exatos: o backend grava Decimal(12,2); evitamos dízimas.
+    const valorCentavos = Math.round(num * 100) / 100;
+    if (modalOrcamentoModo === "fila" && typeof formFilaId !== "number") {
+      setErroOrcamento("Selecione um tipo de fila antes de definir a verba.");
       return;
     }
     setSalvandoOrcamento(true);
     try {
-      const salvo = await labDefinirOrcamento({
-        competencia,
-        teto_mensal: num,
-        observacoes: obsOrcamentoInput,
-      });
-      setOrcamento(salvo);
+      if (modalOrcamentoModo === "fila" && typeof formFilaId === "number") {
+        const salvo = await labDefinirOrcamentoFila({
+          competencia,
+          tipo_fila_id: formFilaId,
+          teto_mensal: valorCentavos,
+          observacoes: obsOrcamentoInput,
+        });
+        setOrcamentoFila(salvo);
+      } else {
+        const salvo = await labDefinirOrcamento({
+          competencia,
+          teto_mensal: valorCentavos,
+          observacoes: obsOrcamentoInput,
+        });
+        setOrcamento(salvo);
+      }
       setModalOrcamentoAberto(false);
       setValorTetoInput("");
       setObsOrcamentoInput("");
     } catch (err: any) {
-      alert(err?.response?.data?.detail || "Erro ao salvar teto mensal.");
+      setErroOrcamento(err?.response?.data?.detail || "Erro ao salvar teto mensal.");
     } finally {
       setSalvandoOrcamento(false);
     }
@@ -214,6 +304,26 @@ export default function LabOrcamentoLotes() {
     return ativos.filter((l) => permitidos.has(l.id));
   }, [laboratorios, filaSelecionada]);
 
+  // Laboratórios exibidos no calendário: apenas os autorizados para a fila.
+  const labsCalendario = useMemo(() => {
+    if (!filaSelecionada) return [] as Laboratorio[];
+    const permitidos = new Set(filaSelecionada.laboratorio_ids || []);
+    return laboratorios.filter((l) => l.ativo && permitidos.has(l.id));
+  }, [laboratorios, filaSelecionada]);
+
+  // Verba efetiva exibida (própria da fila ou a compartilhada legada).
+  const verbaExibicao = orcamentoFila?.configurado ? orcamentoFila : null;
+  // Sem teto próprio, o percentual continua sendo o da fila selecionada sobre o
+  // teto compartilhado legado (nunca o consumo global de todas as filas).
+  const percentualExibicao = clampPercentual(
+    verbaExibicao?.percentual_consumido ??
+      (orcamento && orcamento.teto_mensal > 0
+        ? ((orcamentoFila?.valor_consumido ?? 0) / orcamento.teto_mensal) * 100
+        : 0)
+  );
+  const saldoExibicao = verbaExibicao?.saldo_disponivel ?? orcamento?.saldo_disponivel ?? null;
+  const temVerbaExibicao = Boolean(verbaExibicao || orcamento);
+
   const selecionarFila = (filaId: number) => {
     setFormFilaId(filaId);
     setPreviaResultado(null);
@@ -231,10 +341,14 @@ export default function LabOrcamentoLotes() {
     setWizardAberto(true);
     setEtapaWizard(1);
     setBuscaFila("");
-    // Se o usuário só pode liberar uma fila, ela já vem selecionada.
+    // Mantém a fila já escolhida na tela; se ainda não houver, usa a única liberada.
     const filaUnica = filasLiberacao.length === 1 ? filasLiberacao[0] : null;
-    setFormFilaId(filaUnica ? filaUnica.fila_id : "");
-    const idsPermitidos = filaUnica ? new Set(filaUnica.laboratorio_ids || []) : null;
+    const filaAtual =
+      typeof formFilaId === "number"
+        ? filasLiberacao.find((f) => f.fila_id === formFilaId) ?? filaUnica
+        : filaUnica;
+    setFormFilaId(filaAtual ? filaAtual.fila_id : "");
+    const idsPermitidos = filaAtual ? new Set(filaAtual.laboratorio_ids || []) : null;
     // Todos os laboratórios autorizados começam selecionados: a distribuição
     // automática decide qual recebe cada paciente conforme as cotas do dia.
     setFormLabIds(
@@ -243,7 +357,6 @@ export default function LabOrcamentoLotes() {
         .map((l) => l.id)
     );
     setFormValor("");
-    setFormDatas([]);
     setNovaDataInput("");
     setDataInicioIntervalo("");
     setDataFimIntervalo("");
@@ -328,6 +441,186 @@ export default function LabOrcamentoLotes() {
   // Remover data selecionada
   const handleRemoverData = (dataParaRemover: string) => {
     setFormDatas(formDatas.filter((d) => d !== dataParaRemover));
+  };
+
+  // Calendário: garante laboratório válido para a fila selecionada.
+  useEffect(() => {
+    if (labsCalendario.length === 0) {
+      if (calLabId !== "") setCalLabId("");
+      return;
+    }
+    if (calLabId === "" || !labsCalendario.some((l) => l.id === calLabId)) {
+      setCalLabId(labsCalendario[0].id);
+    }
+  }, [labsCalendario, calLabId]);
+
+  // Calendário: recarrega ao mudar mês, laboratório ou fila.
+  useEffect(() => {
+    if (
+      typeof formFilaId !== "number" ||
+      calLabId === "" ||
+      !labsCalendario.some((l) => l.id === calLabId)
+    ) {
+      setCalendario(null);
+      return;
+    }
+    let vivo = true;
+    setCarregandoCalendario(true);
+    setErroCalendario("");
+    setCalFeedback(null);
+    labCalendarioFila({ month: calMes, laboratorio_id: calLabId, tipo_fila_id: formFilaId })
+      .then((res) => {
+        if (!vivo) return;
+        setCalendario(res);
+        setVagasQtdInput(
+          res.vagas_padrao_dia !== null && res.vagas_padrao_dia !== undefined
+            ? String(res.vagas_padrao_dia)
+            : ""
+        );
+      })
+      .catch((err: any) => {
+        if (!vivo) return;
+        setCalendario(null);
+        setErroCalendario(
+          err?.response?.data?.detail || "Não foi possível carregar o calendário de vagas."
+        );
+      })
+      .finally(() => {
+        if (vivo) setCarregandoCalendario(false);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [calMes, calLabId, formFilaId, labsCalendario]);
+
+  const recarregarCalendario = async () => {
+    if (typeof formFilaId !== "number" || calLabId === "") return;
+    try {
+      const res = await labCalendarioFila({
+        month: calMes,
+        laboratorio_id: calLabId,
+        tipo_fila_id: formFilaId,
+      });
+      setCalendario(res);
+    } catch {
+      // Mantém o calendário atual em caso de falha de refresh.
+    }
+  };
+
+  const alternarDiaCalendario = (dia: LabCalendarioDia) => {
+    if (!dia.valido) return;
+    setFormDatas((atual) =>
+      atual.includes(dia.data)
+        ? atual.filter((d) => d !== dia.data)
+        : [...atual, dia.data].sort()
+    );
+  };
+
+  // Datas selecionadas que pertencem ao calendário visível e são válidas.
+  // O wizard compartilha `formDatas`; sem este recorte, a liberação por data
+  // poderia atingir dias de outro mês/laboratório selecionados no assistente.
+  const datasCalendarioSelecionadas = useMemo(() => {
+    if (!calendario) return [] as string[];
+    const validas = new Set(
+      calendario.dias.filter((d) => d.valido).map((d) => d.data)
+    );
+    return formDatas.filter((d) => validas.has(d));
+  }, [calendario, formDatas]);
+
+  const selecionarTodosDiasUteis = () => {
+    if (!calendario) return;
+    const validos = calendario.dias.filter((d) => d.valido).map((d) => d.data);
+    setFormDatas((atual) => Array.from(new Set([...atual, ...validos])).sort());
+  };
+
+  const handleLiberarVagas = async () => {
+    if (typeof formFilaId !== "number" || calLabId === "") {
+      setCalFeedback({ tipo: "erro", msg: "Selecione a fila e o laboratório antes de liberar vagas." });
+      return;
+    }
+    if (datasCalendarioSelecionadas.length === 0) {
+      setCalFeedback({ tipo: "erro", msg: "Selecione ao menos um dia válido no calendário." });
+      return;
+    }
+    const qtd = Number.parseInt(vagasQtdInput, 10);
+    if (isNaN(qtd) || qtd < 0 || qtd > 1000) {
+      setCalFeedback({ tipo: "erro", msg: "Informe uma quantidade de vagas entre 0 e 1000." });
+      return;
+    }
+    if (!complementarVagas) {
+      const diasConhecidos = calendario?.dias.filter((d) => datasCalendarioSelecionadas.includes(d.data)) ?? [];
+      const maxOcupadas = diasConhecidos.reduce((max, d) => Math.max(max, d.vagas_ocupadas), 0);
+      if (qtd < maxOcupadas) {
+        setCalFeedback({
+          tipo: "erro",
+          msg: `A quantidade não pode ser menor que as vagas já ocupadas (${maxOcupadas}). Marque "Complementar vagas existentes" ou informe um valor maior.`,
+        });
+        return;
+      }
+    }
+    setLiberandoVagas(true);
+    setCalFeedback(null);
+    try {
+      const res = await labLiberarVagasFila({
+        laboratorio_id: calLabId,
+        tipo_fila_id: formFilaId,
+        dias: datasCalendarioSelecionadas.map((data) => ({ data, vagas: qtd })),
+        complementar: complementarVagas,
+        observacoes: "",
+      });
+      const partes = [
+        `${res.total_liberadas} dia(s) com cota criada`,
+        `${res.total_atualizadas} atualizado(s)`,
+      ];
+      if (res.total_ignoradas > 0) partes.push(`${res.total_ignoradas} ignorado(s)`);
+      const motivos = Array.from(
+        new Set(res.dias.filter((d) => d.ignorado && d.motivo).map((d) => d.motivo))
+      );
+      setCalFeedback({
+        tipo: res.total_ignoradas > 0 ? "erro" : "sucesso",
+        msg:
+          `Liberação concluída: ${partes.join(" · ")}.` +
+          (motivos.length ? ` ${motivos.join(" ")}` : ""),
+      });
+      await recarregarCalendario();
+    } catch (err: any) {
+      setCalFeedback({
+        tipo: "erro",
+        msg: err?.response?.data?.detail || "Erro ao liberar vagas nos dias selecionados.",
+      });
+    } finally {
+      setLiberandoVagas(false);
+    }
+  };
+
+  const handleRemoverVagas = async () => {
+    if (typeof formFilaId !== "number" || calLabId === "" || datasCalendarioSelecionadas.length === 0) return;
+    setRemovendoVagas(true);
+    try {
+      const res = await labRemoverVagasFila({
+        laboratorio_id: calLabId,
+        tipo_fila_id: formFilaId,
+        datas: datasCalendarioSelecionadas,
+      });
+      setCalFeedback({
+        tipo: "sucesso",
+        msg:
+          `${res.removidas} liberação(ões) removida(s).` +
+          (res.preservadas > 0
+            ? ` ${res.preservadas} preservada(s) por possuírem agendamentos.`
+            : ""),
+      });
+      setModalRemoverVagas(false);
+      await recarregarCalendario();
+    } catch (err: any) {
+      setCalFeedback({
+        tipo: "erro",
+        msg: err?.response?.data?.detail || "Erro ao remover a liberação de vagas.",
+      });
+      setModalRemoverVagas(false);
+    } finally {
+      setRemovendoVagas(false);
+    }
   };
 
   // Passo 1 -> Passo 2: Calcular Prévia do Lote
@@ -451,11 +744,11 @@ export default function LabOrcamentoLotes() {
 
   // Render do Card de Saldo
   const saldoCor = useMemo(() => {
-    if (!orcamento) return "text-slate-600";
-    if (orcamento.saldo_disponivel <= 0) return "text-rose-600";
-    if (orcamento.percentual_consumido > 80) return "text-amber-600";
+    if (!orcamentoFila?.configurado && !orcamento) return "text-slate-600";
+    if ((saldoExibicao ?? 0) <= 0) return "text-rose-600";
+    if (percentualExibicao > 80) return "text-amber-600";
     return "text-emerald-700";
-  }, [orcamento]);
+  }, [orcamentoFila, orcamento, saldoExibicao, percentualExibicao]);
 
   const lotesDoResultado = loteSucesso
     ? loteSucesso.lotes && loteSucesso.lotes.length > 0
@@ -509,20 +802,48 @@ export default function LabOrcamentoLotes() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Seletor do Tipo de Fila (define verba, wizard e calendário) */}
+          <div className="flex items-center gap-2">
+            <Label htmlFor="filaHeader" className="!mb-0 whitespace-nowrap">
+              Tipo de Fila
+            </Label>
+            <Select
+              id="filaHeader"
+              value={formFilaId}
+              onChange={(e) => {
+                if (e.target.value) selecionarFila(Number(e.target.value));
+                else setFormFilaId("");
+              }}
+              className="h-9 w-64 text-xs"
+              title="Fila de exames que define a verba, o calendário e o lote"
+            >
+              <option value="">
+                {filasLiberacao.length ? "Selecione a fila…" : "Nenhuma fila liberada"}
+              </option>
+              {filasLiberacao.map((f) => (
+                <option key={f.fila_id} value={f.fila_id}>
+                  {f.nome} · {f.pendentes} pendente(s)
+                </option>
+              ))}
+            </Select>
+          </div>
+
           {/* Seletor de Competência (Mês/Ano) */}
           <MonthPicker value={competencia} onChange={setCompetencia} align="right" />
 
           <Button
             variant="outline"
-            onClick={() => {
-              setValorTetoInput(orcamento?.teto_mensal ? String(orcamento.teto_mensal) : "");
-              setObsOrcamentoInput(orcamento?.observacoes || "");
-              setModalOrcamentoAberto(true);
-            }}
+            onClick={() => abrirModalOrcamento("fila")}
+            disabled={typeof formFilaId !== "number"}
+            title={
+              typeof formFilaId === "number"
+                ? "Definir a verba mensal da fila selecionada"
+                : "Selecione um tipo de fila para definir a verba"
+            }
             className="flex items-center gap-1.5"
           >
             <Wallet className="h-4 w-4 text-teal" />
-            {orcamento ? "Ajustar Verba Mensal" : "Definir Verba Mensal"}
+            {orcamentoFila?.configurado ? "Ajustar Verba da Fila" : "Definir Verba da Fila"}
           </Button>
 
           <Link
@@ -551,86 +872,469 @@ export default function LabOrcamentoLotes() {
         </div>
       )}
 
-      {/* Cards de Indicadores do Mês */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {/* Card 1: Teto Mensal */}
-        <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Verba Mensal ({competencia})
+      {/* Cards de Indicadores do Mês — verba da fila selecionada */}
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h2 className="font-display text-sm font-bold text-sus-950">
+            Verba da Fila {filaSelecionada ? filaSelecionada.nome : "—"}
+          </h2>
+          {orcamentoFila && !orcamentoFila.configurado && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+              <AlertTriangle className="h-3 w-3" />
+              Sem teto próprio · usando verba compartilhada legada
             </span>
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-teal/10 text-teal">
-              <Coins className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-3 text-2xl font-bold font-mono text-slate-900">
-            {orcamento ? fmtMoeda(orcamento.teto_mensal) : "Não definido"}
-          </div>
-          <div className="mt-2 text-xs text-ink/60 flex items-center gap-1">
-            {orcamento ? (
-              <span>Atualizado por: {orcamento.atualizado_por || "Secretaria de Saúde"}</span>
-            ) : (
-              <span className="text-amber-700 font-medium">Defina a verba mensal para controlar a liberação</span>
-            )}
-          </div>
-        </Card>
+          )}
+        </div>
 
-        {/* Card 2: Valor Consumido */}
-        <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Gasto Realizado na Fila
-            </span>
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-sky-100 text-sky-800">
-              <Layers className="h-4 w-4" />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {/* Card 1: Teto da fila */}
+          <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
+                Verba da Fila ({competencia})
+              </span>
+              <div className="grid h-8 w-8 place-items-center rounded-lg bg-teal/10 text-teal">
+                <Coins className="h-4 w-4" />
+              </div>
             </div>
-          </div>
-          <div className="mt-3 text-2xl font-bold font-mono text-slate-900">
-            {fmtMoeda(orcamento?.valor_consumido || 0)}
-          </div>
-          <div className="mt-2">
-            <div className="flex items-center justify-between text-xs text-ink/60 mb-1">
-              <span>{orcamento?.lotes_count || lotes.length} lote(s) consolidado(s)</span>
-              <span className="font-semibold">{orcamento?.percentual_consumido || 0}%</span>
+            <div className="mt-3 text-2xl font-bold font-mono text-slate-900">
+              {carregandoOrcamentoFila ? (
+                <Loader2 className="h-5 w-5 animate-spin text-teal" />
+              ) : orcamentoFila?.configurado ? (
+                fmtMoeda(orcamentoFila.teto_mensal)
+              ) : (
+                <span className="text-base font-semibold text-amber-700">Sem teto próprio</span>
+              )}
             </div>
-            <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-teal transition-all duration-500"
-                style={{ width: `${Math.min(100, orcamento?.percentual_consumido || 0)}%` }}
-              />
+            <div className="mt-2 text-xs text-ink/60">
+              {typeof formFilaId !== "number" ? (
+                <span className="text-amber-700 font-medium">Selecione um tipo de fila para ver a verba.</span>
+              ) : orcamentoFila?.configurado ? (
+                <span>Atualizado por: {orcamentoFila.atualizado_por || "Secretaria de Saúde"}</span>
+              ) : orcamentoFila ? (
+                <span className="text-amber-700 font-medium">
+                  Nenhum limite próprio definido para esta fila. A verba compartilhada legada
+                  ({fmtMoeda(orcamento?.teto_mensal || 0)}) está sendo usada. Você pode definir um limite próprio.
+                </span>
+              ) : (
+                <span className="text-amber-700 font-medium">Defina a verba da fila para controlar a liberação.</span>
+              )}
             </div>
-            <p className="mt-2 text-[11px] text-ink/60">
-              Inclui as liberações em lote e os agendamentos individuais feitos pela fila.
-            </p>
-          </div>
-        </Card>
+          </Card>
 
-        {/* Card 3: Saldo Disponível */}
-        <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-              Saldo da Verba Mensal
-            </span>
-            <div className={`grid h-8 w-8 place-items-center rounded-lg ${
-              (orcamento?.saldo_disponivel || 0) > 0 ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
-            }`}>
+          {/* Card 2: Valor consumido na fila */}
+          <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
+                Gasto Realizado na Fila
+              </span>
+              <div className="grid h-8 w-8 place-items-center rounded-lg bg-sky-100 text-sky-800">
+                <Layers className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-3 text-2xl font-bold font-mono text-slate-900">
+              {fmtMoeda(orcamentoFila?.valor_consumido ?? 0)}
+            </div>
+            <div className="mt-2">
+              <div className="flex items-center justify-between text-xs text-ink/60 mb-1">
+                <span>{orcamentoFila?.configurado ? "Consumo da fila" : "Consumo da fila (sem teto próprio)"}</span>
+                <span className="font-semibold">{percentualExibicao.toFixed(1)}%</span>
+              </div>
+              <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-teal transition-all duration-500"
+                  style={{ width: `${percentualExibicao}%` }}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-ink/60">
+                Inclui as liberações em lote e os agendamentos individuais feitos pela fila.
+              </p>
+            </div>
+          </Card>
+
+          {/* Card 3: Saldo da fila */}
+          <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
+                {verbaExibicao ? "Saldo da Verba da Fila" : "Saldo da Verba Compartilhada"}
+              </span>
+              <div className={`grid h-8 w-8 place-items-center rounded-lg ${
+                (saldoExibicao ?? 0) > 0 ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+              }`}>
+                <Wallet className="h-4 w-4" />
+              </div>
+            </div>
+            <div className={`mt-3 text-2xl font-bold font-mono ${saldoCor}`}>
+              {!temVerbaExibicao ? "—" : fmtMoeda(saldoExibicao ?? 0)}
+            </div>
+            <div className="mt-2 text-xs text-ink/60">
+              {!temVerbaExibicao ? (
+                <span className="text-amber-700 font-medium">Aguardando verba mensal</span>
+              ) : (saldoExibicao ?? 0) <= 0 ? (
+                <span className="text-rose-600 font-semibold">Verba mensal atingida</span>
+              ) : (
+                <span>Disponível para novos lançamentos</span>
+              )}
+              {!verbaExibicao && orcamento && (
+                <p className="mt-1 text-[11px] text-amber-800/90">
+                  Saldo da verba compartilhada legada. Defina um teto próprio para isolar esta fila.
+                </p>
+              )}
+            </div>
+          </Card>
+        </div>
+      </div>
+
+      {/* Verba compartilhada legada (mantida para gestão administrativa) */}
+      <Card className="border-amber-200/70 bg-amber-50/40 p-4 shadow-xs">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-800">
               <Wallet className="h-4 w-4" />
             </div>
+            <div>
+              <p className="font-display text-sm font-bold text-sus-950">Verba compartilhada legada</p>
+              <p className="mt-0.5 text-xs text-ink/70">
+                {orcamento
+                  ? `Teto ${fmtMoeda(orcamento.teto_mensal)} · Consumido ${fmtMoeda(orcamento.valor_consumido)} · Saldo ${fmtMoeda(orcamento.saldo_disponivel)}`
+                  : "Nenhuma verba compartilhada definida nesta competência."}
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-800/90">
+                Usada apenas quando a fila não possui teto próprio. Não substitui a verba por fila.
+              </p>
+            </div>
           </div>
-          <div className={`mt-3 text-2xl font-bold font-mono ${saldoCor}`}>
-            {orcamento ? fmtMoeda(orcamento.saldo_disponivel) : "—"}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => abrirModalOrcamento("legado")}
+            className="shrink-0 border-amber-300 text-amber-900 hover:bg-amber-100"
+          >
+            Gerenciar verba legada
+          </Button>
+        </div>
+      </Card>
+
+      {/* ================================================================ */}
+      {/* DATAS DE COLETA E AGENDAMENTO — calendário e liberação de vagas */}
+      {/* ================================================================ */}
+      <Card className="border-sus-900/10 shadow-xs">
+        <div className="border-b border-sus-900/10 bg-sus-50/50 p-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div>
+              <h3 className="font-display font-semibold text-slate-900 flex items-center gap-2">
+                <CalendarDays className="h-4 w-4 text-teal" />
+                Datas de Coleta e Agendamento
+              </h3>
+              <p className="mt-0.5 text-xs text-ink/60">
+                Libere as vagas por dia de coleta e selecione as datas usadas no lote. As datas
+                selecionadas aqui também aparecem no assistente de lançamento.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <MonthPicker value={calMes} onChange={setCalMes} size="sm" align="right" />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void recarregarCalendario()}
+                className="flex items-center gap-1.5"
+                title="Recarregar o calendário de vagas"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${carregandoCalendario ? "animate-spin" : ""}`} />
+                Atualizar
+              </Button>
+            </div>
           </div>
-          <div className="mt-2 text-xs text-ink/60">
-            {orcamento && orcamento.saldo_disponivel <= 0 ? (
-              <span className="text-rose-600 font-semibold">Verba mensal atingida</span>
-            ) : orcamento ? (
-              <span>Disponível para novos lançamentos</span>
-            ) : (
-              <span>Aguardando verba mensal</span>
-            )}
+
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <Label htmlFor="calFila" className="text-[11px] text-ink/60">Tipo de Fila</Label>
+              <Select
+                id="calFila"
+                value={formFilaId}
+                onChange={(e) => {
+                  if (e.target.value) selecionarFila(Number(e.target.value));
+                  else setFormFilaId("");
+                }}
+                className="h-9 text-xs"
+              >
+                <option value="">Selecione a fila…</option>
+                {filasLiberacao.map((f) => (
+                  <option key={f.fila_id} value={f.fila_id}>{f.nome}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <Label htmlFor="calLab" className="text-[11px] text-ink/60">Laboratório</Label>
+              <Select
+                id="calLab"
+                value={calLabId}
+                onChange={(e) => setCalLabId(e.target.value ? Number(e.target.value) : "")}
+                className="h-9 text-xs"
+                disabled={!filaSelecionada || labsCalendario.length === 0}
+              >
+                {labsCalendario.length === 0 ? (
+                  <option value="">Nenhum laboratório autorizado</option>
+                ) : (
+                  labsCalendario.map((l) => (
+                    <option key={l.id} value={l.id}>{l.nome}</option>
+                  ))
+                )}
+              </Select>
+            </div>
+            <div className="flex items-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={selecionarTodosDiasUteis}
+                disabled={!calendario || carregandoCalendario}
+                className="h-9 flex-1 text-xs"
+                title="Selecionar todos os dias válidos do mês"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Selecionar todos os dias úteis
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setFormDatas([])}
+                disabled={formDatas.length === 0}
+                className="h-9 text-xs"
+                title="Limpar todas as datas selecionadas"
+              >
+                Limpar
+              </Button>
+            </div>
           </div>
-        </Card>
-      </div>
+        </div>
+
+        <div className="p-4">
+          {erroCalendario && (
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{erroCalendario}</span>
+            </div>
+          )}
+
+          {!filaSelecionada ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              Selecione um tipo de fila de exames de sangue para carregar o calendário de vagas.
+            </div>
+          ) : labsCalendario.length === 0 ? (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              Nenhum laboratório ativo está autorizado para esta fila. Ajuste a matriz de
+              laboratórios do tipo de fila antes de liberar vagas.
+            </div>
+          ) : carregandoCalendario ? (
+            <div className="flex items-center justify-center gap-2 py-10 text-sm text-ink/60">
+              <Loader2 className="h-5 w-5 animate-spin text-teal" />
+              Carregando calendário de vagas…
+            </div>
+          ) : !calendario ? (
+            <div className="py-10 text-center text-sm text-ink/50">
+              Selecione o mês, o laboratório e a fila para visualizar o calendário.
+            </div>
+          ) : (
+            <>
+              {/* Resumo do mês */}
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-teal/20 bg-teal/10 px-2.5 py-1 text-[11px] font-semibold text-teal">
+                  <Ticket className="h-3 w-3" /> {calendario.total_liberadas} vagas liberadas
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-800">
+                  <Users className="h-3 w-3" /> {calendario.total_ocupadas} ocupadas
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-3 w-3" /> {calendario.total_disponiveis} disponíveis
+                </span>
+                <span className="ml-auto text-[11px] text-ink/55">
+                  {datasCalendarioSelecionadas.length} dia(s) selecionado(s)
+                </span>
+              </div>
+
+              {/* Cabeçalho dos dias da semana */}
+              <div className="grid grid-cols-7 gap-1.5">
+                {DIAS_SEMANA_CABECALHO.map((nome) => (
+                  <div
+                    key={nome}
+                    className="pb-1 text-center text-[11px] font-bold uppercase tracking-wide text-ink/50"
+                  >
+                    {nome}
+                  </div>
+                ))}
+
+                {/* Células vazias antes do dia 1 */}
+                {Array.from({ length: calendario.dias[0]?.dia_semana_num ?? 0 }).map((_, i) => (
+                  <div key={`vazio-${i}`} aria-hidden="true" />
+                ))}
+
+                {calendario.dias.map((dia) => {
+                  const selecionado = formDatas.includes(dia.data);
+                  const bloqueado = !dia.valido;
+                  const numero = diaDoMesIso(dia.data);
+                  return (
+                    <button
+                      key={dia.data}
+                      type="button"
+                      disabled={bloqueado}
+                      aria-disabled={bloqueado}
+                      aria-pressed={selecionado}
+                      onClick={() => alternarDiaCalendario(dia)}
+                      title={
+                        bloqueado
+                          ? `${fmtDataBr(dia.data)} · ${dia.motivo_bloqueio || "Dia indisponível"}`
+                          : `${fmtDataBr(dia.data)} · ${dia.vagas_ocupadas} ocupadas de ${dia.vagas_totais} liberadas (${dia.vagas_disponiveis} livres)`
+                      }
+                      aria-label={`${fmtDataBr(dia.data)}${
+                        bloqueado
+                          ? ` — indisponível: ${dia.motivo_bloqueio}`
+                          : ` — ${dia.vagas_disponiveis} vagas livres`
+                      }`}
+                      className={`relative flex min-h-[78px] flex-col rounded-xl border p-1.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal ${
+                        bloqueado
+                          ? "cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400"
+                          : selecionado
+                          ? "border-teal bg-teal/10 text-slate-900 ring-2 ring-teal/40"
+                          : "border-sus-900/10 bg-white text-slate-800 hover:border-teal/50 hover:bg-teal/5"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className={`text-sm font-bold ${bloqueado ? "text-slate-400" : "text-sus-950"}`}>
+                          {numero}
+                        </span>
+                        {selecionado && !bloqueado && (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-teal" />
+                        )}
+                      </div>
+
+                      {dia.feriado && (
+                        <span
+                          className={`mt-0.5 inline-flex max-w-full items-center gap-0.5 truncate rounded px-1 py-0.5 text-[9px] font-bold ${
+                            dia.feriado_bloqueante
+                              ? "bg-rose-100 text-rose-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                          title={dia.feriado_descricao || "Feriado"}
+                        >
+                          <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                          <span className="truncate">{dia.feriado_descricao || "Feriado"}</span>
+                        </span>
+                      )}
+
+                      {bloqueado ? (
+                        <span className="mt-auto block truncate text-[9px] font-medium text-slate-400">
+                          {dia.fim_semana
+                            ? "Fim de semana"
+                            : dia.passado
+                            ? "Encerrado"
+                            : !dia.laboratorio_funciona
+                            ? "Lab. fechado"
+                            : dia.feriado_bloqueante
+                            ? "Feriado"
+                            : "Indisponível"}
+                        </span>
+                      ) : (
+                        <>
+                          <span className="mt-auto block text-[10px] font-semibold text-slate-700">
+                            {dia.vagas_ocupadas} / {dia.vagas_totais}
+                          </span>
+                          <span className="block text-[10px] font-bold text-teal">
+                            {dia.vagas_disponiveis} livres
+                          </span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Painel de ações quando há dias selecionados */}
+              {datasCalendarioSelecionadas.length > 0 && (
+                <div className="sticky bottom-3 z-10 mt-4 rounded-xl border border-teal/40 bg-white/95 p-3 shadow-lg backdrop-blur">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div>
+                        <Label htmlFor="vagasQtd" className="text-[11px] text-ink/60">
+                          Vagas por dia
+                        </Label>
+                        <Input
+                          id="vagasQtd"
+                          type="number"
+                          min={0}
+                          max={1000}
+                          value={vagasQtdInput}
+                          onChange={(e) => setVagasQtdInput(e.target.value)}
+                          className="h-9 w-28 text-xs"
+                        />
+                      </div>
+                      <label className="flex items-center gap-2 pb-2 text-xs font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={complementarVagas}
+                          onChange={(e) => setComplementarVagas(e.target.checked)}
+                          className="h-4 w-4 rounded border-slate-300 text-teal focus:ring-teal"
+                        />
+                        Complementar vagas existentes
+                      </label>
+                      <span className="pb-2 text-[11px] text-ink/55">
+                        {datasCalendarioSelecionadas.length} dia(s) selecionado(s)
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={handleLiberarVagas}
+                        disabled={liberandoVagas || !calLabId}
+                        className="bg-teal text-white hover:bg-teal-700"
+                      >
+                        {liberandoVagas ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        Liberar vagas nos dias selecionados
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setModalRemoverVagas(true)}
+                        disabled={!calLabId}
+                        className="border-rose-300 text-rose-700 hover:bg-rose-50"
+                        title="Remover a liberação de vagas dos dias selecionados"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        Remover liberação
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {calFeedback && (
+                <div
+                  className={`mt-3 flex items-start gap-2 rounded-xl border p-3 text-xs ${
+                    calFeedback.tipo === "sucesso"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  {calFeedback.tipo === "sucesso" ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                  )}
+                  <span>{calFeedback.msg}</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Card>
 
       {/* Análise de gasto da competência */}
       {lotes.length > 0 && (
@@ -829,81 +1533,145 @@ export default function LabOrcamentoLotes() {
       </Card>
 
       {/* ==================================================================== */}
-      {/* MODAL DEFINIR ORÇAMENTO MENSAL */}
+      {/* MODAL DEFINIR ORÇAMENTO (FILA SELECIONADA OU LEGADO) */}
       {/* ==================================================================== */}
-      {modalOrcamentoAberto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h3 className="font-bold text-lg text-slate-900 flex items-center gap-2">
-                <Coins className="h-5 w-5 text-teal" />
-                Definir Verba Mensal para Exames de Sangue
-              </h3>
-              <button
-                onClick={() => setModalOrcamentoAberto(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
+      <Modal
+        ref={modalOrcamentoRef}
+        aberto={modalOrcamentoAberto}
+        onClose={() => setModalOrcamentoAberto(false)}
+        titulo={
+          <span className="flex items-center gap-2">
+            <Coins className="h-5 w-5 text-teal" />
+            {modalOrcamentoModo === "fila"
+              ? "Definir Verba Mensal da Fila"
+              : "Definir Verba Compartilhada Legada"}
+          </span>
+        }
+        descricao={
+          modalOrcamentoModo === "fila"
+            ? "A verba é exclusiva da fila selecionada e controla a liberação dos exames de sangue."
+            : "Verba compartilhada usada apenas por filas que ainda não possuem teto próprio."
+        }
+        tamanho="md"
+      >
+        <form onSubmit={handleSalvarOrcamento} className="space-y-4">
+          {erroOrcamento && (
+            <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{erroOrcamento}</span>
             </div>
+          )}
 
-            <form onSubmit={handleSalvarOrcamento} className="mt-4 space-y-4">
-              <div>
-                <Label>Competência Alvo (Mês/Ano)</Label>
-                <Input value={competencia} disabled className="bg-slate-100 font-mono font-bold" />
-              </div>
+          <div>
+            <Label>Competência Alvo (Mês/Ano)</Label>
+            <Input value={competencia} disabled className="bg-slate-100 font-mono font-bold" />
+          </div>
 
-              <div>
-                <Label htmlFor="tetoInput">Verba Mensal Máxima (R$) *</Label>
-                <div className="relative mt-1">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
-                    R$
-                  </span>
-                  <Input
-                    id="tetoInput"
-                    placeholder="Ex: 5000,00"
-                    value={valorTetoInput}
-                    onChange={(e) => setValorTetoInput(e.target.value)}
-                    className="pl-10 font-mono font-bold text-base"
-                    required
-                    autoFocus
-                  />
-                </div>
-                <p className="mt-1 text-xs text-ink/60">
-                  Valor que a Secretaria autoriza gastar na liberação dos exames de sangue da fila neste mês.
-                </p>
-              </div>
+          {modalOrcamentoModo === "fila" ? (
+            <div>
+              <Label>Tipo de Fila</Label>
+              <Input
+                value={filaSelecionada?.nome || "Nenhuma fila selecionada"}
+                disabled
+                className="bg-slate-100 font-semibold"
+              />
+            </div>
+          ) : (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              Esta verba compartilhada é o teto legado do módulo laboratorial. Sempre que
+              possível, defina um teto específico por fila para um controle mais preciso.
+            </div>
+          )}
 
-              <div>
-                <Label htmlFor="obsInput">Observações ou Justificativa Administrativa</Label>
-                <textarea
-                  id="obsInput"
-                  rows={2}
-                  value={obsOrcamentoInput}
-                  onChange={(e) => setObsOrcamentoInput(e.target.value)}
-                  placeholder="Ex: Dotação orçamentária Q4 / Contrato vigente com Laboratório"
-                  className="w-full rounded-xl border border-sus-900/15 p-2.5 text-sm outline-none focus:border-teal"
-                />
-              </div>
+          <div>
+            <Label htmlFor="tetoInput">Verba Mensal Máxima (R$) *</Label>
+            <div className="relative mt-1">
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+                R$
+              </span>
+              <Input
+                id="tetoInput"
+                placeholder="Ex: 5000,00"
+                value={valorTetoInput}
+                onChange={(e) => setValorTetoInput(e.target.value)}
+                className="pl-10 font-mono font-bold text-base"
+                required
+                autoFocus
+              />
+            </div>
+            <p className="mt-1 text-xs text-ink/60">
+              {modalOrcamentoModo === "fila"
+                ? "Valor que a Secretaria autoriza gastar nesta fila de exames de sangue no mês."
+                : "Valor compartilhado usado por filas sem teto próprio no mês."}
+            </p>
+          </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setModalOrcamentoAberto(false)}
-                  disabled={salvandoOrcamento}
-                >
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={salvandoOrcamento} className="bg-teal hover:bg-teal-700 text-white">
-                  {salvandoOrcamento ? <Loader2 className="h-4 w-4 animate-spin mr-1" /> : null}
-                  Salvar Verba Mensal
-                </Button>
-              </div>
-            </form>
+          <div>
+            <Label htmlFor="obsInput">Observações ou Justificativa Administrativa</Label>
+            <textarea
+              id="obsInput"
+              rows={2}
+              value={obsOrcamentoInput}
+              onChange={(e) => setObsOrcamentoInput(e.target.value)}
+              placeholder="Ex: Dotação orçamentária Q4 / Contrato vigente com Laboratório"
+              className="w-full rounded-xl border border-sus-900/15 p-2.5 text-sm outline-none focus:border-teal"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void modalOrcamentoRef.current?.fecharProtegido()}
+              disabled={salvandoOrcamento}
+            >
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={salvandoOrcamento} className="bg-teal text-white hover:bg-teal-700">
+              {salvandoOrcamento ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Salvar Verba Mensal
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ==================================================================== */}
+      {/* MODAL CONFIRMAR REMOÇÃO DE VAGAS DOS DIAS SELECIONADOS */}
+      {/* ==================================================================== */}
+      <Modal
+        aberto={modalRemoverVagas}
+        onClose={() => setModalRemoverVagas(false)}
+        titulo="Remover liberação de vagas"
+        descricao="As cotas dos dias selecionados serão removidas quando não houver agendamentos."
+        tamanho="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+            Você está removendo a liberação de <strong>{datasCalendarioSelecionadas.length} dia(s)</strong> da fila{" "}
+            <strong>{filaSelecionada?.nome || "—"}</strong> no laboratório selecionado. Dias com
+            agendamentos são preservados automaticamente.
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setModalRemoverVagas(false)}
+              disabled={removendoVagas}
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleRemoverVagas}
+              disabled={removendoVagas}
+              className="bg-rose-600 text-white hover:bg-rose-700"
+            >
+              {removendoVagas ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+              Remover liberação
+            </Button>
           </div>
         </div>
-      )}
+      </Modal>
 
       {/* ==================================================================== */}
       {/* MODAL WIZARD: ASSISTENTE DE LANÇAMENTO EM LOTE */}
@@ -919,8 +1687,9 @@ export default function LabOrcamentoLotes() {
                   Assistente de Liberação de Exames de Sangue
                 </h3>
                 <p className="text-xs text-ink/60 mt-0.5">
-                  Competência: <strong>{competencia}</strong> · Saldo disponível:{" "}
-                  <strong className={saldoCor}>{orcamento ? fmtMoeda(orcamento.saldo_disponivel) : "Sem teto"}</strong>
+                  Competência: <strong>{competencia}</strong> · Fila:{" "}
+                  <strong>{filaSelecionada?.nome || "—"}</strong> · Saldo disponível:{" "}
+                  <strong className={saldoCor}>{temVerbaExibicao ? fmtMoeda(saldoExibicao ?? 0) : "Sem teto"}</strong>
                 </p>
               </div>
               <button
@@ -1105,9 +1874,10 @@ export default function LabOrcamentoLotes() {
                           className="pl-10 font-mono font-bold"
                         />
                       </div>
-                      {orcamento && (
+                      {temVerbaExibicao && (
                         <p className="mt-1 text-xs text-ink/60">
-                          Saldo mensal disponível: <strong>{fmtMoeda(orcamento.saldo_disponivel)}</strong>
+                          Saldo {verbaExibicao ? "da fila" : "compartilhado legado"} disponível:{" "}
+                          <strong>{fmtMoeda(saldoExibicao ?? 0)}</strong>
                         </p>
                       )}
                     </div>

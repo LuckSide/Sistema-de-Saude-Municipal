@@ -1809,6 +1809,7 @@ export type TipoFila = {
   }[];
   medicos_permitidos?: string;
   unidades_permitidas?: string;
+  vagas_padrao_dia?: number | null;
 };
 export type ProcedimentoCat = {
   id: number;
@@ -2685,6 +2686,7 @@ export type Laboratorio = {
   ativo: boolean;
   responsavel_tecnico?: string;
   horario_funcionamento?: string;
+  dias_funcionamento_semana?: string;
   usuario_criado?: string;
   senha_temporaria?: string;
   usuario_acesso?: string | null;
@@ -2705,6 +2707,7 @@ export const labsAtualizar = (
         ativo?: boolean;
         responsavel_tecnico?: string;
         horario_funcionamento?: string;
+        dias_funcionamento_semana?: string;
         cnpj?: string;
         cnes?: string;
         telefone?: string;
@@ -2724,6 +2727,7 @@ export const labsCriar = (
         ativo?: boolean;
         responsavel_tecnico?: string;
         horario_funcionamento?: string;
+        dias_funcionamento_semana?: string;
         cnpj?: string;
         cnes?: string;
         telefone?: string;
@@ -3099,6 +3103,91 @@ export const vagasLoteMes = (p: VagaLoteMes) =>
 
 export const vagasLoteMesMulti = (p: VagaLoteMesMulti) =>
   api.post("/api/vagas/lote-mes/multi", p).then((r) => r.data as VagaLoteMesMultiOut);
+
+// ---------- Calendário e vagas por tipo de fila de exame de sangue ----------
+export type LabCalendarioDia = {
+  data: string;
+  dia_semana: string;
+  dia_semana_num: number;
+  fim_semana: boolean;
+  feriado: boolean;
+  feriado_bloqueante: boolean;
+  feriado_descricao: string;
+  feriado_id?: number | null;
+  laboratorio_funciona: boolean;
+  passado: boolean;
+  valido: boolean;
+  motivo_bloqueio: string;
+  vagas_totais: number;
+  vagas_ocupadas: number;
+  vagas_disponiveis: number;
+  vagas_padrao_dia?: number | null;
+  vaga_fila_id?: number | null;
+  tem_agendamentos: boolean;
+  agendados: number;
+};
+
+export type LabCalendarioFila = {
+  mes: string;
+  laboratorio_id?: number | null;
+  laboratorio_nome: string;
+  tipo_fila_id?: number | null;
+  tipo_fila_nome: string;
+  vagas_padrao_dia?: number | null;
+  dias: LabCalendarioDia[];
+  total_liberadas: number;
+  total_ocupadas: number;
+  total_disponiveis: number;
+};
+
+export const labCalendarioFila = (params: {
+  month: string;
+  laboratorio_id?: number;
+  tipo_fila_id?: number;
+}) =>
+  api
+    .get<LabCalendarioFila>("/api/vagas/calendario", { params })
+    .then((r) => r.data);
+
+export type LabVagaFilaLiberarDiaOut = {
+  data: string;
+  vagas_totais: number;
+  vagas_ocupadas: number;
+  vagas_disponiveis: number;
+  criado: boolean;
+  atualizado: boolean;
+  ignorado: boolean;
+  motivo: string;
+};
+
+export type LabVagaFilaLiberarOut = {
+  laboratorio_id: number;
+  laboratorio_nome: string;
+  tipo_fila_id: number;
+  tipo_fila_nome: string;
+  dias: LabVagaFilaLiberarDiaOut[];
+  total_liberadas: number;
+  total_atualizadas: number;
+  total_ignoradas: number;
+};
+
+export const labLiberarVagasFila = (p: {
+  laboratorio_id: number;
+  tipo_fila_id: number;
+  dias: { data: string; vagas: number }[];
+  complementar?: boolean;
+  observacoes?: string;
+}) =>
+  api.post<LabVagaFilaLiberarOut>("/api/vagas/fila/liberar", p).then((r) => r.data);
+
+export const labRemoverVagasFila = (p: {
+  laboratorio_id: number;
+  tipo_fila_id: number;
+  datas: string[];
+}) =>
+  api
+    .post<{ removidas: number; preservadas: number }>("/api/vagas/fila/remover", p)
+    .then((r) => r.data);
 
 export type FeriadosNacionaisResult = {
   ano: number;
@@ -3674,6 +3763,53 @@ export const labObterOrcamento = (competencia: string) =>
 
 export const labDefinirOrcamento = (p: { competencia: string; teto_mensal: number; observacoes?: string }) =>
   api.post<LabOrcamento>("/api/lab/orcamentos", p).then((r) => r.data);
+
+// ---------- Teto mensal por tipo de fila de exame de sangue ----------
+export type LabOrcamentoFila = {
+  id: number;
+  competencia: string;
+  tipo_fila_id: number;
+  tipo_fila_nome: string;
+  teto_mensal: number;
+  valor_consumido: number;
+  saldo_disponivel: number;
+  percentual_consumido: number;
+  observacoes: string;
+  atualizado_por: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+  configurado: boolean;
+};
+
+export const labObterOrcamentoFila = (params: {
+  competencia: string;
+  tipo_fila_id: number;
+}) =>
+  api
+    .get<LabOrcamentoFila>("/api/lab/orcamentos-fila", { params })
+    .then((r) => mapOrcamentoFila(r.data));
+
+export const labDefinirOrcamentoFila = (p: {
+  competencia: string;
+  tipo_fila_id: number;
+  teto_mensal: number;
+  observacoes?: string;
+}) =>
+  api
+    .post<LabOrcamentoFila>("/api/lab/orcamentos-fila", p)
+    .then((r) => mapOrcamentoFila(r.data));
+
+// O backend serializa Decimal como string (preservação exata de centavos).
+// A UI converte para number apenas na borda, sem fazer aritmética financeira.
+function mapOrcamentoFila(o: any): LabOrcamentoFila {
+  return {
+    ...o,
+    teto_mensal: Number(o?.teto_mensal ?? 0),
+    valor_consumido: Number(o?.valor_consumido ?? 0),
+    saldo_disponivel: Number(o?.saldo_disponivel ?? 0),
+    percentual_consumido: Number(o?.percentual_consumido ?? 0),
+  };
+}
 
 export const labListarFilasLiberacao = () =>
   api.get<LabFilaLiberacao[]>("/api/lab/filas-liberacao").then((r) => r.data);
@@ -6627,6 +6763,98 @@ export async function atualizarProducaoAmbulatorial(
 
 export async function excluirProducaoAmbulatorial(id: number): Promise<void> {
   await api.delete(`/api/v1/producoes-ambulatoriais/${id}`);
+}
+
+// ---------- Comprovante Formal de Produção Ambulatorial ----------
+export interface ProducaoComprovanteItem {
+  sequencial: number;
+  producao_id: number;
+  data_atendimento: string;
+  hora_atendimento: string;
+  procedimento_codigo: string;
+  procedimento_nome: string;
+  instrumento_registro: string;
+  paciente_nome: string;
+  paciente_cns: string;
+  paciente_cpf: string;
+  paciente_data_nascimento?: string | null;
+  paciente_idade?: number | null;
+  paciente_sexo?: string;
+  paciente_municipio_ibge?: string;
+  cid10?: string;
+  carater_atendimento?: string;
+  quantidade: number;
+  valor_unitario?: number;
+  valor_total?: number;
+  status: string;
+  cbo_codigo?: string;
+  unidade_nome?: string;
+  unidade_cnes?: string;
+  equipe_ine?: string;
+}
+
+export interface ProducaoComprovanteResumo {
+  procedimento_codigo: string;
+  procedimento_nome: string;
+  instrumento_registro: string;
+  lancamentos: number;
+  quantidade: number;
+}
+
+export interface ProducaoComprovanteProfissional {
+  municipio: string;
+  uf: string;
+  secretaria: string;
+  brasao_url: string;
+  medico_id: number;
+  profissional_nome: string;
+  profissional_cns: string;
+  profissional_cbo: string;
+  profissional_cbo_descricao: string;
+  profissional_especialidade: string;
+  conselho_tipo: string;
+  conselho_numero: string;
+  conselho_uf: string;
+  unidade_nome: string;
+  unidade_cnes: string;
+  equipe_nome: string;
+  equipe_ine: string;
+  competencia: string;
+  data_inicio: string;
+  data_fim: string;
+  data_referencia?: string | null;
+  tipo_periodo: string;
+  periodo_label: string;
+  emitido_em: string;
+  emitido_por: string;
+  codigo_verificador: string;
+  hash_verificador: string;
+  itens: ProducaoComprovanteItem[];
+  resumo_procedimentos: ProducaoComprovanteResumo[];
+  total_lancamentos: number;
+  total_procedimentos: number;
+  total_valor: number;
+  observacoes: string;
+}
+
+export interface ProducaoComprovanteParams {
+  competencia?: string;
+  data?: string;
+  data_inicio?: string;
+  data_fim?: string;
+  medico_id?: number;
+  unidade_saude_id?: number;
+  ids?: number[];
+}
+
+export async function obterComprovanteProducaoProfissional(
+  params: ProducaoComprovanteParams
+): Promise<ProducaoComprovanteProfissional> {
+  const { data } = await api.get<ProducaoComprovanteProfissional>(
+    "/api/v1/producoes-ambulatoriais/comprovante-profissional",
+    { params, paramsSerializer: { indexes: null } }
+  );
+  return data;
 }
 
 export async function buscarProcedimentosSigtapProducao(

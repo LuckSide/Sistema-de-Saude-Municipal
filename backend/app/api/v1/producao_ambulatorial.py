@@ -17,8 +17,10 @@ from app.schemas.producao_ambulatorial import (
     ProducaoAmbulatorialLoteCreate,
     ProducaoAmbulatorialOut,
     ProducaoAmbulatorialUpdate,
+    ProducaoComprovanteProfissional,
     ResumoCompetenciaOut,
 )
+from app.services.producao_comprovante_service import montar_comprovante_profissional
 from app.services.producao_service import (
     atualizar_producao,
     calcular_idade_em_anos,
@@ -69,6 +71,103 @@ def _resolver_medico_id_escopo(
     if exigir and not medico_id_informado:
         raise HTTPException(status_code=422, detail="Informe o profissional executante.")
     return int(medico_id_informado) if medico_id_informado else None
+
+
+# Telas de gestão autorizadas a emitir comprovante de outro profissional.
+_TELAS_GESTAO_COMPROVANTE = frozenset(
+    {
+        "usuarios",
+        "cfg_geral",
+        "faturamento_bpa",
+        "tfd_faturamento",
+        "lab_faturamento",
+    }
+)
+
+
+def _eh_gestor_comprovante(user: User) -> bool:
+    """Gestores do faturamento/administração podem emitir para qualquer profissional."""
+    if getattr(user, "is_superuser", False):
+        return True
+    return bool(set(telas_list(user)) & _TELAS_GESTAO_COMPROVANTE)
+
+
+def _resolver_medico_id_comprovante(ator: User, medico_id_informado: int | None) -> int:
+    """Escopo estrito do comprovante: profissional só emite o próprio relatório.
+
+    Gestores (superuser ou telas de faturamento/administração) precisam informar
+    explicitamente o profissional. Não reaproveita ``_eh_admin_producao`` para
+    não alterar o comportamento dos demais endpoints.
+    """
+    if _eh_gestor_comprovante(ator):
+        if medico_id_informado:
+            return int(medico_id_informado)
+        # Gestor que também é profissional vinculado pode emitir o próprio
+        # relatório sem repetir o medico_id; para terceiros, é obrigatório.
+        mid_gestor = getattr(ator, "medico_id", None)
+        if mid_gestor:
+            return int(mid_gestor)
+        raise HTTPException(
+            status_code=422,
+            detail="Informe o profissional (medico_id) para emitir o comprovante.",
+        )
+
+    mid = getattr(ator, "medico_id", None)
+    if not mid:
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: o usuário não está vinculado a um profissional de saúde.",
+        )
+    if medico_id_informado is not None and int(medico_id_informado) != int(mid):
+        raise HTTPException(
+            status_code=403,
+            detail="Acesso negado: o profissional autenticado só pode emitir o próprio comprovante.",
+        )
+    return int(mid)
+
+
+@router.get(
+    "/comprovante-profissional",
+    response_model=ProducaoComprovanteProfissional,
+)
+def obter_comprovante_producao_profissional(
+    competencia: str | None = Query(
+        default=None, description="Competência no formato AAAAMM"
+    ),
+    data: date | None = Query(default=None, description="Dia específico do atendimento"),
+    data_inicio: date | None = Query(default=None, description="Data inicial do período"),
+    data_fim: date | None = Query(default=None, description="Data final do período"),
+    ids: list[int] | None = Query(
+        default=None,
+        description="IDs de lançamentos recém-criados (impressão imediata)",
+    ),
+    medico_id: int | None = Query(
+        default=None,
+        description="Profissional executante (obrigatório para gestores)",
+    ),
+    unidade_saude_id: int | None = Query(
+        default=None, description="Filtro opcional por unidade de saúde"
+    ),
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Emite o comprovante formal de produção de um profissional.
+
+    O profissional autenticado só acessa a própria produção; gestores de
+    faturamento/administração precisam informar ``medico_id`` explicitamente.
+    """
+    medico_id_eff = _resolver_medico_id_comprovante(ator, medico_id)
+    return montar_comprovante_profissional(
+        db,
+        ator,
+        medico_id=medico_id_eff,
+        competencia=competencia,
+        data=data,
+        data_inicio=data_inicio,
+        data_fim=data_fim,
+        ids=ids,
+        unidade_saude_id=unidade_saude_id,
+    )
 
 
 @router.get("/meu-perfil-profissional", response_model=dict[str, Any])

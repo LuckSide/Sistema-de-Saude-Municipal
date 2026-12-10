@@ -16,12 +16,20 @@ from app.models.lab_fase6 import (
     LabFeriadoBloqueio,
     LabPedidoAjuste,
     LabTipoMarcacaoDireta,
+    LabVagaFila,
     SolicitacaoMestre,
     VagaLab,
 )
 from app.models.tfd import Paciente
 from app.services.geradores import gerar_prontuario_aleatorio, gerar_protocolo_lab_aleatorio
 from app.services.lab_preparo import determinar_preparo, obter_preparo_exame
+from app.services.lab_vagas_fila_service import (
+    avaliar_dia,
+    contar_agendados_fila,
+    feriados_do_mes,
+    obter_vaga_fila,
+    ocupar_vaga_fila,
+)
 
 LABS_PADRAO = ["Municipal", "Santa Casa", "Terceirizado"]
 
@@ -145,14 +153,25 @@ def vaga_livre(
 
 
 def garantir_vaga_fila(
-    db: Session, laboratorio_id: int, data: date, quantidade: int = 1
-) -> VagaLab:
+    db: Session,
+    laboratorio_id: int,
+    data: date,
+    quantidade: int = 1,
+    tipo_fila_id: int | None = None,
+) -> VagaLab | None:
     """Abre/amplia automaticamente a cota de fila para a marcação.
 
     A abertura manual de vagas é exclusiva do agendamento direto. Quando um
     pedido da fila de espera é marcado (individual ou em lote), esta rotina
     cria a vaga do dia ou amplia a cota de fila na mesma transação, com lock
     pessimista, e devolve a vaga para que ``ocupar_vaga`` a preencha.
+
+    Quando existe cota própria da fila em ``LabVagaFila`` para
+    ``laboratorio + data + tipo_fila_id``, ela é a fonte de verdade: o dia é
+    validado (fim de semana, feriado/bloqueio, funcionamento do laboratório e
+    data passada) e a capacidade é conferida. Nesse caso devolve ``None`` para
+    o chamador consumir a cota com ``ocupar_vaga_fila``. Sem cota própria da
+    fila, o caminho legado em ``VagaLab`` é preservado.
     """
     if data < hoje_local():
         raise HTTPException(
@@ -160,6 +179,37 @@ def garantir_vaga_fila(
             "Dia passado: as vagas de laboratório foram encerradas. "
             "Escolha hoje ou uma data futura.",
         )
+    if tipo_fila_id:
+        vaga_fila = obter_vaga_fila(
+            db, laboratorio_id, data, int(tipo_fila_id), lock=True
+        )
+        if vaga_fila is not None:
+            laboratorio = db.get(Laboratorio, laboratorio_id)
+            feriados = feriados_do_mes(db, data, data, laboratorio_id)
+            avaliacao = avaliar_dia(
+                db, laboratorio, data, feriados_por_dia=feriados
+            )
+            if not avaliacao["valido"]:
+                raise HTTPException(
+                    400,
+                    f"Data indisponível para a fila de exames em "
+                    f"{data.strftime('%d/%m/%Y')}: {avaliacao['motivo_bloqueio']}",
+                )
+            quantidade = max(1, int(quantidade or 1))
+            ocupadas = max(
+                int(vaga_fila.vagas_ocupadas or 0),
+                contar_agendados_fila(db, laboratorio_id, data, int(tipo_fila_id)),
+            )
+            disponiveis = max(0, int(vaga_fila.vagas_totais or 0) - ocupadas)
+            if disponiveis < quantidade:
+                raise HTTPException(
+                    400,
+                    f"Sem vaga livre da fila em {data.strftime('%d/%m/%Y')} "
+                    f"para este laboratório (disponíveis: {disponiveis}, "
+                    f"solicitadas: {quantidade}).",
+                )
+            return None
+
     quantidade = max(1, int(quantidade or 1))
     vaga = db.exec(
         select(VagaLab)
@@ -349,37 +399,66 @@ def criar_solicitacao_mestre(
             raise HTTPException(400, "Fila já agendada/cancelada")
 
     # Marcação individual originada da fila de exames de sangue também respeita
-    # a verba mensal definida na tela de orçamento/liberação.
+    # a verba mensal. Se a fila tem teto próprio em ``LabOrcamentoFila``, o
+    # saldo é isolado por tipo de fila; caso contrário, aplica o teto legado
+    # compartilhado da competência.
     if origem_fila_id:
         from app.models.lab_fase6 import LabOrcamentoMensal
         from app.services.lab_lote_service import consumo_orcamento_competencia
+        from app.services.lab_orcamento_fila_service import (
+            saldo_disponivel_fila,
+            validar_saldo_fila,
+        )
         from app.services.marcacao_direta_service import valor_estimado_itens
 
         competencia = data_agendada.strftime("%Y-%m")
-        orc = db.exec(
-            select(LabOrcamentoMensal)
-            .where(LabOrcamentoMensal.competencia == competencia)
-            .with_for_update()
-        ).first()
-        if orc:
+        tipo_fila_budget = getattr(fila, "fila_id", None)
+        saldo_fila = (
+            saldo_disponivel_fila(
+                db, competencia, int(tipo_fila_budget), lock=True
+            )
+            if tipo_fila_budget
+            else None
+        )
+        if saldo_fila is not None:
             valor_estimado_fila = valor_estimado_itens(
                 db, laboratorio_id, data_agendada, totais
             )
-            consumido = consumo_orcamento_competencia(db, competencia)
-            saldo = round(float(orc.teto_mensal) - consumido, 2)
-            if float(valor_estimado_fila) > saldo + 0.01:
-                raise HTTPException(
-                    400,
-                    f"Verba mensal de exames de sangue insuficiente para {competencia}. "
-                    f"Saldo disponível: R$ {max(0.0, saldo):,.2f}; "
-                    f"valor deste pedido: R$ {float(valor_estimado_fila):,.2f}. "
-                    "Ajuste a verba na tela de Orçamento e Liberação de Exames de Sangue.",
+            validar_saldo_fila(
+                db, competencia, int(tipo_fila_budget), valor_estimado_fila
+            )
+        else:
+            orc = db.exec(
+                select(LabOrcamentoMensal)
+                .where(LabOrcamentoMensal.competencia == competencia)
+                .with_for_update()
+            ).first()
+            if orc:
+                valor_estimado_fila = valor_estimado_itens(
+                    db, laboratorio_id, data_agendada, totais
                 )
+                consumido = consumo_orcamento_competencia(db, competencia)
+                saldo = round(float(orc.teto_mensal) - consumido, 2)
+                if float(valor_estimado_fila) > saldo + 0.01:
+                    raise HTTPException(
+                        400,
+                        f"Verba mensal de exames de sangue insuficiente para {competencia}. "
+                        f"Saldo disponível: R$ {max(0.0, saldo):,.2f}; "
+                        f"valor deste pedido: R$ {float(valor_estimado_fila):,.2f}. "
+                        "Ajuste a verba na tela de Orçamento e Liberação de Exames de Sangue.",
+                    )
 
     origem_vaga = "fila" if origem_fila_id else "direta"
     if origem_fila_id:
-        # Fila de espera: abre/amplia automaticamente a cota de fila.
-        vaga = garantir_vaga_fila(db, laboratorio_id, data_agendada, 1)
+        # Fila de espera: abre/amplia automaticamente a cota de fila, ou usa a
+        # cota própria do dia/tipo de fila quando existir.
+        vaga = garantir_vaga_fila(
+            db,
+            laboratorio_id,
+            data_agendada,
+            1,
+            tipo_fila_id=getattr(fila, "fila_id", None),
+        )
     else:
         vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
 
@@ -505,7 +584,18 @@ def criar_solicitacao_mestre(
                 )
             )
         db.flush()
-        ocupar_vaga(db, vaga.id, origem=origem_vaga)
+        if vaga is not None:
+            ocupar_vaga(db, vaga.id, origem=origem_vaga)
+        elif fila is not None:
+            # Cota própria da fila no dia: abate e valida o limite no mesmo
+            # UPDATE atômico, mantendo o comportamento transacional.
+            ocupar_vaga_fila(
+                db,
+                laboratorio_id,
+                data_agendada,
+                getattr(fila, "fila_id", None),
+                1,
+            )
         if fila:
             fila.status = "agendado"
             if hasattr(fila, "solicitacao_mestre_id"):
@@ -1143,8 +1233,11 @@ def agendar_lote_fila(
 
     # Reserva, em uma única operação com lock, a cota de fila necessária para
     # todo o lote. Cada criação abaixo continua atômica e abastece a vaga.
-    validas = [
-        int(f.id)
+    # Quando alguma fila do lote tem cota própria por data em ``LabVagaFila``,
+    # a reserva agregada legada é dispensada: cada ``criar_solicitacao_mestre``
+    # consome a cota da sua própria fila.
+    filas_validas = [
+        f
         for f in db.exec(
             select(FilaPsf).where(
                 FilaPsf.id.in_(fila_ids),
@@ -1153,8 +1246,27 @@ def agendar_lote_fila(
         ).all()
         if f.id is not None
     ]
+    validas = [int(f.id) for f in filas_validas]
     if validas:
-        garantir_vaga_fila(db, laboratorio_id, data_agendada, len(validas))
+        fila_tipos = {
+            int(f.fila_id) for f in filas_validas if getattr(f, "fila_id", None)
+        }
+        tem_cota_por_fila = False
+        if fila_tipos:
+            tem_cota_por_fila = (
+                db.exec(
+                    select(LabVagaFila.id)
+                    .where(
+                        LabVagaFila.laboratorio_id == laboratorio_id,
+                        LabVagaFila.data == data_agendada,
+                        LabVagaFila.tipo_fila_id.in_(fila_tipos),
+                    )
+                    .limit(1)
+                ).first()
+                is not None
+            )
+        if not tem_cota_por_fila:
+            garantir_vaga_fila(db, laboratorio_id, data_agendada, len(validas))
 
     agendados: list[SolicitacaoMestre] = []
     for fid in fila_ids:

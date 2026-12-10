@@ -2428,10 +2428,12 @@ TABELAS_LIMPEZA_PERMITIDAS: frozenset[str] = frozenset({
     "lab_solicitacoes",
     "lab_feriados_bloqueios",
     "lab_vagas",
+    "lab_vagas_fila",
     "lab_faturamento_fechamentos",
     "lab_fpo_itens",
     "lab_fpo_competencias",
     "lab_orcamentos_mensais",
+    "lab_orcamentos_fila",
     # Oxigênio
     "oxigenio_trocas_historico",
     "oxigenio_emprestimo_itens",
@@ -3064,13 +3066,14 @@ def preview_limpeza_massa(
                 tabelas_alvo.append("lab_lote_itens")
             tabelas_alvo.append("lab_fila_psf")
         if incluir_vagas:
-            tabelas_alvo.extend(["lab_feriados_bloqueios", "lab_vagas"])
+            tabelas_alvo.extend(["lab_feriados_bloqueios", "lab_vagas", "lab_vagas_fila"])
         if incluir_faturamento:
             tabelas_alvo.extend([
                 "lab_faturamento_fechamentos",
                 "lab_fpo_itens",
                 "lab_fpo_competencias",
                 "lab_orcamentos_mensais",
+                "lab_orcamentos_fila",
             ])
 
         total += _registrar_tabelas_preview(db, tabs, tabelas_alvo, resumo_tabelas, detalhes)
@@ -3532,8 +3535,12 @@ def executar_limpeza_massa(
                     total_removidos += q_lotes
                 if "lab_vagas" in tabs and not incluir_vagas:
                     db.execute(text("UPDATE lab_vagas SET vagas_ocupadas = 0 WHERE vagas_ocupadas != 0"))
+                if "lab_vagas_fila" in tabs and not incluir_vagas:
+                    db.execute(text("UPDATE lab_vagas_fila SET vagas_ocupadas = 0 WHERE vagas_ocupadas != 0"))
                 if "lab_orcamentos_mensais" in tabs and not incluir_faturamento:
                     db.execute(text("UPDATE lab_orcamentos_mensais SET valor_consumido = 0 WHERE valor_consumido != 0"))
+                if "lab_orcamentos_fila" in tabs and not incluir_faturamento:
+                    db.execute(text("UPDATE lab_orcamentos_fila SET valor_consumido = 0 WHERE valor_consumido != 0"))
             elif incluir_fila:
                 if "lab_solic_mestre" in tabs:
                     db.execute(text("UPDATE lab_solic_mestre SET origem_fila_id = NULL WHERE origem_fila_id IS NOT NULL"))
@@ -3547,7 +3554,7 @@ def executar_limpeza_massa(
                     total_removidos += q_fila
 
             if incluir_vagas:
-                for tab in ("lab_feriados_bloqueios", "lab_vagas"):
+                for tab in ("lab_feriados_bloqueios", "lab_vagas", "lab_vagas_fila"):
                     q = _deletar_tabela_inteira(db, tabs, tab)
                     if q:
                         detalhes_execucao[tab] = q
@@ -3561,6 +3568,7 @@ def executar_limpeza_massa(
                     "lab_fpo_itens",
                     "lab_fpo_competencias",
                     "lab_orcamentos_mensais",
+                    "lab_orcamentos_fila",
                 ):
                     q = _deletar_tabela_inteira(db, tabs, tab)
                     if q:

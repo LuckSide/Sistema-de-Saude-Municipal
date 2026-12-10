@@ -10,6 +10,8 @@ class LaboratorioIn(BaseModel):
     ativo: bool = True
     responsavel_tecnico: str = Field(default="", max_length=120)
     horario_funcionamento: str = Field(default="", max_length=120)
+    # Dias de atendimento: "0,1,2,3,4" (0=segunda ... 6=domingo). Vazio = seg-sex.
+    dias_funcionamento_semana: str = Field(default="0,1,2,3,4", max_length=30)
     cnpj: str = Field(default="", max_length=18)
     cnes: str = Field(default="", max_length=10)
     telefone: str = Field(default="", max_length=25)
@@ -182,6 +184,102 @@ class VagaLoteMesMultiOut(BaseModel):
     total_mantidas_conflito: int = 0
     total_ignoradas_passado: int = 0
     total_mantidas_tipo: int = 0
+
+
+# ---------- Vagas por tipo de fila de exame de sangue ----------
+class LabVagaFilaLiberarDiaIn(BaseModel):
+    data: date
+    vagas: int = Field(ge=0, le=1000)
+
+
+class LabVagaFilaLiberarIn(BaseModel):
+    laboratorio_id: int
+    tipo_fila_id: int
+    dias: list[LabVagaFilaLiberarDiaIn] = Field(min_length=1, max_length=62)
+    # True soma ao total já liberado; False define o novo total do dia.
+    complementar: bool = False
+    observacoes: str = Field(default="", max_length=500)
+
+
+class LabVagaFilaLiberarDiaOut(BaseModel):
+    data: date
+    vagas_totais: int = 0
+    vagas_ocupadas: int = 0
+    vagas_disponiveis: int = 0
+    criado: bool = False
+    atualizado: bool = False
+    ignorado: bool = False
+    motivo: str = ""
+
+
+class LabVagaFilaLiberarOut(BaseModel):
+    laboratorio_id: int
+    laboratorio_nome: str = ""
+    tipo_fila_id: int
+    tipo_fila_nome: str = ""
+    dias: list[LabVagaFilaLiberarDiaOut] = Field(default_factory=list)
+    total_liberadas: int = 0
+    total_atualizadas: int = 0
+    total_ignoradas: int = 0
+
+
+class LabCalendarioDiaOut(BaseModel):
+    data: date
+    dia_semana: str = ""
+    dia_semana_num: int = 0
+    fim_semana: bool = False
+    feriado: bool = False
+    feriado_bloqueante: bool = False
+    feriado_descricao: str = ""
+    feriado_id: int | None = None
+    laboratorio_funciona: bool = True
+    passado: bool = False
+    valido: bool = False
+    motivo_bloqueio: str = ""
+    vagas_totais: int = 0
+    vagas_ocupadas: int = 0
+    vagas_disponiveis: int = 0
+    vagas_padrao_dia: int | None = None
+    vaga_fila_id: int | None = None
+    tem_agendamentos: bool = False
+    agendados: int = 0
+
+
+class LabCalendarioFilaOut(BaseModel):
+    mes: str
+    laboratorio_id: int | None = None
+    laboratorio_nome: str = ""
+    tipo_fila_id: int | None = None
+    tipo_fila_nome: str = ""
+    vagas_padrao_dia: int | None = None
+    dias: list[LabCalendarioDiaOut] = Field(default_factory=list)
+    total_liberadas: int = 0
+    total_ocupadas: int = 0
+    total_disponiveis: int = 0
+
+
+class LabOrcamentoFilaIn(BaseModel):
+    competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    tipo_fila_id: int
+    teto_mensal: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    observacoes: str = Field(default="", max_length=500)
+
+
+class LabOrcamentoFilaOut(BaseModel):
+    id: int
+    competencia: str
+    tipo_fila_id: int
+    tipo_fila_nome: str = ""
+    teto_mensal: Decimal = Decimal("0.00")
+    valor_consumido: Decimal = Decimal("0.00")
+    saldo_disponivel: Decimal = Decimal("0.00")
+    percentual_consumido: float = 0.0
+    observacoes: str = ""
+    atualizado_por: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    # False = ainda não há teto próprio; a tela deve sinalizar o fallback legado.
+    configurado: bool = True
 
 
 # ---------- Feriados e Bloqueios ----------

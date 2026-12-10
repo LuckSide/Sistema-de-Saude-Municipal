@@ -48,6 +48,7 @@ from app.schemas.lab_fase6 import (
     FeriadosNacionaisIn,
     FeriadosNacionaisOut,
     LabAuditoriaItemOut,
+    LabCalendarioFilaOut,
     LabConferenciaResultadoOut,
     LabDecisaoSecretariaIn,
     LabExameItemMatch,
@@ -56,6 +57,8 @@ from app.schemas.lab_fase6 import (
     LabJustificativaIn,
     LaboratorioIn,
     LaboratorioOut,
+    LabOrcamentoFilaIn,
+    LabOrcamentoFilaOut,
     LabTipoMarcacaoContextoOut,
     LabTipoMarcacaoDiretaIn,
     LabTipoMarcacaoDiretaOut,
@@ -80,6 +83,8 @@ from app.schemas.lab_fase6 import (
     VagaLoteMesMultiOut,
     VagaLoteMesOut,
     VagaOut,
+    LabVagaFilaLiberarIn,
+    LabVagaFilaLiberarOut,
     VerificarDuplicidadeLabOut,
 )
 from app.services.pdf_laudo_matcher import (
@@ -112,6 +117,12 @@ from app.services.lab_fase6 import (
     remover_item_solicitacao,
     snapshot_itens_pedido,
     vaga_encerrada,
+)
+from app.services.lab_vagas_fila_service import (
+    calendario_fila,
+    liberar_vagas_fila,
+    normalizar_dias_funcionamento as _normalizar_dias_funcionamento,
+    remover_vagas_fila,
 )
 
 router = APIRouter()
@@ -181,6 +192,7 @@ def criar_lab(
         ativo=data.ativo,
         responsavel_tecnico=(data.responsavel_tecnico or "").strip(),
         horario_funcionamento=(data.horario_funcionamento or "").strip(),
+        dias_funcionamento_semana=_normalizar_dias_funcionamento(data.dias_funcionamento_semana),
         cnpj=(data.cnpj or "").strip(),
         cnes=(data.cnes or "").strip(),
         telefone=(data.telefone or "").strip(),
@@ -266,6 +278,10 @@ def atualizar_lab(
     lab.ativo = data.ativo
     lab.responsavel_tecnico = (data.responsavel_tecnico or "").strip()
     lab.horario_funcionamento = (data.horario_funcionamento or "").strip()
+    if "dias_funcionamento_semana" in getattr(data, "model_fields_set", set()):
+        lab.dias_funcionamento_semana = _normalizar_dias_funcionamento(
+            data.dias_funcionamento_semana
+        )
     lab.cnpj = (data.cnpj or "").strip()
     lab.cnes = (data.cnes or "").strip()
     lab.telefone = (data.telefone or "").strip()
@@ -888,6 +904,81 @@ def grade_vagas(
 
     out.sort(key=lambda x: x["data"])
     return out
+
+
+# ---------- Vagas por data, por tipo de fila de exame de sangue ----------
+class LabVagaFilaRemoverIn(BaseModel):
+    laboratorio_id: int
+    tipo_fila_id: int
+    datas: list[date] = Field(min_length=1, max_length=62)
+
+
+@router.get("/vagas/calendario", response_model=LabCalendarioFilaOut)
+def calendario_vagas_fila(
+    month: str = Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    laboratorio_id: int | None = None,
+    tipo_fila_id: int | None = None,
+    db: Session = Depends(get_db),
+    _=Depends(get_current_user),
+):
+    """Calendário diário de vagas da fila de exames por laboratório.
+
+    Reporta todos os dias do mês: fim de semana, feriado/bloqueio (global ou
+    do laboratório), funcionamento do laboratório, dia passado, validade e a
+    capacidade da fila (cota própria em ``LabVagaFila`` ou fallback legado).
+    """
+    return LabCalendarioFilaOut(
+        **calendario_fila(db, month, laboratorio_id, tipo_fila_id)
+    )
+
+
+@router.post("/vagas/fila/liberar", response_model=LabVagaFilaLiberarOut)
+def liberar_vagas_fila_por_data(
+    data: LabVagaFilaLiberarIn,
+    db: Session = Depends(get_db),
+    user=Depends(need_any_perm("lab_agenda", "lab_vagas", acoes=("criar",))),
+):
+    """Libera/redefine cotas diárias da fila em uma única transação atômica.
+
+    Dias inválidos (fim de semana, feriado/bloqueio, laboratório fechado no dia
+    da semana ou data passada) são devolvidos como ``ignorado`` com o motivo,
+    sem impedir a gravação dos demais dias válidos do mesmo lote.
+    """
+    usuario = getattr(user, "nome", "") or getattr(user, "username", "") or ""
+    try:
+        resultado = liberar_vagas_fila(
+            db,
+            laboratorio_id=data.laboratorio_id,
+            tipo_fila_id=data.tipo_fila_id,
+            dias=[item.model_dump() for item in data.dias],
+            complementar=data.complementar,
+            usuario=usuario,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return LabVagaFilaLiberarOut(**resultado)
+
+
+@router.post("/vagas/fila/remover")
+def remover_vagas_fila_por_data(
+    data: LabVagaFilaRemoverIn,
+    db: Session = Depends(get_db),
+    _=Depends(
+        need_any_perm("lab_agenda", "lab_vagas", acoes=("excluir", "editar"))
+    ),
+):
+    """Remove cotas diárias da fila ainda sem ocupação, preservando as ocupadas."""
+    try:
+        resultado = remover_vagas_fila(
+            db, data.laboratorio_id, data.tipo_fila_id, data.datas
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return resultado
 
 
 def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:

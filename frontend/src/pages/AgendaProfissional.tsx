@@ -13,6 +13,7 @@ import {
   Layers,
   ListOrdered,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Settings,
@@ -37,6 +38,7 @@ import api, {
   listarAgendamentosProfissionais,
   marcarAgendamentoProfissional,
   msgErro,
+  obterComprovanteProducaoProfissional,
   recepcionarAgendamentoProfissional,
   type AgendaGradeSemanalResult,
   type AgendaProfissionalConfig,
@@ -46,12 +48,15 @@ import api, {
   type Medico,
   type Paciente,
   type ProcedimentoSigtapItem,
+  type ProducaoComprovanteParams,
+  type ProducaoComprovanteProfissional,
   type UnidadeSaude,
 } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 import { useConfirm } from "../components/ConfirmDialog";
 import Modal from "../components/ui/Modal";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
+import ComprovanteProducaoFormal from "../components/ComprovanteProducaoFormal";
 import AgendaProfissionalCalendario, {
   hojeISO,
   somaDias,
@@ -187,6 +192,13 @@ export default function AgendaProfissional() {
   // Modal de Ação Rápida Individual (ao clicar no calendário ou detalhes)
   const [agendamentoSel, setAgendamentoSel] = useState<AgendamentoProfissional | null>(null);
   const [recepcionandoId, setRecepcionandoId] = useState<number | null>(null);
+
+  // Comprovante Formal da Produção (impressão / PDF)
+  const [ultimaProducaoIds, setUltimaProducaoIds] = useState<number[]>([]);
+  const [comprovanteProducao, setComprovanteProducao] =
+    useState<ProducaoComprovanteProfissional | null>(null);
+  const [carregandoComprovante, setCarregandoComprovante] = useState<boolean>(false);
+  const [erroComprovante, setErroComprovante] = useState<string>("");
 
   // Modal Configuração Semanal da Agenda
   const [modalAgenda, setModalAgenda] = useState(false);
@@ -621,6 +633,7 @@ export default function AgendaProfissional() {
       });
       setResultadoGrade(r);
       setGradeDirty(false);
+      setUltimaProducaoIds([]);
       setOk(
         `Grade semanal gerada: ${r.dias_configurados} dia(s), ${r.criados} criado(s) e ${r.atualizados} atualizado(s).`,
       );
@@ -673,6 +686,7 @@ export default function AgendaProfissional() {
         observacoes: "",
       });
       setModalAgenda(false);
+      setUltimaProducaoIds([]);
       setOk("Agenda configurada com sucesso.");
       await carregar();
     } catch (e) {
@@ -692,6 +706,7 @@ export default function AgendaProfissional() {
     if (!okConf) return;
     try {
       await excluirAgendaProfissional(a.id);
+      setUltimaProducaoIds([]);
       setOk("Agenda desativada.");
       await carregar();
     } catch (e) {
@@ -758,6 +773,7 @@ export default function AgendaProfissional() {
         observacoes: obsMarc.trim(),
       });
       setModalMarcar(false);
+      setUltimaProducaoIds([]);
       setOk("Atendimento agendado com sucesso.");
       setDia(marcData);
       if (formato === "lista" && (marcData < dataInicio || marcData > dataFim)) {
@@ -772,10 +788,29 @@ export default function AgendaProfissional() {
     }
   }
 
+  async function abrirComprovante(params: ProducaoComprovanteParams) {
+    setCarregandoComprovante(true);
+    setErroComprovante("");
+    try {
+      const dados = await obterComprovanteProducaoProfissional(params);
+      setComprovanteProducao(dados);
+    } catch (e) {
+      const status = (e as { response?: { status?: number } })?.response?.status;
+      setErroComprovante(
+        status === 403
+          ? "Sem permissão para emitir a produção de outro profissional."
+          : msgErro(e, "Falha ao gerar o comprovante formal da produção.")
+      );
+    } finally {
+      setCarregandoComprovante(false);
+    }
+  }
+
   async function recepcionar(a: AgendamentoProfissional) {
     setRecepcionandoId(a.id);
     setErro("");
     setOk("");
+    setUltimaProducaoIds([]);
     try {
       const r = await recepcionarAgendamentoProfissional(a.id);
       setOk(
@@ -783,6 +818,7 @@ export default function AgendaProfissional() {
           ? "Atendimento confirmado. Este agendamento já constava na Produção BPA."
           : "Atendimento confirmado e lançado na Produção BPA",
       );
+      setUltimaProducaoIds(r.producao_id ? [r.producao_id] : []);
       setAgendamentoSel((prev) => (prev && prev.id === a.id ? r.agendamento : prev));
       await carregar();
       await carregarDisponibilidade();
@@ -824,6 +860,7 @@ export default function AgendaProfissional() {
     setErroCancelar("");
     try {
       const r = await cancelarAgendamentoProfissional(cancelando.id, motivo);
+      setUltimaProducaoIds([]);
       setOk(
         r.producao_estornada
           ? `Agendamento de ${cancelando.paciente_nome} cancelado. O lançamento BPA pendente foi estornado.`
@@ -851,6 +888,7 @@ export default function AgendaProfissional() {
     if (!okConf) return;
     try {
       const atualizado = await alterarStatusAgendamentoProfissional(a.id, status);
+      setUltimaProducaoIds([]);
       setOk(`Status de ${a.paciente_nome} atualizado para ${ROTULO_STATUS[status]}.`);
       setAgendamentoSel((prev) => (prev && prev.id === a.id ? atualizado : prev));
       await carregar();
@@ -885,6 +923,7 @@ export default function AgendaProfissional() {
     if (selMulti.length === 0) return;
     setSalvandoLote(true);
     setErroLote("");
+    setUltimaProducaoIds([]);
     try {
       const payload: {
         agendamento_ids: number[];
@@ -909,6 +948,7 @@ export default function AgendaProfissional() {
           processados?: number;
           atualizados?: number;
           total?: number;
+          producao_ids?: number[];
         }>("/api/v1/producoes-ambulatoriais/agendamentos-profissionais/recepcionar-lote", payload);
         const totalProc =
           resp.data?.total_recepcionados ??
@@ -917,16 +957,19 @@ export default function AgendaProfissional() {
           resp.data?.atualizados ??
           selMulti.length;
         setOk(`${totalProc} atendimento(s) recepcionado(s) e lançado(s) no BPA em lote.`);
+        setUltimaProducaoIds(resp.data?.producao_ids ?? []);
       } catch (err: unknown) {
         const status = (err as { response?: { status?: number } })?.response?.status;
         if (status === 404 || status === 405) {
           // Fallback sequencial caso o endpoint de lote ainda não esteja disponível
           let sucessos = 0;
           let falhas = 0;
+          const producaoIds: number[] = [];
           for (const id of selMulti) {
             try {
-              await recepcionarAgendamentoProfissional(id);
+              const r = await recepcionarAgendamentoProfissional(id);
               sucessos += 1;
+              if (r.producao_id) producaoIds.push(r.producao_id);
             } catch {
               falhas += 1;
             }
@@ -934,6 +977,7 @@ export default function AgendaProfissional() {
           if (sucessos === 0 && falhas > 0) {
             throw new Error("Nenhum atendimento pôde ser recepcionado.");
           }
+          setUltimaProducaoIds(producaoIds);
           setOk(
             falhas > 0
               ? `${sucessos} atendimento(s) recepcionado(s) no BPA (${falhas} falha(s)).`
@@ -1259,9 +1303,40 @@ export default function AgendaProfissional() {
         </div>
       )}
       {ok && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{ok}</span>
+          <span className="flex-1">{ok}</span>
+          {ultimaProducaoIds.length > 0 && (
+            <Button
+              size="sm"
+              onClick={() => void abrirComprovante({ ids: ultimaProducaoIds })}
+              disabled={carregandoComprovante}
+              className="!bg-teal !text-sus-950 font-bold"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              {carregandoComprovante ? "Gerando…" : "Imprimir Comprovante Formal"}
+            </Button>
+          )}
+        </div>
+      )}
+      {carregandoComprovante && (
+        <div className="flex items-center gap-2 rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-2 text-xs font-semibold text-teal">
+          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          Gerando o comprovante formal da produção…
+        </div>
+      )}
+      {erroComprovante && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{erroComprovante}</span>
+          <button
+            type="button"
+            onClick={() => setErroComprovante("")}
+            className="rounded-lg p-1 hover:bg-red-600/10"
+            title="Dispensar"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 
@@ -2403,6 +2478,13 @@ export default function AgendaProfissional() {
           </div>
         )}
       </Modal>
+
+      {comprovanteProducao && (
+        <ComprovanteProducaoFormal
+          dados={comprovanteProducao}
+          onClose={() => setComprovanteProducao(null)}
+        />
+      )}
     </div>
   );
 }

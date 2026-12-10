@@ -1470,9 +1470,10 @@ def processar_linhas(
                 status = "realizado"
                 status_lab = "realizado"
                 status_solic = "realizado"
-            elif eh_lab and any(k in f"{tipo_lab_label or ''} {unidade_nome or ''} {dest_raw or ''}".upper() for k in ("SECRETARIA", "PEDIATRIA", "PRÉ-NATAL", "PRE-NATAL", "CAPS")):
-                # Setores que não operam fila de espera PSF (Secretaria, Pediatria, Pré-Natal, CAPS).
+            elif eh_lab and any(k in f"{tipo_lab_label or ''} {unidade_nome or ''} {dest_raw or ''}".upper() for k in ("SECRETARIA", "PRÉ-NATAL", "PRE-NATAL", "CAPS")):
+                # Setores de marcação direta (Secretaria, Pré-Natal, CAPS).
                 # Pedidos sem agendamento futuro são cancelados na importação para não poluir a Fila PSF.
+                # Pediatria NÃO entra aqui: é fila de espera própria (EX. LAB. PEDIATRIA).
                 status = "cancelado"
                 status_lab = "cancelado"
                 status_solic = None

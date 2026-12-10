@@ -22,6 +22,9 @@ class Laboratorio(SQLModel, table=True):
     ativo: bool = Field(default=True, index=True)
     responsavel_tecnico: str = Field(default="", max_length=120)
     horario_funcionamento: str = Field(default="", max_length=120)
+    # Dias da semana em que o laboratório atende, no formato "0,1,2,3,4"
+    # (0=segunda ... 6=domingo). Aditivo: o padrão histórico é seg-sex.
+    dias_funcionamento_semana: str = Field(default="0,1,2,3,4", max_length=30)
     cnpj: str = Field(default="", max_length=18)
     cnes: str = Field(default="", max_length=10)
     telefone: str = Field(default="", max_length=25)
@@ -48,6 +51,42 @@ class VagaLab(SQLModel, table=True):
     # Nulo mantém o comportamento legado: a vaga aceita qualquer tipo direto.
     tipo_marcacao_direta_id: int | None = Field(
         default=None, foreign_key="lab_tipos_marcacao_direta.id", index=True
+    )
+
+
+class LabVagaFila(SQLModel, table=True):
+    """Cota diária de vagas por laboratório + tipo de fila de exame de sangue.
+
+    Tabela aditiva: convive com ``VagaLab`` (cotas de marcação direta/fila
+    legada). Quando existe uma linha para ``laboratorio_id + data +
+    tipo_fila_id``, ela é a fonte de verdade da capacidade daquela fila no dia.
+    Sem linha, o motor mantém o comportamento anterior (cota única da fila em
+    ``VagaLab``), garantindo compatibilidade retroativa.
+    """
+
+    __tablename__ = "lab_vagas_fila"
+    __table_args__ = (
+        UniqueConstraint(
+            "laboratorio_id",
+            "data",
+            "tipo_fila_id",
+            name="uq_lab_vaga_fila_lab_data_tipo",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    laboratorio_id: int = Field(foreign_key="lab_laboratorios.id", index=True)
+    tipo_fila_id: int = Field(foreign_key="tfd_tipos_fila.id", index=True)
+    tipo_fila_nome: str = Field(default="", max_length=80)
+    data: date = Field(sa_column=Column(Date, index=True))
+    vagas_totais: int = Field(default=0)
+    vagas_ocupadas: int = Field(default=0)
+    criado_por: str = Field(default="", max_length=120)
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
     )
 
 
@@ -191,6 +230,44 @@ class LabOrcamentoMensal(SQLModel, table=True):
     competencia: str = Field(max_length=7, index=True)  # Ex.: "2026-11" (AAAA-MM)
     teto_mensal: float = Field(default=0.0)
     valor_consumido: float = Field(default=0.0)
+    observacoes: str = Field(default="", max_length=500)
+    atualizado_por: str = Field(default="", max_length=120)
+    created_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+    updated_at: datetime = Field(
+        default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))
+    )
+
+
+class LabOrcamentoFila(SQLModel, table=True):
+    """Teto mensal independente por tipo de fila de exame de sangue.
+
+    Aditivo e opcional: quando existe uma linha para ``competencia +
+    tipo_fila_id``, o cálculo de saldo e a liberação usam esse teto isolado.
+    Sem linha, o sistema continua aplicando o teto compartilhado legado de
+    ``LabOrcamentoMensal`` (compatibilidade retroativa).
+    """
+
+    __tablename__ = "lab_orcamentos_fila"
+    __table_args__ = (
+        UniqueConstraint(
+            "competencia",
+            "tipo_fila_id",
+            name="uq_lab_orcamento_fila_competencia_tipo",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    competencia: str = Field(max_length=7, index=True)  # AAAA-MM
+    tipo_fila_id: int = Field(foreign_key="tfd_tipos_fila.id", index=True)
+    tipo_fila_nome: str = Field(default="", max_length=80)
+    teto_mensal: Decimal = Field(
+        default=Decimal("0.00"), sa_column=Column(Numeric(12, 2), nullable=False)
+    )
+    valor_consumido: Decimal = Field(
+        default=Decimal("0.00"), sa_column=Column(Numeric(12, 2), nullable=False)
+    )
     observacoes: str = Field(default="", max_length=500)
     atualizado_por: str = Field(default="", max_length=120)
     created_at: datetime = Field(

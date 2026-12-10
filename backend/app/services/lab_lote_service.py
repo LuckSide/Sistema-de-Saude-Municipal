@@ -21,8 +21,10 @@ from app.models.lab_fase6 import (
     LabLoteArtefato,
     LabLoteItem,
     LabLoteLiberacao,
+    LabOrcamentoFila,
     LabOrcamentoMensal,
     LabTipoMarcacaoDireta,
+    LabVagaFila,
     SolicitacaoMestre,
     VagaLab,
 )
@@ -44,7 +46,18 @@ from app.schemas.lab_fase6 import (
 )
 from app.services.export_xlsx import gerar_xlsx
 from app.services.geradores import obter_prontuario_real, gerar_protocolo_lab_aleatorio
+from app.services.lab_orcamento_fila_service import (
+    CENTAVO as CENTAVO_FILA,
+    consumo_orcamento_fila,
+    money as money_fila,
+    resumo_orcamento_fila,
+)
 from app.services.lab_preparo import determinar_preparo
+from app.services.lab_vagas_fila_service import (
+    avaliar_dia,
+    capacidade_fila_dia,
+    ocupar_vaga_fila,
+)
 
 
 # ==============================================================================
@@ -553,8 +566,14 @@ def _montar_slots(
     db: Session,
     laboratorios: list[Laboratorio],
     datas: list[date],
+    tipo_fila_id: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Cruza laboratórios e dias, devolvendo apenas combinações com vaga livre."""
+    """Cruza laboratórios e dias, devolvendo apenas combinações com vaga livre.
+
+    Quando ``tipo_fila_id`` é informado e existe cota própria da fila
+    (``LabVagaFila``) para o laboratório/dia, essa cota é a fonte de verdade da
+    capacidade. Sem cota própria, mantém-se a cota legada de ``VagaLab``.
+    """
     lab_ids = [int(lab.id) for lab in laboratorios if lab.id is not None]
     feriados = db.exec(
         select(LabFeriadoBloqueio).where(
@@ -594,6 +613,40 @@ def _montar_slots(
             if motivo_feriado:
                 ignorados.append(f"{d.strftime('%d/%m/%Y')} · {lab.nome} (Feriado: {motivo_feriado})")
                 continue
+
+            # Cota própria por fila tem precedência sobre a cota legada.
+            if tipo_fila_id is not None:
+                cap = capacidade_fila_dia(db, lab_id, d, int(tipo_fila_id))
+                if cap["configurada"]:
+                    # A cota própria só vale em dia útil, sem feriado bloqueante
+                    # e com o laboratório em funcionamento.
+                    avaliacao = avaliar_dia(db, lab, d)
+                    if not avaliacao["valido"]:
+                        ignorados.append(
+                            f"{d.strftime('%d/%m/%Y')} · {lab.nome} "
+                            f"({avaliacao['motivo_bloqueio']})"
+                        )
+                        continue
+                    livres = int(cap["vagas_disponiveis"])
+                    if livres <= 0:
+                        ignorados.append(
+                            f"{d.strftime('%d/%m/%Y')} · {lab.nome} (Vagas da fila esgotadas)"
+                        )
+                        continue
+                    slots.append(
+                        {
+                            "laboratorio_id": lab_id,
+                            "laboratorio_nome": lab.nome,
+                            "data": d,
+                            "capacidade": livres,
+                            "alocados": 0,
+                            "vagas_totais": int(cap["vagas_totais"]),
+                            "vagas_ocupadas": int(cap["vagas_ocupadas"]),
+                            "vaga": vagas_map.get((lab_id, d)),
+                        }
+                    )
+                    continue
+
             vaga = vagas_map.get((lab_id, d))
             if vaga is None:
                 ignorados.append(f"{d.strftime('%d/%m/%Y')} · {lab.nome} (Sem cota cadastrada)")
@@ -625,6 +678,7 @@ def _alocar_pacientes(
     datas: list[date],
     valor_limite: float,
     cache_procs: dict[int, SigtapProcedimento],
+    tipo_fila_id: int | None = None,
 ) -> dict[str, Any]:
     """Distribui os pacientes entre laboratórios e dias, equilibrando a ocupação.
 
@@ -633,7 +687,9 @@ def _alocar_pacientes(
     já alocados; quando um laboratório enche, o próximo passa a receber. Assim
     nenhum laboratório ultrapassa sua cota e a carga fica distribuída.
     """
-    slots, dias_ignorados = _montar_slots(db, laboratorios, datas)
+    slots, dias_ignorados = _montar_slots(
+        db, laboratorios, datas, tipo_fila_id=tipo_fila_id
+    )
     cache_custo: dict[tuple[int, date, tuple[int, ...]], tuple[float, list[LabLotePreviaProcedimento]]] = {}
     selecionados: list[dict[str, Any]] = []
     valor_total = 0.0
@@ -792,6 +848,11 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     _validar_laboratorios_tipo_fila(db, fila_liberacao, laboratorios)
 
     comp = dados.competencia.strip()
+    fila_tipo_id = (
+        int(fila_liberacao.id)
+        if fila_liberacao is not None and fila_liberacao.id is not None
+        else None
+    )
     orc = db.exec(
         select(LabOrcamentoMensal).where(LabOrcamentoMensal.competencia == comp)
     ).first()
@@ -799,18 +860,30 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
     consumido_atual = consumo_orcamento_competencia(db, comp) if orc else 0.0
     saldo_atual = max(0.0, round(teto_atual - consumido_atual, 2)) if orc else 0.0
 
+    # Teto próprio da fila (aditivo): quando configurado, substitui o teto
+    # compartilhado apenas no cálculo desta liberação. Sem linha, o
+    # comportamento legado de LabOrcamentoMensal é mantido integralmente.
+    resumo_fila: dict[str, Any] | None = None
+    if fila_tipo_id is not None:
+        resumo_fila = resumo_orcamento_fila(db, comp, fila_tipo_id)
+    fila_configurada = bool(resumo_fila and resumo_fila["configurado"])
+    if fila_configurada and resumo_fila is not None:
+        teto_atual = float(resumo_fila["teto_mensal"])
+        consumido_atual = float(resumo_fila["valor_consumido"])
+        saldo_atual = float(resumo_fila["saldo_disponivel"])
+
     motivos_bloqueio: list[str] = []
     bloqueado = False
 
     limite_efetivo = float(dados.valor_limite)
-    if orc and dados.valor_limite > saldo_atual + 0.01:
+    if (fila_configurada or orc) and dados.valor_limite > saldo_atual + 0.01:
         motivos_bloqueio.append(
             f"O valor solicitado (R$ {dados.valor_limite:,.2f}) excede o saldo "
             f"disponível no mês (R$ {saldo_atual:,.2f}). O cálculo será limitado ao saldo."
         )
         bloqueado = True
         limite_efetivo = min(limite_efetivo, saldo_atual)
-    if not orc:
+    if not orc and not fila_configurada:
         motivos_bloqueio.append(
             f"Nenhuma verba mensal definida para a competência {comp}. "
             "Defina o valor da verba antes de consolidar a liberação."
@@ -856,6 +929,7 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
         datas_brutas,
         limite_efetivo,
         cache_procs,
+        tipo_fila_id=fila_tipo_id,
     )
     selecionados = resultado["selecionados"]
     valor_acumulado = float(resultado["valor_total"])
@@ -989,7 +1063,11 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
             )
         )
 
-    saldo_apos = max(0.0, round(saldo_atual - valor_acumulado, 2)) if orc else 0.0
+    saldo_apos = (
+        max(0.0, round(saldo_atual - valor_acumulado, 2))
+        if (orc or fila_configurada)
+        else 0.0
+    )
 
     sugestao = ""
     if tem_deficit:
@@ -1218,6 +1296,11 @@ def consolidar_lote_atomico(
             raise HTTPException(400, "Médico solicitante do lote está inativo.")
 
     comp = dados.competencia.strip()
+    fila_tipo_id = (
+        int(fila_liberacao.id)
+        if fila_liberacao is not None and fila_liberacao.id is not None
+        else None
+    )
     datas_alvo = sorted({d for d in dados.datas_agendamento if d >= hoje_local()})
     alocacoes = list(dados.alocacoes_confirmadas or [])
     if alocacoes:
@@ -1238,13 +1321,42 @@ def consolidar_lote_atomico(
         fila_ids = list(dados.fila_ids_confirmados or [])
 
     try:
-        # 1. Lock pessimista na verba mensal
+        # 1. Lock pessimista na verba mensal compartilhada (legado).
         orc = db.exec(
             select(LabOrcamentoMensal)
             .where(LabOrcamentoMensal.competencia == comp)
             .with_for_update()
         ).first()
-        if orc:
+
+        # 1.1 Lock e validação do teto mensal próprio da fila (aditivo).
+        # Quando a fila tem teto próprio, ele substitui o teto compartilhado na
+        # validação (isolamento real); o legado segue apenas como registro.
+        config_fila: LabOrcamentoFila | None = None
+        if fila_tipo_id is not None:
+            config_fila = db.exec(
+                select(LabOrcamentoFila)
+                .where(
+                    LabOrcamentoFila.competencia == comp,
+                    LabOrcamentoFila.tipo_fila_id == fila_tipo_id,
+                )
+                .with_for_update()
+            ).first()
+            if config_fila is not None:
+                saldo_fila = money_fila(config_fila.teto_mensal) - consumo_orcamento_fila(
+                    db, comp, fila_tipo_id
+                )
+                saldo_fila = max(money_fila(0), saldo_fila)
+                if money_fila(dados.valor_solicitado) > saldo_fila + CENTAVO_FILA:
+                    raise HTTPException(
+                        400,
+                        "Saldo insuficiente no teto mensal desta fila. "
+                        f"Saldo disponível: R$ {saldo_fila:,.2f}, solicitado: "
+                        f"R$ {money_fila(dados.valor_solicitado):,.2f}. "
+                        "Ajuste o teto da fila na tela de Orçamento e Liberação de "
+                        "Exames de Sangue.",
+                    )
+
+        if orc and config_fila is None:
             saldo_livre = round(
                 float(orc.teto_mensal) - consumo_orcamento_competencia(db, comp), 2
             )
@@ -1265,6 +1377,18 @@ def consolidar_lote_atomico(
             .with_for_update()
         ).all()
         vagas_map = {(int(v.laboratorio_id), v.data): v for v in vagas_db}
+
+        # 2.1 Lock nas cotas diárias próprias da fila, quando existirem.
+        if fila_tipo_id is not None:
+            db.exec(
+                select(LabVagaFila)
+                .where(
+                    LabVagaFila.laboratorio_id.in_(list(lab_ids)),
+                    LabVagaFila.data.in_(datas_alvo),
+                    LabVagaFila.tipo_fila_id == fila_tipo_id,
+                )
+                .with_for_update()
+            ).all()
 
         # 3. Lock pessimista nos pedidos da fila
         if fila_ids:
@@ -1361,6 +1485,7 @@ def consolidar_lote_atomico(
                 datas_alvo,
                 float(dados.valor_solicitado),
                 cache_procs,
+                tipo_fila_id=fila_tipo_id,
             )
             for item in resultado_alocacao["selecionados"]:
                 f = item["fila"]
@@ -1393,7 +1518,7 @@ def consolidar_lote_atomico(
                 f"para este lote (R$ {dados.valor_solicitado:,.2f}).",
             )
 
-        if orc:
+        if orc and config_fila is None:
             saldo_livre = round(
                 float(orc.teto_mensal) - consumo_orcamento_competencia(db, comp), 2
             )
@@ -1402,6 +1527,20 @@ def consolidar_lote_atomico(
                     400,
                     f"Saldo orçamentário insuficiente. Saldo disponível: R$ {saldo_livre:,.2f}, "
                     f"solicitado: R$ {valor_acumulado:,.2f}.",
+                )
+
+        if config_fila is not None and fila_tipo_id is not None:
+            saldo_fila = money_fila(config_fila.teto_mensal) - consumo_orcamento_fila(
+                db, comp, fila_tipo_id
+            )
+            saldo_fila = max(money_fila(0), saldo_fila)
+            if money_fila(valor_acumulado) > saldo_fila + CENTAVO_FILA:
+                raise HTTPException(
+                    400,
+                    "O valor calculado para este lote excede o saldo do teto mensal "
+                    f"desta fila. Saldo disponível: R$ {saldo_fila:,.2f}, calculado: "
+                    f"R$ {money_fila(valor_acumulado):,.2f}. A transação foi cancelada "
+                    "sem alterações.",
                 )
 
         # 4. Confere vagas livres por laboratório/dia e feriados.
@@ -1419,6 +1558,7 @@ def consolidar_lote_atomico(
         feriados_lab = {(int(f.laboratorio_id), f.data) for f in feriados if f.laboratorio_id}
 
         alocacao_dia: dict[tuple[int, date], list[dict[str, Any]]] = {}
+        capacidade_fila_cache: dict[tuple[int, date], dict[str, Any]] = {}
         for item in selecionados:
             chave = (int(item["laboratorio_id"]), item["data_agendada"])
             alocacao_dia.setdefault(chave, []).append(item)
@@ -1428,6 +1568,29 @@ def consolidar_lote_atomico(
                     f"O dia {chave[1].strftime('%d/%m/%Y')} está bloqueado por feriado "
                     f"para o laboratório {labs_map[chave[0]].nome}.",
                 )
+            if fila_tipo_id is not None:
+                cap = capacidade_fila_cache.get(chave)
+                if cap is None:
+                    cap = capacidade_fila_dia(db, chave[0], chave[1], fila_tipo_id)
+                    capacidade_fila_cache[chave] = cap
+                if cap["configurada"]:
+                    avaliacao = avaliar_dia(db, labs_map[chave[0]], chave[1])
+                    if not avaliacao["valido"]:
+                        raise HTTPException(
+                            400,
+                            f"{chave[1].strftime('%d/%m/%Y')} indisponível para a fila no "
+                            f"laboratório {labs_map[chave[0]].nome}: "
+                            f"{avaliacao['motivo_bloqueio']}. A transação foi cancelada.",
+                        )
+                    disponiveis = int(cap["vagas_disponiveis"])
+                    if len(alocacao_dia[chave]) > disponiveis:
+                        raise HTTPException(
+                            400,
+                            f"Vagas insuficientes em {chave[1].strftime('%d/%m/%Y')} no laboratório "
+                            f"{labs_map[chave[0]].nome} (Livres: {disponiveis}, Necessárias: "
+                            f"{len(alocacao_dia[chave])}). A transação foi cancelada sem alterações.",
+                        )
+                    continue
             if chave not in vagas_map:
                 raise HTTPException(
                     400,
@@ -1620,11 +1783,23 @@ def consolidar_lote_atomico(
                         )
                     )
 
-                vg = vagas_map[(lab_id, dt_agenda)]
-                vg.vagas_ocupadas = (vg.vagas_ocupadas or 0) + 1
-                if (vg.vagas_diretas_totais or 0) + (vg.vagas_fila_totais or 0) > 0:
-                    vg.vagas_fila_ocupadas = (vg.vagas_fila_ocupadas or 0) + 1
-                db.add(vg)
+                consumiu_vaga_fila = False
+                if fila_tipo_id is not None:
+                    consumiu_vaga_fila = ocupar_vaga_fila(
+                        db, lab_id, dt_agenda, fila_tipo_id, 1
+                    )
+                if not consumiu_vaga_fila:
+                    vg = vagas_map.get((lab_id, dt_agenda))
+                    if vg is None:
+                        raise HTTPException(
+                            400,
+                            f"Não há cota de vagas para {labs_map[lab_id].nome} em "
+                            f"{dt_agenda.strftime('%d/%m/%Y')}.",
+                        )
+                    vg.vagas_ocupadas = (vg.vagas_ocupadas or 0) + 1
+                    if (vg.vagas_diretas_totais or 0) + (vg.vagas_fila_totais or 0) > 0:
+                        vg.vagas_fila_ocupadas = (vg.vagas_fila_ocupadas or 0) + 1
+                    db.add(vg)
 
                 f.status = "agendado"
                 f.lote_id = lote.id
@@ -1724,6 +1899,11 @@ def consolidar_lote_atomico(
             orc.valor_consumido = consumo_orcamento_competencia(db, comp)
             orc.updated_at = datetime.utcnow()
             db.add(orc)
+        if config_fila is not None and fila_tipo_id is not None:
+            db.flush()
+            config_fila.valor_consumido = consumo_orcamento_fila(db, comp, fila_tipo_id)
+            config_fila.updated_at = datetime.utcnow()
+            db.add(config_fila)
         for info in contratos_usados.values():
             contrato: LabContrato = info["contrato"]
             contrato.valor_total_gasto = round(

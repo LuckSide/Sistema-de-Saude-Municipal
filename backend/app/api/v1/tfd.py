@@ -7280,6 +7280,7 @@ def _formatar_tipo_out(db: Session, obj: TipoFila) -> TipoFilaOut:
         procedimentos_vinculados=getattr(obj, "procedimentos_vinculados", "") or "",
         medicos_permitidos=getattr(obj, "medicos_permitidos", "") or "",
         unidades_permitidas=getattr(obj, "unidades_permitidas", "") or "",
+        vagas_padrao_dia=getattr(obj, "vagas_padrao_dia", None),
         cbos_detalhes=detalhes,
         procedimentos_detalhes=_detalhes_exames_vinculados(db, proc_codigos),
     )
@@ -7384,6 +7385,7 @@ def criar_tipo(data: TipoFilaIn, db: Session = Depends(get_db), _=Depends(need_a
         procedimentos_vinculados=data.procedimentos_vinculados or "",
         medicos_permitidos=getattr(data, "medicos_permitidos", "") or "",
         unidades_permitidas=getattr(data, "unidades_permitidas", "") or "",
+        vagas_padrao_dia=getattr(data, "vagas_padrao_dia", None),
     )
     db.add(obj)
     db.commit()
@@ -7433,6 +7435,8 @@ def atualizar_tipo(tid: int, data: TipoFilaIn, db: Session = Depends(get_db), _=
         obj.medicos_permitidos = getattr(data, "medicos_permitidos", "") or ""
     if "unidades_permitidas" in enviados:
         obj.unidades_permitidas = getattr(data, "unidades_permitidas", "") or ""
+    if "vagas_padrao_dia" in enviados:
+        obj.vagas_padrao_dia = data.vagas_padrao_dia
     db.add(obj)
     db.commit()
     db.refresh(obj)

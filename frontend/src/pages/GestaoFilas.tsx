@@ -248,6 +248,7 @@ export default function GestaoFilas() {
     procedimentos_vinculados: [] as string[],
     medicos_permitidos: [] as number[],
     unidades_permitidas: [] as number[],
+    vagas_padrao_dia: "" as number | "",
   });
 
   // Campo auxiliar para adicionar CBO e catálogo completo de ocupações SIGTAP
@@ -412,6 +413,7 @@ export default function GestaoFilas() {
       procedimentos_vinculados: [],
       medicos_permitidos: [],
       unidades_permitidas: [],
+      vagas_padrao_dia: "",
     });
     setBuscaMedicoRegra("");
     setBuscaUnidadeRegra("");
@@ -446,6 +448,7 @@ export default function GestaoFilas() {
       procedimentos_vinculados: extrairCodigos(f.procedimentos_vinculados),
       medicos_permitidos: extrairIdsInteiros(f.medicos_permitidos),
       unidades_permitidas: extrairIdsInteiros(f.unidades_permitidas),
+      vagas_padrao_dia: f.vagas_padrao_dia ?? "",
     });
     setDetalhesExames(
       Object.fromEntries(
@@ -630,6 +633,7 @@ export default function GestaoFilas() {
             : "",
         medicos_permitidos: form.medicos_permitidos.length > 0 ? JSON.stringify(form.medicos_permitidos) : "",
         unidades_permitidas: form.unidades_permitidas.length > 0 ? JSON.stringify(form.unidades_permitidas) : "",
+        vagas_padrao_dia: form.vagas_padrao_dia === "" ? null : Number(form.vagas_padrao_dia),
       };
 
       if (filaEdicao) {
@@ -941,6 +945,15 @@ export default function GestaoFilas() {
                               {f.sinonimos.split(",").length > 3 ? "..." : ""}
                             </span>
                           )}
+                          {typeof f.vagas_padrao_dia === "number" && f.vagas_padrao_dia > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-bold text-teal-800"
+                              title="Padrão de vagas por dia sugerido no calendário de coletas"
+                            >
+                              <Activity className="h-2.5 w-2.5" />
+                              {f.vagas_padrao_dia} vagas/dia
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -1188,6 +1201,53 @@ export default function GestaoFilas() {
                     <Label htmlFor="modal-chk-ativo" className="text-xs font-medium cursor-pointer">
                       Tipo de Serviço Ativo para Lançamentos
                     </Label>
+                  </div>
+                </div>
+
+                {/* Padrão de vagas por dia — destaque para filas de exame de sangue */}
+                <div
+                  className={`rounded-xl border p-3 ${
+                    form.tipo_fila === "EXAME_LABORATORIAL"
+                      ? "border-teal-300 bg-white shadow-xs"
+                      : "border-sus-900/10 bg-white/70"
+                  }`}
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                    <div className="flex-1">
+                      <Label htmlFor="vagasPadraoDia" className="text-xs font-semibold">
+                        Padrão de Vagas por Dia{" "}
+                        {form.tipo_fila === "EXAME_LABORATORIAL" && (
+                          <span className="ml-1 rounded-full bg-teal/10 px-1.5 py-0.5 text-[10px] font-bold text-teal">
+                            Recomendado
+                          </span>
+                        )}
+                      </Label>
+                      <Input
+                        id="vagasPadraoDia"
+                        type="number"
+                        min={0}
+                        max={1000}
+                        step={1}
+                        value={form.vagas_padrao_dia}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            vagas_padrao_dia: (() => {
+                              if (e.target.value === "") return "";
+                              const n = Number(e.target.value);
+                              if (!Number.isFinite(n)) return form.vagas_padrao_dia;
+                              return Math.max(0, Math.min(1000, Math.trunc(n)));
+                            })(),
+                          })
+                        }
+                        placeholder="Ex: 25"
+                        className="mt-1 w-full text-xs sm:w-40"
+                      />
+                    </div>
+                    <p className="max-w-md text-[11px] text-ink/65">
+                      Usado para pré-preencher a liberação de vagas no calendário de coletas
+                      (ex.: Rotina 25, Hiperdia 15). Deixe vazio para não sugerir um padrão.
+                    </p>
                   </div>
                 </div>
               </div>

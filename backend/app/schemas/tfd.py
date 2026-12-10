@@ -714,6 +714,8 @@ class TipoFilaIn(BaseModel):
     procedimentos_vinculados: str = Field(default="", max_length=4000)
     medicos_permitidos: str = Field(default="", max_length=2000)
     unidades_permitidas: str = Field(default="", max_length=2000)
+    # Capacidade diária sugerida para filas de exame de sangue (aditivo).
+    vagas_padrao_dia: int | None = Field(default=None, ge=0, le=1000)
 
 
 class TipoFilaOut(TipoFilaIn):

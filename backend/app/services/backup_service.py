@@ -79,10 +79,12 @@ from app.models.lab_fase6 import (
     LabLoteArtefato,
     LabLoteItem,
     LabLoteLiberacao,
+    LabOrcamentoFila,
     LabOrcamentoMensal,
     LabPedidoAjuste,
     LabResultadoArquivo,
     Laboratorio,
+    LabVagaFila,
     SolicitacaoMestre,
     VagaLab,
 )
@@ -251,6 +253,8 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     LabTipoMarcacaoLaboratorio,
     LabTipoMarcacaoLimite,
     LabAlertaLimite,
+    LabOrcamentoFila,
+    LabVagaFila,
 ]
 
 MODELO_POR_TABELA: dict[str, type[SQLModel]] = {

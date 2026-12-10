@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -45,6 +46,8 @@ from app.schemas.lab_fase6 import (
     LabLotePreviaOut,
     LabOrcamentoIn,
     LabOrcamentoOut,
+    LabOrcamentoFilaIn,
+    LabOrcamentoFilaOut,
     PacienteGastosGeraisItemOut,
     PacienteGastosResumoOut,
 )
@@ -1260,6 +1263,78 @@ def api_listar_orcamentos(
     from app.services.lab_lote_service import listar_orcamentos
 
     return listar_orcamentos(db, ano=ano)
+
+
+@router.get("/orcamentos-fila", response_model=LabOrcamentoFilaOut)
+def api_obter_orcamento_fila(
+    competencia: str = Query(..., pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
+    tipo_fila_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+    _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+):
+    """Teto mensal próprio de um tipo de fila de exame de sangue.
+
+    Sem linha em ``lab_orcamentos_fila`` devolve ``configurado=False`` e zeros,
+    sinalizando à tela que a fila ainda usa o teto compartilhado legado.
+    """
+    from app.models.tfd import TipoFila
+    from app.services.lab_orcamento_fila_service import resumo_orcamento_fila
+
+    tipo = db.get(TipoFila, int(tipo_fila_id))
+    if tipo is None:
+        raise HTTPException(404, "Tipo de fila não encontrado.")
+
+    resumo = resumo_orcamento_fila(db, competencia, int(tipo_fila_id))
+    if not resumo["configurado"]:
+        return LabOrcamentoFilaOut(
+            id=0,
+            competencia=str(competencia).strip(),
+            tipo_fila_id=int(tipo_fila_id),
+            tipo_fila_nome=tipo.nome or "",
+            teto_mensal=Decimal("0.00"),
+            valor_consumido=resumo["valor_consumido"],
+            saldo_disponivel=Decimal("0.00"),
+            percentual_consumido=0.0,
+            observacoes="",
+            atualizado_por="",
+            created_at=None,
+            updated_at=None,
+            configurado=False,
+        )
+
+    config = resumo["config"]
+    return LabOrcamentoFilaOut(
+        id=int(config.id or 0),
+        competencia=config.competencia,
+        tipo_fila_id=int(config.tipo_fila_id),
+        tipo_fila_nome=config.tipo_fila_nome or tipo.nome or "",
+        teto_mensal=resumo["teto_mensal"],
+        valor_consumido=resumo["valor_consumido"],
+        saldo_disponivel=resumo["saldo_disponivel"],
+        percentual_consumido=resumo["percentual_consumido"],
+        observacoes=config.observacoes or "",
+        atualizado_por=config.atualizado_por or "",
+        created_at=config.created_at,
+        updated_at=config.updated_at,
+        configurado=True,
+    )
+
+
+@router.post("/orcamentos-fila", response_model=LabOrcamentoFilaOut, status_code=201)
+def api_definir_orcamento_fila(
+    dados: LabOrcamentoFilaIn,
+    db: Session = Depends(get_db),
+    ator=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios", acoes=("criar", "editar"))),
+):
+    """Define ou atualiza o teto mensal exclusivo de um tipo de fila."""
+    from app.services.lab_orcamento_fila_service import (
+        definir_orcamento_fila,
+        formatar_out,
+    )
+
+    usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Secretaria de Saúde"
+    config = definir_orcamento_fila(db, dados, usuario_nome=usuario_nome)
+    return formatar_out(db, config)
 
 
 @router.get("/orcamentos/{competencia}", response_model=LabOrcamentoOut)

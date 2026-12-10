@@ -698,12 +698,14 @@ def _init_db_impl() -> None:
         LabLoteItem,
         LabLoteLiberacao,
         LabOrcamentoMensal,
+        LabOrcamentoFila,
         Laboratorio,
         LabPedidoAjuste,
         LabResultadoArquivo,
         LabTipoMarcacaoDireta,
         LabTipoMarcacaoLaboratorio,
         LabTipoMarcacaoLimite,
+        LabVagaFila,
         SolicitacaoMestre,
         VagaLab,
     )
@@ -802,6 +804,46 @@ def _init_db_impl() -> None:
                 PerfilUsuarioTemplate.__table__.create(conn, checkfirst=True)
         except Exception:
             pass
+
+    # Migração aditiva/idempotente dos controles por tipo de fila de exame:
+    # tabelas novas + colunas de configuração. Nunca remove dados ou colunas.
+    with engine.begin() as conn:
+        try:
+            insp = inspect(conn)
+            tabelas = set(insp.get_table_names())
+            if "lab_vagas_fila" not in tabelas:
+                LabVagaFila.__table__.create(conn, checkfirst=True)
+            if "lab_orcamentos_fila" not in tabelas:
+                LabOrcamentoFila.__table__.create(conn, checkfirst=True)
+            try:
+                cols_tipo = {c["name"] for c in insp.get_columns("tfd_tipos_fila")}
+            except Exception:
+                cols_tipo = {"vagas_padrao_dia"}
+            if "vagas_padrao_dia" not in cols_tipo:
+                conn.execute(
+                    text("ALTER TABLE tfd_tipos_fila ADD COLUMN vagas_padrao_dia INTEGER")
+                )
+            try:
+                cols_lab = {c["name"] for c in insp.get_columns("lab_laboratorios")}
+            except Exception:
+                cols_lab = {"dias_funcionamento_semana"}
+            if "dias_funcionamento_semana" not in cols_lab:
+                conn.execute(
+                    text(
+                        "ALTER TABLE lab_laboratorios ADD COLUMN "
+                        "dias_funcionamento_semana VARCHAR(30) DEFAULT '0,1,2,3,4' NOT NULL"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "UPDATE lab_laboratorios SET dias_funcionamento_semana = '0,1,2,3,4' "
+                        "WHERE dias_funcionamento_semana IS NULL OR dias_funcionamento_semana = ''"
+                    )
+                )
+        except Exception as exc_fila:
+            _session_log.warning(
+                "Aviso DDL aditivo dos controles por fila: %s", exc_fila
+            )
 
     # Garante flag de troca obrigatória de senha (novos fluxos)
     from sqlalchemy import inspect, text

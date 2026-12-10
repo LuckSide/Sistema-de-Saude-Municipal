@@ -53,6 +53,34 @@ const vazio: Omit<Prestador, "id"> = {
   observacoes: "",
 };
 
+const DIAS_FUNCIONAMENTO_LAB = [
+  { valor: "0", rotulo: "Seg" },
+  { valor: "1", rotulo: "Ter" },
+  { valor: "2", rotulo: "Qua" },
+  { valor: "3", rotulo: "Qui" },
+  { valor: "4", rotulo: "Sex" },
+  { valor: "5", rotulo: "Sáb" },
+  { valor: "6", rotulo: "Dom" },
+];
+
+const DIAS_FUNCIONAMENTO_PADRAO = "0,1,2,3,4";
+
+function alternarDiaFuncionamento(dias: string, valor: string): string {
+  const conjunto = new Set((dias || "").split(",").map((d) => d.trim()).filter(Boolean));
+  if (conjunto.has(valor)) conjunto.delete(valor);
+  else conjunto.add(valor);
+  return Array.from(conjunto).sort().join(",");
+}
+
+function formatarDiasFuncionamento(dias: string | undefined): string {
+  if (!dias) return "Seg–Sex";
+  const rotulos = (dias || "")
+    .split(",")
+    .map((d) => DIAS_FUNCIONAMENTO_LAB.find((x) => x.valor === d.trim())?.rotulo)
+    .filter(Boolean);
+  return rotulos.length ? rotulos.join(", ") : "—";
+}
+
 export default function Prestadores() {
   const { notificarUndo } = useUndo();
   const { confirmar } = useConfirm();
@@ -81,6 +109,7 @@ export default function Prestadores() {
   const [labNome, setLabNome] = useState("");
   const [labResponsavelTecnico, setLabResponsavelTecnico] = useState("");
   const [labHorarioFuncionamento, setLabHorarioFuncionamento] = useState("07:00 às 17:00");
+  const [labDiasFuncionamento, setLabDiasFuncionamento] = useState(DIAS_FUNCIONAMENTO_PADRAO);
   const [labCnpj, setLabCnpj] = useState("");
   const [labCnes, setLabCnes] = useState("");
   const [labTelefone, setLabTelefone] = useState("");
@@ -98,6 +127,7 @@ export default function Prestadores() {
   const [labEditNome, setLabEditNome] = useState("");
   const [labEditResponsavel, setLabEditResponsavel] = useState("");
   const [labEditHorario, setLabEditHorario] = useState("");
+  const [labEditDiasFuncionamento, setLabEditDiasFuncionamento] = useState(DIAS_FUNCIONAMENTO_PADRAO);
   const [labEditCnpj, setLabEditCnpj] = useState("");
   const [labEditCnes, setLabEditCnes] = useState("");
   const [labEditTelefone, setLabEditTelefone] = useState("");
@@ -182,6 +212,7 @@ export default function Prestadores() {
         ativo: true,
         responsavel_tecnico: labResponsavelTecnico.trim(),
         horario_funcionamento: labHorarioFuncionamento.trim(),
+        dias_funcionamento_semana: labDiasFuncionamento,
         cnpj: labCnpj.trim(),
         cnes: labCnes.trim(),
         telefone: labTelefone.trim(),
@@ -190,6 +221,7 @@ export default function Prestadores() {
       });
       setLabNome("");
       setLabResponsavelTecnico("");
+      setLabDiasFuncionamento(DIAS_FUNCIONAMENTO_PADRAO);
       setLabCnpj("");
       setLabCnes("");
       setLabTelefone("");
@@ -212,6 +244,7 @@ export default function Prestadores() {
     setLabEditNome(l.nome);
     setLabEditResponsavel(l.responsavel_tecnico || "");
     setLabEditHorario(l.horario_funcionamento || "07:00 às 17:00");
+    setLabEditDiasFuncionamento(l.dias_funcionamento_semana || DIAS_FUNCIONAMENTO_PADRAO);
     setLabEditCnpj(l.cnpj || "");
     setLabEditCnes(l.cnes || "");
     setLabEditTelefone(l.telefone || "");
@@ -236,6 +269,7 @@ export default function Prestadores() {
         nome: labEditNome.trim(),
         responsavel_tecnico: labEditResponsavel.trim(),
         horario_funcionamento: labEditHorario.trim(),
+        dias_funcionamento_semana: labEditDiasFuncionamento,
         cnpj: labEditCnpj.trim(),
         cnes: labEditCnes.trim(),
         telefone: labEditTelefone.trim(),
@@ -864,6 +898,40 @@ export default function Prestadores() {
                 </div>
               </div>
 
+              <div className="rounded-xl border border-sus-900/10 bg-white p-3">
+                <Label className="text-[11px] font-bold">Dias de funcionamento</Label>
+                <p className="text-[10px] text-ink/55 mb-2">
+                  Usado para bloquear a liberação de vagas nos dias em que o laboratório não coleta.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {DIAS_FUNCIONAMENTO_LAB.map((dia) => {
+                    const marcado = labDiasFuncionamento.split(",").includes(dia.valor);
+                    return (
+                      <label
+                        key={dia.valor}
+                        className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                          marcado
+                            ? "border-teal bg-teal/10 text-teal-900"
+                            : "border-sus-900/15 bg-white text-ink/60 hover:bg-sand/40"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={marcado}
+                          onChange={() =>
+                            setLabDiasFuncionamento((atual) =>
+                              alternarDiaFuncionamento(atual, dia.valor)
+                            )
+                          }
+                          className="rounded border-sus-900/20 text-teal focus:ring-teal"
+                        />
+                        {dia.rotulo}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-sus-900/10">
                 <label className="flex items-center gap-2 text-xs font-medium text-sus-950 cursor-pointer">
                   <input
@@ -954,6 +1022,9 @@ export default function Prestadores() {
                           <Clock className="h-3 w-3 text-ink/40" />
                           <span>{l.horario_funcionamento || "—"}</span>
                         </div>
+                        <p className="text-[10px] text-ink/55 mt-0.5">
+                          Dias: {formatarDiasFuncionamento(l.dias_funcionamento_semana)}
+                        </p>
                         {l.telefone && <p className="text-[10px] text-ink/55 mt-0.5">{l.telefone}</p>}
                       </td>
                       <td className="px-4 py-3">
@@ -1309,6 +1380,39 @@ export default function Prestadores() {
                     onChange={(e) => setLabEditEndereco(e.target.value)}
                     className="mt-1 text-xs"
                   />
+                </div>
+                <div className="sm:col-span-2 rounded-xl border border-sus-900/10 bg-white p-3">
+                  <Label className="text-xs font-bold text-sus-950">Dias de funcionamento</Label>
+                  <p className="text-[10px] text-ink/55 mb-2">
+                    Usado para bloquear a liberação de vagas nos dias em que o laboratório não coleta.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {DIAS_FUNCIONAMENTO_LAB.map((dia) => {
+                      const marcado = labEditDiasFuncionamento.split(",").includes(dia.valor);
+                      return (
+                        <label
+                          key={dia.valor}
+                          className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                            marcado
+                              ? "border-teal bg-teal/10 text-teal-900"
+                              : "border-sus-900/15 bg-white text-ink/60 hover:bg-sand/40"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={marcado}
+                            onChange={() =>
+                              setLabEditDiasFuncionamento((atual) =>
+                                alternarDiaFuncionamento(atual, dia.valor)
+                              )
+                            }
+                            className="rounded border-sus-900/20 text-teal focus:ring-teal"
+                          />
+                          {dia.rotulo}
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
