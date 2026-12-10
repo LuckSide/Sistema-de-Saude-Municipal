@@ -7,6 +7,7 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 from app.services.pec_sync import (
     _construir_query_enderecos_pec,
     _construir_query_pec,
+    _resolver_acs_linha,
     _resolver_tabela_vinculados_pec,
 )
 
@@ -53,6 +54,29 @@ COLS_BASE_PEC = {
     "tb_dim_unidade_saude": {"co_seq_dim_unidade_saude", "nu_cnes", "no_unidade_saude"},
     "tb_dim_equipe": {"co_seq_dim_equipe", "nu_ine", "no_equipe"},
 }
+
+COLS_VINCULO_VIGENTE = {
+    "co_seq_cidadao_vinculacao_eqp",
+    "co_cidadao",
+    "nu_ine",
+    "nu_cnes",
+    "st_saida_cadastro_obito",
+    "st_saida_cadastro_territorio",
+    "dt_atualizacao_cadastro",
+}
+
+COLS_NUCLEO_FAMILIAR = {
+    "co_seq_cidadao_nucleo_familiar",
+    "co_cidadao",
+    "co_familia",
+    "nu_ine",
+    "nu_cns_profissional",
+    "nu_cbo2002",
+    "dt_ultima_atualizacao",
+    "st_ativo",
+}
+
+COLS_FAMILIA = {"co_seq_familia", "nu_ine", "nu_cnes", "dt_atualizacao_fcd", "st_domicilio_ativo"}
 
 
 def test_pec5_usa_tb_ods_cidadaos_vinculados():
@@ -301,3 +325,95 @@ def test_paciente_mae_pai_e_pec_no_pai():
     sql_sem = _construir_query_pec(COLS_BASE_PEC)
     assert "c.no_pai" in sql_com
     assert "'' AS no_pai" in sql_sem
+
+
+# ---------------------------------------------------------------------------
+# Regressão: divergência de unidade/eSF/ACS (mudança de território no PEC)
+# Caso real: paciente que saiu do PSF Cidade Nova para o PSF Recanto do Lago,
+# mas o snapshot do DW (tb_ods_cidadaos_vinculados) ainda aponta a equipe antiga
+# e a última visita domiciliar (2021) apontava o ACS antigo.
+# ---------------------------------------------------------------------------
+
+def _cols_com_vinculo_vigente() -> dict:
+    return {
+        **COLS_BASE_PEC,
+        "tb_cidadao": {*COLS_BASE_PEC["tb_cidadao"], "nu_micro_area"},
+        "tb_cidadao_vinculacao_equipe": set(COLS_VINCULO_VIGENTE),
+        "tb_cidadao_nucleo_familiar": set(COLS_NUCLEO_FAMILIAR),
+        "tb_familia": set(COLS_FAMILIA),
+        "tb_ods_cidadaos_vinculados": set(COLS_VINCULADOS_COMPLETO),
+        "tb_dim_profissional": {"co_seq_dim_profissional", "nu_cns", "no_profissional"},
+        "tb_dim_cbo": {"co_seq_dim_cbo", "nu_cbo"},
+        "tb_fat_visita_domiciliar": {
+            "co_seq_fat_visita_domiciliar",
+            "co_fat_cidadao_pec",
+            "co_dim_profissional",
+            "co_dim_equipe",
+            "co_dim_cbo",
+            "nu_micro_area",
+            "co_dim_tempo",
+        },
+    }
+
+
+def test_vinculo_vigente_tem_prioridade_sobre_snapshot_do_dw():
+    sql = _construir_query_pec(_cols_com_vinculo_vigente())
+
+    # Cadastro individual vigente entra como fonte primária de equipe/unidade
+    assert "LEFT JOIN LATERAL (SELECT ve.nu_ine, ve.nu_cnes FROM tb_cidadao_vinculacao_equipe ve" in sql
+    assert "COALESCE(ve.st_saida_cadastro_obito, 0) = 0" in sql
+    assert "COALESCE(ve.st_saida_cadastro_territorio, 0) = 0" in sql
+
+    # Ordem do COALESCE: ve -> família -> snapshot (ODS/fat)
+    assert "COALESCE(NULLIF(TRIM(ve.nu_ine), ''), NULLIF(TRIM(fam.nu_ine), ''), COALESCE(NULLIF(TRIM(v.nu_ine_vinc_equipe::text)" in sql
+    assert "COALESCE(NULLIF(TRIM(ve.nu_cnes), ''), NULLIF(TRIM(fam.nu_cnes), ''), COALESCE(NULLIF(TRIM(v.nu_cnes_vinc_equipe::text)" in sql
+
+    # Microárea do cadastro individual vem antes da microárea do domicílio congelado
+    assert sql.index("NULLIF(TRIM(c.nu_micro_area::text), '')") < sql.index("v.nu_micro_area_domicilio")
+
+
+def test_familia_e_fallback_quando_cadastro_individual_nao_tem_ine():
+    cols = {
+        **COLS_BASE_PEC,
+        "tb_cidadao": {*COLS_BASE_PEC["tb_cidadao"], "nu_micro_area"},
+        "tb_cidadao_nucleo_familiar": set(COLS_NUCLEO_FAMILIAR),
+        "tb_familia": set(COLS_FAMILIA),
+    }
+    sql = _construir_query_pec(cols)
+    assert "JOIN tb_familia tf ON tf.co_seq_familia = cnf_fam.co_familia" in sql
+    assert "COALESCE(NULLIF(TRIM(fam.nu_ine), '')," in sql
+    assert "tb_cidadao_vinculacao_equipe" not in sql
+
+
+def test_acs_do_nucleo_familiar_aceita_cbo_322255():
+    """Municípios codificam o ACS como 322255 (Técnico em ACS) no PEC 5."""
+    sql = _construir_query_pec(_cols_com_vinculo_vigente())
+    assert "LIKE '5151%'" in sql
+    assert "= '322255'" in sql
+    # Prefere o núcleo familiar da equipe vigente
+    assert "CASE WHEN NULLIF(TRIM(cnf_sub.nu_ine::text), '') = COALESCE(NULLIF(TRIM(ve.nu_ine), ''), NULLIF(TRIM(fam.nu_ine), '')) THEN 0 ELSE 1 END" in sql
+    assert "nu_ine_acs" in sql
+
+
+def test_visita_domiciliar_nao_herda_acs_de_outra_equipe():
+    sql = _construir_query_pec(_cols_com_vinculo_vigente())
+    assert "JOIN tb_dim_equipe fat_vd_eq ON fat_vd_eq.co_seq_dim_equipe = fat_vd_sub.co_dim_equipe" in sql
+    assert "NULLIF(TRIM(fat_vd_eq.nu_ine::text), '') = COALESCE(NULLIF(TRIM(ve.nu_ine), ''), NULLIF(TRIM(fam.nu_ine), ''))" in sql
+
+
+def test_resolver_acs_linha_prefere_mapa_quando_nucleo_e_de_outra_equipe():
+    mapa = {("0000245453", "15"): "Suellen Aparecida Dutra Florencio"}
+
+    # Núcleo familiar de outra equipe (Josiane / Cidade Nova) -> mapa vence
+    row = {"no_acs_pec": "Josiane Cristina Souza Moreira de Oliveira", "nu_ine_acs": "0000245437"}
+    assert _resolver_acs_linha(row, "0000245453", "15", mapa) == "Suellen Aparecida Dutra Florencio"
+
+    # Núcleo familiar coerente com a equipe vigente -> mantém
+    row = {"no_acs_pec": "Suellen Aparecida Dutra Florencio", "nu_ine_acs": "0000245453"}
+    assert _resolver_acs_linha(row, "0000245453", "15", mapa) == "Suellen Aparecida Dutra Florencio"
+
+    # Sem ACS no núcleo -> mapa preenche
+    assert _resolver_acs_linha({}, "0000245453", "15", mapa) == "Suellen Aparecida Dutra Florencio"
+
+    # Sem nada no mapa -> mantém o que veio do núcleo
+    assert _resolver_acs_linha({"no_acs_pec": "Fulano"}, "0000245453", "99", mapa) == "Fulano"

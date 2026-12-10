@@ -514,6 +514,8 @@ def _inspecionar_colunas_pec(pec_conn) -> dict[str, set[str]]:
                       'tb_fat_cidadao_territorio',
                       'tb_fat_visita_domiciliar',
                       'tb_cds_cad_domiciliar',
+                      'tb_cidadao_vinculacao_equipe',
+                      'tb_familia',
                       'tb_lotacao',
                       'tb_equipe',
                       'tb_cbo',
@@ -533,6 +535,8 @@ def _filtrar_tabelas_acessiveis_pec(pec_conn, cols_pec: dict[str, set[str]]) -> 
     """Testa SELECT 1 nas tabelas opcionais de ACS/profissionais para evitar falha por falta de permissão."""
     opcionais = (
         "tb_cidadao_nucleo_familiar",
+        "tb_cidadao_vinculacao_equipe",
+        "tb_familia",
         "tb_prof",
         "tb_profissional",
         "tb_dim_profissional",
@@ -603,6 +607,8 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     fat_terr_cols = cols_pec.get("tb_fat_cidadao_territorio", set())
     fat_vd_cols = cols_pec.get("tb_fat_visita_domiciliar", set())
     dcbo_cols = cols_pec.get("tb_dim_cbo", set())
+    vinc_cols = cols_pec.get("tb_cidadao_vinculacao_equipe", set())
+    fam_cols = cols_pec.get("tb_familia", set())
 
     def _primeira_col(cols: set[str], cands: tuple[str, ...]) -> str | None:
         for c_name in cands:
@@ -622,6 +628,95 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     join_u = "LEFT JOIN tb_dim_unidade_saude u ON u.co_seq_dim_unidade_saude = f.co_dim_unidade_saude_vinc" if tem_u else ""
     tem_e = bool(tem_f and "co_dim_equipe_vinc" in f_cols and (not e_cols or "co_seq_dim_equipe" in e_cols))
     join_e = "LEFT JOIN tb_dim_equipe e ON e.co_seq_dim_equipe = f.co_dim_equipe_vinc" if tem_e else ""
+
+    # ------------------------------------------------------------------
+    # FONTE DE VERDADE DO VÍNCULO TERRITORIAL (PEC 5+)
+    # 1) tb_cidadao_vinculacao_equipe = cadastro individual VIGENTE (1 linha
+    #    por cidadão, atualizada a cada FCI) -> equipe/INE e unidade/CNES atuais.
+    # 2) tb_familia (via tb_cidadao_nucleo_familiar) = cadastro domiciliar
+    #    vigente -> usado quando o cadastro individual não traz vínculo.
+    # 3) Somente então o snapshot do DW (tb_ods_cidadaos_vinculados /
+    #    tb_fat_cidadao_pec), que fica defasado após mudança de território.
+    # ------------------------------------------------------------------
+    tem_ve = bool("co_cidadao" in vinc_cols and "nu_ine" in vinc_cols)
+    join_ve = ""
+    if tem_ve:
+        ve_where = ["ve.co_cidadao = c.co_seq_cidadao"]
+        if "st_saida_cadastro_obito" in vinc_cols:
+            ve_where.append("COALESCE(ve.st_saida_cadastro_obito, 0) = 0")
+        if "st_saida_cadastro_territorio" in vinc_cols:
+            ve_where.append("COALESCE(ve.st_saida_cadastro_territorio, 0) = 0")
+        if "dt_atualizacao_cadastro" in vinc_cols:
+            ve_order = "ve.dt_atualizacao_cadastro DESC NULLS LAST"
+        elif "co_seq_cidadao_vinculacao_eqp" in vinc_cols:
+            ve_order = "ve.co_seq_cidadao_vinculacao_eqp DESC"
+        else:
+            ve_order = "1"
+        ve_sel = ["ve.nu_ine"]
+        ve_sel.append("ve.nu_cnes" if "nu_cnes" in vinc_cols else "NULL::text AS nu_cnes")
+        join_ve = (
+            f"LEFT JOIN LATERAL (SELECT {', '.join(ve_sel)} "
+            f"FROM tb_cidadao_vinculacao_equipe ve "
+            f"WHERE {' AND '.join(ve_where)} ORDER BY {ve_order} LIMIT 1) ve ON TRUE"
+        )
+
+    tem_fam = bool("co_familia" in cnf_cols and "nu_ine" in fam_cols)
+    join_fam = ""
+    if tem_fam:
+        fam_sel = ["tf.nu_ine"]
+        fam_sel.append("tf.nu_cnes" if "nu_cnes" in fam_cols else "NULL::text AS nu_cnes")
+        fam_order = (
+            "cnf_fam.co_seq_cidadao_nucleo_familiar DESC"
+            if "co_seq_cidadao_nucleo_familiar" in cnf_cols
+            else "1"
+        )
+        join_fam = (
+            f"LEFT JOIN LATERAL (SELECT {', '.join(fam_sel)} "
+            f"FROM tb_cidadao_nucleo_familiar cnf_fam "
+            f"JOIN tb_familia tf ON tf.co_seq_familia = cnf_fam.co_familia "
+            f"WHERE cnf_fam.co_cidadao = c.co_seq_cidadao "
+            f"AND NULLIF(TRIM(tf.nu_ine), '') IS NOT NULL "
+            f"ORDER BY {fam_order} LIMIT 1) fam ON TRUE"
+        )
+
+    # Nomes de unidade/equipe a partir dos códigos vigentes (subselect evita
+    # multiplicar linhas caso a dimensão tenha histórico duplicado).
+    u_nu_cnes = "nu_cnes" in u_cols
+    u_nome_col = "no_unidade_saude" if "no_unidade_saude" in u_cols else ""
+    e_nu_ine = "nu_ine" in e_cols
+    e_nome_col = "no_equipe" if "no_equipe" in e_cols else ""
+    u_ve_pk = "co_seq_dim_unidade_saude" if "co_seq_dim_unidade_saude" in u_cols else (u_nome_col or "1")
+    e_ve_pk = "co_seq_dim_equipe" if "co_seq_dim_equipe" in e_cols else (e_nome_col or "1")
+    nome_unidade_ve = (
+        f"(SELECT {u_nome_col} FROM tb_dim_unidade_saude WHERE nu_cnes = NULLIF(TRIM(ve.nu_cnes), '') "
+        f"ORDER BY {u_ve_pk} LIMIT 1)"
+        if (tem_ve and u_nu_cnes and u_nome_col)
+        else ""
+    )
+    nome_equipe_ve = (
+        f"(SELECT {e_nome_col} FROM tb_dim_equipe WHERE nu_ine = NULLIF(TRIM(ve.nu_ine), '') "
+        f"ORDER BY {e_ve_pk} LIMIT 1)"
+        if (tem_ve and e_nu_ine and e_nome_col)
+        else ""
+    )
+    nome_unidade_fam = (
+        f"(SELECT {u_nome_col} FROM tb_dim_unidade_saude WHERE nu_cnes = NULLIF(TRIM(fam.nu_cnes), '') "
+        f"ORDER BY {u_ve_pk} LIMIT 1)"
+        if (tem_fam and u_nu_cnes and u_nome_col)
+        else ""
+    )
+    nome_equipe_fam = (
+        f"(SELECT {e_nome_col} FROM tb_dim_equipe WHERE nu_ine = NULLIF(TRIM(fam.nu_ine), '') "
+        f"ORDER BY {e_ve_pk} LIMIT 1)"
+        if (tem_fam and e_nu_ine and e_nome_col)
+        else ""
+    )
+    partes_equipe_ine = []
+    if tem_ve:
+        partes_equipe_ine.append("NULLIF(TRIM(ve.nu_ine), '')")
+    if tem_fam:
+        partes_equipe_ine.append("NULLIF(TRIM(fam.nu_ine), '')")
+    equipe_atual = f"COALESCE({', '.join(partes_equipe_ine)})" if partes_equipe_ine else "NULL"
 
     # Join de localidade -> município real de residência
     join_loc = ""
@@ -705,6 +800,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
 
     # Prioridade 1: tb_cidadao_nucleo_familiar (co_cidadao -> nu_cns_profissional + nu_cbo2002 = 515105 -> tb_prof/tb_dim_profissional)
     join_cnf_acs = ""
+    sel_ine_acs = "'' AS nu_ine_acs"
     cnf_cns_col = _primeira_col(cnf_cols, ("nu_cns_profissional", "nu_cns_prof"))
     cnf_cbo_col = _primeira_col(cnf_cols, ("nu_cbo2002", "nu_cbo_2002", "co_cbo"))
     if "co_cidadao" in cnf_cols and cnf_cns_col and ((prof_tbl and prof_cns and prof_nome) or (dp_cns and dp_nome)):
@@ -713,10 +809,24 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             f"NULLIF(TRIM(cnf_sub.{cnf_cns_col}::text), '') IS NOT NULL",
         ]
         if cnf_cbo_col:
-            cnf_wh.append(f"TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '515105%'")
+            # 515105 = ACS; 322255 = Técnico em Agente Comunitário de Saúde
+            # (codificação usada por parte dos municípios no PEC 5). Filtrar
+            # apenas por '515105%' descartava o ACS correto da família.
+            cnf_wh.append(
+                f"NULLIF(TRIM(cnf_sub.{cnf_cbo_col}::text), '') IS NOT NULL"
+                f" AND (TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '5151%'"
+                f" OR TRIM(cnf_sub.{cnf_cbo_col}::text) = '322255')"
+            )
         cnf_ord = []
+        # Prefere o núcleo familiar da equipe vigente do cidadão.
+        if "nu_ine" in cnf_cols and partes_equipe_ine:
+            cnf_ord.append(
+                f"CASE WHEN NULLIF(TRIM(cnf_sub.nu_ine::text), '') = {equipe_atual} THEN 0 ELSE 1 END"
+            )
         if "st_ativo" in cnf_cols:
             cnf_ord.append("CASE WHEN COALESCE(cnf_sub.st_ativo::text, '1') IN ('1', 'true', 't', 'TRUE') THEN 0 ELSE 1 END")
+        if "dt_ultima_atualizacao" in cnf_cols:
+            cnf_ord.append("cnf_sub.dt_ultima_atualizacao DESC NULLS LAST")
         if "co_seq_cidadao_nucleo_familiar" in cnf_cols:
             cnf_ord.append("cnf_sub.co_seq_cidadao_nucleo_familiar DESC")
         elif "co_familia" in cnf_cols:
@@ -730,9 +840,14 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             cnf_prof_join = f"JOIN tb_dim_profissional cnf_dp ON NULLIF(TRIM(cnf_dp.{dp_cns}::text), '') = NULLIF(TRIM(cnf_sub.{cnf_cns_col}::text), '')"
             cnf_prof_sel = f"cnf_dp.{dp_nome}"
 
+        cnf_ine_sel = (
+            "NULLIF(TRIM(cnf_sub.nu_ine::text), '') AS nu_ine_cnf"
+            if "nu_ine" in cnf_cols
+            else "NULL::text AS nu_ine_cnf"
+        )
         join_cnf_acs = (
             f"LEFT JOIN LATERAL ("
-            f"SELECT {cnf_prof_sel} AS no_acs_cnf "
+            f"SELECT {cnf_prof_sel} AS no_acs_cnf, {cnf_ine_sel} "
             f"FROM tb_cidadao_nucleo_familiar cnf_sub "
             f"{cnf_prof_join} "
             f"WHERE {' AND '.join(cnf_wh)} "
@@ -740,6 +855,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             f") cnf_acs ON TRUE"
         )
         acs_exprs.insert(0, "NULLIF(TRIM(cnf_acs.no_acs_cnf::text), '')")
+        sel_ine_acs = "NULLIF(TRIM(cnf_acs.nu_ine_cnf::text), '') AS nu_ine_acs"
 
     if join_fci and fci_cds_fk and cds_prof_pk:
         join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.{fci_cds_fk}"
@@ -761,7 +877,14 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     if join_fci and "no_profissional" in fci_cols:
         acs_exprs.append("NULLIF(TRIM(fci.no_profissional::text), '')")
 
-    def _montar_lateral_fat_acs(tbl: str, tbl_cols: set[str], alias: str, seq_col: str, only_acs_cbo: bool) -> str:
+    def _montar_lateral_fat_acs(
+        tbl: str,
+        tbl_cols: set[str],
+        alias: str,
+        seq_col: str,
+        only_acs_cbo: bool,
+        exigir_equipe: bool = False,
+    ) -> str:
         fk_col = "co_fat_cidadao_pec" if (tem_f and "co_seq_fat_cidadao_pec" in f_cols and "co_fat_cidadao_pec" in tbl_cols) else (
             "co_cidadao" if "co_cidadao" in tbl_cols else ""
         )
@@ -775,12 +898,28 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         ord_parts = []
         dcbo_pk = _primeira_col(dcbo_cols, ("co_seq_dim_cbo", "co_dim_cbo"))
         dcbo_num = _primeira_col(dcbo_cols, ("nu_cbo", "co_cbo"))
+        acs_cbo_expr = ""
         if "co_dim_cbo" in tbl_cols and dcbo_pk and dcbo_num:
             dcbo_join = f"LEFT JOIN tb_dim_cbo {alias}_cbo ON {alias}_cbo.{dcbo_pk} = {alias}_sub.co_dim_cbo"
+            acs_cbo_expr = (
+                f"({alias}_cbo.{dcbo_num}::text LIKE '5151%' OR {alias}_cbo.{dcbo_num}::text = '322255')"
+            )
             if only_acs_cbo:
-                wh.append(f"{alias}_cbo.{dcbo_num}::text LIKE '515105%'")
+                wh.append(acs_cbo_expr)
             else:
-                ord_parts.append(f"CASE WHEN {alias}_cbo.{dcbo_num}::text LIKE '515105%' THEN 0 ELSE 1 END")
+                ord_parts.append(f"CASE WHEN {acs_cbo_expr} THEN 0 ELSE 1 END")
+        # Evita herdar o ACS de uma visita antiga de OUTRA equipe (ex.: paciente
+        # que mudou de território mas cuja última visita foi na equipe anterior).
+        eq_join = ""
+        eq_pk_col = _primeira_col(e_cols, ("co_seq_dim_equipe", "co_equipe"))
+        if exigir_equipe and "co_dim_equipe" in tbl_cols and eq_pk_col:
+            eq_join = f"JOIN tb_dim_equipe {alias}_eq ON {alias}_eq.{eq_pk_col} = {alias}_sub.co_dim_equipe"
+            wh.append(
+                f"({equipe_atual} IS NULL"
+                f" OR NULLIF(TRIM({alias}_eq.nu_ine::text), '') = {equipe_atual})"
+                if "nu_ine" in e_cols
+                else "TRUE"
+            )
         if "co_dim_tempo" in tbl_cols:
             ord_parts.append(f"{alias}_sub.co_dim_tempo DESC NULLS LAST")
         if seq_col in tbl_cols:
@@ -792,6 +931,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             f"SELECT {alias}_dp.{dp_nome} AS no_prof_fat "
             f"FROM {tbl} {alias}_sub "
             f"{dcbo_join} "
+            f"{eq_join} "
             f"JOIN tb_dim_profissional {alias}_dp ON {alias}_dp.{dp_pk} = {alias}_sub.co_dim_profissional "
             f"WHERE {' AND '.join(wh)} "
             f"ORDER BY {ord_sql} LIMIT 1"
@@ -800,7 +940,9 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
 
     join_fat_terr = _montar_lateral_fat_acs("tb_fat_cidadao_territorio", fat_terr_cols, "fat_terr", "co_seq_fat_cidadao_territorio", False)
     join_fat_fci = _montar_lateral_fat_acs("tb_fat_cad_individual", fat_fci_cols, "fat_acs", "co_seq_fat_cad_individual", False)
-    join_fat_vd = _montar_lateral_fat_acs("tb_fat_visita_domiciliar", fat_vd_cols, "fat_vd", "co_seq_fat_visita_domiciliar", True)
+    join_fat_vd = _montar_lateral_fat_acs(
+        "tb_fat_visita_domiciliar", fat_vd_cols, "fat_vd", "co_seq_fat_visita_domiciliar", True, exigir_equipe=True
+    )
 
     sel_acs = f"COALESCE({', '.join(acs_exprs)}, '') AS no_acs_pec" if acs_exprs else "'' AS no_acs_pec"
 
@@ -886,17 +1028,50 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         muni_exprs.append("NULLIF(TRIM(c.no_municipio), '')")
     co_muni_sql = f"COALESCE({', '.join(muni_exprs)}, '')" if muni_exprs else "''"
 
-    sel_logradouro = _coalesce_colunas_v(v_cols, ("ds_logradouro_domicilio", "ds_logradouro_tb_cidadao"), "c.ds_logradouro")
-    sel_numero = _coalesce_colunas_v(v_cols, ("nu_numero_domicilio", "nu_numero_tb_cidadao"), "c.nu_numero")
-    sel_complemento = _coalesce_colunas_v(v_cols, ("ds_complemento_domicilio", "ds_complemento_tb_cidadao"), "c.ds_complemento")
-    sel_bairro = _coalesce_colunas_v(v_cols, ("no_bairro_domicilio", "no_bairro_tb_cidadao"), "c.no_bairro")
-    sel_cep = _coalesce_colunas_v(v_cols, ("ds_cep_domicilio", "ds_cep_tb_cidadao"), "c.ds_cep")
-    sel_micro_area = _coalesce_colunas_v(v_cols, ("nu_micro_area_domicilio", "nu_micro_area_tb_cidadao"), "c.nu_micro_area")
+    # Endereço: prioriza o cadastro INDIVIDUAL vigente (tb_cidadao / colunas
+    # *_tb_cidadao do snapshot) sobre o domicílio do snapshot do DW, que fica
+    # congelado na data do ETL e não acompanha mudanças de endereço.
+    sel_logradouro = _coalesce_colunas_v(v_cols, ("ds_logradouro_tb_cidadao", "ds_logradouro_domicilio"), "c.ds_logradouro")
+    sel_numero = _coalesce_colunas_v(v_cols, ("nu_numero_tb_cidadao", "nu_numero_domicilio"), "c.nu_numero")
+    sel_complemento = _coalesce_colunas_v(v_cols, ("ds_complemento_tb_cidadao", "ds_complemento_domicilio"), "c.ds_complemento")
+    sel_bairro = _coalesce_colunas_v(v_cols, ("no_bairro_tb_cidadao", "no_bairro_domicilio"), "c.no_bairro")
+    sel_cep = _coalesce_colunas_v(v_cols, ("ds_cep_tb_cidadao", "ds_cep_domicilio"), "c.ds_cep")
+    micro_exprs = []
+    if "nu_micro_area" in c_cols:
+        micro_exprs.append("NULLIF(TRIM(c.nu_micro_area::text), '')")
+    for mc in ("nu_micro_area_tb_cidadao", "nu_micro_area_domicilio"):
+        if mc in v_cols:
+            micro_exprs.append(f"NULLIF(TRIM(v.{mc}::text), '')")
+    if "nu_micro_area" in c_cols:
+        micro_exprs.append("c.nu_micro_area")
+    sel_micro_area = f"COALESCE({', '.join(micro_exprs)}, '')" if micro_exprs else "''"
     sel_tem_vinculo = "CASE WHEN v.co_cidadao IS NOT NULL THEN 1 ELSE 0 END AS tem_vinculo_v" if tabela_v else "0 AS tem_vinculo_v"
-    sel_cnes = _coalesce_colunas_v(v_cols, ("nu_cnes_vinc_equipe",), "u.nu_cnes" if tem_u else "NULL")
-    sel_unidade = "u.no_unidade_saude" if tem_u else "NULL AS no_unidade_saude"
-    sel_ine = _coalesce_colunas_v(v_cols, ("nu_ine_vinc_equipe",), "e.nu_ine" if tem_e else "NULL")
-    sel_equipe = _coalesce_colunas_v(v_cols, ("no_equipe_vinc_equipe",), "e.no_equipe" if tem_e else "NULL")
+
+    # Unidade/equipe: cadastro individual vigente -> cadastro domiciliar
+    # vigente -> snapshot do DW (ODS/fat).
+    cnes_dw = _coalesce_colunas_v(v_cols, ("nu_cnes_vinc_equipe",), "u.nu_cnes" if tem_u else "NULL")
+    ine_dw = _coalesce_colunas_v(v_cols, ("nu_ine_vinc_equipe",), "e.nu_ine" if tem_e else "NULL")
+    partes_cnes = []
+    if tem_ve and "nu_cnes" in vinc_cols:
+        partes_cnes.append("NULLIF(TRIM(ve.nu_cnes), '')")
+    if tem_fam and "nu_cnes" in fam_cols:
+        partes_cnes.append("NULLIF(TRIM(fam.nu_cnes), '')")
+    partes_cnes.append(cnes_dw)
+    sel_cnes = f"COALESCE({', '.join(partes_cnes)})"
+
+    partes_unidade = [expr for expr in (nome_unidade_ve, nome_unidade_fam) if expr]
+    if tem_u:
+        partes_unidade.append("u.no_unidade_saude")
+    sel_unidade = f"COALESCE({', '.join(partes_unidade)}) AS no_unidade_saude" if partes_unidade else "NULL AS no_unidade_saude"
+
+    partes_ine = [expr for expr in (["NULLIF(TRIM(ve.nu_ine), '')"] if tem_ve else []) + (["NULLIF(TRIM(fam.nu_ine), '')"] if tem_fam else [])]
+    partes_ine.append(ine_dw)
+    sel_ine = f"COALESCE({', '.join(partes_ine)})"
+
+    partes_equipe = [expr for expr in (nome_equipe_ve, nome_equipe_fam) if expr]
+    if tem_e:
+        partes_equipe.append("e.no_equipe")
+    sel_equipe = f"COALESCE({', '.join(partes_equipe)})" if partes_equipe else "NULL"
 
     inner_order = ["c.co_seq_cidadao DESC"]
     if tabela_v:
@@ -949,8 +1124,11 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 {sel_unidade},
                 {sel_ine} AS nu_ine,
                 {sel_equipe} AS no_equipe,
-                {sel_acs}
+                {sel_acs},
+                {sel_ine_acs}
             FROM tb_cidadao c
+            {join_ve}
+            {join_fam}
             {join_v}
             {join_f}
             {join_loc}
@@ -984,7 +1162,7 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
 
     micro_col = next((c for c in ("nu_micro_area", "nu_microarea", "no_micro_area") if c in lot_cols), None)
     if not (lot_cols and micro_col and eq_cols and prof_tbl and prof_cols):
-        return {}
+        return _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec)
 
     eq_pk = next((c for c in ("co_seq_equipe", "co_equipe") if c in eq_cols), None)
     lot_eq_fk = next((c for c in ("co_equipe", "co_seq_equipe") if c in lot_cols), None)
@@ -992,7 +1170,7 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
     prof_pk = next((c for c in ("co_seq_prof", "co_seq_profissional", "co_prof", "co_profissional") if c in prof_cols), None)
     prof_nome = next((c for c in ("no_civil_profissional", "no_profissional", "no_prof", "no_pessoa") if c in prof_cols), None)
     if not (eq_pk and "nu_ine" in eq_cols and lot_eq_fk and lot_prof_fk and prof_pk and prof_nome):
-        return {}
+        return _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec)
 
     cbo_join = ""
     cbo_filter = ""
@@ -1034,6 +1212,75 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
                     mapa[(ine, str(int(ma)))] = acs
     except Exception:
         pass
+    if not mapa:
+        return _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec)
+    return mapa
+
+
+def _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec: dict[str, set[str]]) -> dict[tuple[str, str], str]:
+    """Fallback do mapa de ACS: (nu_ine, nu_micro_area) -> ACS pelas visitas domiciliares.
+
+    Bases do e-SUS PEC 5+/DW normalmente não expõem ``tb_lotacao`` ao usuário
+    de leitura, mas ``tb_fat_visita_domiciliar`` guarda a microárea e o ACS de
+    cada visita. Usamos a visita mais recente por (equipe, microárea), sem
+    cruzar microáreas de equipes diferentes (números como 01/02/03 se repetem
+    entre PSFs).
+    """
+    vd_cols = cols_pec.get("tb_fat_visita_domiciliar", set())
+    eq_cols = cols_pec.get("tb_dim_equipe", set())
+    dp_cols = cols_pec.get("tb_dim_profissional", set())
+    dcbo_cols = cols_pec.get("tb_dim_cbo", set())
+    if not (vd_cols and eq_cols and dp_cols and dcbo_cols):
+        return {}
+    if not all(c in vd_cols for c in ("co_dim_equipe", "co_dim_profissional", "co_dim_cbo", "nu_micro_area")):
+        return {}
+    eq_pk = next((c for c in ("co_seq_dim_equipe", "co_equipe") if c in eq_cols), None)
+    dp_pk = next((c for c in ("co_seq_dim_profissional", "co_dim_profissional") if c in dp_cols), None)
+    dp_nome = next((c for c in ("no_profissional", "no_civil_profissional", "no_prof") if c in dp_cols), None)
+    cbo_pk = next((c for c in ("co_seq_dim_cbo", "co_dim_cbo") if c in dcbo_cols), None)
+    cbo_num = next((c for c in ("nu_cbo", "co_cbo") if c in dcbo_cols), None)
+    if not (eq_pk and "nu_ine" in eq_cols and dp_pk and dp_nome and cbo_pk and cbo_num):
+        return {}
+
+    mapa: dict[tuple[str, str], str] = {}
+
+    def _coletar(desde: str = "") -> None:
+        filtro_data = f"AND v.co_dim_tempo >= {desde}" if (desde and "co_dim_tempo" in vd_cols) else ""
+        ordem_data = "v.co_dim_tempo DESC NULLS LAST," if "co_dim_tempo" in vd_cols else ""
+        sql = f"""
+            SELECT DISTINCT ON (TRIM(e.nu_ine::text), TRIM(v.nu_micro_area::text))
+                TRIM(e.nu_ine::text) AS nu_ine,
+                TRIM(v.nu_micro_area::text) AS microarea,
+                TRIM(p.{dp_nome}::text) AS no_acs
+            FROM tb_fat_visita_domiciliar v
+            JOIN tb_dim_equipe e ON e.{eq_pk} = v.co_dim_equipe
+            JOIN tb_dim_profissional p ON p.{dp_pk} = v.co_dim_profissional
+            LEFT JOIN tb_dim_cbo c ON c.{cbo_pk} = v.co_dim_cbo
+            WHERE NULLIF(TRIM(v.nu_micro_area::text), '') IS NOT NULL
+              AND NULLIF(TRIM(e.nu_ine::text), '') IS NOT NULL
+              AND NULLIF(TRIM(p.{dp_nome}::text), '') IS NOT NULL
+              AND (c.{cbo_num}::text LIKE '5151%' OR c.{cbo_num}::text = '322255')
+              {filtro_data}
+            ORDER BY TRIM(e.nu_ine::text), TRIM(v.nu_micro_area::text), {ordem_data} v.co_seq_fat_visita_domiciliar DESC
+        """
+        try:
+            for r in pec_conn.execute(text(sql)).mappings():
+                ine = str(r.get("nu_ine") or "").strip()
+                ma = str(r.get("microarea") or "").strip()
+                acs = str(r.get("no_acs") or "").strip()
+                if not (ine and ma and acs):
+                    continue
+                mapa.setdefault((ine, ma), acs)
+                if ma.isdigit():
+                    mapa.setdefault((ine, ma.zfill(2)), acs)
+                    mapa.setdefault((ine, str(int(ma))), acs)
+        except Exception:
+            pass
+
+    # 1) equipe/microárea mais recentes (24 meses); 2) histórico completo
+    # apenas para as lacunas (setdefault não sobrescreve o vínculo recente).
+    _coletar("20240101")
+    _coletar("")
     return mapa
 
 
@@ -1041,13 +1288,13 @@ def _construir_query_enderecos_pec(cols_pec: dict[str, set[str]]) -> str:
     """Constrói SELECT de enriquecimento de endereços adaptando-se automaticamente ao PEC 4 e PEC 5+."""
     tabela_v, v_cols = _resolver_tabela_vinculados_pec(cols_pec)
     join_v = f"LEFT JOIN {tabela_v} v ON v.co_cidadao = c.co_seq_cidadao" if tabela_v else ""
-    sel_logradouro = _coalesce_colunas_v(v_cols, ("ds_logradouro_domicilio", "ds_logradouro_tb_cidadao"), "c.ds_logradouro")
-    sel_numero = _coalesce_colunas_v(v_cols, ("nu_numero_domicilio", "nu_numero_tb_cidadao"), "c.nu_numero")
-    sel_complemento = _coalesce_colunas_v(v_cols, ("ds_complemento_domicilio", "ds_complemento_tb_cidadao"), "c.ds_complemento")
-    sel_bairro = _coalesce_colunas_v(v_cols, ("no_bairro_domicilio", "no_bairro_tb_cidadao"), "c.no_bairro")
-    sel_cep = _coalesce_colunas_v(v_cols, ("ds_cep_domicilio", "ds_cep_tb_cidadao"), "c.ds_cep")
+    sel_logradouro = _coalesce_colunas_v(v_cols, ("ds_logradouro_tb_cidadao", "ds_logradouro_domicilio"), "c.ds_logradouro")
+    sel_numero = _coalesce_colunas_v(v_cols, ("nu_numero_tb_cidadao", "nu_numero_domicilio"), "c.nu_numero")
+    sel_complemento = _coalesce_colunas_v(v_cols, ("ds_complemento_tb_cidadao", "ds_complemento_domicilio"), "c.ds_complemento")
+    sel_bairro = _coalesce_colunas_v(v_cols, ("no_bairro_tb_cidadao", "no_bairro_domicilio"), "c.no_bairro")
+    sel_cep = _coalesce_colunas_v(v_cols, ("ds_cep_tb_cidadao", "ds_cep_domicilio"), "c.ds_cep")
     sel_municipio = _coalesce_colunas_v(v_cols, ("no_municipio_domicilio", "no_municipio_tb_cidadao"), "'Guapé'")
-    sel_microarea = _coalesce_colunas_v(v_cols, ("nu_micro_area_domicilio", "nu_micro_area_tb_cidadao"), "c.nu_micro_area")
+    sel_microarea = _coalesce_colunas_v(v_cols, ("nu_micro_area_tb_cidadao", "nu_micro_area_domicilio"), "c.nu_micro_area")
     order_extra = ", (v.co_cidadao IS NOT NULL) DESC" if tabela_v else ""
 
     return f"""
@@ -1711,6 +1958,37 @@ def encontrar_paciente_duplicado(
     return None
 
 
+def _resolver_acs_linha(
+    row_map: dict,
+    ine: str,
+    micro: str,
+    mapa_acs: dict[tuple[str, str], str],
+) -> str:
+    """Resolve o ACS responsável combinando cadastro domiciliar x mapa equipe/microárea.
+
+    O ``no_acs_pec`` da query vem do núcleo familiar (cadastro domiciliar), que é
+    a fonte oficial do ACS da família. Quando esse núcleo pertence a OUTRA equipe
+    (família desatualizada após mudança de território), vale o ACS da microárea
+    da equipe vigente. Sem ACS no núcleo, usa o mapa (lotação ou visitas).
+    """
+    acs = str(row_map.get("no_acs_pec") or "").strip()
+    ine_acs = str(row_map.get("nu_ine_acs") or "").strip()
+    ine = (ine or "").strip()
+    micro = (micro or "").strip()
+
+    acs_mapa = ""
+    if ine and micro:
+        acs_mapa = (
+            mapa_acs.get((ine, micro))
+            or (mapa_acs.get((ine, micro.zfill(2))) if micro.isdigit() else "")
+            or ""
+        )
+
+    if acs_mapa and (not acs or (ine_acs and ine_acs != ine)):
+        return acs_mapa
+    return acs or acs_mapa or ""
+
+
 def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog:
     """Executa a rotina completa de importação e upsert com desduplicação
     dos cidadãos do e-SUS PEC para `tfd_pacientes`.
@@ -2022,9 +2300,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             uid = obter_ou_criar_unidade(cnes_raw, unidade_nome_raw) if cnes_raw else None
                             ine_raw = str(row_map.get("nu_ine") or "").strip()[:20]
                             micro_raw = str(row_map.get("nu_micro_area") or "").strip()[:20]
-                            acs_raw = str(row_map.get("no_acs_pec") or "").strip()
-                            if not acs_raw and ine_raw and micro_raw:
-                                acs_raw = mapa_acs_lotacao.get((ine_raw, micro_raw), "")
+                            acs_raw = _resolver_acs_linha(row_map, ine_raw, micro_raw, mapa_acs_lotacao)
                             agora = datetime.utcnow()
 
                             novo_p = Paciente(
@@ -2189,12 +2465,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 p.equipe_esf = str(row_map.get("no_equipe") or "").strip()[:80]
                             if micro_upd:
                                 p.microarea = micro_upd
-                            acs_upd = str(row_map.get("no_acs_pec") or "").strip()
-                            if not acs_upd:
-                                ine_ref = ine_upd or (p.equipe_ine or "").strip()
-                                micro_ref = micro_upd or (p.microarea or "").strip()
-                                if ine_ref and micro_ref:
-                                    acs_upd = mapa_acs_lotacao.get((ine_ref, micro_ref), "")
+                            acs_upd = _resolver_acs_linha(row_map, ine_upd, micro_upd, mapa_acs_lotacao)
                             if acs_upd:
                                 p.acs_nome = acs_upd[:150]
 

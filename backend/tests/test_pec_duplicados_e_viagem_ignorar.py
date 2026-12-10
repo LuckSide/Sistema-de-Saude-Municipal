@@ -300,7 +300,8 @@ def test_construir_query_pec_inclui_no_acs_pec():
     assert "no_acs_pec" in sql
     assert "tb_cds_prof" in sql
     assert "tb_fat_cad_individual" in sql
-    assert "515105%" in sql
+    assert "5151%" in sql
+    assert "322255" in sql
 
     cols_pec_cns = {
         "tb_cidadao": cols_pec["tb_cidadao"],
@@ -326,7 +327,8 @@ def test_construir_query_pec_inclui_no_acs_pec():
     sql3 = _construir_query_pec(cols_pec_cnf)
     assert "tb_cidadao_nucleo_familiar" in sql3
     assert "no_civil_profissional" in sql3
-    assert "515105%" in sql3
+    assert "5151%" in sql3
+    assert "322255" in sql3
 
 
 def test_gerenciar_lancamentos_terceiros_tfd_editar_e_excluir(mem_db: Session):
