@@ -344,3 +344,71 @@ def test_api_rbac_bloqueia_fila_nao_autorizada_e_lista_apenas_permitidas():
             app.dependency_overrides.clear()
     finally:
         db.close()
+
+
+def test_especialidade_legada_incorreta_nao_contamina_outra_fila():
+    """Pedido com fila_id/tipo_fila de Rotina não pode ser contado em Hiperdia.
+
+    Regressão do caso real em que a especialidade antiga ficou gravada como
+    outra fila e o pedido aparecia na prévia/teto de Ginecologia/Hiperdia.
+    """
+    db = _criar_db_memoria()
+    try:
+        dados = _seed(db)
+        dados["fila_rotina"].especialidade = "HIPERDIA"
+        db.commit()
+
+        filas = {f.nome: f for f in listar_filas_liberacao(db, None)}
+        assert filas["ROTINA"].pendentes == 1
+        assert filas["HIPERDIA"].pendentes == 1
+
+        previa_hiper = calcular_previa_lote(
+            db,
+            LabLotePreviaIn(
+                competencia=COMPETENCIA,
+                fila_id=dados["hiperdia"].id,
+                laboratorio_ids=[dados["lab_b"].id],
+                valor_limite=100.0,
+                datas_agendamento=[dados["dt_agenda"]],
+            ),
+        )
+        assert [p.fila_id for p in previa_hiper.pacientes] == [dados["fila_hiper"].id]
+
+        previa_rotina = calcular_previa_lote(
+            db,
+            LabLotePreviaIn(
+                competencia=COMPETENCIA,
+                fila_id=dados["rotina"].id,
+                laboratorio_ids=[dados["lab_a"].id],
+                valor_limite=100.0,
+                datas_agendamento=[dados["dt_agenda"]],
+            ),
+        )
+        assert [p.fila_id for p in previa_rotina.pacientes] == [dados["fila_rotina"].id]
+    finally:
+        db.close()
+
+
+def test_pedido_legado_sem_fila_id_continua_sendo_encontrado_pelo_tipo():
+    db = _criar_db_memoria()
+    try:
+        dados = _seed(db)
+        legado = FilaPsf(
+            paciente_id=dados["fila_rotina"].paciente_id,
+            unidade_psf="PSF Centro",
+            data_solicitacao=date.today(),
+            status="na_fila",
+            prioridade="rotina",
+            fila_id=None,
+            tipo_fila="HIPERDIA",
+            especialidade="",
+            sigtap_ids_json=json.dumps([dados["proc"].id]),
+        )
+        db.add(legado)
+        db.commit()
+
+        filas = {f.nome: f for f in listar_filas_liberacao(db, None)}
+        assert filas["ROTINA"].pendentes == 1
+        assert filas["HIPERDIA"].pendentes == 2
+    finally:
+        db.close()

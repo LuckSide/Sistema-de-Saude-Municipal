@@ -26,7 +26,7 @@ from app.models.lab_fase6 import (
     SolicitacaoMestre,
     VagaLab,
 )
-from app.models.tfd import Paciente
+from app.models.tfd import Paciente, TipoFila
 from app.models.user import User
 from app.schemas.lab_fase6 import LabLoteConsolidarIn, LabOrcamentoIn
 from app.services.lab_lote_service import (
@@ -266,3 +266,63 @@ def test_lote_autoriza_exame_repetido_em_um_unico_item_com_quantidade(db_session
     # Dois exames (unidades) cobrados, mas em uma única linha
     assert lote.qtd_exames == 2
     assert lote.valor_consumido == pytest.approx(7.40)
+
+
+def test_fila_rotina_com_especialidade_antiga_nao_aparece_em_ginecologia(
+    db_session: Session, client: TestClient
+):
+    """Regressão do pedido real: Rotina com especialidade antiga de Ginecologia.
+
+    A fila vinculada (``fila_id``/``tipo_fila``) é a fonte de verdade. Um valor
+    legado em ``especialidade`` não pode fazer o pedido aparecer na fila de
+    Ginecologia nem ao filtrar por ela.
+    """
+    pac = db_session.exec(select(Paciente)).first()
+    urina = db_session.exec(
+        select(SigtapProcedimento).where(SigtapProcedimento.codigo == "0202050017")
+    ).one()
+    rotina = TipoFila(
+        codigo="25", nome="EX. LAB. PSF ROTINA", tipo_fila="EXAME_LABORATORIAL", ativo=True
+    )
+    gineco = TipoFila(
+        codigo="28", nome="EX. LAB. GINECOLOGIA", tipo_fila="EXAME_LABORATORIAL", ativo=True
+    )
+    db_session.add_all([rotina, gineco])
+    db_session.commit()
+    db_session.refresh(rotina)
+    db_session.refresh(gineco)
+
+    resp = client.post(
+        "/api/exames/fila-psf",
+        json={
+            "paciente_id": pac.id,
+            "especialidade": "EX. LAB. GINECOLOGIA",  # valor antigo/incorreto
+            "unidade_psf": "ESF Paraíso Aquático",
+            "data_solicitacao": "2026-12-01",
+            "data_pedido": "2026-12-01",
+            "prioridade": "rotina",
+            "justificativa": "Exames de rotina solicitados na consulta",
+            "sigtap_ids": [urina.id],
+            "fila_id": rotina.id,
+            "tipo_fila": "EX. LAB. PSF ROTINA",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    criado = resp.json()
+    assert criado["fila_id"] == rotina.id
+    assert criado["tipo_fila"] == "EX. LAB. PSF ROTINA"
+    assert criado["especialidade"] == "EX. LAB. PSF ROTINA"
+
+    por_gineco = client.get("/api/exames/fila-psf", params={"fila_id": gineco.id})
+    assert por_gineco.status_code == 200, por_gineco.text
+    assert criado["id"] not in [i["id"] for i in por_gineco.json()["data"]]
+
+    por_texto_gineco = client.get(
+        "/api/exames/fila-psf", params={"tipo_fila": "EX. LAB. GINECOLOGIA"}
+    )
+    assert por_texto_gineco.status_code == 200, por_texto_gineco.text
+    assert criado["id"] not in [i["id"] for i in por_texto_gineco.json()["data"]]
+
+    por_rotina = client.get("/api/exames/fila-psf", params={"fila_id": rotina.id})
+    assert por_rotina.status_code == 200, por_rotina.text
+    assert criado["id"] in [i["id"] for i in por_rotina.json()["data"]]

@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import text
-from sqlmodel import Session, func, or_, select
+from sqlmodel import Session, and_, func, or_, select
 
 from app.core.datas import hoje_local
 from app.models.lab_exames import SigtapProcedimento
@@ -416,15 +416,32 @@ def _resolver_fila_liberacao(
 
 
 def _condicao_pedido_do_tipo_fila(fila: TipoFila):
-    """Pedidos legados podem ter só ``tipo_fila``/``especialidade``; aceita os dois."""
+    """Identifica os pedidos que realmente pertencem ao tipo de fila.
+
+    ``fila_id`` é a fonte de verdade. ``tipo_fila`` textual só é considerado em
+    pedidos legados sem vínculo (``fila_id`` nulo), e ``especialidade`` apenas
+    quando o pedido legado também não tem ``tipo_fila``. Isso evita que um
+    pedido com ``especialidade`` antiga/incorreta seja contado em outra fila
+    (ex.: pedido de Rotina aparecendo no teto/prévia de Ginecologia).
+    """
     conds = [FilaPsf.fila_id == fila.id]
     nomes = {
         _normalizar_nome_fila(fila.nome),
         _normalizar_nome_fila(fila.codigo),
     }
     for valor in nomes - {""}:
-        conds.append(func.upper(func.trim(FilaPsf.tipo_fila)) == valor)
-        conds.append(func.upper(func.trim(FilaPsf.especialidade)) == valor)
+        conds.append(
+            and_(
+                FilaPsf.fila_id.is_(None),
+                or_(
+                    func.upper(func.trim(FilaPsf.tipo_fila)) == valor,
+                    and_(
+                        func.trim(FilaPsf.tipo_fila) == "",
+                        func.upper(func.trim(FilaPsf.especialidade)) == valor,
+                    ),
+                ),
+            )
+        )
     return or_(*conds)
 
 
@@ -436,10 +453,10 @@ def _condicao_pedido_do_tipo_fila_confere(fila: FilaPsf, tipo: TipoFila) -> bool
         _normalizar_nome_fila(tipo.nome),
         _normalizar_nome_fila(tipo.codigo),
     } - {""}
-    return (
-        _normalizar_nome_fila(getattr(fila, "tipo_fila", "")) in alvo
-        or _normalizar_nome_fila(getattr(fila, "especialidade", "")) in alvo
-    )
+    tipo_txt = _normalizar_nome_fila(getattr(fila, "tipo_fila", ""))
+    if tipo_txt:
+        return tipo_txt in alvo
+    return _normalizar_nome_fila(getattr(fila, "especialidade", "")) in alvo
 
 
 def _tipo_marcacao_espelho(db: Session, fila: TipoFila) -> LabTipoMarcacaoDireta | None:

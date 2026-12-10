@@ -2556,7 +2556,7 @@ def _consultar_alvos_filas_manual(
     filtro: Dict[str, Any],
 ) -> Tuple[List[ExameFila], List[FilaPsf], List[SolicitacaoMestre]]:
     """Seleciona registros de filas (TFD e/ou Lab) e agendamentos vinculados conforme filtro manual."""
-    from sqlmodel import or_
+    from sqlmodel import and_, or_
 
     origem = str(filtro.get("origem") or "todas").strip().lower()
     fila_id_raw = filtro.get("fila_id")
@@ -2631,10 +2631,14 @@ def _consultar_alvos_filas_manual(
         elif tipo_fila_txt:
             tf_u = tipo_fila_txt.upper()
             stmt = stmt.where(
+                FilaPsf.fila_id.is_(None),
                 or_(
                     func.upper(FilaPsf.tipo_fila) == tf_u,
-                    func.upper(FilaPsf.especialidade) == tf_u,
-                )
+                    and_(
+                        func.trim(FilaPsf.tipo_fila) == "",
+                        func.upper(FilaPsf.especialidade) == tf_u,
+                    ),
+                ),
             )
 
         if dt_ini:

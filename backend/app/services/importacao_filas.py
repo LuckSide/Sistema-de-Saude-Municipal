@@ -674,7 +674,7 @@ def processar_linhas(
     from app.models.cadastros_saude import UnidadeSaude
     from app.models.lab_fase6 import FilaPsf, Laboratorio, SolicitacaoMestre, ItemSolic, VagaLab
     from app.models.lab_exames import SigtapProcedimento
-    from sqlmodel import func as sm_func, or_
+    from sqlmodel import and_, func as sm_func, or_
 
     lab_padrao_cache: Laboratorio | None = None
     labs_resolvidos_cache: dict[str, Laboratorio] = {}
@@ -1639,8 +1639,17 @@ def processar_linhas(
                 else (FilaPsf.data_solicitacao == data_ref_lab)
             )
             cond_fila_match = [
-                FilaPsf.tipo_fila == tipo_lab_label,
-                FilaPsf.especialidade == tipo_lab_label,
+                and_(
+                    FilaPsf.fila_id.is_(None),
+                    or_(
+                        sm_func.upper(sm_func.trim(FilaPsf.tipo_fila))
+                        == tipo_lab_label.upper(),
+                        and_(
+                            sm_func.trim(FilaPsf.tipo_fila) == "",
+                            FilaPsf.especialidade == tipo_lab_label,
+                        ),
+                    ),
+                ),
             ]
             if fila_id is not None:
                 cond_fila_match.insert(0, FilaPsf.fila_id == fila_id)

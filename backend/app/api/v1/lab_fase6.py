@@ -6,7 +6,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlmodel import Session, col, func, select, or_
+from sqlmodel import Session, and_, col, func, select, or_
 
 from app.core.datas import hoje_local
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db, get_user_from_header_or_query
@@ -2040,8 +2040,17 @@ def listar_fila(
             filtros.append(
                 or_(
                     FilaPsf.fila_id == fila_id,
-                    FilaPsf.tipo_fila == tf.nome,
-                    FilaPsf.especialidade.ilike(f"%{tf.nome}%"),
+                    and_(
+                        FilaPsf.fila_id.is_(None),
+                        or_(
+                            func.upper(func.trim(FilaPsf.tipo_fila))
+                            == (tf.nome or "").strip().upper(),
+                            and_(
+                                func.trim(FilaPsf.tipo_fila) == "",
+                                FilaPsf.especialidade.ilike(f"%{tf.nome}%"),
+                            ),
+                        ),
+                    ),
                 )
             )
         else:
@@ -2051,7 +2060,10 @@ def listar_fila(
         filtros.append(
             or_(
                 FilaPsf.tipo_fila.ilike(f"%{tf_clean}%"),
-                FilaPsf.especialidade.ilike(f"%{tf_clean}%"),
+                and_(
+                    func.trim(FilaPsf.tipo_fila) == "",
+                    FilaPsf.especialidade.ilike(f"%{tf_clean}%"),
+                ),
             )
         )
 
@@ -2225,15 +2237,20 @@ def criar_fila(
                 f"O médico selecionado não está liberado para a fila '{fila_cfg.nome}'.",
             )
 
-    # Categorização oficial: nome canônico do TipoFila selecionado. Campos legados
-    # (especialidade/tipo_fila) só são usados quando não há fila vinculada.
-    nome_fila_eff = (
-        (fila_cfg.nome if fila_cfg else "")
-        or (data.tipo_fila or "").strip()
-        or (data.especialidade or "").strip()
-    ).strip()
-    tipo_fila_eff = (data.tipo_fila or "").strip() or nome_fila_eff
-    especialidade_eff = (data.especialidade or "").strip() or nome_fila_eff
+    # Categorização oficial: quando há TipoFila vinculado, o nome canônico dele
+    # manda em todos os campos (inclusive especialidade legada). Isso impede que
+    # um valor antigo de especialidade faça o pedido ser contado em outra fila.
+    if fila_cfg:
+        nome_fila_eff = (fila_cfg.nome or "").strip()
+        tipo_fila_eff = nome_fila_eff
+        especialidade_eff = nome_fila_eff
+    else:
+        nome_fila_eff = (
+            (data.tipo_fila or "").strip()
+            or (data.especialidade or "").strip()
+        ).strip()
+        tipo_fila_eff = (data.tipo_fila or "").strip() or nome_fila_eff
+        especialidade_eff = (data.especialidade or "").strip() or nome_fila_eff
 
     obs_final = (data.observacoes or "").strip()
     sigtap_dados_map: dict[int, tuple[str, str]] = {}
@@ -2443,7 +2460,11 @@ def atualizar_fila(
         or obj.especialidade
         or ""
     ).strip()
-    if getattr(data, "especialidade", None) is not None:
+    if (
+        getattr(data, "especialidade", None) is not None
+        and data.fila_id is None
+        and not (data.tipo_fila or "").strip()
+    ):
         obj.especialidade = (data.especialidade or "").strip()
     if data.unidade_psf is not None:
         obj.unidade_psf = data.unidade_psf.strip()
@@ -2513,15 +2534,14 @@ def atualizar_fila(
     if data.fila_id is not None:
         obj.fila_id = data.fila_id
     tipo_informado_upd = (data.tipo_fila or "").strip()
-    if data.tipo_fila is not None:
-        obj.tipo_fila = tipo_informado_upd
-    if data.fila_id is not None:
-        # Sem tipo explícito, categoriza pelo TipoFila/fila recém-selecionada.
-        nome_cfg_fila = (fila_cfg_upd.nome if fila_cfg_upd else "").strip()
-        if not tipo_informado_upd and nome_cfg_fila:
-            obj.tipo_fila = nome_cfg_fila
-        if not (obj.especialidade or "").strip() and nome_cfg_fila:
-            obj.especialidade = nome_cfg_fila
+    nome_cfg_fila = (fila_cfg_upd.nome if fila_cfg_upd else "").strip()
+    if data.fila_id is not None or data.tipo_fila is not None:
+        # A fila/categoria selecionada é a fonte de verdade. A especialidade
+        # legada acompanha o nome canônico para não contaminar a contagem,
+        # a prévia ou o teto de outro tipo de fila.
+        obj.tipo_fila = nome_cfg_fila or tipo_informado_upd or obj.tipo_fila
+        if nome_cfg_fila or tipo_informado_upd:
+            obj.especialidade = obj.tipo_fila
     if data.unidade_saude_id is not None:
         obj.unidade_saude_id = data.unidade_saude_id
 

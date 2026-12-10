@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from fastapi import HTTPException
-from sqlmodel import Session, func, or_, select
+from sqlmodel import Session, and_, func, or_, select
 
 from app.models.lab_fase6 import (
     FilaPsf,
@@ -69,9 +69,10 @@ def _status_nao_cancelado():
 def _condicao_fila_do_pedido(tipo_fila_id: int, tipo: TipoFila | None):
     """Mesma identificação de fila usada na prévia/consolidação do lote.
 
-    Pedidos legados podem ter apenas ``tipo_fila``/``especialidade`` em texto,
-    sem ``fila_id``. A prévia os inclui; o consumo do teto isolado também
-    precisa incluí-los para o abatimento bater centavo a centavo.
+    ``fila_id`` é a fonte de verdade. Pedidos legados só entram pela comparação
+    textual quando não têm ``fila_id``; ``especialidade`` é o último recurso,
+    apenas quando o legado também não tem ``tipo_fila``. Assim um pedido de
+    Rotina com ``especialidade`` antiga de Ginecologia não consome o teto dela.
     """
     conds = [FilaPsf.fila_id == tipo_fila_id]
     alvos = {
@@ -79,8 +80,18 @@ def _condicao_fila_do_pedido(tipo_fila_id: int, tipo: TipoFila | None):
         (getattr(tipo, "codigo", "") or "").strip().upper(),
     } - {""}
     for valor in alvos:
-        conds.append(func.upper(func.trim(FilaPsf.tipo_fila)) == valor)
-        conds.append(func.upper(func.trim(FilaPsf.especialidade)) == valor)
+        conds.append(
+            and_(
+                FilaPsf.fila_id.is_(None),
+                or_(
+                    func.upper(func.trim(FilaPsf.tipo_fila)) == valor,
+                    and_(
+                        func.trim(FilaPsf.tipo_fila) == "",
+                        func.upper(func.trim(FilaPsf.especialidade)) == valor,
+                    ),
+                ),
+            )
+        )
     return or_(*conds)
 
 

@@ -432,3 +432,43 @@ def test_consolidacao_consome_cota_e_teto_proprios_da_fila(db_session: Session):
 
     # A fila vizinha permanece sem consumo.
     assert consumo_orcamento_fila(db_session, COMP, hiperdia.id) == Decimal("0.00")
+
+
+def test_consumo_individual_ignora_especialidade_antiga_de_outra_fila(db_session: Session):
+    """Agendamento individual de Rotina não consome o teto de outra fila.
+
+    Regressão: ``lab_fila_psf.especialidade`` antiga pode conter o nome de
+    outra fila. O vínculo atual (``fila_id``/``tipo_fila``) deve prevalecer.
+    """
+    rotina = _criar_tipo_fila(db_session, "ROTINA SANGUE", "ROTINA")
+    hiperdia = _criar_tipo_fila(db_session, "HIPERDIA SANGUE", "HIPERDIA")
+    procs = db_session.exec(select(SigtapProcedimento)).all()
+
+    fila = _fila_com_exames(db_session, [procs[0].id], tipo=rotina)
+    fila.especialidade = "HIPERDIA SANGUE"
+    db_session.commit()
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    mestre = SolicitacaoMestre(
+        codigo_solicitacao="SOL-INDIVIDUAL-ROTINA",
+        paciente_id=fila.paciente_id,
+        data_agendada=date(2026, 11, 10),
+        laboratorio_id=lab.id,
+        status="agendado",
+        origem_fila_id=fila.id,
+        lote_id=None,
+    )
+    db_session.add(mestre)
+    db_session.flush()
+    db_session.add(
+        ItemSolic(
+            solicitacao_id=mestre.id,
+            sigtap_id=procs[0].id,
+            quantidade=1,
+            valor_unitario_aplicado=4.11,
+        )
+    )
+    db_session.commit()
+
+    assert consumo_orcamento_fila(db_session, COMP, rotina.id) == Decimal("4.11")
+    assert consumo_orcamento_fila(db_session, COMP, hiperdia.id) == Decimal("0.00")
