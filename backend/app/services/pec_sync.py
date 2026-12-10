@@ -1963,6 +1963,9 @@ def _resolver_acs_linha(
     ine: str,
     micro: str,
     mapa_acs: dict[tuple[str, str], str],
+    *,
+    mapa_acs_cnes=None,
+    unidade_id: int | None = None,
 ) -> str:
     """Resolve o ACS responsável combinando cadastro domiciliar x mapa equipe/microárea.
 
@@ -1970,6 +1973,10 @@ def _resolver_acs_linha(
     a fonte oficial do ACS da família. Quando esse núcleo pertence a OUTRA equipe
     (família desatualizada após mudança de território), vale o ACS da microárea
     da equipe vigente. Sem ACS no núcleo, usa o mapa (lotação ou visitas).
+
+    Quando o CNES tem ACS vinculado à equipe/unidade do paciente, ele é a
+    validação final: se o nome vindo do PEC não pertence àquela equipe, é
+    substituído por um ACS da própria equipe.
     """
     acs = str(row_map.get("no_acs_pec") or "").strip()
     ine_acs = str(row_map.get("nu_ine_acs") or "").strip()
@@ -1983,6 +1990,19 @@ def _resolver_acs_linha(
             or (mapa_acs.get((ine, micro.zfill(2))) if micro.isdigit() else "")
             or ""
         )
+
+    if mapa_acs_cnes is not None:
+        from app.services.acs_cnes_service import resolver_acs_cnes
+
+        acs_cnes = resolver_acs_cnes(
+            mapa_acs_cnes,
+            ine=ine,
+            unidade_id=unidade_id,
+            acs_atual=acs,
+            acs_microarea=acs_mapa,
+        )
+        if acs_cnes:
+            return acs_cnes
 
     if acs_mapa and (not acs or (ine_acs and ine_acs != ine)):
         return acs_mapa
@@ -2174,6 +2194,9 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             cols_pec, tabelas_sem_permissao_pec = _filtrar_tabelas_acessiveis_pec(pec_conn, cols_pec_raw)
             query_pec = text(_construir_query_pec(cols_pec))
             mapa_acs_lotacao = _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec)
+            from app.services.acs_cnes_service import carregar_mapa_acs_cnes
+
+            mapa_acs_cnes = carregar_mapa_acs_cnes(db)
             result = pec_conn.execute(query_pec)
             batch_count = 0
 
@@ -2300,7 +2323,14 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             uid = obter_ou_criar_unidade(cnes_raw, unidade_nome_raw) if cnes_raw else None
                             ine_raw = str(row_map.get("nu_ine") or "").strip()[:20]
                             micro_raw = str(row_map.get("nu_micro_area") or "").strip()[:20]
-                            acs_raw = _resolver_acs_linha(row_map, ine_raw, micro_raw, mapa_acs_lotacao)
+                            acs_raw = _resolver_acs_linha(
+                                row_map,
+                                ine_raw,
+                                micro_raw,
+                                mapa_acs_lotacao,
+                                mapa_acs_cnes=mapa_acs_cnes,
+                                unidade_id=uid,
+                            )
                             agora = datetime.utcnow()
 
                             novo_p = Paciente(
@@ -2465,7 +2495,14 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 p.equipe_esf = str(row_map.get("no_equipe") or "").strip()[:80]
                             if micro_upd:
                                 p.microarea = micro_upd
-                            acs_upd = _resolver_acs_linha(row_map, ine_upd, micro_upd, mapa_acs_lotacao)
+                            acs_upd = _resolver_acs_linha(
+                                row_map,
+                                ine_upd,
+                                micro_upd,
+                                mapa_acs_lotacao,
+                                mapa_acs_cnes=mapa_acs_cnes,
+                                unidade_id=uid or p.unidade_saude_id,
+                            )
                             if acs_upd:
                                 p.acs_nome = acs_upd[:150]
 
@@ -2524,6 +2561,23 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
 
             db.commit()
 
+        # Revalida o ACS de pacientes já existentes com o vínculo profissional x
+        # equipe/unidade do CNES. Corrige casos em que o PEC ainda aponta um ACS
+        # de outra equipe (ex.: paciente do PSF Cidade Nova com ACS de outro PSF).
+        total_acs_reconciliados = 0
+        try:
+            from app.services.acs_cnes_service import reconciliar_acs_pacientes_cnes
+
+            total_acs_reconciliados = reconciliar_acs_pacientes_cnes(db)
+            if total_acs_reconciliados:
+                db.commit()
+        except Exception as exc_acs:
+            logger.warning("Aviso ao reconciliar ACS pelo CNES: %s", exc_acs)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+
         # Em sincronizações completas reais (>=100 lidos), marca como inativos os registros PEC órfãos que não existem mais no PEC
         if total_lidos >= 100 and pec_ids_lidos:
             for orphan in db.exec(select(Paciente).where(Paciente.co_seq_cidadao_pec.isnot(None))).all():
@@ -2577,6 +2631,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         log.detalhes = _json.dumps(
             {
                 "acs_lotacao_mapa": len(mapa_acs_lotacao),
+                "acs_reconciliados_cnes": total_acs_reconciliados,
                 "tabelas_sem_permissao": tabelas_sem_permissao_pec,
                 "acs_colunas_pec": acs_diag,
             },
@@ -2592,7 +2647,8 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             f"{total_inseridos} novos cadastros, {total_atualizados} atualizados, "
             f"{total_ignorados_pec} ignorados (óbitos/mudanças/inativos), "
             f"{total_duplicados_mesclados} duplicados unificados, "
-            f"{total_removidos_inativos} fantasmas inativos limpos e "
+            f"{total_removidos_inativos} fantasmas inativos limpos, "
+            f"{total_acs_reconciliados} ACS revalidados pelo CNES e "
             f"{total_baixas_fila} baixa(s) na fila. Ativos no município: {total_ativos_base}.{aviso_perm}"
         )
 

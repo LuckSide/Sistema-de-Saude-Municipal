@@ -112,10 +112,41 @@ export default function TfdPacientes() {
 
   useEffect(() => {
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
-    fetchMedicos({ tipo: "acs", somente_ativos: true })
-      .then(setAgentesSaude)
-      .catch(() => setAgentesSaude([]));
   }, []);
+
+  // ACS exibidos no cadastro do paciente: somente os profissionais vinculados
+  // à unidade selecionada no CNES (evita, por exemplo, paciente do PSF Cidade
+  // Nova receber uma ACS de outro PSF).
+  useEffect(() => {
+    const uid = Number(form.unidade_saude_id) || 0;
+    if (!uid) {
+      setAgentesSaude([]);
+      return;
+    }
+    let vivo = true;
+    fetchMedicos({ tipo: "acs", somente_ativos: true, unidade_saude_id: uid })
+      .then((lista) => {
+        if (!vivo) return;
+        setAgentesSaude(lista);
+        setForm((prev) => {
+          const atual = (prev.acs_nome || "").trim();
+          if (!atual) return prev;
+          const nomes = new Set(
+            lista.map((a) => (a.nome || "").trim().toUpperCase())
+          );
+          if (lista.length > 0 && !nomes.has(atual.toUpperCase())) {
+            return { ...prev, acs_nome: "" };
+          }
+          return prev;
+        });
+      })
+      .catch(() => {
+        if (vivo) setAgentesSaude([]);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [form.unidade_saude_id]);
 
   useEffect(() => {
     const rid = Number(sp.get("registro"));
@@ -638,17 +669,35 @@ export default function TfdPacientes() {
                 <div><Label>Equipe (eSF)</Label><Input value={form.equipe_esf} onChange={(e) => setForm({ ...form, equipe_esf: e.target.value })} placeholder="Ex: eSF-01" /></div>
                 <div>
                   <Label>Agente de Saúde (ACS)</Label>
-                  <Input
-                    list="acs-cadastrados"
+                  <Select
                     value={form.acs_nome}
                     onChange={(e) => setForm({ ...form, acs_nome: e.target.value })}
-                    placeholder="Selecione ou digite o nome do agente"
-                  />
-                  <datalist id="acs-cadastrados">
+                    disabled={!form.unidade_saude_id}
+                  >
+                    <option value="">
+                      {!form.unidade_saude_id
+                        ? "Selecione primeiro a unidade"
+                        : agentesSaude.length > 0
+                        ? "Selecione o ACS da unidade"
+                        : "Nenhum ACS vinculado a esta unidade"}
+                    </option>
                     {agentesSaude.map((a) => (
-                      <option key={a.id} value={a.nome} />
+                      <option key={a.id} value={a.nome}>
+                        {a.nome}
+                      </option>
                     ))}
-                  </datalist>
+                    {form.acs_nome &&
+                      !agentesSaude.some(
+                        (a) =>
+                          (a.nome || "").trim().toUpperCase() ===
+                          form.acs_nome.trim().toUpperCase()
+                      ) && (
+                        <option value={form.acs_nome}>{form.acs_nome}</option>
+                      )}
+                  </Select>
+                  <p className="mt-1 text-[11px] text-ink/55">
+                    Lista limitada aos ACS vinculados à unidade/equipe no CNES.
+                  </p>
                 </div>
                 <div className="md:col-span-4"><Label>Observações</Label><Input value={form.observacoes} onChange={(e) => setForm({ ...form, observacoes: e.target.value })} /></div>
               </div>

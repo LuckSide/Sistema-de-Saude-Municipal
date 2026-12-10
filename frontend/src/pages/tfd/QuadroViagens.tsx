@@ -1702,15 +1702,22 @@ export default function QuadroViagens() {
 
   const escalaGrade = useMemo(() => {
     const modo = (ehMobile || qtdDias === 1) ? "amplo" : (qtdDias === 3 ? "medio" : "compacto");
+    // Cada grupo de destino ocupa 100% da sua célula (nunca shrink-to-fit).
+    // A quantidade de colunas dos cards é decidida por grupo (auto-fit), nunca
+    // pela viewport: assim 1 viagem ocupa a largura toda e 2+ só dividem quando
+    // há espaço real, sem espremer os cards.
     if (modo === "amplo") {
-      const gridAmplo = ehMobile
-        ? "grid grid-cols-1 gap-2.5"
-        : "grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3";
       return {
         modo,
+        // Na visão de 1 dia há largura de sobra: os grupos de destino podem
+        // ficar lado a lado. Grupos com 2+ viagens expandem (col-span-full).
         multiColuna: !ehMobile,
-        destinosGrid: gridAmplo,
-        viagensGrid: gridAmplo,
+        destinosGrid: ehMobile
+          ? "grid min-w-0 grid-cols-1 gap-2.5"
+          : "grid min-w-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3",
+        viagensGrid: "grid min-w-0 gap-2.5",
+        viagensGridCols: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
+        grupoPad: "p-3",
         colunaPad: "p-3.5 sm:p-4",
         diaNome: "text-xs font-bold",
         diaNumero: "text-base font-extrabold",
@@ -1725,12 +1732,13 @@ export default function QuadroViagens() {
       };
     }
     if (modo === "medio") {
-      const gridMedio = "grid grid-cols-1 gap-2 xl:grid-cols-2";
       return {
         modo,
-        multiColuna: true,
-        destinosGrid: gridMedio,
-        viagensGrid: gridMedio,
+        multiColuna: false,
+        destinosGrid: "grid min-w-0 grid-cols-1 gap-2",
+        viagensGrid: "grid min-w-0 gap-2",
+        viagensGridCols: "repeat(auto-fit, minmax(min(220px, 100%), 1fr))",
+        grupoPad: "p-2.5",
         colunaPad: "p-2.5 sm:p-3",
         diaNome: "text-[11px] font-bold",
         diaNumero: "text-sm font-extrabold",
@@ -1748,8 +1756,10 @@ export default function QuadroViagens() {
     return {
       modo,
       multiColuna: false,
-      destinosGrid: "grid grid-cols-1 gap-2",
-      viagensGrid: "grid grid-cols-1 gap-1.5",
+      destinosGrid: "grid min-w-0 grid-cols-1 gap-2",
+      viagensGrid: "grid min-w-0 gap-1.5",
+      viagensGridCols: "repeat(auto-fit, minmax(min(200px, 100%), 1fr))",
+      grupoPad: "p-2",
       colunaPad: "p-2",
       diaNome: "text-[10px] font-bold",
       diaNumero: "text-xs font-extrabold",
@@ -1910,9 +1920,18 @@ export default function QuadroViagens() {
             className={
               ehMobile
                 ? "grid grid-cols-1 gap-2"
-                : `grid gap-2 ${qtdDias >= 6 ? "min-w-[980px] min-[1400px]:min-w-0" : "min-w-0"}`
+                : "grid min-w-0 gap-2"
             }
-            style={ehMobile ? undefined : { gridTemplateColumns: `repeat(${qtdDias}, minmax(0, 1fr))` }}
+            style={
+              ehMobile
+                ? undefined
+                : {
+                    gridTemplateColumns: `repeat(${qtdDias}, minmax(0, 1fr))`,
+                    // Visões compactas (5+ dias) mantêm um piso legível por dia;
+                    // abaixo disso a seção rola horizontalmente em vez de espremer os cards.
+                    minWidth: qtdDias >= 5 ? `${qtdDias * 180}px` : undefined,
+                  }
+            }
           >
             {(ehMobile ? [dia] : diasSemana).map((data) => {
               const di = (new Date(`${data}T12:00:00`).getDay() + 6) % 7;
@@ -1932,7 +1951,7 @@ export default function QuadroViagens() {
                     }
                     soltarViagem(data, e.dataTransfer.getData("text/viagem"));
                   }}
-                  className={`rounded-2xl border ${escalaGrade.colunaPad} ${data === hojeISO() ? "border-teal bg-teal/5" : "border-sus-900/10 bg-white"} ${recebendoViagem ? "ring-2 ring-teal/50" : ""}`}
+                  className={`w-full min-w-0 rounded-2xl border ${escalaGrade.colunaPad} ${data === hojeISO() ? "border-teal bg-teal/5" : "border-sus-900/10 bg-white"} ${recebendoViagem ? "ring-2 ring-teal/50" : ""}`}
                 >
                   {/* Topo do dia com data e botão de Nova Viagem alinhado à direita */}
                   <div className="mb-2.5 flex items-center justify-between gap-1 border-b border-sus-900/10 pb-1.5">
@@ -2116,10 +2135,10 @@ export default function QuadroViagens() {
                     {colunas.map((dd) => (
                       <div
                         key={dd.destino}
-                        className={`min-w-0 rounded-xl bg-sand/50 p-2.5 ${escalaGrade.multiColuna && dd.viagens.length > 1 ? "col-span-full" : ""}`}
+                        className={`w-full min-w-0 overflow-hidden rounded-xl bg-sand/50 ${escalaGrade.grupoPad} ${escalaGrade.multiColuna && dd.viagens.length > 1 ? "md:col-span-full" : ""}`}
                       >
-                        <div className="mb-1.5 flex items-center gap-1.5">
-                          <p className="truncate text-xs font-extrabold text-sus-950">{dd.destino}</p>
+                        <div className="mb-1.5 flex min-w-0 items-center gap-1.5">
+                          <p className="min-w-0 truncate text-xs font-extrabold text-sus-950">{dd.destino}</p>
                           {podeGerirFrota && podeEditar && dd.viagens.length === 0 && (data >= hoje || podeEditarPassadas) && (
                             <button
                               type="button"
@@ -2131,7 +2150,10 @@ export default function QuadroViagens() {
                             </button>
                           )}
                         </div>
-                        <div className={escalaGrade.viagensGrid}>
+                        <div
+                          className={escalaGrade.viagensGrid}
+                          style={{ gridTemplateColumns: escalaGrade.viagensGridCols }}
+                        >
                           {dd.viagens.map((v) => {
                         const chave = `${v.id}`;
                         const bloqueado = !!destArrasto && !destinoCompativel(destArrasto, v.destino);
@@ -2190,14 +2212,14 @@ export default function QuadroViagens() {
                                 mover(vid, pid, v.id, v.destino);
                               }
                             }}
-                            className={`min-w-0 ${escalaGrade.viagemPad} rounded-xl border bg-white ${bloqueado ? "border-red-400 ring-1 ring-red-300" : arrastando ? "border-dashed border-teal" : "border-sus-900/15"} ${podeGerirFrota ? "cursor-grab active:cursor-grabbing" : ""} ${arrastViag && arrastando === `viag:${v.id}:${data}` ? "opacity-50" : ""}`}
+                            className={`flex w-full min-w-0 flex-col overflow-hidden ${escalaGrade.viagemPad} rounded-xl border bg-white ${bloqueado ? "border-red-400 ring-1 ring-red-300" : arrastando ? "border-dashed border-teal" : "border-sus-900/15"} ${podeGerirFrota ? "cursor-grab active:cursor-grabbing" : ""} ${arrastViag && arrastando === `viag:${v.id}:${data}` ? "opacity-50" : ""}`}
                             title={bloqueado && destArrasto ? msgDestino(destArrasto) : nomeViagem(v)}
                           >
-                            <p className={`truncate font-extrabold text-sus-950 ${escalaGrade.viagemTitulo}`} title={v.nome || nomeViagem(v)}>
+                            <p className={`min-w-0 truncate font-extrabold text-sus-950 ${escalaGrade.viagemTitulo}`} title={v.nome || nomeViagem(v)}>
                               {v.nome || nomeViagem(v)}
                             </p>
-                            <div className="mt-1 flex items-center gap-1.5 text-xs">
-                              <p className={`truncate rounded bg-sus-900/10 font-display font-bold text-sus-900 ${escalaGrade.viagemVeiculo}`} title={v.veiculo_id ? (v.veiculo_placa ? `${v.veiculo_modelo || "Veículo"} · placa ${v.veiculo_placa}` : (v.veiculo_modelo || "Veículo")) : "Viagem sem veículo — A definir carro"}>{v.veiculo_id ? (v.veiculo_modelo || "Veículo") : "A definir carro"}</p>
+                            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
+                              <p className={`min-w-0 flex-1 truncate rounded bg-sus-900/10 font-display font-bold text-sus-900 ${escalaGrade.viagemVeiculo}`} title={v.veiculo_id ? (v.veiculo_placa ? `${v.veiculo_modelo || "Veículo"} · placa ${v.veiculo_placa}` : (v.veiculo_modelo || "Veículo")) : "Viagem sem veículo — A definir carro"}>{v.veiculo_id ? (v.veiculo_modelo || "Veículo") : "A definir carro"}</p>
                               <span className="ml-auto shrink-0 font-extrabold text-xs" title={v.veiculo_placa ? `Placa ${v.veiculo_placa}` : "Sem veículo"}>{v.ocupados}/{v.capacidade || "—"}</span>
                             </div>
                             {v.veiculo_placa && v.veiculo_modelo && (
@@ -2223,7 +2245,7 @@ export default function QuadroViagens() {
                             {bloqueado && destArrasto && (
                               <p className="mt-1 text-xs font-bold text-red-600">Destino diferente</p>
                             )}
-                            <p className={`mt-1 truncate font-medium text-ink/70 ${escalaGrade.viagemMotorista}`}>{v.motorista || "Motorista a definir"}{v.hora_saida ? ` · ${v.hora_saida}→${v.hora_retorno || retornoAutomatico(v.hora_saida)}` : ""}</p>
+                            <p className={`mt-1 min-w-0 truncate font-medium text-ink/70 ${escalaGrade.viagemMotorista}`}>{v.motorista || "Motorista a definir"}{v.hora_saida ? ` · ${v.hora_saida}→${v.hora_retorno || retornoAutomatico(v.hora_saida)}` : ""}</p>
                             {v.passageiros.length > 0 && (
                               <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
                                 <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-800 border border-emerald-200" title="Passageiros com presença confirmada">
@@ -2244,22 +2266,23 @@ export default function QuadroViagens() {
                                 )}
                               </div>
                             )}
-                            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sus-900/5 pt-2">
-                              <span className="rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sus-900">
+                            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-sus-900/5 pt-2">
+                              <span className="shrink-0 rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sus-900">
                                 {v.status}
                               </span>
                               {podeVerPacientes && (
-                                <div className="ml-auto flex items-center gap-1.5">
+                                <div className={`flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 ${escalaGrade.modo === "compacto" ? "basis-full" : ""}`}>
                                   <button
                                     type="button"
                                     onClick={(ev) => {
                                       ev.stopPropagation();
                                       abrirModalAddPassageiro(v);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1.5 text-[10px] font-bold text-white transition hover:brightness-110"
+                                    className="inline-flex min-h-[30px] min-w-0 max-w-full flex-1 basis-[120px] items-center justify-center gap-1 rounded-lg bg-teal px-2 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:brightness-110"
                                     title="Adicionar pessoas à viagem"
                                   >
-                                    <UserPlus className="h-3.5 w-3.5" /> Adicionar pessoas
+                                    <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="min-w-0">Adicionar pessoas</span>
                                   </button>
                                   <button
                                     type="button"
@@ -2267,10 +2290,10 @@ export default function QuadroViagens() {
                                       ev.stopPropagation();
                                       setVisualizarOrdem(v);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-sus-900/10 px-2.5 py-1.5 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
+                                    className="inline-flex min-h-[30px] max-w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-sus-900/10 px-2.5 py-1 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
                                     title="Imprimir ordem de circulação"
                                   >
-                                    <Printer className="h-3.5 w-3.5" /> Imprimir
+                                    <Printer className="h-3.5 w-3.5 shrink-0" /> Imprimir
                                   </button>
                                 </div>
                               )}

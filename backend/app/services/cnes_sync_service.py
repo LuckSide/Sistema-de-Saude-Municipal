@@ -1177,6 +1177,20 @@ def executar_upsert_cnes(
                 db.rollback()
                 return resumo
 
+            # Usa o vínculo profissional x equipe/unidade recém-importado para
+            # revalidar o ACS dos pacientes já cadastrados. Corrige nomes de ACS
+            # de outra equipe sem afetar o restante do cadastro do paciente.
+            acs_reconciliados = 0
+            try:
+                from app.services.acs_cnes_service import (
+                    reconciliar_acs_pacientes_cnes,
+                )
+
+                acs_reconciliados = reconciliar_acs_pacientes_cnes(db)
+            except Exception as exc_acs:
+                avisos.append(f"Aviso ao reconciliar ACS pelo CNES: {exc_acs}")
+            resumo["acs_reconciliados"] = acs_reconciliados
+
             cfg = _obter_ou_criar_integration_settings(db)
             cfg.cnes_sync_ultima_execucao = agora
             cfg.cnes_sync_origem = (origem or "manual")[:30]

@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   CheckCircle2,
-  Download,
   FileText,
   Loader2,
   MapPin,
@@ -15,9 +14,11 @@ import Modal from "../ui/Modal";
 import { Button } from "../ui/primitives";
 import { printDocumentIsolated } from "../../utils/printDocument";
 import { useCidadeDinamica, nomeCidade } from "../../hooks/useCidade";
+import ComprovanteExameDocumento from "../ComprovanteExameDocumento";
 import {
-  baixarPacoteComprovantesLote,
+  labObterComprovante,
   obterComprovantesLote,
+  type ComprovanteExame,
   type LabComprovanteExameOut,
   type LabComprovantePacienteOut,
   type LabComprovantePsfOut,
@@ -29,7 +30,7 @@ interface Props {
   /** IDs de todos os lotes que compõem a entrega (um por laboratório). */
   loteIds: number[];
   onClose: () => void;
-  /** Restringe a entrega a um PSF (usado pelo pacote .ZIP por unidade). */
+  /** Restringe a entrega a um PSF/unidade, quando informado. */
   unidadeId?: number;
   /** Texto complementar exibido no cabeçalho do modal. */
   descricao?: string;
@@ -106,22 +107,6 @@ function nomeCurtoExame(exame: LabComprovanteExameOut): string {
   return nome.length > 42 ? `${nome.slice(0, 40)}…` : nome;
 }
 
-function preparoDoPaciente(paciente: LabComprovantePacienteOut): string {
-  const partes = [paciente.preparo, ...(paciente.exames || []).map((e) => e.preparo)]
-    .map((t) => (t || "").trim())
-    .filter(Boolean);
-  return Array.from(new Set(partes)).join(" · ");
-}
-
-function slugArquivo(texto: string): string {
-  return texto
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .toLowerCase();
-}
-
 function idDocumento(doc: DocumentoImpressao): string {
   if (doc.tipo === "todos") return "comprovantes-lote-documento-todos";
   return `comprovantes-lote-documento-${doc.tipo}-${doc.psfIndex}`;
@@ -132,13 +117,6 @@ function psfPorIndice(
   indice: number
 ): LabComprovantePsfOut | null {
   return dados?.psfs?.[indice] ?? null;
-}
-
-/** Divide em pares para manter, quando couber, 2 comprovantes por folha A4. */
-function emPares<T>(itens: T[]): T[][] {
-  const pares: T[][] = [];
-  for (let i = 0; i < itens.length; i += 2) pares.push(itens.slice(i, i + 2));
-  return pares;
 }
 
 function flattenPacientes(dados: LabComprovantesLoteOut | null): PacienteComPsf[] {
@@ -203,6 +181,19 @@ const PRINT_CSS = `
     page-break-inside: avoid !important;
   }
   .cl-print-root .cl-dupla + .cl-dupla {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+  /* Comprovante oficial do sistema: cada paciente inicia em uma nova página.
+     O comprovante ocupa frente e verso (dados + preparo), evitando que dois
+     pacientes diferentes caiam na mesma folha na impressão duplex. */
+  .cl-print-root .cl-comprovante-pagina {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    font-size: 11px !important;
+    line-height: 1.25 !important;
+  }
+  .cl-print-root .cl-comprovante-pagina + .cl-comprovante-pagina {
     break-before: page !important;
     page-break-before: always !important;
   }
@@ -385,160 +376,43 @@ function CabecalhoInstitucional({
   );
 }
 
-function ComprovantePaciente({
-  paciente,
-  inst,
-  codigosLote,
-}: {
-  paciente: LabComprovantePacienteOut;
-  inst: Institucional;
-  codigosLote: string;
-}) {
-  const preparo = preparoDoPaciente(paciente);
-  const exames = paciente.exames || [];
-  return (
-    <section className="cl-comprovante">
-      <CabecalhoInstitucional
-        inst={inst}
-        titulo="COMPROVANTE DE AGENDAMENTO DE EXAMES"
-        direita={
-          <>
-            <div>
-              Nº do Pedido: <b>{paciente.pedido || "—"}</b>
-            </div>
-            <div>Lote: {codigosLote || "—"}</div>
-            <div>Emissão: {new Date().toLocaleDateString("pt-BR")}</div>
-          </>
-        }
-      />
-
-      <table className="cl-info">
-        <tbody>
-          <tr>
-            <th>Paciente</th>
-            <td colSpan={3}>{paciente.paciente_nome || "—"}</td>
-            <th>CNS/CPF</th>
-            <td>{documentoPaciente(paciente)}</td>
-          </tr>
-          <tr>
-            <th>Nascimento</th>
-            <td>{fmtDataBr(paciente.paciente_data_nascimento)}</td>
-            <th>Prontuário</th>
-            <td>{paciente.paciente_prontuario || "—"}</td>
-            <th>ACS</th>
-            <td>{paciente.acs_nome || "—"}</td>
-          </tr>
-          <tr>
-            <th>Unidade/PSF</th>
-            <td>{paciente.unidade_nome || "—"}</td>
-            <th>Laboratório</th>
-            <td>{paciente.laboratorio_nome || "—"}</td>
-            <th>Data/Hora</th>
-            <td>
-              <b>{fmtDataHora(paciente.data_agendada, paciente.hora_agendada)}</b>
-            </td>
-          </tr>
-          <tr>
-            <th>Tipo de fila</th>
-            <td colSpan={3}>{paciente.tipo_fila || "—"}</td>
-            <th>Qtd. exames</th>
-            <td>{paciente.qtd_exames ?? exames.length}</td>
-          </tr>
-        </tbody>
-      </table>
-
-      <table className="cl-tabela">
-        <thead>
-          <tr>
-            <th style={{ width: "22%" }}>Código SIGTAP</th>
-            <th>Procedimento</th>
-            <th style={{ width: "8%" }} className="cl-center">
-              Qtd.
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {exames.length === 0 ? (
-            <tr>
-              <td colSpan={3} className="cl-center">
-                Nenhum exame vinculado ao pedido.
-              </td>
-            </tr>
-          ) : (
-            exames.map((exame, idx) => (
-              <tr key={`${exame.sigtap_id}-${exame.codigo}-${idx}`}>
-                <td>{exame.codigo || "—"}</td>
-                <td>{exame.descricao || exame.sigla || "—"}</td>
-                <td className="cl-center">{exame.quantidade ?? 1}</td>
-              </tr>
-            ))
-          )}
-        </tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={2}>Total de exames</td>
-            <td className="cl-center">{paciente.qtd_exames ?? exames.length}</td>
-          </tr>
-        </tfoot>
-      </table>
-
-      {preparo && (
-        <p className="cl-preparo">
-          <b>Preparo:</b> {preparo}
-        </p>
-      )}
-
-      <div className="cl-assinatura">
-        <div>
-          Compareça com documento oficial com foto e cartão SUS. Chegue com 15 minutos de
-          antecedência. {paciente.unidade_nome ? `Local: ${paciente.unidade_nome}.` : ""}
-        </div>
-        <div className="cl-assinatura-linha">Assinatura do paciente / responsável</div>
-      </div>
-    </section>
-  );
-}
-
 function DocumentoTodos({
   dados,
-  inst,
   pacientes,
   codigosLote,
+  comprovantes,
 }: {
   dados: LabComprovantesLoteOut;
-  inst: Institucional;
   pacientes: PacienteComPsf[];
   codigosLote: string;
+  comprovantes: Record<number, ComprovanteExame>;
 }) {
   if (pacientes.length === 0) {
     return (
       <div className="cl-print-root">
-        <CabecalhoInstitucional
-          inst={inst}
-          titulo="COMPROVANTES DE AGENDAMENTO DE EXAMES"
-          direita={<div>Lote(s): {codigosLote || "—"}</div>}
-        />
         <div className="cl-vazio">
           Nenhum paciente foi encontrado nos lotes informados para emitir comprovantes.
         </div>
       </div>
     );
   }
-
   return (
     <div className="cl-print-root">
-      {emPares(pacientes).map((par, idx) => (
-        <div className="cl-dupla" key={`dupla-${idx}`}>
-          {par.map(({ paciente }) => (
-            <ComprovantePaciente
-              key={`${paciente.unidade_id}-${paciente.fila_psf_id}-${paciente.pedido}`}
-              paciente={paciente}
-              inst={inst}
-              codigosLote={codigosLote}
+      {pacientes.map(({ paciente }) => {
+        const comp = comprovantes[paciente.solicitacao_mestre_id];
+        if (!comp) return null;
+        return (
+          <div
+            className="cl-comprovante-pagina"
+            key={`${paciente.unidade_id}-${paciente.fila_psf_id}-${paciente.pedido}`}
+          >
+            <ComprovanteExameDocumento
+              comprovante={comp}
+              codigoDocumento={paciente.pedido}
             />
-          ))}
-        </div>
-      ))}
+          </div>
+        );
+      })}
       <div className="cl-nota">
         Documento gerado pelo sistema de gestão da Secretaria Municipal de Saúde ·{" "}
         {dados.totais_gerais?.qtd_pacientes ?? pacientes.length} paciente(s) ·{" "}
@@ -551,46 +425,35 @@ function DocumentoTodos({
 
 function DocumentoPsf({
   psf,
-  inst,
   codigosLote,
+  comprovantes,
 }: {
   psf: LabComprovantePsfOut;
-  inst: Institucional;
   codigosLote: string;
+  comprovantes: Record<number, ComprovanteExame>;
 }) {
-  const pacientes = (psf.pacientes || []).map((paciente) => ({ paciente, psf }));
+  const pacientes = psf.pacientes || [];
   return (
     <div className="cl-print-root">
       {pacientes.length === 0 ? (
-        <>
-          <CabecalhoInstitucional
-            inst={inst}
-            titulo="COMPROVANTES DE AGENDAMENTO DE EXAMES"
-            direita={
-              <>
-                <div>
-                  PSF: <b>{psf.unidade_nome}</b>
-                </div>
-                <div>Lote(s): {codigosLote || "—"}</div>
-              </>
-            }
-          />
-          <div className="cl-vazio">Nenhum paciente deste PSF nos lotes informados.</div>
-        </>
+        <div className="cl-vazio">Nenhum paciente deste PSF nos lotes informados.</div>
       ) : (
         <>
-          {emPares(pacientes).map((par, idx) => (
-            <div className="cl-dupla" key={`dupla-${idx}`}>
-              {par.map(({ paciente }) => (
-                <ComprovantePaciente
-                  key={`${paciente.fila_psf_id}-${paciente.pedido}`}
-                  paciente={paciente}
-                  inst={inst}
-                  codigosLote={codigosLote}
+          {pacientes.map((paciente) => {
+            const comp = comprovantes[paciente.solicitacao_mestre_id];
+            if (!comp) return null;
+            return (
+              <div
+                className="cl-comprovante-pagina"
+                key={`${paciente.fila_psf_id}-${paciente.pedido}`}
+              >
+                <ComprovanteExameDocumento
+                  comprovante={comp}
+                  codigoDocumento={paciente.pedido}
                 />
-              ))}
-            </div>
-          ))}
+              </div>
+            );
+          })}
           <div className="cl-nota">
             {psf.unidade_nome} · {psf.qtd_pacientes} paciente(s) · {psf.qtd_exames} exame(s).
           </div>
@@ -750,7 +613,6 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
   const [carregando, setCarregando] = useState<boolean>(true);
   const [erro, setErro] = useState<string>("");
   const [erroAcao, setErroAcao] = useState<string>("");
-  const [baixando, setBaixando] = useState<string | null>(null);
   const [documento, setDocumento] = useState<DocumentoImpressao | null>(null);
   const [tentativa, setTentativa] = useState<number>(0);
 
@@ -804,6 +666,69 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
     };
   }, [chaveLotes, unidadeId, tentativa]);
 
+  // Comprovantes individuais no padrão oficial do sistema (QR Code + preparo).
+  // O lote informa os IDs das solicitações; cada uma é carregada pelo mesmo
+  // endpoint usado pelo modal individual de comprovante.
+  const [comprovantes, setComprovantes] = useState<Record<number, ComprovanteExame>>({});
+  const [carregandoComprovantes, setCarregandoComprovantes] = useState<boolean>(false);
+  const [erroComprovantes, setErroComprovantes] = useState<string>("");
+
+  useEffect(() => {
+    if (!dados) {
+      setComprovantes({});
+      setErroComprovantes("");
+      setCarregandoComprovantes(false);
+      return;
+    }
+    const ids = Array.from(
+      new Set(
+        (dados.psfs || []).flatMap((psf) =>
+          (psf.pacientes || [])
+            .map((p) => Number(p.solicitacao_mestre_id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        )
+      )
+    );
+    if (ids.length === 0) {
+      setComprovantes({});
+      setErroComprovantes("");
+      setCarregandoComprovantes(false);
+      return;
+    }
+    let vivo = true;
+    setCarregandoComprovantes(true);
+    setErroComprovantes("");
+    Promise.all(
+      ids.map((id) =>
+        labObterComprovante(id)
+          .then((comp) => [id, comp] as const)
+          .catch(() => null)
+      )
+    )
+      .then((entradas) => {
+        if (!vivo) return;
+        const mapa: Record<number, ComprovanteExame> = {};
+        let faltando = 0;
+        for (const entrada of entradas) {
+          if (entrada) mapa[entrada[0]] = entrada[1];
+          else faltando += 1;
+        }
+        setComprovantes(mapa);
+        if (faltando > 0) {
+          setErroComprovantes(
+            `${faltando} comprovante(s) não puderam ser carregados no padrão oficial. ` +
+              "Tente novamente antes de imprimir."
+          );
+        }
+      })
+      .finally(() => {
+        if (vivo) setCarregandoComprovantes(false);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [dados, tentativa]);
+
   const pacientes = useMemo(() => flattenPacientes(dados), [dados]);
 
   const codigosLote = useMemo(
@@ -831,9 +756,24 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
     };
   }, [dados]);
 
+  const comprovantesProntos = useMemo(() => {
+    if (!dados) return false;
+    const ids = Array.from(
+      new Set(
+        (dados.psfs || []).flatMap((psf) =>
+          (psf.pacientes || [])
+            .map((p) => Number(p.solicitacao_mestre_id))
+            .filter((id) => Number.isFinite(id) && id > 0)
+        )
+      )
+    );
+    return ids.length > 0 && ids.every((id) => Boolean(comprovantes[id]));
+  }, [dados, comprovantes]);
+
   // Dispara a impressão isolada somente depois que o documento oculto foi montado.
   useEffect(() => {
-    if (!documento || !dados) return;
+    if (!documento || !dados || carregandoComprovantes) return;
+    if (documento.tipo !== "resumo" && !comprovantesProntos) return;
     const alvoId = idDocumento(documento);
     let titulo = `Comprovantes de exames - ${codigosLote || "lotes"}`;
     if (documento.tipo === "psf") {
@@ -854,43 +794,7 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
       setDocumento(null);
     }, 90);
     return () => window.clearTimeout(timer);
-  }, [documento, dados, codigosLote]);
-
-  const baixarPacote = async (psf?: LabComprovantePsfOut) => {
-    const chave = psf ? `psf-${psf.unidade_id}` : "todos";
-    const ids = chaveLotes
-      .split(",")
-      .map((v) => Number(v))
-      .filter((n) => Number.isFinite(n) && n > 0);
-    if (ids.length === 0) return;
-    setBaixando(chave);
-    setErroAcao("");
-    try {
-      const blob = await baixarPacoteComprovantesLote({
-        lote_ids: ids,
-        unidade_id: psf?.unidade_id,
-      });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      const base = psf
-        ? `comprovantes_${slugArquivo(psf.unidade_nome || `psf_${psf.unidade_id}`)}`
-        : `comprovantes_por_psf_${slugArquivo(codigosLote || ids.join("_"))}`;
-      a.download = `${base}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch {
-      setErroAcao(
-        psf
-          ? "Falha ao baixar o pacote deste PSF. Verifique se o backend de comprovantes está disponível."
-          : "Falha ao baixar o pacote separado por PSF. Verifique se o backend de comprovantes está disponível."
-      );
-    } finally {
-      setBaixando(null);
-    }
-  };
+  }, [documento, dados, codigosLote, carregandoComprovantes, comprovantesProntos]);
 
   const imprimirTodos = () => {
     if (!dados) return;
@@ -1020,39 +924,53 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
             <div className="flex flex-col gap-2 rounded-xl border border-teal/25 bg-teal/5 p-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="font-display text-sm font-bold text-sus-950">
-                  Pacote completo da entrega
+                  Comprovantes oficiais dos pacientes
                 </p>
                 <p className="text-[11px] text-ink/60">
-                  Imprima/salve em PDF todos os comprovantes ou baixe o pacote já separado por PSF.
+                  Usa o comprovante oficial do sistema, com QR Code, identificação e preparo.
+                  Cada paciente inicia em uma nova página.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   onClick={imprimirTodos}
-                  disabled={pacientes.length === 0}
+                  disabled={
+                    pacientes.length === 0 ||
+                    carregandoComprovantes ||
+                    !comprovantesProntos
+                  }
                   className="bg-teal text-white hover:bg-teal-700"
-                  title="Abre a impressão A4 de todos os comprovantes, com 2 por página quando couber"
+                  title="Abre a impressão A4 do comprovante oficial de cada paciente, um por página"
                 >
                   <Printer className="h-4 w-4" />
-                  Imprimir / Baixar Todos os Comprovantes
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void baixarPacote()}
-                  disabled={baixando === "todos" || pacientes.length === 0}
-                  title="Baixa um .ZIP com os comprovantes organizados por PSF"
-                >
-                  {baixando === "todos" ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  Baixar Pacote Completo Separado por PSF (.ZIP)
+                  Imprimir / Salvar PDF de Todos
                 </Button>
               </div>
             </div>
+
+            {carregandoComprovantes && (
+              <div className="flex items-center gap-2 rounded-xl border border-teal/25 bg-teal/5 p-3 text-xs text-teal">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Carregando os comprovantes oficiais dos pacientes…
+              </div>
+            )}
+            {erroComprovantes && (
+              <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{erroComprovantes}</span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setTentativa((v) => v + 1)}
+                >
+                  Tentar novamente
+                </Button>
+              </div>
+            )}
 
             {erroAcao && (
               <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
@@ -1114,12 +1032,16 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
                           type="button"
                           size="sm"
                           onClick={() => imprimirPsf(psfIndex)}
-                          disabled={(psf.pacientes || []).length === 0}
+                          disabled={
+                            (psf.pacientes || []).length === 0 ||
+                            carregandoComprovantes ||
+                            !comprovantesProntos
+                          }
                           className="bg-sus-900 text-white hover:bg-sus-800"
-                          title="Imprimir os comprovantes deste PSF em A4"
+                          title="Imprimir/salvar em PDF o comprovante oficial de cada paciente deste PSF, um por página"
                         >
                           <Printer className="h-3.5 w-3.5" />
-                          Comprovantes do PSF
+                          Comprovantes do PSF (PDF)
                         </Button>
                         <Button
                           type="button"
@@ -1132,29 +1054,6 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
                           <FileText className="h-3.5 w-3.5 text-teal" />
                           Resumo do PSF com Códigos
                         </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void baixarPacote(psf)}
-                          disabled={
-                            psf.unidade_id <= 0 ||
-                            baixando === `psf-${psf.unidade_id}` ||
-                            (psf.pacientes || []).length === 0
-                          }
-                          title={
-                            psf.unidade_id > 0
-                              ? "Baixar somente os comprovantes deste PSF em .ZIP"
-                              : "PSF sem unidade vinculada: use o pacote completo separado por PSF"
-                          }
-                        >
-                          {baixando === `psf-${psf.unidade_id}` ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Download className="h-3.5 w-3.5" />
-                          )}
-                          .ZIP
-                        </Button>
                       </div>
                     </div>
                   </div>
@@ -1163,8 +1062,10 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
             </div>
 
             <p className="text-[11px] leading-relaxed text-ink/50">
-              Os comprovantes são impressos em documento isolado A4, sem menus ou overlays do
-              sistema. No diálogo de impressão, escolha “Salvar como PDF” para arquivar a entrega.
+              Os comprovantes são impressos no documento oficial do sistema, em A4, sem menus ou
+              overlays. Cada paciente inicia em uma nova página e o comprovante ocupa frente e
+              verso (dados + preparo); na impressão em duplex, um paciente não compartilha a folha
+              com outro. No diálogo de impressão, escolha “Salvar como PDF” para arquivar a entrega.
             </p>
           </>
         )}
@@ -1188,17 +1089,17 @@ export default function ComprovantesLoteModal({ loteIds, onClose, unidadeId, des
               <div id={idDocumento(documento)}>
                 <DocumentoTodos
                   dados={dados}
-                  inst={institucional}
                   pacientes={pacientes}
                   codigosLote={codigosLote}
+                  comprovantes={comprovantes}
                 />
               </div>
             ) : documento.tipo === "psf" && documentoPsf ? (
               <div id={idDocumento(documento)}>
                 <DocumentoPsf
                   psf={documentoPsf}
-                  inst={institucional}
                   codigosLote={codigosLote}
+                  comprovantes={comprovantes}
                 />
               </div>
             ) : documento.tipo === "resumo" && documentoPsf ? (

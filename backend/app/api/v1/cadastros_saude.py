@@ -127,7 +127,7 @@ def listar_medicos(
     medicos = list(db.exec(base).all())
 
     if isinstance(unidade_saude_id, int) and unidade_saude_id > 0:
-        from app.models.cadastros_saude import UnidadeMedico
+        from app.models.cadastros_saude import EquipeProfissional, EquipeSaude, UnidadeMedico
 
         unidade = db.get(UnidadeSaude, unidade_saude_id)
         ids_vinculados: set[int] = set()
@@ -140,6 +140,25 @@ def listar_medicos(
             )
         ).all():
             ids_vinculados.add(int(vinculo.medico_id))
+        # Vínculo profissional x equipe do CNES: garante que ACS/equipe da
+        # unidade apareçam mesmo quando a lotação por estabelecimento não veio.
+        equipes_unidade = [
+            int(eq.id)
+            for eq in db.exec(
+                select(EquipeSaude).where(
+                    EquipeSaude.unidade_saude_id == unidade_saude_id,
+                    EquipeSaude.ativo == True,  # noqa: E712
+                )
+            ).all()
+            if eq.id is not None
+        ]
+        if equipes_unidade:
+            for ep in db.exec(
+                select(EquipeProfissional).where(
+                    EquipeProfissional.equipe_id.in_(equipes_unidade)
+                )
+            ).all():
+                ids_vinculados.add(int(ep.medico_id))
         # Compatibilidade com o CSV legado de unidades por médico.
         for m in medicos:
             ids_csv = {

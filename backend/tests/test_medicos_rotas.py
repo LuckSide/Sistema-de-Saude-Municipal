@@ -57,3 +57,88 @@ def test_get_medicos_retorna_lista_sem_exigir_corpo():
             assert [m["nome"] for m in acs.json()] == ["Maria ACS"]
         finally:
             app.dependency_overrides.clear()
+
+
+def test_get_acs_filtra_pela_unidade_do_paciente():
+    """O cadastro do paciente só pode listar ACS vinculados à unidade escolhida."""
+    from app.models.cadastros_saude import (
+        EquipeProfissional,
+        EquipeSaude,
+        UnidadeMedico,
+        UnidadeSaude,
+    )
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        admin = User(
+            id=1,
+            username="admin",
+            password_hash="x",
+            nome="Admin",
+            is_superuser=True,
+            is_active=True,
+            must_change_password=False,
+        )
+        db.add(admin)
+        cidade_nova = UnidadeSaude(nome="ESF Cidade Nova", cnes="1111111", ativo=True)
+        central = UnidadeSaude(nome="ESF Central", cnes="2222222", ativo=True)
+        db.add_all([cidade_nova, central])
+        db.flush()
+        ana = Medico(
+            nome="Ana ACS",
+            cbo_codigo="515105",
+            cbo_descricao="Agente comunitário de saúde",
+            ativo=True,
+        )
+        luciene = Medico(
+            nome="Luciene ACS",
+            cbo_codigo="515105",
+            cbo_descricao="Agente comunitário de saúde",
+            ativo=True,
+        )
+        db.add_all([ana, luciene])
+        db.flush()
+        equipe_cidade_nova = EquipeSaude(
+            unidade_saude_id=cidade_nova.id,
+            ine="0001111111",
+            nome_equipe="ESF Cidade Nova",
+            ativo=True,
+        )
+        db.add(equipe_cidade_nova)
+        db.flush()
+        db.add_all(
+            [
+                # Ana só tem vínculo de equipe no CNES (sem UnidadeMedico).
+                EquipeProfissional(
+                    equipe_id=equipe_cidade_nova.id,
+                    medico_id=ana.id,
+                    funcao="AGENTE COMUNITARIO DE SAUDE",
+                ),
+                UnidadeMedico(
+                    unidade_saude_id=central.id, medico_id=luciene.id, ativo=True
+                ),
+            ]
+        )
+        db.commit()
+
+        def override_db():
+            yield db
+
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_current_user] = lambda: db.get(User, 1)
+        try:
+            client = TestClient(app)
+            resposta = client.get(
+                "/api/medicos",
+                params={"tipo": "acs", "unidade_saude_id": cidade_nova.id},
+            )
+            assert resposta.status_code == 200, resposta.text
+            assert [m["nome"] for m in resposta.json()] == ["Ana ACS"]
+        finally:
+            app.dependency_overrides.clear()
