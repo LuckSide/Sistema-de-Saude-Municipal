@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from difflib import get_close_matches
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel, Field
@@ -488,6 +489,7 @@ def listar_cbos_sigtap(
     from app.models.tfd import Especialidade as _Esp
     from app.api.v1.tfd import MAPA_ESPECIALIDADES_CANONICAS
     from app.services.cbo_normalizacao import (
+        CBO_TERMOS_POR_CODIGO,
         chave_semantica_cbo,
         comparar_nomes_cbo,
         limpar_codigo_cbo,
@@ -606,11 +608,45 @@ def listar_cbos_sigtap(
         ]
         if filtrados:
             return filtrados
-        return [
-            c
-            for c in itens
-            if comparar_nomes_cbo(termo_raw, c.get("descricao") or "") >= 0.85
+
+        # 1) Equivalência semântica (ex.: "gastrologista"/"gastrologia" ->
+        # Gastroenterologista). Usa os termos canônicos do CBO sugerido, sem
+        # recalcular similaridade para cada item do catálogo.
+        _chave_alvo, cbo_alvo = chave_semantica_cbo(termo_raw)
+        termos_alvo = CBO_TERMOS_POR_CODIGO.get(cbo_alvo, ()) if cbo_alvo else ()
+        if termos_alvo:
+            normalizados = [
+                (sanitizar_texto_cbo(c.get("descricao") or ""), c) for c in itens
+            ]
+            # Termos mais específicos primeiro ("gastroenterolog" antes de
+            # "gastro"), evitando casar "gastronomia" com gastrologia.
+            for termo_alvo in sorted(termos_alvo, key=len, reverse=True):
+                semanticos = [c for desc, c in normalizados if termo_alvo in desc]
+                if semanticos:
+                    return semanticos[:p_limit]
+
+        # 2) Erros de digitação: get_close_matches usa real_quick_ratio/
+        # quick_ratio como pré-filtro. Antes o termo era comparado com TODOS
+        # os itens via comparar_nomes_cbo a cada tecla, travando o worker.
+        candidatos: list[tuple[str, dict]] = [
+            (sanitizar_texto_cbo(c.get("descricao") or ""), c) for c in itens
         ]
+        nomes = [n for n, _ in candidatos if n]
+        if nomes:
+            proximos = set(
+                get_close_matches(termo, nomes, n=min(200, max(50, p_limit)), cutoff=0.6)
+            )
+            if proximos:
+                tolerantes = [
+                    c
+                    for n, c in candidatos
+                    if n in proximos
+                    and comparar_nomes_cbo(termo_raw, c.get("descricao") or "") >= 0.85
+                ]
+                if tolerantes:
+                    return tolerantes[:p_limit]
+
+        return []
 
     def _deduplicar_cbos(itens: list[dict]) -> list[dict]:
         por_cbo: dict[str, dict] = {}

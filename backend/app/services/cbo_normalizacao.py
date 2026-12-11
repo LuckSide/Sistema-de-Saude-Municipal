@@ -11,6 +11,7 @@ from __future__ import annotations
 from difflib import SequenceMatcher
 import re
 import unicodedata
+from functools import lru_cache
 from typing import Optional
 
 from sqlmodel import Session, select
@@ -183,12 +184,14 @@ _SUBSTITUICOES_LEXICAS: dict[str, str] = {
 }
 
 
+@lru_cache(maxsize=65536)
 def limpar_codigo_cbo(cbo: Optional[str]) -> str:
     """Normaliza um código CBO preservando dígitos e sufixos alfanuméricos CNES/SUS (máx. 6 caracteres)."""
     cleaned = re.sub(r"[^A-Za-z0-9]", "", str(cbo or "")).upper()
     return cleaned[:6] if cleaned else ""
 
 
+@lru_cache(maxsize=65536)
 def sanitizar_texto_cbo(texto: Optional[str]) -> str:
     """Remove acentos, pontuação e espaços excedentes em minúsculas."""
     if not texto:
@@ -199,6 +202,7 @@ def sanitizar_texto_cbo(texto: Optional[str]) -> str:
     return re.sub(r"\s+", " ", limpo).strip()
 
 
+@lru_cache(maxsize=65536)
 def normalizar_fonetica_pt(texto: Optional[str]) -> str:
     """Aplica redução fonética básica em português para absorver pequenos erros de digitação."""
     s = sanitizar_texto_cbo(texto)
@@ -215,6 +219,39 @@ def normalizar_fonetica_pt(texto: Optional[str]) -> str:
     return s
 
 
+# Pré-computa, uma única vez, a normalização dos termos canônicos e das
+# substituições lexicais. Antes isso era refeito a cada chamada de
+# ``chave_semantica_cbo`` (50 CBOs x 127 termos por médico/requisição), o que
+# dominava o tempo de CPU dos autocompletes de CBO.
+_CBO_TERMOS_NORMALIZADOS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = tuple(
+    (
+        cbo_canon,
+        radical,
+        tuple(
+            (sanitizar_texto_cbo(termo), normalizar_fonetica_pt(termo))
+            for termo in termos
+            if termo
+        ),
+    )
+    for cbo_canon, _desc, radical, termos in CBO_ESPECIALIDADES_CANONICAS
+)
+
+# Termos já sanitizados por código CBO, usados para achar descrições
+# equivalentes no catálogo sem rodar similaridade fuzzy item a item.
+CBO_TERMOS_POR_CODIGO: dict[str, tuple[str, ...]] = {
+    cbo_canon: tuple(
+        sanitizar_texto_cbo(termo) for termo in termos if termo
+    )
+    for cbo_canon, _desc, _radical, termos in CBO_ESPECIALIDADES_CANONICAS
+}
+
+_SUBSTITUICOES_LEXICAS_NORMALIZADAS: tuple[tuple[str, str, str], ...] = tuple(
+    (lex_err, normalizar_fonetica_pt(lex_err), lex_ok)
+    for lex_err, lex_ok in _SUBSTITUICOES_LEXICAS.items()
+)
+
+
+@lru_cache(maxsize=8192)
 def _radical_palavra(token: str) -> str:
     if token in _SUBSTITUICOES_LEXICAS:
         return _SUBSTITUICOES_LEXICAS[token]
@@ -227,6 +264,7 @@ def _radical_palavra(token: str) -> str:
     return token
 
 
+@lru_cache(maxsize=32768)
 def chave_semantica_cbo(nome: Optional[str]) -> tuple[str, str]:
     """Retorna (chave_semantica_canonica, codigo_cbo_sugerido) para uma descrição de CBO/especialidade.
 
@@ -243,10 +281,8 @@ def chave_semantica_cbo(nome: Optional[str]) -> tuple[str, str]:
     melhor_rad = ""
     melhor_cbo = ""
     melhor_tam = -1
-    for cbo_canon, _desc, radical, termos in CBO_ESPECIALIDADES_CANONICAS:
-        for termo in termos:
-            t_san = sanitizar_texto_cbo(termo)
-            t_fon = normalizar_fonetica_pt(t_san)
+    for cbo_canon, radical, termos_normalizados in _CBO_TERMOS_NORMALIZADOS:
+        for t_san, t_fon in termos_normalizados:
             if t_san and (t_san in bruto or (t_fon and t_fon in fonetico)):
                 if len(t_san) > melhor_tam:
                     melhor_tam = len(t_san)
@@ -263,10 +299,10 @@ def chave_semantica_cbo(nome: Optional[str]) -> tuple[str, str]:
         melhor_score = 0.0
         for p in palavras_raw:
             p_fon = normalizar_fonetica_pt(p)
-            for lex_err, lex_ok in _SUBSTITUICOES_LEXICAS.items():
+            for lex_err, lex_err_fon, lex_ok in _SUBSTITUICOES_LEXICAS_NORMALIZADAS:
                 score = max(
                     SequenceMatcher(None, p, lex_err).ratio(),
-                    SequenceMatcher(None, p_fon, normalizar_fonetica_pt(lex_err)).ratio(),
+                    SequenceMatcher(None, p_fon, lex_err_fon).ratio(),
                 )
                 if score >= 0.86 and score > melhor_score:
                     melhor_score = score
@@ -287,6 +323,7 @@ def chave_semantica_cbo(nome: Optional[str]) -> tuple[str, str]:
     return chave, ""
 
 
+@lru_cache(maxsize=65536)
 def comparar_nomes_cbo(nome_a: Optional[str], nome_b: Optional[str]) -> float:
     """Retorna pontuação de equivalência entre 0.0 e 1.0 considerando semântica, fonética e digitação."""
     sa = sanitizar_texto_cbo(nome_a)
@@ -320,6 +357,7 @@ def comparar_nomes_cbo(nome_a: Optional[str], nome_b: Optional[str]) -> float:
     )
 
 
+@lru_cache(maxsize=32768)
 def especialidade_pertence_ao_cbo(
     esp_nome: str,
     esp_cbo: str,

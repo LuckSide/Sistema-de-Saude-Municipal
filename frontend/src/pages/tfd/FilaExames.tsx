@@ -1125,16 +1125,19 @@ export default function FilaExames() {
       setEspsCboModal([]);
       return;
     }
-    let cancel = false;
-    tfdCboEspecialidades(cod)
-      .then((res) => {
-        if (!cancel) setEspsCboModal(res?.especialidades ?? []);
-      })
-      .catch(() => {
-        if (!cancel) setEspsCboModal([]);
-      });
+    const controller = new AbortController();
+    const t = setTimeout(() => {
+      tfdCboEspecialidades(cod, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setEspsCboModal(res?.especialidades ?? []);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setEspsCboModal([]);
+        });
+    }, 350);
     return () => {
-      cancel = true;
+      clearTimeout(t);
+      controller.abort();
     };
   }, [modal, form.codigo_especialidade]);
 

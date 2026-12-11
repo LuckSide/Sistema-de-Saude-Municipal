@@ -165,7 +165,9 @@ export default function Medicos() {
   useEffect(() => {
     if (!modal) return;
     const t = setTimeout(() => {
-      sigtapCbos("", buscaCbo.trim() || undefined).then(setCbos).catch(() => setCbos([]));
+      sigtapCbos("", buscaCbo.trim() || undefined, undefined, undefined, undefined, false)
+        .then(setCbos)
+        .catch(() => setCbos([]));
     }, 250);
     return () => clearTimeout(t);
   }, [modal, buscaCbo]);
@@ -179,16 +181,19 @@ export default function Medicos() {
       setEspsPorCbo([]);
       return;
     }
-    let cancel = false;
-    tfdCboEspecialidades(cbo)
-      .then((res) => {
-        if (!cancel) setEspsPorCbo(res?.especialidades ?? []);
-      })
-      .catch(() => {
-        if (!cancel) setEspsPorCbo([]);
-      });
+    const controller = new AbortController();
+    const t = setTimeout(() => {
+      tfdCboEspecialidades(cbo, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setEspsPorCbo(res?.especialidades ?? []);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setEspsPorCbo([]);
+        });
+    }, 350);
     return () => {
-      cancel = true;
+      clearTimeout(t);
+      controller.abort();
     };
   }, [modal, form.cbo_codigo]);
 

@@ -130,3 +130,26 @@ def test_catalogo_com_profissionais_associa_pelo_cbo_canonico(session: Session):
     cardio = next(item for item in itens if item["cbo"] == "225120")
     assert cardio["total_profissionais"] >= 1
     assert any(p["nome"] == "Dra. Cardio" for p in cardio["profissionais"])
+
+
+def test_busca_cbo_por_equivalencia_semantica_sem_varredura_fuzzy(session: Session):
+    """Variações como "gastrologista" devem achar o CBO canônico pelo termo."""
+    session.add(
+        SigtapCbo(
+            id=2,
+            procedimento_codigo="0202010507",
+            cbo="225165",
+            descricao="Médico Gastroenterologista",
+        )
+    )
+    session.commit()
+    client = _client(session)
+
+    resp = client.get(
+        "/api/lab/sigtap/cbos",
+        params={"q": "gastrologista", "incluir_profissionais": "false"},
+    )
+    assert resp.status_code == 200, resp.text
+    itens = resp.json()
+    assert any(item["cbo"] == "225165" for item in itens)
+    assert all("profissionais" not in item for item in itens)

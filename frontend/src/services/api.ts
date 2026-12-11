@@ -1866,8 +1866,8 @@ export type CboEspecialidadesOut = {
     especialidades: string;
   }[];
 };
-export const tfdCboEspecialidades = (cbo: string) =>
-  api.get<CboEspecialidadesOut>("/api/tfd/cbo-especialidades", { params: { cbo } }).then((r) => r.data);
+export const tfdCboEspecialidades = (cbo: string, signal?: AbortSignal) =>
+  api.get<CboEspecialidadesOut>("/api/tfd/cbo-especialidades", { params: { cbo }, signal }).then((r) => r.data);
 export const tfdUnificarEspecialidades = () =>
   api.post<{ especialidades_mescladas: number; sigtap_cbos_removidos: number; registros_atualizados: number; ocupacoes_total: number }>("/api/tfd/especialidades/unificar-duplicados").then((r) => r.data);
 export const tfdCriarEspecialidade = (p: Record<string, unknown>) =>
