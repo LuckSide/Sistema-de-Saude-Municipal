@@ -231,6 +231,7 @@ export default function Usuarios() {
   const [busca, setBusca] = useState("");
   const [filtroArea, setFiltroArea] = useState("");
   const [filtroPerfil, setFiltroPerfil] = useState("");
+  const [filtroUnidade, setFiltroUnidade] = useState("");
 
   // Tags de perfil e clonagem de usuário base
   const [perfisTags, setPerfisTags] = useState<PerfilTag[]>([]);
@@ -332,7 +333,8 @@ export default function Usuarios() {
     limite = pageSize,
     qVal = busca,
     areaVal = filtroArea,
-    filtroVal = filtroPerfil
+    filtroVal = filtroPerfil,
+    unidadeVal = filtroUnidade
   ) {
     setCarregando(true);
     try {
@@ -341,6 +343,7 @@ export default function Usuarios() {
           q: qVal.trim() || undefined,
           area: areaVal || undefined,
           filtro: filtroVal || undefined,
+          unidade_id: unidadeVal ? Number(unidadeVal) : undefined,
         }),
         fetchUsuariosResumo().catch(() => null),
       ]);
@@ -358,7 +361,7 @@ export default function Usuarios() {
   }
 
   useEffect(() => {
-    carregar(1, pageSize, "", "", "").catch(() => setErro("Falha ao carregar usuários."));
+    carregar(1, pageSize, "", "", "", "").catch(() => setErro("Falha ao carregar usuários."));
     carregarPerfisTags();
     carregarUsuariosBase();
     fetchMedicos().then(setMedicos).catch(() => {});
@@ -383,10 +386,10 @@ export default function Usuarios() {
       return;
     }
     const t = setTimeout(() => {
-      carregar(1, pageSize, busca, filtroArea, filtroPerfil);
+      carregar(1, pageSize, busca, filtroArea, filtroPerfil, filtroUnidade);
     }, 250);
     return () => clearTimeout(t);
-  }, [busca, filtroArea, filtroPerfil]);
+  }, [busca, filtroArea, filtroPerfil, filtroUnidade]);
 
   function selecionarPessoa(pac: Paciente | null) {
     setPacienteVinculado(pac);
@@ -536,7 +539,7 @@ export default function Usuarios() {
         fecharModal();
       }
       await Promise.all([
-        carregar(page, pageSize, busca, filtroArea, filtroPerfil),
+        carregar(page, pageSize, busca, filtroArea, filtroPerfil, filtroUnidade),
         carregarUsuariosBase(),
       ]);
     } catch (e: unknown) {
@@ -758,7 +761,7 @@ export default function Usuarios() {
       const r = await resetSenhaUsuario(u.id);
       setTemporaria({ user: u.username, senha: r.senha_temporaria });
       setOk(`Senha de ${u.username} resetada. Entregue a senha temporária ao operador.`);
-      await carregar(page, pageSize, busca, filtroArea, filtroPerfil);
+      await carregar(page, pageSize, busca, filtroArea, filtroPerfil, filtroUnidade);
     } catch (e: unknown) {
       const msg =
         (e as { response?: { data?: { detail?: string } } }).response?.data
@@ -786,7 +789,7 @@ export default function Usuarios() {
       await deleteUsuario(id);
       if (editId === id) fecharModal();
       setOk("Usuário excluído.");
-      await carregar(page, pageSize, busca, filtroArea, filtroPerfil);
+      await carregar(page, pageSize, busca, filtroArea, filtroPerfil, filtroUnidade);
     } catch (e: unknown) {
       const msg =
         (e as { response?: { data?: { detail?: string } } }).response?.data
@@ -795,9 +798,21 @@ export default function Usuarios() {
     }
   }
 
-  const temFiltroAtivo = !!(busca.trim() || filtroArea || filtroPerfil);
+  const temFiltroAtivo = !!(busca.trim() || filtroArea || filtroPerfil || filtroUnidade);
   const unidadesPorId = useMemo(
     () => new Map(unidades.map((u) => [u.id, u.nome])),
+    [unidades]
+  );
+  const filtroUnidadeOptions = useMemo<ComboOption[]>(
+    () =>
+      unidades.map((u) => ({
+        value: String(u.id),
+        label: u.nome,
+        sub: [u.cnes ? `CNES ${u.cnes}` : "", u.municipio, u.ativo === false ? "inativa" : ""]
+          .filter(Boolean)
+          .join(" · "),
+        keywords: [u.cnes, u.municipio, u.bairro].filter(Boolean).join(" "),
+      })),
     [unidades]
   );
   const labsPorId = useMemo(
@@ -1231,6 +1246,22 @@ export default function Usuarios() {
             </Select>
           </div>
 
+          <div className="w-full sm:w-64">
+            <Label>PSF / Unidade</Label>
+            <Combobox
+              value={filtroUnidade}
+              onChange={setFiltroUnidade}
+              options={filtroUnidadeOptions}
+              placeholder="Todas as unidades"
+              allLabel="Todas as unidades"
+              searchPlaceholder="Buscar PSF por nome, CNES ou município…"
+              emptyText="Nenhuma unidade encontrada"
+            />
+            <p className="mt-1 text-[11px] text-ink/50">
+              Contas lotadas ou autorizadas nesta unidade.
+            </p>
+          </div>
+
           {temFiltroAtivo && (
             <Button
               type="button"
@@ -1239,6 +1270,7 @@ export default function Usuarios() {
                 setBusca("");
                 setFiltroArea("");
                 setFiltroPerfil("");
+                setFiltroUnidade("");
               }}
             >
               <X className="h-4 w-4" /> Limpar
@@ -1340,6 +1372,15 @@ export default function Usuarios() {
                         {unidadeNome && (
                           <span className="inline-flex items-center rounded-md bg-teal/10 px-2 py-0.5 text-[11px] font-semibold text-teal">
                             🏥 {unidadeNome}
+                          </span>
+                        )}
+                        {(u.unidades_autorizadas_nomes?.length ?? 0) > 0 && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            title={(u.unidades_autorizadas_nomes ?? []).join(", ")}
+                          >
+                            <Lock className="h-3 w-3" />
+                            {(u.unidades_autorizadas_nomes ?? []).length} unidade(s) autorizada(s)
                           </span>
                         )}
                         {labNome && (
@@ -1502,9 +1543,9 @@ export default function Usuarios() {
           pageSize={pageSize}
           onPageSize={(sz) => {
             setPageSize(sz);
-            carregar(1, sz, busca, filtroArea, filtroPerfil);
+            carregar(1, sz, busca, filtroArea, filtroPerfil, filtroUnidade);
           }}
-          onPage={(p) => carregar(p, pageSize, busca, filtroArea, filtroPerfil)}
+          onPage={(p) => carregar(p, pageSize, busca, filtroArea, filtroPerfil, filtroUnidade)}
         />
       </Card>
         </>

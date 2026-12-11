@@ -13,6 +13,7 @@ from app.models.user import (
     UsuarioMedico,
     UsuarioTipoFila,
     UsuarioTipoMarcacaoDireta,
+    UsuarioUnidade,
 )
 from app.schemas import (
     PerfilAtivoToggleIn,
@@ -183,6 +184,7 @@ def listar(
     q: str = Query(default="", max_length=120),
     area: str = Query(default="", max_length=20),
     filtro: str = Query(default="", max_length=30),
+    unidade_id: int | None = Query(default=None, ge=1),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
@@ -212,6 +214,20 @@ def listar(
     area_limpa = (area or "").strip()
     if area_limpa:
         filtros.append(User.area == area_limpa)
+
+    if unidade_id:
+        # "Pessoas de cada PSF": inclui contas lotadas na unidade e contas
+        # com a unidade entre as autorizações operacionais (N:N).
+        filtros.append(
+            or_(
+                User.unidade_saude_id == unidade_id,
+                User.id.in_(
+                    select(UsuarioUnidade.usuario_id).where(
+                        UsuarioUnidade.unidade_saude_id == unidade_id
+                    )
+                ),
+            )
+        )
 
     filtro_limpo = (filtro or "").strip().lower()
     if filtro_limpo == "ativos":

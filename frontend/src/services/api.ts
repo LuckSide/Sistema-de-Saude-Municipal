@@ -324,7 +324,7 @@ export const fetchUsuariosResumo = () =>
 export const fetchUsuarios = (
   page?: number,
   limit?: number,
-  filtros?: { q?: string; area?: string; filtro?: string }
+  filtros?: { q?: string; area?: string; filtro?: string; unidade_id?: number }
 ) =>
   api
     .get<Pagina<Usuario> | Usuario[]>("/api/usuarios/", {

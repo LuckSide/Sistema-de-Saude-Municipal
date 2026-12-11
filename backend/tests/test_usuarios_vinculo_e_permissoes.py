@@ -7,8 +7,9 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.core.deps import get_db, require_superuser
 from app.main import app
+from app.models.cadastros_saude import UnidadeSaude
 from app.models.tfd import Paciente
-from app.models.user import User
+from app.models.user import User, UsuarioUnidade
 from app.services.permissoes import TODAS_TELAS, tem_tela
 
 
@@ -267,3 +268,64 @@ def test_admin_pode_trocar_username_do_usuario(client: TestClient, session: Sess
     # Login vazio ou curto é rejeitado.
     assert client.put(f"/api/usuarios/{joao.id}", json={"username": "   "}).status_code == 400
     assert client.put(f"/api/usuarios/{joao.id}", json={"username": "ab"}).status_code == 400
+
+
+def test_listar_usuarios_filtra_por_psf(client: TestClient, session: Session):
+    """O filtro por PSF deve trazer contas lotadas na unidade e também as
+    contas com essa unidade entre as autorizações operacionais (N:N)."""
+    central = UnidadeSaude(nome="PSF Central", cnes="1111111", ativo=True)
+    rural = UnidadeSaude(nome="PSF Rural", cnes="2222222", ativo=True)
+    session.add_all([central, rural])
+    session.commit()
+    session.refresh(central)
+    session.refresh(rural)
+
+    lotado = User(
+        username="lotado.central",
+        password_hash="x",
+        nome="Lotado Central",
+        unidade_saude_id=central.id,
+        is_active=True,
+    )
+    autorizado = User(
+        username="autorizado.central",
+        password_hash="x",
+        nome="Autorizado Central",
+        is_active=True,
+    )
+    outro = User(
+        username="lotado.rural",
+        password_hash="x",
+        nome="Lotado Rural",
+        unidade_saude_id=rural.id,
+        is_active=True,
+    )
+    session.add_all([lotado, autorizado, outro])
+    session.commit()
+    session.refresh(autorizado)
+
+    session.add(UsuarioUnidade(usuario_id=autorizado.id, unidade_saude_id=central.id))
+    session.commit()
+
+    res = client.get("/api/usuarios/", params={"unidade_id": central.id, "limit": 100})
+    assert res.status_code == 200, res.text
+    usuarios = {u["username"] for u in res.json()["data"]}
+    assert usuarios == {"lotado.central", "autorizado.central"}
+
+    # Combina com a busca textual e não vaza contas de outra unidade.
+    res_busca = client.get(
+        "/api/usuarios/",
+        params={"unidade_id": central.id, "q": "Autorizado", "limit": 100},
+    )
+    assert res_busca.status_code == 200, res_busca.text
+    assert [u["username"] for u in res_busca.json()["data"]] == ["autorizado.central"]
+
+    # Unidade sem nenhuma conta vinculada retorna lista vazia.
+    vazia = UnidadeSaude(nome="PSF Sem Contas", cnes="3333333", ativo=True)
+    session.add(vazia)
+    session.commit()
+    session.refresh(vazia)
+    res_vazio = client.get("/api/usuarios/", params={"unidade_id": vazia.id, "limit": 100})
+    assert res_vazio.status_code == 200, res_vazio.text
+    assert res_vazio.json()["data"] == []
+    assert res_vazio.json()["total"] == 0
