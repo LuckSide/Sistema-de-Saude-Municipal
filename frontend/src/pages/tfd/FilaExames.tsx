@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { gerarQrDataUri } from "../../utils/qrSvg";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Building2, Bus, Calendar, CheckCircle2, ClipboardList, Copy, Download, Eye, Layers, MapPin, MessageSquare, Pencil, Plus, Printer, QrCode, RefreshCw, Search, Stethoscope, Trash2, UserX, X } from "lucide-react";
+import { AlertTriangle, Building2, Bus, Calendar, CheckCircle2, ClipboardList, Copy, Download, Eye, Layers, MapPin, MessageSquare, Pencil, Plus, Printer, QrCode, RefreshCw, Search, Stethoscope, Trash2, User, UserX, X } from "lucide-react";
 import {
   tfdAtualizarExame,
   tfdAtualizarExamesLote,
@@ -298,9 +298,15 @@ export default function FilaExames() {
   const [erroBuscaPac, setErroBuscaPac] = useState("");
   const [catalogo, setCatalogo] = useState<CatalogoProc[]>([]);
   const [buscaExame, setBuscaExame] = useState("");
-  const [buscaExameDeb, setBuscaExameDeb] = useState("");
   const [exameFoco, setExameFoco] = useState(false);
   const [catLoading, setCatLoading] = useState(false);
+  // Resultados da busca de procedimentos no servidor (SIGTAP + catálogo
+  // dinâmico). O catálogo completo é grande demais para filtrar só no
+  // navegador, que era o motivo de sugestões sumirem no dialog de edição.
+  const [procsDinamicos, setProcsDinamicos] = useState<CatalogoProc[]>([]);
+  const [termoDinamico, setTermoDinamico] = useState("");
+  const [buscandoProc, setBuscandoProc] = useState(false);
+  const [erroCatalogo, setErroCatalogo] = useState("");
   const [valCbo, setValCbo] = useState<ValidarCboResult | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [carregando, setCarregando] = useState(false);
@@ -750,25 +756,6 @@ export default function FilaExames() {
   }, [buscaPac]);
 
   useEffect(() => {
-    const t = setTimeout(() => setBuscaExameDeb(buscaExame), 200);
-    return () => clearTimeout(t);
-  }, [buscaExame]);
-
-  useEffect(() => {
-    // Abre modal já com catálogo; foco/clica só exibe, digitar refina via API + filtro local.
-    if (!modal) return;
-    let vivo = true;
-    setCatLoading(true);
-    tfdCatalogoExames(buscaExameDeb || undefined, form.tipo_fila || undefined, undefined)
-      .then((r) => vivo && setCatalogo(r))
-      .catch(() => vivo && setCatalogo([]))
-      .finally(() => vivo && setCatLoading(false));
-    return () => {
-      vivo = false;
-    };
-  }, [buscaExameDeb, modal, form.tipo_fila]);
-
-  useEffect(() => {
     const cod = form.codigo_procedimento || sigtapDe(form.exame);
     if (!cod || !modal) {
       setValCbo(null);
@@ -853,15 +840,15 @@ export default function FilaExames() {
     };
   }, [buscaDebounce]);
 
-  // CBO SIGTAP do procedimento selecionado p/ o médico do agendamento.
+  // CBO SIGTAP do procedimento selecionado (informativo para o agendamento).
   useEffect(() => {
-    if (!modal || !mostrarAgendamento) return;
+    if (!modal) return;
     const cod = (form.codigo_procedimento || sigtapDe(form.exame) || "").replace(/\D/g, "");
     if (!cod) { setCbos([]); return; }
     let vivo = true;
     sigtapCbos(cod).then((r) => vivo && setCbos(r)).catch(() => vivo && setCbos([]));
     return () => { vivo = false; };
-  }, [modal, mostrarAgendamento, form.codigo_procedimento, form.exame]);
+  }, [modal, form.codigo_procedimento, form.exame]);
 
   function aplicarFiltros(e?: React.FormEvent) {
     e?.preventDefault();
@@ -882,11 +869,40 @@ export default function FilaExames() {
       codigo_curto: c.codigo_curto || f.codigo_curto,
     }));
     setBuscaExame("");
-    setBuscaExameDeb("");
     setExameFoco(false);
   }
 
-  // Opções vindas do backend com contagem: Tipo / Procedimento / Especialidade-CBO.
+  // Mesmo comportamento da tela de nova solicitação: trocar o Tipo de Serviço
+  // limpa um procedimento incompatível e aplica especialidade/CBO padrão.
+  function aoMudarTipoServico(novo: string) {
+    setForm((f) => {
+      const compativel =
+        !f.exame ||
+        matchTipoFila(f.tipo_fila, f.codigo_curto, novo, tiposCadastrados, f.codigo_procedimento);
+      const tf = tiposCadastrados.find(
+        (t) => removerAcentos((t.nome || "").trim().toUpperCase()) === removerAcentos(novo.trim().toUpperCase()),
+      );
+      return {
+        ...f,
+        tipo_fila: novo,
+        ...(compativel
+          ? {}
+          : {
+              exame: "",
+              codigo_curto: "",
+              codigo_procedimento: "",
+              nome_especialidade: "",
+              codigo_especialidade: "",
+            }),
+        ...(tf?.especialidade_padrao
+          ? { nome_especialidade: tf.especialidade_padrao, especialidade: tf.especialidade_padrao }
+          : {}),
+        ...(tf?.cbo_padrao ? { codigo_especialidade: tf.cbo_padrao } : {}),
+      };
+    });
+    setBuscaExame("");
+    setExameFoco(false);
+  }
   function paraCombo(lista: OpcaoFiltro[]): ComboOption[] {
     return (lista ?? []).map((o) => ({
       value: o.value,
@@ -925,6 +941,18 @@ export default function FilaExames() {
     }
     return Array.from(mapa.values());
   }, [opTipos, tiposCadastrados]);
+
+  // O Combobox de Tipo de Serviço precisa exibir também tipos legados que não
+  // estão na lista de contagens (ex.: pedido antigo com fila desativada).
+  const opcoesTipoModal = useMemo<ComboOption[]>(() => {
+    const atual = (form.tipo_fila || "").trim();
+    if (!atual) return opcoesTipo;
+    const normalizado = removerAcentos(atual.toUpperCase());
+    const existe = opcoesTipo.some(
+      (o) => removerAcentos((o.value || "").trim().toUpperCase()) === normalizado,
+    );
+    return existe ? opcoesTipo : [{ value: atual, label: atual }, ...opcoesTipo];
+  }, [opcoesTipo, form.tipo_fila]);
   const opcoesProc = useMemo(() => paraCombo(opProcs), [opProcs]);
   const opcoesCbo = useMemo(() => paraCombo(opCbos), [opCbos]);
   const opcoesEsp = useMemo(() => paraCombo(opEsps), [opEsps]);
@@ -954,10 +982,64 @@ export default function FilaExames() {
   }, []);
 
   useEffect(() => {
-    // Catálogo alimenta autocomplete do modal mesmo antes de abrir.
-    tfdCatalogoExames().then(setCatalogo).catch(() => {});
+    // Catálogo alimenta o autocomplete mesmo antes de abrir o modal.
+    setCatLoading(true);
+    tfdCatalogoExames()
+      .then(setCatalogo)
+      .catch(() => setCatalogo([]))
+      .finally(() => setCatLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // A nova solicitação consulta o servidor a cada termo digitado; o dialog de
+  // edição herdou apenas o filtro local do catálogo inicialmente carregado.
+  // Isso escondia procedimentos que ficavam fora das primeiras páginas do
+  // catálogo (principalmente os da tabela SIGTAP). Aqui a busca segue o mesmo
+  // fluxo da tela de nova solicitação.
+  useEffect(() => {
+    if (!modal) {
+      setProcsDinamicos([]);
+      setTermoDinamico("");
+      setBuscandoProc(false);
+      setErroCatalogo("");
+      return;
+    }
+    const termo = buscaExame.trim();
+    setProcsDinamicos([]);
+    setTermoDinamico("");
+    setErroCatalogo("");
+    if (!termo) {
+      setBuscandoProc(false);
+      return;
+    }
+    let ativo = true;
+    setBuscandoProc(true);
+    const tipoBusca =
+      form.tipo_fila && form.tipo_fila.trim().toUpperCase() !== "ELETIVO"
+        ? form.tipo_fila
+        : undefined;
+    const timer = window.setTimeout(() => {
+      tfdCatalogoExames(termo, tipoBusca)
+        .then((res) => {
+          if (!ativo) return;
+          setProcsDinamicos(res || []);
+          setTermoDinamico(removerAcentos(termo.toLowerCase()));
+        })
+        .catch((e: unknown) => {
+          if (!ativo) return;
+          setErroCatalogo(msgErro(e, "Erro ao pesquisar procedimentos no servidor."));
+          setProcsDinamicos([]);
+          setTermoDinamico("");
+        })
+        .finally(() => {
+          if (ativo) setBuscandoProc(false);
+        });
+    }, 180);
+    return () => {
+      ativo = false;
+      window.clearTimeout(timer);
+    };
+  }, [modal, buscaExame, form.tipo_fila]);
 
   const procsDoTipo = useMemo(() => {
     if (!form.tipo_fila?.trim()) return catalogo;
@@ -965,7 +1047,8 @@ export default function FilaExames() {
     return filtrados.length > 0 ? filtrados : catalogo;
   }, [catalogo, form.tipo_fila, tiposCadastrados]);
 
-  // Filtro local imediato: dropdown responde a cada tecla mesmo antes da API voltar.
+  // Mescla o catálogo local (resposta imediata) com os resultados da consulta
+  // ao servidor (SIGTAP e procedimentos fora da primeira página).
   const opcoesFiltradas = useMemo(() => {
     let list = procsDoTipo;
     if (user?.restringe_ultrassom) {
@@ -980,15 +1063,57 @@ export default function FilaExames() {
       );
     }
     const t = buscaExame.trim().toLowerCase();
-    if (!t) return list;
     const tSemAcento = removerAcentos(t);
-    return list.filter((c) => {
-      const haystack = removerAcentos(
-        `${c.codigo_curto || ""} ${c.codigo_procedimento || ""} ${c.exame} ${c.nome_procedimento || ""} ${c.descricao_sigtap || ""} ${c.especialidade || ""} ${c.nome_especialidade || ""} ${c.instrumento || ""} ${nomeLimpo(c.exame)}`.toLowerCase()
-      );
-      return haystack.includes(tSemAcento);
-    });
-  }, [buscaExame, procsDoTipo, user?.restringe_ultrassom]);
+    const locais = t
+      ? list.filter((c) => {
+          const haystack = removerAcentos(
+            `${c.codigo_curto || ""} ${c.codigo_procedimento || ""} ${c.exame} ${c.nome_procedimento || ""} ${c.descricao_sigtap || ""} ${c.especialidade || ""} ${c.nome_especialidade || ""} ${c.instrumento || ""} ${nomeLimpo(c.exame)}`.toLowerCase()
+          );
+          return haystack.includes(tSemAcento);
+        })
+      : list;
+
+    const mapa = new Map<string, CatalogoProc>();
+    // Resultados remotos só entram se corresponderem ao termo atual (evita
+    // mostrar sugestões de uma digitação anterior).
+    if (t && termoDinamico === tSemAcento) {
+      const remotos = user?.restringe_ultrassom
+        ? procsDinamicos.filter(
+            (p) =>
+              !bloqueadoParaEnfermagem(
+                true,
+                p.exame || p.nome_procedimento,
+                p.codigo_procedimento,
+                p.tipo_fila,
+              ),
+          )
+        : procsDinamicos;
+      for (const p of remotos) {
+        const chave = p.codigo_procedimento || p.exame || p.nome_procedimento || "";
+        if (chave) mapa.set(chave, p);
+      }
+    }
+    for (const p of locais) {
+      const chave = p.codigo_procedimento || p.exame || p.nome_procedimento || "";
+      if (chave && !mapa.has(chave)) mapa.set(chave, p);
+    }
+
+    const resultado = Array.from(mapa.values());
+    if (!t) resultado.sort((a, b) => nomeLimpo(a.exame).localeCompare(nomeLimpo(b.exame), "pt-BR"));
+    else {
+      resultado.sort((a, b) => {
+        const nomeA = removerAcentos(nomeLimpo(a.exame)).toLowerCase();
+        const nomeB = removerAcentos(nomeLimpo(b.exame)).toLowerCase();
+        const codA = (a.codigo_procedimento || a.codigo_curto || "").toLowerCase();
+        const codB = (b.codigo_procedimento || b.codigo_curto || "").toLowerCase();
+        const comecaA = nomeA.startsWith(tSemAcento) || codA.startsWith(tSemAcento) ? 0 : 1;
+        const comecaB = nomeB.startsWith(tSemAcento) || codB.startsWith(tSemAcento) ? 0 : 1;
+        if (comecaA !== comecaB) return comecaA - comecaB;
+        return nomeA.localeCompare(nomeB, "pt-BR");
+      });
+    }
+    return resultado.slice(0, 150);
+  }, [buscaExame, procsDoTipo, procsDinamicos, termoDinamico, user?.restringe_ultrassom]);
 
   useEffect(() => {
     if (!modal) {
@@ -1113,7 +1238,6 @@ export default function FilaExames() {
       setBuscaPac("");
       setPacienteSelecionado(null);
       setBuscaExame("");
-      setBuscaExameDeb("");
       setMostrarAgendamento(false);
     }
     tfdPacientes("", 1, 100).then((r) => setPacientesLocais(pagData<Paciente>(r))).catch(() => {});
@@ -1130,7 +1254,6 @@ export default function FilaExames() {
     setPacienteSelecionado(null);
     setPacientesPec([]);
     setBuscaExame("");
-    setBuscaExameDeb("");
     setExameFoco(false);
     setMostrarAgendamento(false);
     setValCbo(null);
@@ -2175,152 +2298,635 @@ export default function FilaExames() {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="mb-5 flex items-center justify-between">
-              <p className="font-display text-lg font-bold text-sus-950">{editId ? "Editar pedido" : "Novo pedido na fila"}</p>
-              <button onClick={fecharModal} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="space-y-5">
-              {/* Paciente */}
-              <section>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Paciente *</p>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="md:col-span-3">
-                    {pacienteSelecionado || (form.paciente_id && (pacientesLocais.find(p => String(p.id) === form.paciente_id) || buscaPac)) ? (
-                      <div className="flex items-center justify-between rounded-xl border border-teal/40 bg-teal/5 p-3.5 shadow-xs">
-                        <div className="flex flex-col">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sus-950 text-sm">
-                              {pacienteSelecionado?.nome || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nome || buscaPac}
-                            </span>
-                            <span className="rounded-md bg-teal/20 px-2 py-0.5 text-[10px] font-bold text-teal uppercase">
-                              {(pacienteSelecionado as any)?.origem === "pec" ? "PEC e-SUS" : "Cadastro Local"}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink/70 mt-1">
-                            {(pacienteSelecionado?.cpf || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cpf) && (
-                              <span>CPF: <strong>{pacienteSelecionado?.cpf || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cpf}</strong></span>
-                            )}
-                            {(pacienteSelecionado?.cns || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cns) && (
-                              <span>CNS: <strong>{pacienteSelecionado?.cns || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cns}</strong></span>
-                            )}
-                            {(pacienteSelecionado?.nascimento || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nascimento) && (
-                              <span>Nasc.: {fmtData(String(pacienteSelecionado?.nascimento || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nascimento))}</span>
-                            )}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPacienteSelecionado(null);
-                            setForm({ ...form, paciente_id: "" });
-                            setBuscaPac("");
-                            setBuscaDebounce("");
-                            setPacientesPec([]);
-                          }}
-                          className="rounded-xl border border-sus-900/15 bg-white px-3 py-1.5 text-xs font-semibold text-sus-900 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition shadow-xs"
-                          title="Alterar paciente selecionado"
-                        >
-                          Trocar Paciente
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <Label>Pesquisar Paciente</Label>
-                        <div className="relative">
-                          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/40" />
-                          <Input
-                            placeholder="Digite o nome, CPF (com ou sem pontuação) ou CNS…"
-                            value={buscaPac}
-                            onChange={(e) => {
-                              setBuscaPac(e.target.value);
-                              setBuscaDebounce(e.target.value);
-                            }}
-                            className="pl-10 pr-4"
-                            autoComplete="off"
-                          />
-                        </div>
-
-                        {buscando && (
-                          <p className="mt-1 flex items-center gap-2 text-xs text-ink/60">
-                            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-teal border-t-transparent" />
-                            Pesquisando pacientes no banco de dados e no PEC…
-                          </p>
-                        )}
-
-                        {/* Lista Interativa de Resultados da Busca */}
-                        {pacientesPec.length > 0 && (
-                          <div className="mt-1 max-h-56 overflow-y-auto rounded-xl border border-sus-900/15 bg-white shadow-lg divide-y divide-sus-900/5">
-                            <div className="bg-sand/40 px-3 py-1.5 text-[11px] font-bold text-sus-900/60 uppercase">
-                              {pacientesPec.length} paciente(s) encontrado(s) — clique para selecionar:
-                            </div>
-                            {pacientesPec.slice(0, 30).map((p, i) => (
-                              <button
-                                key={`${p.origem}-${p.id ?? "pec"}-${i}`}
-                                type="button"
-                                onClick={() => {
-                                  if (p.origem === "pec" && p.id === null) {
-                                    setErro("Este paciente existe no PEC mas ainda não possui ficha local. Selecione um paciente cadastrado localmente.");
-                                    return;
-                                  }
-                                  setForm({ ...form, paciente_id: String(p.id!) });
-                                  setPacienteSelecionado(p);
-                                  setBuscaPac(p.nome);
-                                  setPacientesPec([]);
-                                }}
-                                className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm hover:bg-teal/5 transition group"
-                              >
-                                <div className="flex flex-col">
-                                  <span className="font-semibold text-sus-950 group-hover:text-teal">{p.nome}</span>
-                                  <div className="flex flex-wrap gap-2 text-xs text-ink/60 mt-0.5">
-                                    {p.cpf && <span>CPF: <strong>{p.cpf}</strong></span>}
-                                    {p.cns && <span>CNS: <strong>{p.cns}</strong></span>}
-                                    {p.nascimento && <span>Nasc.: {fmtData(String(p.nascimento))}</span>}
-                                    <span className={p.origem === "pec" ? "text-teal font-semibold" : "text-sus-900/80 font-medium"}>
-                                      {p.origem === "pec" ? "e-SUS PEC" : "Local"}
-                                    </span>
-                                  </div>
-                                </div>
-                                <span className="rounded-lg bg-sand px-2 py-1 text-xs font-semibold text-sus-900 group-hover:bg-teal group-hover:text-white transition">
-                                  Selecionar
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {!buscando && erroBuscaPac && (
-                          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-                            {erroBuscaPac}
-                          </div>
-                        )}
-
-                        {buscaDebounce && buscaDebounce.trim().length >= 2 && !buscando && !erroBuscaPac && pacientesPec.length === 0 && (
-                          <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900">
-                            Nenhum paciente encontrado para a busca "<strong>{buscaDebounce}</strong>". Verifique o nome ou documento digitado.
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
+            <div className="mb-5 flex items-start justify-between gap-3 border-b border-sus-900/10 pb-4">
+              <div className="flex items-start gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-teal/10 text-teal">
+                  <ClipboardList className="h-5 w-5" />
                 </div>
-              </section>
-              {/* Procedimento */}
-              <section>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Procedimento</p>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div className="md:col-span-2">
-                    <Label>Procedimento (código, curto ou nome) *</Label>
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-ink/50">
+                    Fila de procedimentos
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-sus-950">
+                    {editId ? "Editar pedido na fila" : "Novo pedido na fila"}
+                  </h3>
+                  <p className="mt-1 text-xs text-ink/60">
+                    Mesmo fluxo da nova solicitação: informe o Tipo de Serviço e selecione o
+                    procedimento no catálogo SIGTAP.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={fecharModal}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid gap-5 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] lg:items-start">
+              <div className="space-y-5">
+                {/* 1. Paciente */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <User className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">1. Paciente</h4>
+                    <span className="text-[11px] font-semibold text-ink/50">obrigatório</span>
+                  </div>
+                    <div className="grid gap-4 md:grid-cols-3">
+                      <div className="md:col-span-3">
+                        {pacienteSelecionado || (form.paciente_id && (pacientesLocais.find(p => String(p.id) === form.paciente_id) || buscaPac)) ? (
+                          <div className="flex items-center justify-between rounded-xl border border-teal/40 bg-teal/5 p-3.5 shadow-xs">
+                            <div className="flex flex-col">
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-sus-950 text-sm">
+                                  {pacienteSelecionado?.nome || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nome || buscaPac}
+                                </span>
+                                <span className="rounded-md bg-teal/20 px-2 py-0.5 text-[10px] font-bold text-teal uppercase">
+                                  {(pacienteSelecionado as any)?.origem === "pec" ? "PEC e-SUS" : "Cadastro Local"}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink/70 mt-1">
+                                {(pacienteSelecionado?.cpf || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cpf) && (
+                                  <span>CPF: <strong>{pacienteSelecionado?.cpf || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cpf}</strong></span>
+                                )}
+                                {(pacienteSelecionado?.cns || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cns) && (
+                                  <span>CNS: <strong>{pacienteSelecionado?.cns || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.cns}</strong></span>
+                                )}
+                                {(pacienteSelecionado?.nascimento || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nascimento) && (
+                                  <span>Nasc.: {fmtData(String(pacienteSelecionado?.nascimento || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nascimento))}</span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPacienteSelecionado(null);
+                                setForm({ ...form, paciente_id: "" });
+                                setBuscaPac("");
+                                setBuscaDebounce("");
+                                setPacientesPec([]);
+                              }}
+                              className="rounded-xl border border-sus-900/15 bg-white px-3 py-1.5 text-xs font-semibold text-sus-900 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition shadow-xs"
+                              title="Alterar paciente selecionado"
+                            >
+                              Trocar Paciente
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <Label>Pesquisar Paciente</Label>
+                            <div className="relative">
+                              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/40" />
+                              <Input
+                                placeholder="Digite o nome, CPF (com ou sem pontuação) ou CNS…"
+                                value={buscaPac}
+                                onChange={(e) => {
+                                  setBuscaPac(e.target.value);
+                                  setBuscaDebounce(e.target.value);
+                                }}
+                                className="pl-10 pr-4"
+                                autoComplete="off"
+                              />
+                            </div>
+
+                            {buscando && (
+                              <p className="mt-1 flex items-center gap-2 text-xs text-ink/60">
+                                <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-teal border-t-transparent" />
+                                Pesquisando pacientes no banco de dados e no PEC…
+                              </p>
+                            )}
+
+                            {/* Lista Interativa de Resultados da Busca */}
+                            {pacientesPec.length > 0 && (
+                              <div className="mt-1 max-h-56 overflow-y-auto rounded-xl border border-sus-900/15 bg-white shadow-lg divide-y divide-sus-900/5">
+                                <div className="bg-sand/40 px-3 py-1.5 text-[11px] font-bold text-sus-900/60 uppercase">
+                                  {pacientesPec.length} paciente(s) encontrado(s) — clique para selecionar:
+                                </div>
+                                {pacientesPec.slice(0, 30).map((p, i) => (
+                                  <button
+                                    key={`${p.origem}-${p.id ?? "pec"}-${i}`}
+                                    type="button"
+                                    onClick={() => {
+                                      if (p.origem === "pec" && p.id === null) {
+                                        setErro("Este paciente existe no PEC mas ainda não possui ficha local. Selecione um paciente cadastrado localmente.");
+                                        return;
+                                      }
+                                      setForm({ ...form, paciente_id: String(p.id!) });
+                                      setPacienteSelecionado(p);
+                                      setBuscaPac(p.nome);
+                                      setPacientesPec([]);
+                                    }}
+                                    className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm hover:bg-teal/5 transition group"
+                                  >
+                                    <div className="flex flex-col">
+                                      <span className="font-semibold text-sus-950 group-hover:text-teal">{p.nome}</span>
+                                      <div className="flex flex-wrap gap-2 text-xs text-ink/60 mt-0.5">
+                                        {p.cpf && <span>CPF: <strong>{p.cpf}</strong></span>}
+                                        {p.cns && <span>CNS: <strong>{p.cns}</strong></span>}
+                                        {p.nascimento && <span>Nasc.: {fmtData(String(p.nascimento))}</span>}
+                                        <span className={p.origem === "pec" ? "text-teal font-semibold" : "text-sus-900/80 font-medium"}>
+                                          {p.origem === "pec" ? "e-SUS PEC" : "Local"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <span className="rounded-lg bg-sand px-2 py-1 text-xs font-semibold text-sus-900 group-hover:bg-teal group-hover:text-white transition">
+                                      Selecionar
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {!buscando && erroBuscaPac && (
+                              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                                {erroBuscaPac}
+                              </div>
+                            )}
+
+                            {buscaDebounce && buscaDebounce.trim().length >= 2 && !buscando && !erroBuscaPac && pacientesPec.length === 0 && (
+                              <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3 text-xs text-amber-900">
+                                Nenhum paciente encontrado para a busca "<strong>{buscaDebounce}</strong>". Verifique o nome ou documento digitado.
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                </section>
+
+                {/* 2. Data do Pedido, Tipo de Serviço e Especialidade */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <Calendar className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">
+                      2. Data do Pedido, Tipo de Serviço e Especialidade
+                    </h4>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label>Data do Pedido *</Label>
+                      <Input
+                        type="date"
+                        value={form.data_pedido}
+                        min={retroativoBloqueado ? hojeISO() : undefined}
+                        onChange={(e) => setForm({ ...form, data_pedido: e.target.value })}
+                      />
+                      <p className="mt-1 text-[11px] text-ink/55">
+                        Data constante no pedido médico ou encaminhamento.
+                      </p>
+                    </div>
+                    <div>
+                      <Label>Número do Pedido</Label>
+                      <Input
+                        value={form.numero_pedido}
+                        onChange={(e) =>
+                          setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })
+                        }
+                        placeholder="Ex: SL-123456"
+                      />
+                      <p className="mt-1 text-[11px] text-ink/55">
+                        Gerado automaticamente se vazio e mantido até a conclusão.
+                      </p>
+                    </div>
+                    <div>
+                      <Label>Tipo de Serviço *</Label>
+                      <Combobox
+                        value={form.tipo_fila}
+                        onChange={aoMudarTipoServico}
+                        options={opcoesTipoModal}
+                        placeholder="Selecione ou busque o Tipo de Serviço…"
+                        searchPlaceholder="Digite o nome do tipo de serviço…"
+                        emptyText="Nenhum tipo de serviço encontrado"
+                        showAll={false}
+                      />
+                      <p className="mt-1 text-[11px] text-ink/55">
+                        Filtra automaticamente o catálogo de procedimentos ao lado.
+                      </p>
+                    </div>
+                    <div>
+                      <Label>Especialidade</Label>
+                      <Input
+                        value={form.nome_especialidade || form.especialidade}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            nome_especialidade: e.target.value,
+                            especialidade: e.target.value,
+                          })
+                        }
+                        placeholder="Ex: Médico urologista"
+                        list="especialidades-datalist"
+                      />
+                      <datalist id="especialidades-datalist">
+                        {especialidadesDoTipo.map((esp) => (
+                          <option key={`${esp.cbo}-${esp.nome}`} value={esp.nome}>
+                            {esp.cbo ? `CBO ${esp.cbo} · ` : ""}
+                            {esp.nome}
+                          </option>
+                        ))}
+                      </datalist>
+                    </div>
+                    <div>
+                      <Label>
+                        CBO
+                        {form.codigo_especialidade ? (
+                          <span className="ml-1 text-[10px] font-normal text-teal">(filtra a especialidade)</span>
+                        ) : null}
+                      </Label>
+                      <Input
+                        value={form.codigo_especialidade}
+                        onChange={(e) => {
+                          const novoCbo = e.target.value.replace(/\D/g, "").slice(0, 6);
+                          const matchLista = listaEspecialidades.filter(
+                            (esp) => (esp.codigo_cbo || "") === novoCbo,
+                          );
+                          setForm({
+                            ...form,
+                            codigo_especialidade: novoCbo,
+                            ...(matchLista.length === 1
+                              ? {
+                                  nome_especialidade: matchLista[0].nome,
+                                  especialidade: matchLista[0].nome,
+                                }
+                              : novoCbo.length >= 6
+                                ? { nome_especialidade: "", especialidade: "" }
+                                : {}),
+                          });
+                        }}
+                        placeholder="Ex: 225285"
+                        inputMode="numeric"
+                        list="cbos-datalist"
+                      />
+                      <datalist id="cbos-datalist">
+                        {Array.from(
+                          new Map(
+                            listaEspecialidades
+                              .filter((esp) => esp.codigo_cbo)
+                              .map((esp) => [esp.codigo_cbo, { cbo: esp.codigo_cbo, nome: esp.nome }]),
+                          ).values(),
+                        ).map((esp) => (
+                          <option key={esp.cbo} value={esp.cbo}>
+                            {esp.nome}
+                          </option>
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 3. Origem e Profissional Solicitante */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <Building2 className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">
+                      3. Origem e Profissional Solicitante
+                    </h4>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 items-start">
+                    <div>
+                      <Label>PSF / Unidade Solicitante *</Label>
+                      <Combobox
+                        value={form.unidade_saude_id}
+                        onChange={(v) => setForm({ ...form, unidade_saude_id: v })}
+                        options={opcoesUnidades}
+                        placeholder="Buscar PSF / Unidade…"
+                        searchPlaceholder="Digite o nome da unidade…"
+                        emptyText="Nenhuma unidade encontrada"
+                        showAll={false}
+                      />
+                      {user?.unidade_saude_id &&
+                      String(user.unidade_saude_id) === form.unidade_saude_id ? (
+                        <p className="mt-1.5 text-[11px] font-medium text-teal">
+                          ✓ Sua unidade de cadastro
+                        </p>
+                      ) : (
+                        <p className="mt-1.5 text-[11px] text-ink/50">
+                          Unidade de saúde de origem do pedido.
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <Label>Profissional Solicitante *</Label>
+                      <Combobox
+                        value={
+                          medGenerico && String(form.medico_id) === String(medGenerico.id)
+                            ? GENERICO_UNIDADE
+                            : form.medico_id
+                        }
+                        onChange={(val) => {
+                          let novoMedId = val;
+                          let medObj: Medico | undefined;
+                          if (val === GENERICO_UNIDADE) {
+                            novoMedId = medGenerico ? String(medGenerico.id) : GENERICO_UNIDADE;
+                            medObj = medGenerico;
+                          } else {
+                            medObj = medicos.find((m) => String(m.id) === String(val));
+                          }
+                          const cboMed = (medObj?.cbo_codigo || "").trim();
+                          const espMed = (
+                            medObj?.especialidade ||
+                            (medObj?.especialidades ? medObj.especialidades.split(",")[0].trim() : "") ||
+                            ""
+                          ).trim();
+                          setForm((prev) => ({
+                            ...prev,
+                            medico_id: novoMedId,
+                            medico_nome: "",
+                            ...(cboMed ? { codigo_especialidade: cboMed } : {}),
+                            ...(espMed
+                              ? {
+                                  nome_especialidade: espMed,
+                                  especialidade: prev.especialidade || espMed,
+                                }
+                              : {}),
+                          }));
+                        }}
+                        options={opcoesMedicos}
+                        placeholder="Buscar profissional solicitante…"
+                        searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
+                        emptyText="Nenhum profissional encontrado"
+                        showAll={false}
+                      />
+                      <Input
+                        value={form.medico_nome}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            medico_nome: e.target.value,
+                            medico_id: e.target.value.trim() ? "" : prev.medico_id,
+                          }))
+                        }
+                        placeholder="Ou digite o nome do profissional (se não cadastrado)…"
+                        className="mt-1.5 text-xs"
+                        maxLength={150}
+                      />
+                      {medicosErro ? (
+                        <p className="mt-1.5 text-[11px] font-medium text-red-600">{medicosErro}</p>
+                      ) : (
+                        <p className="mt-1.5 text-[11px] text-ink/50">
+                          Padrão: Médico da Unidade / Responsável Técnico.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {valCbo && !valCbo.compativel && valCbo.alerta && (
+                    <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                          <p className="font-bold text-amber-950">
+                            Aviso de CBO / Habilitação Profissional no SIGTAP
+                          </p>
+                          <p className="mt-0.5 text-amber-900 leading-relaxed">{valCbo.alerta}</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {valCbo && valCbo.compativel && valCbo.exige_cbo_estrito && !valCbo.alerta && (
+                    <p className="mt-2 flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      CBO do profissional compatível com o procedimento no SIGTAP.
+                    </p>
+                  )}
+                </section>
+
+                {/* 4. Classificação e Justificativa */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <ClipboardList className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">
+                      4. Classificação e Justificativa
+                    </h4>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label>
+                        Prioridade
+                        {(editId && !podeEditarPrio) || isLancamentoRestrito ? " (somente leitura)" : ""}
+                      </Label>
+                      <Select
+                        value={form.prioridade}
+                        disabled={(!!editId && !podeEditarPrio) || isLancamentoRestrito}
+                        onChange={(e) => setForm({ ...form, prioridade: e.target.value })}
+                        title={
+                          editId && !podeEditarPrio
+                            ? "Somente o médico envolvido altera a prioridade"
+                            : isLancamentoRestrito
+                              ? "Seu perfil não permite definir urgência"
+                              : undefined
+                        }
+                      >
+                        {PRIOS.filter((p) => !isLancamentoRestrito || p === "rotina").map((p) => (
+                          <option key={p} value={p}>
+                            {PRIO_ROTULO[p]}
+                          </option>
+                        ))}
+                      </Select>
+                      {isLancamentoRestrito && (
+                        <p className="mt-1 text-xs text-amber-700">
+                          Seu perfil permite apenas lançamentos com prioridade Rotina.
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <Label>Status</Label>
+                      <Select
+                        value={form.status}
+                        onChange={(e) => setForm({ ...form, status: e.target.value })}
+                      >
+                        {STATUS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  </div>
+                  {editId && (
+                    <div className="mt-4">
+                      <Label>
+                        Justificativa técnica da prioridade {prioAlterada ? "*" : ""}
+                        {!podeEditarPrio ? " (somente leitura)" : ""}
+                      </Label>
+                      <textarea
+                        value={form.justificativa_prioridade}
+                        disabled={!podeEditarPrio}
+                        onChange={(e) => setForm({ ...form, justificativa_prioridade: e.target.value })}
+                        rows={2}
+                        maxLength={500}
+                        placeholder={
+                          podeEditarPrio
+                            ? "Justificativa da prioridade…"
+                            : "Somente o médico envolvido registra justificativa"
+                        }
+                        className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal disabled:bg-sand disabled:text-ink/50"
+                      />
+                    </div>
+                  )}
+                  <div className="mt-4">
+                    <Label>Justificativa Clínica do Pedido *</Label>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={form.justificativa}
+                      onChange={(e) => setForm({ ...form, justificativa: e.target.value })}
+                      placeholder="Informe a justificativa clínica do pedido..."
+                      className={`w-full rounded-xl border bg-white px-3 py-2 text-sm outline-none transition focus:border-teal ${
+                        form.justificativa.length > 0 && form.justificativa.trim().length < 12
+                          ? "border-red-500 focus:border-red-500"
+                          : "border-sus-900/15"
+                      }`}
+                    />
+                    <div className="mt-1 flex items-center justify-between text-xs">
+                      <span
+                        className={
+                          form.justificativa.trim().length < 12
+                            ? "font-medium text-red-600"
+                            : "font-medium text-teal"
+                        }
+                      >
+                        {form.justificativa.trim().length < 12
+                          ? "A justificativa é obrigatória e deve ter pelo menos 12 caracteres."
+                          : "Justificativa clínica válida."}
+                      </span>
+                      <span
+                        className={
+                          form.justificativa.trim().length < 12 ? "text-ink/45" : "text-teal"
+                        }
+                      >
+                        {form.justificativa.trim().length}/12 caracteres mínimos
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                {/* 5. Agendamento */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <Calendar className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">5. Agendamento</h4>
+                  </div>
+                  {isLancamentoRestrito ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
+                        Agendamento bloqueado
+                      </p>
+                      <p className="mt-0.5 text-xs text-amber-700">
+                        Seu perfil permite apenas adicionar o paciente à fila de espera. O agendamento
+                        deve ser realizado por um operador com perfil de regulação.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setMostrarAgendamento((v) => !v)}
+                        aria-expanded={mostrarAgendamento}
+                        className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition ${
+                          mostrarAgendamento
+                            ? "border-teal bg-teal/5"
+                            : "border-sus-900/15 bg-sand/40 hover:border-teal/50"
+                        }`}
+                      >
+                        <span>
+                          <span className="block text-[11px] font-bold uppercase tracking-wide text-sus-900/55">
+                            Marcar data e horário
+                          </span>
+                          <span className="block text-xs text-ink/55">
+                            {mostrarAgendamento
+                              ? "Seção expandida: data e horário do atendimento."
+                              : "Expandir para marcar a data e o horário do atendimento."}
+                          </span>
+                        </span>
+                        <span
+                          className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                            mostrarAgendamento ? "bg-teal text-white" : "bg-sus-900/10 text-sus-900"
+                          }`}
+                        >
+                          {mostrarAgendamento ? "Ocultar" : "Agendar Atendimento"}
+                        </span>
+                      </button>
+                      {mostrarAgendamento && (
+                        <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                          <div>
+                            <Label>Data agendada *</Label>
+                            <Input
+                              type="date"
+                              value={form.data_agendada}
+                              min={retroativoBloqueado ? hojeISO() : undefined}
+                              onChange={(e) => setForm({ ...form, data_agendada: e.target.value })}
+                            />
+                          </div>
+                          <div>
+                            <Label>Hora</Label>
+                            <Input
+                              type="time"
+                              value={form.hora_agendada}
+                              onChange={(e) => setForm({ ...form, hora_agendada: e.target.value })}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <p className="mt-2 text-[11px] text-ink/55">
+                        A unidade e o profissional informados na seção 3 são usados no agendamento.
+                      </p>
+                    </>
+                  )}
+                </section>
+
+                {/* 6. Destino e observações */}
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <MapPin className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">
+                      6. Destino e Observações
+                    </h4>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label>Destino / unidade</Label>
+                      <Input
+                        value={form.destino}
+                        onChange={(e) => setForm({ ...form, destino: e.target.value })}
+                        placeholder="Cidade / unidade"
+                      />
+                    </div>
+                    <div>
+                      <Label>Observações</Label>
+                      <Input
+                        value={form.observacoes}
+                        onChange={(e) => setForm({ ...form, observacoes: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              {/* Coluna direita: procedimento (mesmo fluxo da nova solicitação) */}
+              <div className="space-y-5 lg:sticky lg:top-0">
+                <section className="rounded-2xl border border-sus-900/10 p-4">
+                  <div className="mb-3 flex items-center gap-2 border-b border-sus-900/10 pb-2.5">
+                    <ClipboardList className="h-4 w-4 text-teal" />
+                    <h4 className="font-display text-sm font-bold text-sus-950">Procedimento</h4>
+                    <span className="text-[11px] font-semibold text-ink/50">obrigatório</span>
+                  </div>
+                  <Label>Procedimento (SIGTAP, sigla ou nome) *</Label>
                   <div className="relative">
                     <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/40" />
                     <Input
-                      placeholder="Clique p/ ver opções ou digite: mamografia, USG…"
+                      placeholder={
+                        form.tipo_fila
+                          ? `Buscar em ${form.tipo_fila} por nome, SIGTAP ou sigla…`
+                          : "Buscar procedimento por SIGTAP, sigla ou nome…"
+                      }
                       value={buscaExame}
                       onChange={(e) => {
                         setBuscaExame(e.target.value);
                         setExameFoco(true);
                       }}
                       onFocus={() => setExameFoco(true)}
-                      onBlur={() => setTimeout(() => setExameFoco(false), 200)}
+                      onBlur={() => setTimeout(() => setExameFoco(false), 220)}
                       onClick={() => setExameFoco(true)}
                       onKeyDown={(e) => {
                         if (e.key === "Escape") setExameFoco(false);
@@ -2332,13 +2938,18 @@ export default function FilaExames() {
                       className="pl-10 pr-10"
                       autoComplete="off"
                     />
-                    {form.exame && (
+                    {(buscaExame || form.exame) && (
                       <button
                         type="button"
                         title="Limpar seleção"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
-                          setForm({ ...form, exame: "", especialidade: "", codigo_curto: "" });
+                          setForm({
+                            ...form,
+                            exame: "",
+                            codigo_curto: "",
+                            codigo_procedimento: "",
+                          });
                           setBuscaExame("");
                           setExameFoco(true);
                         }}
@@ -2348,29 +2959,54 @@ export default function FilaExames() {
                       </button>
                     )}
                   </div>
+
                   {form.exame && (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 rounded-lg bg-teal/10 px-2.5 py-1 text-xs font-semibold text-teal" title={form.exame}>
-                      <span className="truncate">Selecionado: {nomeLimpo(form.exame)}{form.codigo_curto ? ` · ${form.codigo_curto}` : ""}</span>
-                      {form.codigo_procedimento && (
-                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800 shrink-0">
-                          SIGTAP {form.codigo_procedimento}
-                        </span>
-                      )}
-                      {valCbo?.hierarquia?.subgrupo_nome && (
-                        <span className="rounded bg-teal/20 px-1.5 py-0.5 text-[10px] font-bold text-teal-900 shrink-0">
-                          {valCbo.hierarquia.subgrupo_nome}
-                        </span>
-                      )}
+                    <div className="mt-2 rounded-xl border border-teal/20 bg-teal/5 px-3 py-2 text-xs">
+                      <div className="flex items-start gap-2">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-teal mt-0.5" />
+                        <div className="min-w-0">
+                          <p className="font-bold break-words text-sus-950">{nomeLimpo(form.exame)}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-ink/60">
+                            {form.codigo_procedimento && (
+                              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 border border-emerald-200">
+                                SIGTAP {form.codigo_procedimento}
+                              </span>
+                            )}
+                            {form.codigo_curto && (
+                              <span className="rounded bg-teal/15 px-1.5 py-0.5 font-bold uppercase text-teal">
+                                {form.codigo_curto}
+                              </span>
+                            )}
+                            {form.tipo_fila && <span>{form.tipo_fila}</span>}
+                            {form.nome_especialidade && <span>· {form.nome_especialidade}</span>}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   )}
+
                   {exameFoco && (
-                    <div className="mt-1 max-h-56 overflow-y-auto rounded-xl border border-sus-900/10 bg-white shadow-card">
-                      <p className="sticky top-0 border-b border-sus-900/5 bg-sand/70 px-3 py-1.5 text-[11px] font-semibold text-sus-900/60">
-                        {catLoading && catalogo.length === 0
-                          ? "Buscando…"
-                          : opcoesFiltradas.length > 0
-                            ? `${opcoesFiltradas.length} opção(ões) — clique p/ selecionar`
-                            : "Nenhuma opção p/ este filtro"}
+                    <div className="mt-2 max-h-[22rem] overflow-y-auto rounded-xl border border-sus-900/10 bg-white shadow-card">
+                      <p className="sticky top-0 z-10 flex items-center justify-between border-b border-sus-900/5 bg-sand/80 px-3 py-1.5 text-[11px] font-semibold text-sus-900/60">
+                        <span>
+                          {buscandoProc && opcoesFiltradas.length === 0
+                            ? "Pesquisando no catálogo SIGTAP…"
+                            : opcoesFiltradas.length > 0
+                              ? `${opcoesFiltradas.length} procedimento(s) — clique para selecionar`
+                              : erroCatalogo
+                                ? `Falha ao consultar o catálogo: ${erroCatalogo}`
+                                : buscaExame.trim()
+                                  ? "Nenhum procedimento encontrado"
+                                  : catLoading
+                                    ? "Carregando catálogo…"
+                                    : "Nenhum procedimento disponível"}
+                        </span>
+                        {buscandoProc && (
+                          <span className="flex items-center gap-1 text-[10px] font-bold text-teal">
+                            <span className="h-1.5 w-1.5 animate-ping rounded-full bg-teal" />
+                            SIGTAP
+                          </span>
+                        )}
                       </p>
                       {opcoesFiltradas.map((c, idx) => {
                         const sigtapCod = c.codigo_procedimento || sigtapDe(c.exame);
@@ -2382,253 +3018,71 @@ export default function FilaExames() {
                             onClick={() => escolherExame(c)}
                             className="flex w-full items-start justify-between gap-3 border-b border-sus-900/5 px-3 py-2 text-left text-sm last:border-0 hover:bg-teal/5 transition"
                           >
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {c.codigo_curto && (
-                                  <span className="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-bold text-teal uppercase shrink-0">
+                                  <span className="shrink-0 rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal">
                                     {c.codigo_curto}
                                   </span>
                                 )}
-                                <span className="font-semibold text-sus-950 truncate">
+                                <span className="truncate font-semibold text-sus-950">
                                   {nomeLimpo(c.exame)}
                                 </span>
                               </div>
-                              <div className="mt-1 flex items-center gap-1.5 flex-wrap text-xs text-ink/60">
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink/60">
                                 {sigtapCod && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200">
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
                                     ✓ SIGTAP {sigtapCod}
                                   </span>
                                 )}
                                 {c.instrumento && (
-                                  <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800 border border-sky-200">
+                                  <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
                                     {c.instrumento}
                                   </span>
                                 )}
                                 {c.complexidade && (
-                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 border border-amber-200">
+                                  <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
                                     {c.complexidade}
                                   </span>
                                 )}
-                                {c.tipo_fila && (
-                                  <span className="text-[11px] text-ink/70">
-                                    {c.tipo_fila}
-                                  </span>
-                                )}
+                                {c.tipo_fila && <span className="text-[11px] text-ink/70">{c.tipo_fila}</span>}
                                 {c.especialidade && (
-                                  <span className="text-[11px] text-ink/50">
-                                    · {c.especialidade}
-                                  </span>
+                                  <span className="text-[11px] text-ink/50">· {c.especialidade}</span>
                                 )}
                                 {c.usos > 0 && (
-                                  <span className="text-[11px] text-teal font-medium">
+                                  <span className="text-[11px] font-medium text-teal">
                                     · {c.usos} na fila
                                   </span>
                                 )}
                               </div>
                             </div>
-                            <Plus className="h-4 w-4 shrink-0 text-teal mt-1" />
+                            <Plus className="mt-1 h-4 w-4 shrink-0 text-teal" />
                           </button>
                         );
                       })}
-                      {!catLoading && buscaExame.trim().length >= 2 && (
+                      {buscaExame.trim().length >= 2 && (
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
-                            setForm({ ...form, exame: buscaExame.trim() });
+                            setForm((f) => ({
+                              ...f,
+                              exame: buscaExame.trim(),
+                              codigo_procedimento: sigtapDe(buscaExame.trim()) || f.codigo_procedimento,
+                            }));
                             setBuscaExame("");
                             setExameFoco(false);
                           }}
-                          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-sus-900 hover:bg-sand"
+                          className="flex w-full items-center gap-2 border-t border-sus-900/10 bg-sand/30 px-3 py-2 text-left text-xs font-semibold text-teal hover:bg-teal/10 transition"
                         >
                           <Plus className="h-3.5 w-3.5" /> Usar texto digitado: “{buscaExame.trim()}”
                         </button>
                       )}
                     </div>
                   )}
-                  <div className="mt-1 grid grid-cols-2 gap-2">
-                    <Input
-                      placeholder="Código curto (ex: MAMO, USG-TV)"
-                      value={form.codigo_curto}
-                      onChange={(e) => setForm({ ...form, codigo_curto: e.target.value.toUpperCase() })}
-                    />
-                    <Input
-                      placeholder="Valor exato p/ registro"
-                      value={form.exame}
-                      onChange={(e) => { setForm({ ...form, exame: e.target.value }); setBuscaExame(e.target.value); }}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Label>Tipo de fila *</Label>
-                  <Input
-                    value={form.tipo_fila}
-                    onChange={(e) => {
-                      const novoTipo = e.target.value.toUpperCase();
-                      setForm((f) => {
-                        const compativel = !f.exame || matchTipoFila(f.tipo_fila, f.codigo_curto, novoTipo, tiposCadastrados, f.codigo_procedimento);
-                        return {
-                          ...f,
-                          tipo_fila: novoTipo,
-                          ...(compativel ? {} : { exame: "", codigo_curto: "", codigo_procedimento: "", nome_especialidade: "", codigo_especialidade: "" }),
-                        };
-                      });
-                    }}
-                    placeholder="Selecione ou digite o tipo de fila…"
-                    list="tipos-fila-datalist"
-                  />
-                  <datalist id="tipos-fila-datalist">
-                    {tiposCadastrados.map((tf) => (
-                      <option key={`tf-${tf.id}`} value={tf.nome}>
-                        {tf.codigo ? `${tf.codigo} · ${tf.nome}` : tf.nome}
-                      </option>
-                    ))}
-                    {opTipos
-                      .filter(
-                        (o) =>
-                          !tiposCadastrados.some(
-                            (tf) =>
-                              removerAcentos((tf.nome || "").trim().toUpperCase()) ===
-                              removerAcentos((o.value || "").trim().toUpperCase()),
-                          ),
-                      )
-                      .map((o) => (
-                        <option key={`op-${o.value}`} value={o.value}>
-                          {o.label || o.value}
-                        </option>
-                      ))}
-                  </datalist>
-                </div>
-                <div>
-                  <Label>Número do Pedido</Label>
-                  <Input value={form.numero_pedido} onChange={(e) => setForm({ ...form, numero_pedido: e.target.value.toUpperCase().slice(0, 30) })} placeholder="Ex: SL-123456" />
-                  <p className="mt-1 text-xs text-ink/50">Gerado automaticamente se vazio e mantido do lançamento até a conclusão.</p>
-                </div>
-              </div>
 
-              {/* Unidade / PSF Solicitante e Médico Requisitante */}
-              <div className="mt-3 grid gap-4 md:grid-cols-2 items-start">
-                <div>
-                  <div className="flex items-center justify-between min-h-[26px] mb-1.5">
-                    <Label className="!mb-0 flex items-center gap-1.5">
-                      <Building2 className="h-3.5 w-3.5 text-teal" /> PSF / Unidade Solicitante
-                    </Label>
-                  </div>
-                  <Combobox
-                    value={form.unidade_saude_id}
-                    onChange={(v) => setForm({ ...form, unidade_saude_id: v })}
-                    options={opcoesUnidades}
-                    placeholder="Buscar PSF / Unidade…"
-                    searchPlaceholder="Digite o nome da unidade…"
-                    emptyText="Nenhuma unidade encontrada"
-                    showAll={false}
-                  />
-                  {user?.unidade_saude_id && String(user.unidade_saude_id) === form.unidade_saude_id ? (
-                    <p className="mt-1.5 text-[11px] font-medium text-teal">
-                      ✓ Sua unidade de cadastro
-                    </p>
-                  ) : (
-                    <p className="mt-1.5 text-[11px] text-ink/50">
-                      Unidade de saúde de origem do pedido.
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <div className="flex items-center min-h-[26px] mb-1.5">
-                    <Label className="!mb-0 flex items-center gap-1.5">
-                      <Stethoscope className="h-3.5 w-3.5 text-teal" /> Profissional Requisitante
-                    </Label>
-                  </div>
-                  <Combobox
-                    value={
-                      medGenerico && String(form.medico_id) === String(medGenerico.id)
-                        ? GENERICO_UNIDADE
-                        : form.medico_id
-                    }
-                    onChange={(val) => {
-                      let novoMedId = val;
-                      let medObj: Medico | undefined;
-                      if (val === GENERICO_UNIDADE) {
-                        novoMedId = medGenerico ? String(medGenerico.id) : GENERICO_UNIDADE;
-                        medObj = medGenerico;
-                      } else {
-                        medObj = medicos.find((m) => String(m.id) === String(val));
-                      }
-                      const cboMed = (medObj?.cbo_codigo || "").trim();
-                      const espMed = (medObj?.especialidade || (medObj?.especialidades ? medObj.especialidades.split(",")[0].trim() : "") || "").trim();
-                      setForm((prev) => ({
-                        ...prev,
-                        medico_id: novoMedId,
-                        medico_nome: "",
-                        ...(cboMed ? { codigo_especialidade: cboMed } : {}),
-                        ...(espMed ? { nome_especialidade: espMed, especialidade: prev.especialidade || espMed } : {}),
-                      }));
-                    }}
-                    options={opcoesMedicos}
-                    placeholder="Buscar profissional requisitante…"
-                    searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                    emptyText="Nenhum profissional encontrado"
-                    showAll={false}
-                  />
-                  {medicosErro ? (
-                    <p className="mt-1.5 text-[11px] text-red-600 font-medium">{medicosErro}</p>
-                  ) : (
-                    <p className="mt-1.5 text-[11px] text-ink/50">
-                      Padrão: Médico da Unidade / Resp. Técnico.
-                    </p>
-                  )}
-                </div>
-              </div>
-                  {valCbo && !valCbo.compativel && valCbo.alerta && (
-                    <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                        <div className="flex-1">
-                          <p className="font-bold text-amber-950">Aviso de CBO / Habilitação Profissional no SIGTAP</p>
-                          <p className="mt-0.5 text-amber-900 leading-relaxed">{valCbo.alerta}</p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {valCbo && valCbo.compativel && valCbo.exige_cbo_estrito && !valCbo.alerta && (
-                    <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      CBO do profissional compatível com o procedimento no SIGTAP.
-                    </p>
-                  )}
-                {/* Justificativa do Pedido */}
-                <div className="mt-3">
-                  <Label>Justificativa do Pedido *</Label>
-                  <textarea
-                    rows={3}
-                    maxLength={500}
-                    value={form.justificativa}
-                    onChange={(e) => setForm({ ...form, justificativa: e.target.value })}
-                    placeholder="Informe a justificativa clínica do pedido..."
-                    className={`w-full rounded-xl border bg-white px-3 py-2 text-sm outline-none transition focus:border-teal ${
-                      form.justificativa.length > 0 && form.justificativa.trim().length < 12
-                        ? "border-red-500 focus:border-red-500"
-                        : "border-sus-900/15"
-                    }`}
-                  />
-                  <div className="mt-1 flex items-center justify-between text-xs">
-                    <span className={form.justificativa.trim().length < 12 ? "font-medium text-red-600" : "font-medium text-teal"}>
-                      {form.justificativa.trim().length < 12
-                        ? "A justificativa é obrigatória e deve ter pelo menos 12 caracteres."
-                        : "Justificativa clínica válida."}
-                    </span>
-                    <span className={form.justificativa.trim().length < 12 ? "text-ink/45" : "text-teal"}>
-                      {form.justificativa.trim().length}/12 caracteres mínimos
-                    </span>
-                  </div>
-                </div>
-              </section>
-              {/* Classificação */}
-              <section>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Classificação</p>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div>
-                    <Label>Código procedimento</Label>
+                  <div className="mt-4 border-t border-sus-900/10 pt-3">
+                    <Label>Código do procedimento (SIGTAP)</Label>
                     <Input
                       value={form.codigo_procedimento}
                       onChange={(e) => setForm({ ...form, codigo_procedimento: e.target.value })}
@@ -2636,231 +3090,51 @@ export default function FilaExames() {
                       list="procedimentos-datalist"
                     />
                     <datalist id="procedimentos-datalist">
-                      {procsDoTipo.map((p, idx) => (
+                      {procsDoTipo.slice(0, 200).map((p, idx) => (
                         <option
                           key={`${p.codigo_procedimento || p.exame}-${idx}`}
                           value={p.codigo_procedimento || sigtapDe(p.exame) || ""}
                         >
-                          {p.codigo_curto ? `${p.codigo_curto} · ` : ""}{nomeLimpo(p.exame)}
+                          {p.codigo_curto ? `${p.codigo_curto} · ` : ""}
+                          {nomeLimpo(p.exame)}
                         </option>
                       ))}
                     </datalist>
-                  </div>
-                  <div>
-                    <Label>CBO</Label>
-                    <Input
-                      value={form.codigo_especialidade}
-                      onChange={(e) => {
-                        const novoCbo = e.target.value.replace(/\D/g, "").slice(0, 6);
-                        const matchLista = listaEspecialidades.filter((esp) => (esp.codigo_cbo || "") === novoCbo);
-                        setForm({
-                          ...form,
-                          codigo_especialidade: novoCbo,
-                          ...(matchLista.length === 1
-                            ? { nome_especialidade: matchLista[0].nome, especialidade: matchLista[0].nome }
-                            : novoCbo.length >= 6
-                              ? { nome_especialidade: "", especialidade: "" }
-                              : {}),
-                        });
-                      }}
-                      placeholder="Ex: 225285"
-                      inputMode="numeric"
-                      list="cbos-datalist"
-                    />
-                    <datalist id="cbos-datalist">
-                      {Array.from(
-                        new Map(
-                          listaEspecialidades
-                            .filter((esp) => esp.codigo_cbo)
-                            .map((esp) => [esp.codigo_cbo, { cbo: esp.codigo_cbo, nome: esp.nome }]),
-                        ).values(),
-                      ).map((esp) => (
-                        <option key={esp.cbo} value={esp.cbo}>
-                          {esp.nome}
-                        </option>
-                      ))}
-                    </datalist>
-                  </div>
-                  <div>
-                    <Label>
-                      Especialidade {form.codigo_especialidade ? <span className="text-[10px] font-normal text-teal">(filtrada pelo CBO)</span> : ""}
-                    </Label>
-                    <Input
-                      value={form.nome_especialidade || form.especialidade}
-                      onChange={(e) => setForm({ ...form, nome_especialidade: e.target.value, especialidade: e.target.value })}
-                      placeholder="Ex: Médico urologista"
-                      list="especialidades-datalist"
-                    />
-                    <datalist id="especialidades-datalist">
-                      {especialidadesDoTipo.map((esp) => (
-                        <option key={`${esp.cbo}-${esp.nome}`} value={esp.nome}>
-                          {esp.cbo ? `CBO ${esp.cbo} · ` : ""}{esp.nome}
-                        </option>
-                      ))}
-                    </datalist>
-                  </div>
-                </div>
-              </section>
-              {/* Situação e datas */}
-              <section>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Situação e datas</p>
-                <div className="grid gap-4 md:grid-cols-4">
-                  <div>
-                    <Label>Prioridade{(editId && !podeEditarPrio) || isLancamentoRestrito ? " (somente leitura)" : ""}</Label>
-                    <Select
-                      value={form.prioridade}
-                      disabled={(!!editId && !podeEditarPrio) || isLancamentoRestrito}
-                      onChange={(e) => setForm({ ...form, prioridade: e.target.value })}
-                      title={(editId && !podeEditarPrio) ? "Somente o médico envolvido altera a prioridade" : isLancamentoRestrito ? "Seu perfil não permite definir urgência" : undefined}
-                    >
-                      {PRIOS.filter((p) => !isLancamentoRestrito || p === "rotina").map((p) => <option key={p} value={p}>{PRIO_ROTULO[p]}</option>)}
-                    </Select>
-                    {isLancamentoRestrito && <p className="mt-1 text-xs text-amber-700">Seu perfil permite apenas lançamentos com prioridade Rotina.</p>}
-                  </div>
-                  <div>
-                    <Label>Status</Label>
-                    <Select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                      {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
-                    </Select>
-                  </div>
-                  <div><Label>Data pedido *</Label><Input type="date" value={form.data_pedido} min={retroativoBloqueado ? hojeISO() : undefined} onChange={(e) => setForm({ ...form, data_pedido: e.target.value })} /></div>
-                  <div><Label>Data agendada</Label><Input type="date" value={form.data_agendada} min={retroativoBloqueado ? hojeISO() : undefined} onChange={(e) => setForm({ ...form, data_agendada: e.target.value })} /></div>
-                </div>
-                {editId && (
-                  <div className="mt-4">
-                    <Label>Justificativa técnica da prioridade {prioAlterada ? "*" : ""}{!podeEditarPrio ? " (somente leitura)" : ""}</Label>
-                    <textarea
-                      value={form.justificativa_prioridade}
-                      disabled={!podeEditarPrio}
-                      onChange={(e) => setForm({ ...form, justificativa_prioridade: e.target.value })}
-                      rows={3}
-                      maxLength={500}
-                      placeholder={podeEditarPrio ? "Justificativa da prioridade…" : "Somente o médico envolvido registra justificativa"}
-                      className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal disabled:bg-sand disabled:text-ink/50"
-                    />
-                  </div>
-                )}
-              </section>
-              {/* Agendamento: médico + unidade */}
-              <section>
-              {isLancamentoRestrito ? (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-                  <p className="text-[11px] font-bold uppercase tracking-wide text-amber-800">Agendamento bloqueado</p>
-                  <p className="mt-0.5 text-xs text-amber-700">Seu perfil permite apenas adicionar o paciente à fila de espera. O agendamento deve ser realizado por um operador com perfil de regulação.</p>
-                </div>
-              ) : (
-              <button
-                  type="button"
-                  onClick={() => setMostrarAgendamento((v) => !v)}
-                  aria-expanded={mostrarAgendamento}
-                  className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition ${mostrarAgendamento ? "border-teal bg-teal/5" : "border-sus-900/15 bg-sand/40 hover:border-teal/50"}`}
-                >
-                  <span>
-                    <span className="block text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Agendamento — médico e unidade</span>
-                    <span className="block text-xs text-ink/55">{mostrarAgendamento ? "Seção expandida: data, horário, médico e unidade." : "Expandir para marcar data, horário, médico e unidade."}</span>
-                  </span>
-                  <span className={`rounded-full px-3 py-1.5 text-xs font-bold ${mostrarAgendamento ? "bg-teal text-white" : "bg-sus-900/10 text-sus-900"}`}>
-                    {mostrarAgendamento ? "Ocultar" : "Agendar Atendimento"}
-                  </span>
-                </button>
-              )}
-                {mostrarAgendamento && (
-                <>
-                <div className="mt-3 grid gap-4 md:grid-cols-2 lg:grid-cols-4 items-start">
-                  <div>
-                    <div className="flex items-center min-h-[26px] mb-1.5">
-                      <Label className="!mb-0">Data agendada *</Label>
-                    </div>
-                    <Input type="date" value={form.data_agendada} min={retroativoBloqueado ? hojeISO() : undefined} onChange={(e) => setForm({ ...form, data_agendada: e.target.value })} />
-                  </div>
-                  <div>
-                    <div className="flex items-center min-h-[26px] mb-1.5">
-                      <Label className="!mb-0 flex items-center gap-1.5">
-                        <Stethoscope className="h-3.5 w-3.5 text-teal" /> Médico(a) Executante *
-                      </Label>
-                    </div>
-                    <Combobox
-                      value={
-                        medGenerico && String(form.medico_id) === String(medGenerico.id)
-                          ? GENERICO_UNIDADE
-                          : form.medico_id
-                      }
-                      onChange={(val) => {
-                        let novoMedId = val;
-                        let medObj: Medico | undefined;
-                        if (val === GENERICO_UNIDADE) {
-                          novoMedId = medGenerico ? String(medGenerico.id) : GENERICO_UNIDADE;
-                          medObj = medGenerico;
-                        } else {
-                          medObj = medicos.find((m) => String(m.id) === String(val));
-                        }
-                        const cboMed = (medObj?.cbo_codigo || "").trim();
-                        const espMed = (medObj?.especialidade || (medObj?.especialidades ? medObj.especialidades.split(",")[0].trim() : "") || "").trim();
-                        setForm((prev) => ({
-                          ...prev,
-                          medico_id: novoMedId,
-                          medico_nome: "",
-                          ...(cboMed ? { codigo_especialidade: cboMed } : {}),
-                          ...(espMed ? { nome_especialidade: espMed, especialidade: prev.especialidade || espMed } : {}),
-                        }));
-                      }}
-                      options={opcoesMedicos}
-                      placeholder="Buscar médico executante…"
-                      searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
-                      emptyText="Nenhum médico encontrado"
-                      showAll={false}
-                    />
-                    <Input
-                      value={form.medico_nome}
-                      onChange={(e) => setForm((prev) => ({ ...prev, medico_nome: e.target.value, medico_id: e.target.value.trim() ? "" : prev.medico_id }))}
-                      placeholder="Ou digite o nome do médico executante (se não cadastrado)…"
-                      className="mt-1.5 text-xs"
-                      maxLength={150}
-                    />
-                    {medicosErro && <p className="mt-1 text-xs text-red-600">{medicosErro}</p>}
+                    <p className="mt-1 text-[11px] text-ink/55">
+                      Preenchido ao selecionar um procedimento; pode ser ajustado manualmente.
+                    </p>
                     {cbos.length > 0 && (
-                      <p className="mt-1 text-xs text-ink/55">
-                        CBO SIGTAP do procedimento: {cbos.slice(0, 3).map((c) => `${c.cbo}${c.descricao ? ` ${c.descricao}` : ""}`).join(" · ")}{cbos.length > 3 ? ` (+${cbos.length - 3})` : ""}
+                      <p className="mt-2 text-[11px] text-ink/55">
+                        CBO SIGTAP do procedimento:{" "}
+                        {cbos
+                          .slice(0, 3)
+                          .map((c) => `${c.cbo}${c.descricao ? ` ${c.descricao}` : ""}`)
+                          .join(" · ")}
+                        {cbos.length > 3 ? ` (+${cbos.length - 3})` : ""}
                       </p>
                     )}
                   </div>
-                  <div>
-                    <div className="flex items-center min-h-[26px] mb-1.5">
-                      <Label className="!mb-0">Hora</Label>
-                    </div>
-                    <Input type="time" value={form.hora_agendada} onChange={(e) => setForm({ ...form, hora_agendada: e.target.value })} />
-                  </div>
-                  <div>
-                    <div className="flex items-center min-h-[26px] mb-1.5">
-                      <Label className="!mb-0 flex items-center gap-1.5">
-                        <Building2 className="h-3.5 w-3.5 text-teal" /> PSF / Unidade *
-                      </Label>
-                    </div>
-                    <Combobox
-                      value={form.unidade_saude_id}
-                      onChange={(v) => setForm({ ...form, unidade_saude_id: v })}
-                      options={opcoesUnidades}
-                      placeholder="Buscar unidade de atendimento…"
-                      searchPlaceholder="Digite o nome da unidade…"
-                      emptyText="Nenhuma unidade encontrada"
-                      showAll={false}
-                    />
-                  </div>
-                </div>
-                <p className="mt-1 text-xs text-ink/50">Obrigatórios ao marcar data agendada. Nome, CPF, CBO do médico e endereço da unidade ficam registrados no pedido.</p>
-                </>
-                )}
-              </section>
-              {/* Destino e observações */}
-              <section>
-                <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-sus-900/55">Destino e observações</p>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div><Label>Destino / unidade</Label><Input value={form.destino} onChange={(e) => setForm({ ...form, destino: e.target.value })} placeholder="Cidade / unidade" /></div>
-                  <div className="md:col-span-2"><Label>Observações</Label><Input value={form.observacoes} onChange={(e) => setForm({ ...form, observacoes: e.target.value })} /></div>
-                </div>
-              </section>
-              {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
-              <Button onClick={iniciarSalvar} disabled={salvando} className="w-full"><Plus className="h-4 w-4" />{salvando ? "Salvando…" : editId ? "Atualizar" : "Entrar na fila"}</Button>
+                </section>
+
+                <p className="rounded-xl border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-ink/65">
+                  As sugestões consultam o catálogo oficial SIGTAP e o catálogo dinâmico do TFD,
+                  filtrados pelo Tipo de Serviço escolhido — o mesmo comportamento da tela de
+                  nova solicitação.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-col-reverse gap-2 border-t border-sus-900/10 pt-4 sm:flex-row sm:items-center sm:justify-end">
+              {erro && (
+                <p className="mr-auto rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>
+              )}
+              <Button variant="outline" onClick={fecharModal} className="text-xs">
+                Cancelar
+              </Button>
+              <Button onClick={iniciarSalvar} disabled={salvando} className="text-xs font-bold">
+                <Plus className="h-4 w-4" />
+                {salvando ? "Salvando…" : editId ? "Atualizar pedido" : "Entrar na fila"}
+              </Button>
             </div>
           </div>
         </div>
