@@ -232,3 +232,38 @@ def test_permissoes_estritas_nao_vazam_telas_nao_liberadas(session: Session):
     assert "tfd_resumo" not in refs_atalhos
     assert "tempo-fila-indicadores" not in refs_widgets
     assert "resumo-tfd" not in refs_widgets
+
+
+def test_admin_pode_trocar_username_do_usuario(client: TestClient, session: Session):
+    """O login (username) deve ser editável pelo admin, com normalização e unicidade."""
+    joao = User(
+        username="joao.legado",
+        password_hash="x",
+        nome="João Legado",
+        area="painel",
+        telas="dashboard",
+        is_active=True,
+    )
+    session.add(joao)
+    session.commit()
+    session.refresh(joao)
+    token_version_antes = int(joao.token_version or 1)
+
+    # Aceita espaços/maiúsculas e grava normalizado; invalida a sessão antiga.
+    res = client.put(f"/api/usuarios/{joao.id}", json={"username": "  Joao.Novo  "})
+    assert res.status_code == 200, res.text
+    assert res.json()["username"] == "joao.novo"
+    session.refresh(joao)
+    assert joao.username == "joao.novo"
+    assert int(joao.token_version or 1) == token_version_antes + 1
+
+    # Duplicidade (inclusive contra o admin existente) retorna erro amigável.
+    res_dup = client.put(f"/api/usuarios/{joao.id}", json={"username": "admin"})
+    assert res_dup.status_code == 400, res_dup.text
+    assert "existe" in res_dup.json()["detail"].lower()
+    session.refresh(joao)
+    assert joao.username == "joao.novo"
+
+    # Login vazio ou curto é rejeitado.
+    assert client.put(f"/api/usuarios/{joao.id}", json={"username": "   "}).status_code == 400
+    assert client.put(f"/api/usuarios/{joao.id}", json={"username": "ab"}).status_code == 400

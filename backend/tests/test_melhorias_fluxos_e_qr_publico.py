@@ -782,3 +782,56 @@ def test_trava_psf_somente_unidade_nao_restringe_medico(db_session: Session):
         assert res_lab_ok.json()["medico_solicitante"] == med1.nome
     finally:
         app.dependency_overrides.clear()
+
+
+def test_alteracao_de_horario_em_lote_nao_exige_trocar_medico_ou_unidade(
+    db_session: Session, client: TestClient
+):
+    """A tela de agendamentos permite alterar só o horário, individual ou em lote.
+
+    Regressão: o endpoint de lote exigia médico e unidade sempre que havia
+    data_agendada no payload; para mudança apenas de horário isso não deve
+    ser necessário, pois os vínculos atuais são preservados.
+    """
+    pac = db_session.exec(select(Paciente)).first()
+    uni = db_session.exec(select(UnidadeSaude)).first()
+    med = db_session.exec(select(Medico)).first()
+
+    exames = [
+        ExameFila(
+            paciente_id=pac.id,
+            exame="CONSULTA CARDIOLOGIA",
+            especialidade="Cardiologia",
+            tipo_fila="CONSULTAS ESPECIALIZADAS",
+            status="agendado",
+            prioridade="rotina",
+            data_pedido=date(2026, 12, 1),
+            data_agendada=date(2026, 12, 20),
+            hora_agendada=hora,
+            medico_id=med.id,
+            medico_nome=med.nome,
+            unidade_saude_id=uni.id,
+            unidade_nome=uni.nome,
+            justificativa="Acompanhamento cardiológico ambulatorial",
+        )
+        for hora in ("08:00", "09:30")
+    ]
+    db_session.add_all(exames)
+    db_session.commit()
+    for ex in exames:
+        db_session.refresh(ex)
+
+    res = client.put(
+        "/api/tfd/exames/lote",
+        json={"ids": [e.id for e in exames], "hora_agendada": "13:45"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["atualizados"] == 2
+
+    for ex in exames:
+        db_session.refresh(ex)
+        assert ex.hora_agendada == "13:45"
+        assert ex.data_agendada == date(2026, 12, 20)
+        assert ex.medico_id == med.id
+        assert ex.unidade_saude_id == uni.id
+        assert ex.status == "agendado"

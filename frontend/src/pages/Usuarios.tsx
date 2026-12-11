@@ -425,8 +425,12 @@ export default function Usuarios() {
       setErroModal("Selecione a pessoa do município na lista de pacientes para vincular ao novo usuário.");
       return;
     }
-    if (!editId && !form.username.trim()) {
+    if (!form.username.trim()) {
       setErroModal("Usuário (login) é obrigatório.");
+      return;
+    }
+    if (form.username.trim().length < 3) {
+      setErroModal("Usuário (login) deve ter ao menos 3 caracteres.");
       return;
     }
     if (form.telas.length === 0) {
@@ -480,6 +484,7 @@ export default function Usuarios() {
     try {
       if (editId) {
         await updateUsuario(editId, {
+          username: form.username.trim().toLowerCase(),
           nome: form.nome,
           area: form.area,
           telas: form.telas,
@@ -1707,13 +1712,18 @@ export default function Usuarios() {
                         <Label>Usuário (login) *</Label>
                         <Input
                           value={form.username}
-                          disabled={editId !== null}
+                          maxLength={50}
                           onChange={(e) => {
                             setUsernameEditadoManual(true);
                             setForm({ ...form, username: e.target.value });
                           }}
                           placeholder="ex: maria.silva"
                         />
+                        {editId ? (
+                          <p className="mt-1 text-[11px] text-ink/55">
+                            Alterar o login encerra a sessão atual desta pessoa; ela deverá entrar novamente com o novo nome de usuário.
+                          </p>
+                        ) : null}
                       </div>
 
                       <div>

@@ -8,9 +8,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   ClipboardList,
+  Clock,
   FileText,
   Layers,
   ListOrdered,
+  Pencil,
   Plus,
   Printer,
   QrCode,
@@ -31,6 +33,7 @@ import {
   tfdAtendimentoStatus,
   tfdAtendimentoStatusLote,
   tfdAtualizarExame,
+  tfdAtualizarExamesLote,
   tfdEstornarRecepcaoExame,
   tfdExames,
   tfdRecepcionarExame,
@@ -143,6 +146,21 @@ export default function Agendamentos() {
   const [modalLeituraQR, setModalLeituraQR] = useState(false);
   const [comprovanteExameId, setComprovanteExameId] = useState<number | null>(null);
 
+  // Edição individual de data / horário do agendamento
+  const [editando, setEditando] = useState<Exame | null>(null);
+  const [editData, setEditData] = useState("");
+  const [editHora, setEditHora] = useState("");
+  const [editMedicoId, setEditMedicoId] = useState("");
+  const [editUnidadeId, setEditUnidadeId] = useState("");
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
+  const [erroEdicao, setErroEdicao] = useState("");
+
+  // Alteração de horário em lote
+  const [modalLoteHorario, setModalLoteHorario] = useState(false);
+  const [loteHora, setLoteHora] = useState("08:00");
+  const [salvandoLoteHorario, setSalvandoLoteHorario] = useState(false);
+  const [erroLoteHorario, setErroLoteHorario] = useState("");
+
   // Validação de CID Individual e em Lote (Requisito 1)
   const [cidIndividual, setCidIndividual] = useState<{ codigo: string; descricao: string } | null>(null);
   const [buscaCidIndiv, setBuscaCidIndiv] = useState("");
@@ -183,6 +201,8 @@ export default function Agendamentos() {
   const selBackdrop = useBackdropClose(() => setSel(null), !!sel);
   const diaDialogoBackdrop = useBackdropClose(() => setDiaDialogo(null), !!diaDialogo);
   const loteStatusBackdrop = useBackdropClose(() => setModalLoteStatus(null), !!modalLoteStatus);
+  const edicaoBackdrop = useBackdropClose(() => setEditando(null), !!editando);
+  const loteHorarioBackdrop = useBackdropClose(() => setModalLoteHorario(false), modalLoteHorario);
   const agendarFilaBackdrop = useBackdropClose(() => setModalAgendarFila(false), modalAgendarFila);
 
   // Cálculo dos dias visíveis em torno da data de referência
@@ -444,6 +464,105 @@ export default function Agendamentos() {
     setCidIndividual(e.cid_codigo ? { codigo: e.cid_codigo, descricao: e.cid_descricao || "" } : null);
     setBuscaCidIndiv("");
     setCidsSugestoes([]);
+  }
+
+  // Edição individual de data / horário (mantém paciente, exame e demais dados)
+  function abrirEdicao(e: Exame) {
+    setEditando(e);
+    setEditData((e.data_agendada || "").slice(0, 10));
+    setEditHora(e.hora_agendada || "07:00");
+    setEditMedicoId(e.medico_id ? String(e.medico_id) : "");
+    setEditUnidadeId(e.unidade_saude_id ? String(e.unidade_saude_id) : "");
+    setErroEdicao("");
+  }
+
+  function horarioValido(hora: string): boolean {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(hora.trim());
+  }
+
+  async function salvarEdicao() {
+    if (!editando) return;
+    const e = editando;
+    const dataAtual = (e.data_agendada || "").slice(0, 10);
+    const data = editData;
+    const hora = editHora.trim();
+    if (!data) {
+      setErroEdicao("Informe a data do agendamento.");
+      return;
+    }
+    if (!horarioValido(hora)) {
+      setErroEdicao("Informe o horário no formato HH:MM.");
+      return;
+    }
+    const mudouData = data !== dataAtual;
+    if (mudouData && retroativoBloqueado && data < hojeISO()) {
+      setErroEdicao("Seu perfil não possui permissão para realizar agendamentos retroativos.");
+      return;
+    }
+    const unidadeId = editUnidadeId ? Number(editUnidadeId) : (e.unidade_saude_id ?? null);
+    const medicoId = editMedicoId ? Number(editMedicoId) : (e.medico_id ?? null);
+    const medicoNomeLivre = !editMedicoId && !medicoId ? (e.medico_nome || "") : "";
+    if (mudouData && !unidadeId) {
+      setErroEdicao("Selecione a unidade (PSF) para alterar a data do agendamento.");
+      return;
+    }
+    if (mudouData && !medicoId && !medicoNomeLivre.trim()) {
+      setErroEdicao("Selecione o profissional executante para alterar a data do agendamento.");
+      return;
+    }
+
+    const unidadeMudou = editUnidadeId !== "" && Number(editUnidadeId) !== (e.unidade_saude_id ?? null);
+    const medicoMudou = editMedicoId !== "" && Number(editMedicoId) !== (e.medico_id ?? null);
+
+    setSalvandoEdicao(true);
+    setErroEdicao("");
+    try {
+      await tfdAtualizarExamesLote({
+        ids: [e.id],
+        hora_agendada: hora,
+        ...(mudouData ? { data_agendada: data, enviar_whatsapp: true } : {}),
+        ...(mudouData || unidadeMudou ? { unidade_saude_id: unidadeId ?? undefined } : {}),
+        ...(mudouData || medicoMudou ? { medico_id: medicoId ?? undefined } : {}),
+        ...(mudouData && medicoNomeLivre ? { medico_nome: medicoNomeLivre } : {}),
+      });
+      setEditando(null);
+      setOk(`Agendamento de ${e.paciente_nome} atualizado para ${fmtDia(data)} às ${hora}.`);
+      await carregar();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao atualizar o agendamento.";
+      setErroEdicao(msg);
+    } finally {
+      setSalvandoEdicao(false);
+    }
+  }
+
+  function abrirLoteHorario() {
+    const primeiro = lista.find((x) => x.id === selMulti[0]);
+    setLoteHora(primeiro?.hora_agendada || "08:00");
+    setErroLoteHorario("");
+    setModalLoteHorario(true);
+  }
+
+  async function aplicarHorarioLote() {
+    const hora = loteHora.trim();
+    if (!horarioValido(hora)) {
+      setErroLoteHorario("Informe um horário válido no formato HH:MM.");
+      return;
+    }
+    setSalvandoLoteHorario(true);
+    setErroLoteHorario("");
+    try {
+      const res = await tfdAtualizarExamesLote({ ids: selMulti, hora_agendada: hora });
+      setOk(`${res.atualizados} agendamento(s) alterado(s) para ${hora}.`);
+      setModalLoteHorario(false);
+      setSelMulti([]);
+      await carregar();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao alterar o horário em lote.";
+      setErroLoteHorario(msg);
+    } finally {
+      setSalvandoLoteHorario(false);
+    }
   }
 
   async function acaoRecepcionar() {
@@ -1044,6 +1163,14 @@ export default function Agendamentos() {
                 >
                   <UserMinus className="h-4 w-4" /> Desistência
                 </button>
+
+                <button
+                  type="button"
+                  onClick={abrirLoteHorario}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-sky-700 transition"
+                >
+                  <Clock className="h-4 w-4" /> Alterar horário
+                </button>
               </div>
             </div>
           )}
@@ -1158,6 +1285,14 @@ export default function Agendamentos() {
                             <Printer className="h-4 w-4" />
                           </button>
                           <BotaoWhatsApp exameId={it.id} exame={it} tipo="agendamento" variante="compacto" />
+                          <button
+                            type="button"
+                            onClick={() => abrirEdicao(it)}
+                            className="rounded-lg p-1.5 text-sus-900 hover:bg-sus-900/10 transition"
+                            title="Editar data e horário do agendamento"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
                           <Button
                             variant="outline"
                             onClick={() => abrirAcao(it)}
@@ -1514,6 +1649,18 @@ export default function Agendamentos() {
               >
                 <Printer className="h-4 w-4" /> Comprovante Unificado / QR Code
               </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const alvo = sel;
+                  setSel(null);
+                  abrirEdicao(alvo);
+                }}
+                variant="outline"
+                className="w-full text-xs font-semibold flex items-center justify-center gap-1.5 border-sus-900/20 text-sus-900 hover:bg-sand/60 !h-9"
+              >
+                <Pencil className="h-4 w-4" /> Editar data / horário
+              </Button>
             </div>
 
             <div className="mb-2">
@@ -1658,6 +1805,200 @@ export default function Agendamentos() {
                 className="bg-teal text-white text-xs font-bold"
               >
                 {salvandoLote ? "Salvando…" : "Confirmar Alteração em Lote"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 2B: EDIÇÃO INDIVIDUAL DE DATA / HORÁRIO                              */}
+      {/* ========================================================================= */}
+      {editando && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/40 p-4"
+          {...edicaoBackdrop}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="mb-3 flex items-start justify-between gap-2 border-b border-sus-900/10 pb-2.5">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wide text-ink/50">
+                  Editar agendamento
+                </p>
+                <h3 className="font-display text-base font-bold text-sus-950">
+                  {editando.paciente_nome}
+                </h3>
+                <p className="text-xs text-ink/70">{editando.exame}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditando(null)}
+                className="rounded-lg p-1 text-ink/50 hover:bg-sand"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {erroEdicao && (
+              <p className="mb-3 rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">
+                {erroEdicao}
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs font-bold text-sus-950">Data do atendimento</Label>
+                <Input
+                  type="date"
+                  value={editData}
+                  onChange={(e) => setEditData(e.target.value)}
+                  className="mt-1 text-xs"
+                  required
+                />
+              </div>
+              <div>
+                <Label className="text-xs font-bold text-sus-950">Horário</Label>
+                <Input
+                  type="time"
+                  value={editHora}
+                  onChange={(e) => setEditHora(e.target.value)}
+                  className="mt-1 text-xs"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="mt-3">
+              <Label className="text-xs font-bold text-sus-950">Unidade (PSF)</Label>
+              <Select
+                value={editUnidadeId}
+                onChange={(e) => setEditUnidadeId(e.target.value)}
+                className="mt-1 !h-10 text-xs font-medium text-sus-950"
+              >
+                <option value="">Manter unidade atual</option>
+                {editUnidadeId &&
+                  !unidades.some((u) => String(u.id) === editUnidadeId) && (
+                    <option value={editUnidadeId}>
+                      {editando.unidade_nome || "Unidade atual"}
+                    </option>
+                  )}
+                {unidades.map((u) => (
+                  <option key={u.id} value={String(u.id)}>
+                    {u.nome}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="mt-3">
+              <Label className="text-xs font-bold text-sus-950">Profissional executante</Label>
+              <div className="mt-1">
+                <Combobox
+                  value={editMedicoId}
+                  onChange={setEditMedicoId}
+                  options={opcoesMedicosMarca}
+                  placeholder={
+                    editando.medico_nome
+                      ? `Manter: ${editando.medico_nome}`
+                      : "Selecionar profissional cadastrado…"
+                  }
+                  searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
+                  emptyText="Nenhum profissional cadastrado encontrado"
+                  showAll={false}
+                />
+              </div>
+              {!editMedicoId && editando.medico_nome && (
+                <p className="mt-1 text-[11px] text-ink/55">
+                  Profissional atual: <strong>{editando.medico_nome}</strong>
+                </p>
+              )}
+            </div>
+
+            <p className="mt-3 rounded-xl bg-sand/60 px-3 py-2 text-[11px] text-ink/65">
+              Para alterar apenas o horário, não é necessário trocar unidade ou profissional.
+              Ao mudar a data, a unidade e o profissional selecionados serão mantidos no agendamento.
+            </p>
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-sus-900/10 pt-3">
+              <Button variant="outline" onClick={() => setEditando(null)} className="text-xs">
+                Cancelar
+              </Button>
+              <Button
+                onClick={salvarEdicao}
+                disabled={salvandoEdicao}
+                className="bg-teal text-white text-xs font-bold"
+              >
+                {salvandoEdicao ? "Salvando…" : "Salvar alteração"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 2C: ALTERAÇÃO DE HORÁRIO EM LOTE                                     */}
+      {/* ========================================================================= */}
+      {modalLoteHorario && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/40 p-4"
+          {...loteHorarioBackdrop}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="mb-3 flex items-start justify-between gap-2 border-b border-sus-900/10 pb-2.5">
+              <h3 className="font-display text-base font-bold text-sus-950 flex items-center gap-2">
+                <Clock className="h-5 w-5 text-teal" /> Alterar horário em lote
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModalLoteHorario(false)}
+                className="rounded-lg p-1 text-ink/50 hover:bg-sand"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {erroLoteHorario && (
+              <p className="mb-3 rounded-lg bg-red-50 p-2 text-xs font-semibold text-red-700">
+                {erroLoteHorario}
+              </p>
+            )}
+
+            <p className="mb-3 text-xs text-ink/70">
+              O novo horário será aplicado aos <strong>{selMulti.length}</strong> agendamento(s)
+              selecionado(s). A data, o paciente e o procedimento não são alterados.
+            </p>
+
+            <div>
+              <Label className="text-xs font-bold text-sus-950">Novo horário</Label>
+              <Input
+                type="time"
+                value={loteHora}
+                onChange={(e) => setLoteHora(e.target.value)}
+                className="mt-1 text-xs"
+                required
+              />
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2 border-t border-sus-900/10 pt-3">
+              <Button
+                variant="outline"
+                onClick={() => setModalLoteHorario(false)}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                onClick={aplicarHorarioLote}
+                disabled={salvandoLoteHorario}
+                className="bg-teal text-white text-xs font-bold"
+              >
+                {salvandoLoteHorario ? "Salvando…" : "Aplicar horário"}
               </Button>
             </div>
           </div>
@@ -2075,6 +2416,17 @@ export default function Agendamentos() {
                         <Printer className="h-4 w-4" />
                       </button>
                       <BotaoWhatsApp exameId={it.id} exame={it} tipo="agendamento" variante="compacto" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDiaDialogo(null);
+                          abrirEdicao(it);
+                        }}
+                        className="rounded-lg p-1.5 text-sus-900 hover:bg-sus-900/10 transition"
+                        title="Editar data e horário do agendamento"
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </button>
                       <Button
                         variant="outline"
                         onClick={() => {

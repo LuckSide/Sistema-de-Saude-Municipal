@@ -3,6 +3,7 @@ import json
 import secrets
 
 from sqlmodel import Session, select
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.core.security import (
@@ -1360,6 +1361,24 @@ def update_user(db: Session, user: User, data: UserUpdate) -> User:
     # Privacidade: admin NÃO define senha por aqui — só via reset (gera temporária).
     patch = data.model_dump(exclude_unset=True)
     patch.pop("password", None)
+    if "username" in patch:
+        novo_username = (patch.pop("username") or "").strip().lower()
+        if not novo_username:
+            raise ValueError("Usuário (login) é obrigatório.")
+        if len(novo_username) < 3:
+            raise ValueError("Usuário (login) deve ter ao menos 3 caracteres.")
+        if len(novo_username) > 50:
+            raise ValueError("Usuário (login) deve ter no máximo 50 caracteres.")
+        if novo_username != (user.username or ""):
+            existente = db.exec(
+                select(User).where(func.lower(User.username) == novo_username)
+            ).first()
+            if existente and existente.id != user.id:
+                raise ValueError("username já existe")
+            user.username = novo_username
+            # O token carrega o login no campo "sub"; trocar o login invalida
+            # a sessão antiga e força novo acesso com as credenciais novas.
+            _bump_token_version(user)
     if "telas" in patch and patch["telas"] is not None:
         user.telas = telas_to_str(patch.pop("telas"))
     if "medico_id" in patch:

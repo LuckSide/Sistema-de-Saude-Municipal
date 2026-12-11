@@ -48,6 +48,7 @@ class UserCreate(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    username: str | None = None
     nome: str | None = None
     area: str | None = Field(default=None, pattern="^(painel|ferramentas)$")
     telas: list[str] | None = None
