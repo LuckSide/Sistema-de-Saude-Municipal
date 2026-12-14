@@ -1559,6 +1559,92 @@ def montar_alteracoes_ajuste(
     return alteracoes, antes, depois, informativos
 
 
+def _normalizar_itens_finais_ajuste(
+    db: Session, itens_finais: list[dict] | None
+) -> dict[int, int]:
+    """Valida a lista final editada pela Secretaria (SIGTAP + quantidade)."""
+    total: dict[int, int] = {}
+    for bruto in itens_finais or []:
+        if not isinstance(bruto, dict):
+            raise HTTPException(400, "Item inválido na lista final de exames do ajuste.")
+        sid = _resolver_sigtap_id(db, bruto)
+        try:
+            qtd = int(bruto.get("quantidade") or 1)
+        except (TypeError, ValueError):
+            qtd = 1
+        if qtd < 1 or qtd > 99:
+            raise HTTPException(
+                400, "Quantidade inválida na lista final do ajuste (use de 1 a 99)."
+            )
+        total[sid] = qtd
+    if not total:
+        raise HTTPException(
+            400, "O ajuste não pode deixar o pedido sem exames. Mantenha ao menos um."
+        )
+    return total
+
+
+def _montar_payload_ajuste_editado(
+    db: Session,
+    antes: list[dict],
+    itens_finais: list[dict] | None,
+    informativos: list[dict],
+) -> dict:
+    """Recalcula antes/depois quando a Secretaria edita a lista final.
+
+    A lista enviada é absoluta (o pedido como deve ficar), então as ações são
+    deduzidas comparando com o snapshot atual do pedido.
+    """
+    finais = _normalizar_itens_finais_ajuste(db, itens_finais)
+    antes_por_sid = {int(item["sigtap_id"]): item for item in antes}
+    depois: list[dict] = []
+    alteracoes: list[dict] = []
+
+    for sid, qtd in finais.items():
+        proc = db.get(SigtapProcedimento, sid)
+        base = {
+            "sigtap_id": sid,
+            "codigo": (proc.codigo if proc else "") or "",
+            "descricao": (proc.descricao if proc else "") or "",
+            "quantidade": qtd,
+        }
+        depois.append(base)
+        anterior = antes_por_sid.get(sid)
+        if not anterior:
+            alteracoes.append({"acao": "adicionar", **base})
+        else:
+            qtd_anterior = int(anterior.get("quantidade") or 1)
+            if qtd_anterior != qtd:
+                alteracoes.append(
+                    {
+                        "acao": "alterar",
+                        **base,
+                        "quantidade_anterior": qtd_anterior,
+                    }
+                )
+
+    for sid, anterior in antes_por_sid.items():
+        if sid in finais:
+            continue
+        alteracoes.append(
+            {
+                "acao": "remover",
+                "sigtap_id": sid,
+                "codigo": anterior.get("codigo", ""),
+                "descricao": anterior.get("descricao", ""),
+                "quantidade": 0,
+            }
+        )
+
+    return {
+        "versao": 2,
+        "alteracoes": alteracoes,
+        "antes": [dict(item) for item in antes],
+        "depois": depois,
+        "informativos": informativos,
+    }
+
+
 def pedir_ajuste_laboratorio(
     db: Session,
     mestre_id: int,
@@ -1622,11 +1708,16 @@ def analisar_pedido_ajuste(
     aprovado: bool,
     resposta: str,
     user_nome: str,
+    itens_finais: list[dict] | None = None,
 ) -> LabPedidoAjuste:
     """Secretaria analisa, autoriza ou rejeita o pedido de ajuste do laboratório.
 
     Ao aprovar um pedido com alterações de exames, as inclusões/remoções são
     aplicadas ao pedido na mesma transação, com preço e limites revalidados.
+
+    A Secretaria pode enviar ``itens_finais`` com a lista de exames que o
+    pedido deve ter depois da análise. Nesse caso a lista substitui o "depois"
+    proposto pelo laboratório e a diferença é recalculada sobre o pedido atual.
     """
     ajuste = db.get(LabPedidoAjuste, ajuste_id)
     if not ajuste:
@@ -1635,44 +1726,60 @@ def analisar_pedido_ajuste(
         raise HTTPException(400, "Pedido de ajuste já finalizado")
     m = db.get(SolicitacaoMestre, ajuste.solicitacao_id)
     payload = parse_payload_ajuste(ajuste.itens_propostos)
-    alteracoes = payload["alteracoes"]
 
     aplicou_alteracao = False
-    if aprovado and m and alteracoes:
-        atual = snapshot_itens_pedido(db, m.id)
-        if not _mesma_composicao(atual, payload["antes"]):
-            raise HTTPException(
-                409,
-                "O pedido foi alterado depois que o laboratório enviou este ajuste. "
-                "Rejeite o pedido e solicite um novo ajuste para evitar aplicar uma "
-                "mudança sobre exames diferentes.",
+    if aprovado and m:
+        if itens_finais is not None:
+            antes_atual = snapshot_itens_pedido(db, m.id)
+            payload = _montar_payload_ajuste_editado(
+                db, antes_atual, itens_finais, payload["informativos"]
             )
-        itens_novos: dict[int, int] = {}
-        for item in payload["depois"]:
+            ajuste.itens_propostos = json.dumps(payload, ensure_ascii=False)
+        elif payload["alteracoes"]:
+            atual = snapshot_itens_pedido(db, m.id)
+            if not _mesma_composicao(atual, payload["antes"]):
+                raise HTTPException(
+                    409,
+                    "O pedido foi alterado depois que o laboratório enviou este ajuste. "
+                    "Rejeite o pedido e solicite um novo ajuste para evitar aplicar uma "
+                    "mudança sobre exames diferentes.",
+                )
+
+        alteracoes = payload["alteracoes"]
+        if alteracoes:
+            itens_novos: dict[int, int] = {}
+            for item in payload["depois"]:
+                try:
+                    itens_novos[int(item.get("sigtap_id"))] = int(
+                        item.get("quantidade") or 1
+                    )
+                except (TypeError, ValueError):
+                    continue
+            if not itens_novos:
+                raise HTTPException(
+                    400, "O ajuste não contém exames válidos para aplicar."
+                )
             try:
-                itens_novos[int(item.get("sigtap_id"))] = int(item.get("quantidade") or 1)
-            except (TypeError, ValueError):
-                continue
-        if not itens_novos:
-            raise HTTPException(400, "O ajuste não contém exames válidos para aplicar.")
-        try:
-            editar_pedido_exames(
-                db,
-                solicitacao_id=m.id,
-                itens_novos=itens_novos,
-                justificativa=(
-                    f"Ajuste #{ajuste.id} aprovado pela Secretaria: {resposta or 'sem parecer'}"
-                ),
-                usuario_nome=user_nome,
-                commit=False,
-            )
-        except HTTPException:
-            db.rollback()
-            raise
-        except Exception:
-            db.rollback()
-            raise HTTPException(500, "Falha ao aplicar as alterações do ajuste no pedido.")
-        aplicou_alteracao = True
+                editar_pedido_exames(
+                    db,
+                    solicitacao_id=m.id,
+                    itens_novos=itens_novos,
+                    justificativa=(
+                        f"Ajuste #{ajuste.id} aprovado pela Secretaria: "
+                        f"{resposta or 'sem parecer'}"
+                    ),
+                    usuario_nome=user_nome,
+                    commit=False,
+                )
+            except HTTPException:
+                db.rollback()
+                raise
+            except Exception:
+                db.rollback()
+                raise HTTPException(
+                    500, "Falha ao aplicar as alterações do ajuste no pedido."
+                )
+            aplicou_alteracao = True
 
     ajuste.status = "aprovado" if aprovado else "rejeitado"
     ajuste.resposta_secretaria = resposta

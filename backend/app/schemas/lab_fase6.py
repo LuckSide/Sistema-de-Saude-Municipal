@@ -651,6 +651,9 @@ class PedidoAjusteIn(BaseModel):
 class RespostaAjusteIn(BaseModel):
     aprovado: bool
     resposta: str = Field(default="", max_length=1000)
+    # Lista final de exames editada pela Secretaria. Quando informada, substitui
+    # o "depois" proposto pelo laboratório e passa a ser a alteração aplicada.
+    itens_finais: list[dict] | None = None
 
 
 class PedidoAjusteOut(BaseModel):

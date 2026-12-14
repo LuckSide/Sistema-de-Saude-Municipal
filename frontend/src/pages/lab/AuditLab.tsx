@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
   FileSearch,
   FileCheck,
   Minus,
@@ -23,11 +22,13 @@ import {
   auditSolicitarAutorizacao,
   labListarPedidosAjuste,
   labAnalisarPedidoAjuste,
+  labSigtap,
   mapAudit,
   pagData,
   pagMeta,
   type AuditItem,
   type PedidoAjuste,
+  type SigtapProc,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
@@ -121,6 +122,25 @@ function descricaoItem(item: ItemAjuste): string {
   return `${codigo}${item.descricao || `SIGTAP #${item.sigtap_id ?? "?"}`}`;
 }
 
+function mapaComposicao(itens: ItemAjuste[]): Map<number, number> {
+  const mapa = new Map<number, number>();
+  itens.forEach((it) => {
+    const sid = numero(it.sigtap_id);
+    if (sid > 0) mapa.set(sid, numero(it.quantidade, 1));
+  });
+  return mapa;
+}
+
+function mesmaComposicao(a: ItemAjuste[], b: ItemAjuste[]): boolean {
+  const ma = mapaComposicao(a);
+  const mb = mapaComposicao(b);
+  if (ma.size !== mb.size) return false;
+  for (const [sid, qtd] of ma) {
+    if (mb.get(sid) !== qtd) return false;
+  }
+  return true;
+}
+
 export default function AuditLab() {
   const { confirmar } = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -159,6 +179,12 @@ export default function AuditLab() {
   const [respostaAnalise, setRespostaAnalise] = useState("");
   const [analisando, setAnalisando] = useState(false);
 
+  // Edição da lista final de exames pela Secretaria (antes de aprovar)
+  const [itensEdicao, setItensEdicao] = useState<ItemAjuste[]>([]);
+  const [buscaSigtap, setBuscaSigtap] = useState("");
+  const [resultadosSigtap, setResultadosSigtap] = useState<SigtapProc[]>([]);
+  const [erroEdicao, setErroEdicao] = useState("");
+
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
 
@@ -185,6 +211,80 @@ export default function AuditLab() {
       setCarregandoAjustes(false);
     }
   }
+
+  function abrirPedido(p: PedidoAjuste) {
+    setPedidoModal(p);
+    setRespostaAnalise(p.resposta || p.resposta_secretaria || "");
+    const depois = diffItens(p).depois;
+    setItensEdicao(depois.map((it) => ({ ...it })));
+    setBuscaSigtap("");
+    setResultadosSigtap([]);
+    setErroEdicao("");
+  }
+
+  // Busca no catálogo SIGTAP para incluir exames na lista final do pedido.
+  useEffect(() => {
+    if (!pedidoModal || pedidoModal.status !== "pendente") return;
+    const termo = buscaSigtap.trim();
+    if (termo.length < 3) {
+      setResultadosSigtap([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      labSigtap(termo, undefined, 1, 15, true)
+        .then((r) => setResultadosSigtap(pagData<SigtapProc>(r)))
+        .catch(() => setResultadosSigtap([]));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [buscaSigtap, pedidoModal]);
+
+  function adicionarExameNaLista(proc: SigtapProc) {
+    setErroEdicao("");
+    setItensEdicao((prev) => {
+      const existente = prev.find((it) => numero(it.sigtap_id) === proc.id);
+      if (existente) {
+        return prev.map((it) =>
+          numero(it.sigtap_id) === proc.id
+            ? { ...it, quantidade: Math.min(99, numero(it.quantidade, 1) + 1) }
+            : it
+        );
+      }
+      return [
+        ...prev,
+        {
+          sigtap_id: proc.id,
+          codigo: proc.codigo,
+          descricao: proc.descricao,
+          quantidade: 1,
+        },
+      ];
+    });
+    setBuscaSigtap("");
+    setResultadosSigtap([]);
+  }
+
+  function removerExameDaLista(sigtapId: number) {
+    setErroEdicao("");
+    setItensEdicao((prev) => prev.filter((it) => numero(it.sigtap_id) !== sigtapId));
+  }
+
+  function alterarQuantidadeExame(sigtapId: number, delta: number) {
+    setErroEdicao("");
+    setItensEdicao((prev) =>
+      prev.map((it) =>
+        numero(it.sigtap_id) === sigtapId
+          ? {
+              ...it,
+              quantidade: Math.max(1, Math.min(99, numero(it.quantidade, 1) + delta)),
+            }
+          : it
+      )
+    );
+  }
+
+  const editouExames = pedidoModal
+    ? !mesmaComposicao(itensEdicao, diffItens(pedidoModal).depois)
+    : false;
 
   useEffect(() => {
     if (aba === "auditoria") {
@@ -254,11 +354,25 @@ export default function AuditLab() {
   async function processarAnalise(aprovado: boolean) {
     if (!pedidoModal) return;
     setErro("");
+    setErroEdicao("");
     const diff = diffItens(pedidoModal);
-    if (aprovado && diff.temAlteracao) {
+    const alterouLista = !mesmaComposicao(itensEdicao, diff.depois);
+
+    if (aprovado && itensEdicao.length === 0) {
+      setErroEdicao(
+        "O pedido precisa manter ao menos um exame. Inclua um procedimento antes de aprovar."
+      );
+      return;
+    }
+
+    if (aprovado && (diff.temAlteracao || alterouLista)) {
       const confirmou = await confirmar({
-        titulo: "Aprovar e aplicar alteração no pedido",
-        descricao: `Ao aprovar, o pedido #${pedidoModal.solicitacao_id} será alterado imediatamente: ${diff.adicionados.length} exame(s) incluído(s), ${diff.removidos.length} removido(s) e ${diff.alterados.length} com quantidade alterada. Confirma a aplicação?`,
+        titulo: alterouLista
+          ? "Aprovar com a lista de exames editada"
+          : "Aprovar e aplicar alteração no pedido",
+        descricao: alterouLista
+          ? `Você editou a lista de exames. Ao aprovar, o pedido #${pedidoModal.solicitacao_id} passará a ter ${itensEdicao.length} exame(s) exatamente como listado na tela. Confirma a aplicação?`
+          : `Ao aprovar, o pedido #${pedidoModal.solicitacao_id} será alterado imediatamente: ${diff.adicionados.length} exame(s) incluído(s), ${diff.removidos.length} removido(s) e ${diff.alterados.length} com quantidade alterada. Confirma a aplicação?`,
         textoConfirmar: "Aprovar e Aplicar",
         variante: "primary",
       });
@@ -269,9 +383,18 @@ export default function AuditLab() {
       await labAnalisarPedidoAjuste(pedidoModal.id, {
         aprovado,
         resposta: respostaAnalise.trim(),
+        itens_finais:
+          aprovado && alterouLista
+            ? itensEdicao
+                .filter((it) => numero(it.sigtap_id) > 0)
+                .map((it) => ({
+                  sigtap_id: numero(it.sigtap_id),
+                  quantidade: numero(it.quantidade, 1),
+                }))
+            : undefined,
       });
       setOk(
-        aprovado && diff.temAlteracao
+        aprovado && (diff.temAlteracao || alterouLista)
           ? "Ajuste aprovado e alterações de exames aplicadas ao pedido."
           : `Pedido de ajuste ${aprovado ? "aprovado" : "rejeitado"} com sucesso.`
       );
@@ -300,6 +423,7 @@ export default function AuditLab() {
   });
 
   const diffPedido = pedidoModal ? diffItens(pedidoModal) : null;
+  const composicaoEdicao = mapaComposicao(itensEdicao);
 
   return (
     <div className="space-y-4">
@@ -598,10 +722,7 @@ export default function AuditLab() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <Button
-                            onClick={() => {
-                              setPedidoModal(p);
-                              setRespostaAnalise(p.resposta || p.resposta_secretaria || "");
-                            }}
+                            onClick={() => abrirPedido(p)}
                             className="!h-8 px-3 text-xs"
                           >
                             <MessageSquare className="h-3.5 w-3.5" />
@@ -662,140 +783,215 @@ export default function AuditLab() {
                 )}
               </div>
 
-              {/* Antes × depois das alterações de exames pedidas pelo laboratório */}
+              {/* Conferência e edição da lista de exames do pedido */}
               <div className="rounded-xl border border-sus-900/10 p-3 space-y-3">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[10px] text-ink/50 uppercase font-bold">
-                    Alterações de exames solicitadas
+                    Escopo do ajuste · exames do pedido
                   </p>
                   {diffPedido?.temAlteracao && (
                     <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                      será aplicado ao aprovar
+                      proposta do laboratório
                     </span>
                   )}
                 </div>
 
-                {diffPedido?.temAlteracao ? (
-                  <>
-                    <div>
-                      <p className="mb-1 text-[11px] font-bold text-ink/60">
-                        Pedido atual · {diffPedido.antes.length} exame(s)
-                      </p>
-                      <div className="space-y-1">
-                        {diffPedido.antes.map((it) => {
-                          const removido = diffPedido.removidos.some(
-                            (r) => numero(r.sigtap_id) === numero(it.sigtap_id)
-                          );
-                          return (
-                            <div
-                              key={`antes-${it.sigtap_id}`}
-                              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
-                                removido
-                                  ? "bg-red-50 border border-red-200 text-red-800"
-                                  : "bg-sand/40 text-sus-950"
-                              }`}
-                            >
-                              <span className={`font-medium ${removido ? "line-through" : ""}`}>
-                                {descricaoItem(it)}
-                              </span>
-                              <span className="text-[10px] font-semibold text-ink/60">
-                                Qtd: {numero(it.quantidade, 1)}
-                                {removido && " · remover"}
-                              </span>
-                            </div>
-                          );
-                        })}
-                        {diffPedido.antes.length === 0 && (
-                          <p className="text-[11px] text-ink/45">Pedido sem exames cadastrados.</p>
-                        )}
-                      </div>
-                    </div>
+                {!diffPedido?.temAlteracao && (
+                  <div className="rounded-lg bg-sand/40 px-3 py-2 text-[11px] text-ink/70">
+                    O laboratório não propôs inclusão ou remoção de exames. Se for o caso,
+                    edite a lista final abaixo antes de aprovar; caso contrário, aprovar
+                    apenas confirma a conferência sem alterar o pedido.
+                  </div>
+                )}
 
-                    <div className="flex items-center justify-center text-ink/40">
-                      <ArrowRight className="h-4 w-4" />
-                    </div>
-
-                    <div>
-                      <p className="mb-1 text-[11px] font-bold text-ink/60">
-                        Como ficará após aprovação · {diffPedido.depois.length} exame(s)
-                      </p>
-                      <div className="space-y-1">
-                        {diffPedido.depois.map((it) => {
-                          const incluido = diffPedido.adicionados.some(
-                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
-                          );
-                          const alterado = diffPedido.alterados.some(
-                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
-                          );
-                          const anterior = diffPedido.antes.find(
-                            (a) => numero(a.sigtap_id) === numero(it.sigtap_id)
-                          );
-                          return (
-                            <div
-                              key={`depois-${it.sigtap_id}`}
-                              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
-                                incluido
-                                  ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
-                                  : alterado
-                                    ? "bg-amber-50 border border-amber-200 text-amber-900"
-                                    : "bg-sand/40 text-sus-950"
-                              }`}
-                            >
-                              <span className="font-medium">{descricaoItem(it)}</span>
-                              <span className="ml-2 flex items-center gap-1 text-[10px] font-semibold">
-                                {incluido && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-white">
-                                    <Plus className="h-2.5 w-2.5" /> incluído
-                                  </span>
-                                )}
-                                {alterado && anterior && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500 px-1.5 py-0.5 text-white">
-                                    qtd {numero(anterior.quantidade, 1)} → {numero(it.quantidade, 1)}
-                                  </span>
-                                )}
-                                <span className="text-ink/60">Qtd: {numero(it.quantidade, 1)}</span>
-                              </span>
-                            </div>
-                          );
-                        })}
-                        {diffPedido.depois.length === 0 && (
-                          <p className="text-[11px] text-red-600 font-semibold">
-                            O pedido ficaria sem exames — o ajuste não poderá ser aprovado.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="rounded-lg bg-sand/40 px-3 py-2 text-[11px] text-ink/70">
-                      Este pedido foi enviado no formato antigo, sem informar inclusão,
-                      remoção ou troca de exames. Aprovar apenas confirma a conferência; o
-                      pedido <strong>não será alterado</strong>. Se houver mudança de exames,
-                      rejeite e peça ao laboratório para reenviar o ajuste pelo novo formato.
-                    </div>
-                    <div>
-                      <p className="mb-1 text-[11px] font-bold text-ink/60">
-                        Exames atuais do pedido · {diffPedido?.antes.length ?? 0}
-                      </p>
-                      <div className="space-y-1">
-                        {(diffPedido?.antes ?? []).map((it) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Coluna: pedido atual */}
+                  <div>
+                    <p className="mb-1 text-[11px] font-bold text-ink/60">
+                      Pedido atual · {diffPedido?.antes.length ?? 0} exame(s)
+                    </p>
+                    <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                      {(diffPedido?.antes ?? []).map((it) => {
+                        const removidoLab = diffPedido?.removidos.some(
+                          (r) => numero(r.sigtap_id) === numero(it.sigtap_id)
+                        );
+                        const removidoSec = !composicaoEdicao.has(
+                          numero(it.sigtap_id)
+                        );
+                        const riscado = removidoLab || removidoSec;
+                        return (
                           <div
-                            key={`atual-${it.sigtap_id}`}
-                            className="flex items-center justify-between rounded-lg bg-sand/40 px-2.5 py-1.5 text-sus-950"
+                            key={`antes-${it.sigtap_id}`}
+                            className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                              riscado
+                                ? "bg-red-50 border border-red-200 text-red-800"
+                                : "bg-sand/40 text-sus-950"
+                            }`}
                           >
-                            <span className="font-medium">{descricaoItem(it)}</span>
-                            <span className="text-[10px] font-semibold text-ink/60">
+                            <span className={`font-medium text-[11px] ${riscado ? "line-through" : ""}`}>
+                              {descricaoItem(it)}
+                            </span>
+                            <span className="shrink-0 text-[10px] font-semibold text-ink/60">
                               Qtd: {numero(it.quantidade, 1)}
+                              {riscado && " · sair"}
                             </span>
                           </div>
-                        ))}
-                        {(diffPedido?.antes.length ?? 0) === 0 && (
-                          <p className="text-[11px] text-ink/45">Pedido sem exames cadastrados.</p>
-                        )}
-                      </div>
+                        );
+                      })}
+                      {(diffPedido?.antes.length ?? 0) === 0 && (
+                        <p className="text-[11px] text-ink/45">Pedido sem exames cadastrados.</p>
+                      )}
                     </div>
                   </div>
+
+                  {/* Coluna: lista final (editável) */}
+                  <div>
+                    <p className="mb-1 flex items-center justify-between text-[11px] font-bold text-ink/60">
+                      <span>
+                        Lista final · {itensEdicao.length} exame(s)
+                      </span>
+                      {pedidoModal.status === "pendente" && (
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-indigo-700 border border-indigo-200">
+                          editável
+                        </span>
+                      )}
+                    </p>
+                    <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                      {itensEdicao.map((it) => {
+                        const sid = numero(it.sigtap_id);
+                        const anterior = diffPedido?.antes.find(
+                          (a) => numero(a.sigtap_id) === sid
+                        );
+                        const incluido = !anterior;
+                        const alterado =
+                          !!anterior &&
+                          numero(anterior.quantidade, 1) !== numero(it.quantidade, 1);
+                        return (
+                          <div
+                            key={`final-${sid}`}
+                            className={`flex items-center justify-between gap-1 rounded-lg px-2.5 py-1.5 ${
+                              incluido
+                                ? "bg-emerald-50 border border-emerald-200 text-emerald-900"
+                                : alterado
+                                  ? "bg-amber-50 border border-amber-200 text-amber-900"
+                                  : "bg-sand/40 text-sus-950"
+                            }`}
+                          >
+                            <span className="min-w-0 flex-1 font-medium text-[11px] leading-snug">
+                              {descricaoItem(it)}
+                              {incluido && (
+                                <span className="ml-1 inline-flex items-center rounded bg-emerald-600 px-1 py-px align-middle text-[9px] font-bold uppercase text-white">
+                                  incluir
+                                </span>
+                              )}
+                            </span>
+                            <span className="shrink-0 flex items-center gap-1">
+                              {pedidoModal.status === "pendente" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeExame(sid, -1)}
+                                    disabled={numero(it.quantidade, 1) <= 1}
+                                    className="rounded border border-sus-900/15 bg-white p-0.5 text-ink hover:bg-sand disabled:opacity-40"
+                                    title="Diminuir quantidade"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <span className="w-6 text-center text-[10px] font-bold">
+                                    {numero(it.quantidade, 1)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeExame(sid, 1)}
+                                    disabled={numero(it.quantidade, 1) >= 99}
+                                    className="rounded border border-sus-900/15 bg-white p-0.5 text-ink hover:bg-sand disabled:opacity-40"
+                                    title="Aumentar quantidade"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removerExameDaLista(sid)}
+                                    className="ml-0.5 rounded border border-red-200 bg-white p-0.5 text-red-600 hover:bg-red-50"
+                                    title="Remover exame do pedido"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
+                                </>
+                              ) : (
+                                <span className="text-[10px] font-semibold text-ink/60">
+                                  Qtd: {numero(it.quantidade, 1)}
+                                </span>
+                              )}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      {itensEdicao.length === 0 && (
+                        <p className="text-[11px] font-semibold text-red-600">
+                          O pedido ficaria sem exames — inclua ao menos um procedimento.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {pedidoModal.status === "pendente" ? (
+                  <div>
+                    <p className="mb-1 text-[11px] font-bold text-ink/60">
+                      Incluir exame no pedido
+                    </p>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
+                      <Input
+                        value={buscaSigtap}
+                        onChange={(e) => setBuscaSigtap(e.target.value)}
+                        placeholder="Buscar exame no catálogo SIGTAP (mín. 3 letras)..."
+                        className="!h-9 !pl-8 text-xs"
+                      />
+                    </div>
+                    {resultadosSigtap.length > 0 && (
+                      <div className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-sus-900/10 bg-white shadow-sm">
+                        {resultadosSigtap.map((proc) => (
+                          <button
+                            key={proc.id}
+                            type="button"
+                            onClick={() => adicionarExameNaLista(proc)}
+                            className="flex w-full items-start gap-2 border-b border-sus-900/5 px-2.5 py-1.5 text-left last:border-0 hover:bg-sand/50"
+                          >
+                            <Plus className="mt-0.5 h-3 w-3 shrink-0 text-emerald-600" />
+                            <span className="min-w-0">
+                              <span className="block text-[11px] font-semibold text-sus-950">
+                                {proc.descricao}
+                              </span>
+                              <span className="block font-mono text-[10px] text-ink/50">
+                                {proc.codigo}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {buscaSigtap.trim().length >= 3 && resultadosSigtap.length === 0 && (
+                      <p className="mt-1 text-[10px] text-ink/45">
+                        Nenhum procedimento encontrado para "{buscaSigtap.trim()}".
+                      </p>
+                    )}
+                  </div>
+                ) : null}
+
+                {editouExames && pedidoModal.status === "pendente" && (
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] font-medium text-indigo-900">
+                    A lista final foi editada pela Secretaria. Ao aprovar, o pedido será
+                    gravado exatamente como está acima ({itensEdicao.length} exame(s)),
+                    substituindo a proposta do laboratório.
+                  </div>
+                )}
+
+                {erroEdicao && (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700">
+                    {erroEdicao}
+                  </p>
                 )}
               </div>
 
@@ -828,7 +1024,9 @@ export default function AuditLab() {
                     className="bg-emerald-600 hover:bg-emerald-700 text-white !h-9 text-xs"
                   >
                     <Check className="h-3.5 w-3.5" />
-                    {diffPedido?.temAlteracao ? "Aprovar e Aplicar Alterações" : "Aprovar Ajuste"}
+                    {diffPedido?.temAlteracao || editouExames
+                      ? "Aprovar e Aplicar Alterações"
+                      : "Aprovar Ajuste"}
                   </Button>
                 </div>
               ) : (

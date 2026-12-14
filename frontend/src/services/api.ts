@@ -4049,7 +4049,12 @@ export const labListarPedidosAjuste = (status?: string, laboratorio_id?: number)
 
 export const labAnalisarPedidoAjuste = (
   aid: number,
-  payload: { aprovado: boolean; resposta: string }
+  payload: {
+    aprovado: boolean;
+    resposta: string;
+    /** Lista final de exames definida pela Secretaria (substitui a proposta). */
+    itens_finais?: { sigtap_id: number; quantidade: number }[];
+  }
 ): Promise<PedidoAjuste> =>
   api.post(`/api/exames/pedidos-ajuste/${aid}/analisar`, payload).then((r) => r.data as PedidoAjuste);
 

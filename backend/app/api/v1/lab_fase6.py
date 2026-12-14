@@ -3650,6 +3650,7 @@ def responder_ajuste(
         aprovado=data.aprovado,
         resposta=data.resposta,
         user_nome=user.nome or user.username,
+        itens_finais=data.itens_finais,
     )
     return _pedido_ajuste_out(db, ajuste)
 

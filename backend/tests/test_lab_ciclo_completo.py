@@ -279,6 +279,78 @@ def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
     assert mestre.status_auditoria == "aprovado"
 
 
+def test_pedido_ajuste_aplica_lista_editada_pela_secretaria(db_session):
+    """A Secretaria pode substituir o 'depois' proposto pelo laboratório."""
+    from app.models.lab_fase6 import ItemSolic
+    from app.services.lab_fase6 import parse_payload_ajuste
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    manter, remover, incluir_lab = procs[:3]
+    incluir_secretaria = SigtapProcedimento(
+        codigo="0202010384",
+        descricao="DOSAGEM DE FERRITINA",
+        instrumento="BPA-C",
+        valor_sa=2.5,
+    )
+    db_session.add(incluir_secretaria)
+    db_session.commit()
+    db_session.refresh(incluir_secretaria)
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[manter.id, remover.id],
+        agendado_por="regulacao",
+        justificativa="Pedido com exames divergentes para conferência",
+    )
+
+    ajuste = pedir_ajuste_laboratorio(
+        db_session,
+        mestre_id=mestre.id,
+        laboratorio_id=lab.id,
+        tipo_ajuste="divergencia_pedido",
+        justificativa="Laboratório propôs incluir um exame",
+        itens_propostos=[
+            {"acao": "remover", "sigtap_id": remover.id},
+            {"acao": "adicionar", "sigtap_id": incluir_lab.id, "quantidade": 1},
+        ],
+        solicitado_por="recepcao_lab",
+    )
+
+    analisar_pedido_ajuste(
+        db_session,
+        ajuste_id=ajuste.id,
+        aprovado=True,
+        resposta="Secretaria ajustou a lista final antes de aprovar",
+        user_nome="auditor_secretaria",
+        itens_finais=[
+            {"sigtap_id": manter.id, "quantidade": 1},
+            {"sigtap_id": incluir_secretaria.id, "quantidade": 2},
+        ],
+    )
+
+    itens_finais = {
+        row.sigtap_id: row.quantidade
+        for row in db_session.exec(
+            select(ItemSolic).where(ItemSolic.solicitacao_id == mestre.id)
+        ).all()
+    }
+    assert itens_finais == {manter.id: 1, incluir_secretaria.id: 2}
+
+    db_session.refresh(ajuste)
+    payload = parse_payload_ajuste(ajuste.itens_propostos)
+    assert {i["sigtap_id"] for i in payload["depois"]} == {
+        manter.id,
+        incluir_secretaria.id,
+    }
+    acoes = {i["acao"] for i in payload["alteracoes"]}
+    assert acoes == {"remover", "adicionar"}
+
+
 def test_auditoria_lista_exames_com_descricao_e_sem_cancelados(db_session):
     """A fila de conferência mostra os exames e ignora pedidos cancelados."""
     from types import SimpleNamespace
