@@ -401,6 +401,38 @@ def test_visita_domiciliar_nao_herda_acs_de_outra_equipe():
     assert "NULLIF(TRIM(fat_vd_eq.nu_ine::text), '') = COALESCE(NULLIF(TRIM(ve.nu_ine), ''), NULLIF(TRIM(fam.nu_ine), ''))" in sql
 
 
+def test_query_pec_prefere_municipio_do_cadastro_individual_sobre_domicilio():
+    """Município do cadastro individual vigente vem antes do domicílio do DW.
+
+    O domicílio costuma continuar no município da família (ex.: Guapé) mesmo
+    quando o cidadão já se mudou; sem essa ordem, a mudança não é detectada.
+    """
+    cols = {
+        **COLS_BASE_PEC,
+        "tb_ods_cidadaos_vinculados": set(COLS_VINCULADOS_COMPLETO),
+    }
+    sql = _construir_query_pec(cols)
+
+    assert sql.index("no_municipio_tb_cidadao::text") < sql.index(
+        "no_municipio_domicilio::text"
+    )
+
+
+def test_query_pec_usa_ficha_como_fallback_para_fora_area():
+    cols = {
+        **COLS_BASE_PEC,
+        "tb_cds_cad_individual": {
+            "co_cidadao",
+            "st_fora_area",
+            "st_ficha_inativa",
+        },
+    }
+    sql = _construir_query_pec(cols)
+
+    assert "fci.st_fora_area::text" in sql
+    assert "AS st_fora_area_pec" in sql
+
+
 def test_resolver_acs_linha_prefere_mapa_quando_nucleo_e_de_outra_equipe():
     mapa = {("0000245453", "15"): "Suellen Aparecida Dutra Florencio"}
 

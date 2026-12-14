@@ -349,7 +349,18 @@ def test_sincronizacao_nao_importa_obito_mudanca_inativo_e_outra_cidade(sqlite_s
 
     assert classificar_situacao_pec({"st_faleceu": 1})[0] == "obito"
     assert classificar_situacao_pec({"st_mudanca": 1}, "Guapé")[0] == "mudanca_municipio"
+    assert classificar_situacao_pec({"st_fora_area": 1}, "Guapé")[0] == "mudanca_municipio"
     assert classificar_situacao_pec({"no_municipio_raw": "Boa Esperança"}, "Guapé")[0] == "mudanca_municipio"
+    # Registro unificado no PEC é duplicata secundária: o master define a situação.
+    assert classificar_situacao_pec(
+        {"st_fora_area": 1, "st_unificado_pec": 1}, "Guapé"
+    )[0] == "ativo"
+    assert classificar_situacao_pec(
+        {"no_municipio_raw": "Boa Esperança", "st_unificado_pec": 1}, "Guapé"
+    )[0] == "ativo"
+    assert classificar_situacao_pec(
+        {"st_ativo": 0, "st_unificado_pec": 1}, "Guapé"
+    )[0] == "ativo"
     assert classificar_situacao_pec({"st_ativo": 0}, "Guapé")[0] == "inativo"
     assert classificar_situacao_pec({"st_ativo_para_exibicao": 0}, "Guapé")[0] == "inativo"
     assert classificar_situacao_pec({"st_ativo": 1, "no_municipio_raw": "Guapé"}, "Guapé")[0] == "ativo"

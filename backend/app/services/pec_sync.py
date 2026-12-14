@@ -378,7 +378,8 @@ def classificar_situacao_pec(row_map: dict, municipio_sede: str = "Guapé") -> t
         dt_str = f" em {dt_obito.strftime('%d/%m/%Y')}" if dt_obito else ""
         return "obito", f"Óbito identificado no e-SUS PEC{dt_str}.", dt_obito
 
-    st_mudanca = any(
+    unificado_pec = _eh_verdadeiro(row_map.get("st_unificado_pec"))
+    st_mudanca = not unificado_pec and any(
         _eh_verdadeiro(row_map.get(k))
         for k in (
             "st_mudanca_pec",
@@ -401,14 +402,14 @@ def classificar_situacao_pec(row_map: dict, municipio_sede: str = "Guapé") -> t
     muni_norm = normalizar_nome(muni_raw)
     sede_norm = normalizar_nome(municipio_sede or "Guapé") or "GUAPE"
 
-    mudanca_por_saida = (
+    mudanca_por_saida = not unificado_pec and (
         st_mudanca
         or "MUDANCA" in ds_saida
         or "OUTRO MUNICIPIO" in ds_saida
         or "FORA DE AREA" in ds_saida
         or co_saida_int == 2
     )
-    mudanca_por_cidade = (
+    mudanca_por_cidade = not unificado_pec and (
         bool(muni_norm)
         and len(muni_norm) >= 3
         and muni_norm not in _MUNICIPIOS_IGNORADOS
@@ -1084,16 +1085,20 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     sel_master = f"c.{master_col}::text AS co_cidadao_master_pec" if master_col else "'' AS co_cidadao_master_pec"
 
     muni_exprs = []
-    if tabela_v:
-        for mc in ("no_municipio_domicilio", "no_municipio_tb_cidadao"):
-            if mc in v_cols:
-                muni_exprs.append(f"NULLIF(TRIM(v.{mc}::text), '')")
+    # Endereço do cadastro individual vigente prevalece sobre o domicílio do
+    # snapshot do DW, que fica congelado na data do ETL. O município do
+    # domicílio costuma continuar sendo o da família (Guapé) mesmo quando o
+    # cidadão já se mudou; usar o individual detecta a mudança de município.
     if mun_loc_expr:
         muni_exprs.append(mun_loc_expr)
-    if dm_expr:
-        muni_exprs.append(dm_expr)
+    if tabela_v:
+        for mc in ("no_municipio_tb_cidadao", "no_municipio_domicilio"):
+            if mc in v_cols:
+                muni_exprs.append(f"NULLIF(TRIM(v.{mc}::text), '')")
     if "no_municipio" in c_cols:
         muni_exprs.append("NULLIF(TRIM(c.no_municipio), '')")
+    if dm_expr:
+        muni_exprs.append(dm_expr)
     co_muni_sql = f"COALESCE({', '.join(muni_exprs)}, '')" if muni_exprs else "''"
 
     # Endereço: prioriza o cadastro INDIVIDUAL vigente (tb_cidadao / colunas
