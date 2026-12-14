@@ -7229,6 +7229,8 @@ export interface PacienteDocumentoItem {
   tipo_documento_label: string;
   titulo: string;
   descricao: string;
+  /** Lançamento que agrupa vários PDFs; nulo em documentos antigos/laudos. */
+  grupo_id: string | null;
   nome_arquivo: string;
   tamanho_bytes: number;
   data_documento: string | null;
@@ -7237,6 +7239,12 @@ export interface PacienteDocumentoItem {
   origem: string;
   download_url: string;
   solicitacao_id: number | null;
+}
+
+export interface PacienteDocumentoUploadOut extends PacienteDocumentoItem {
+  grupo_id: string;
+  total: number;
+  itens: PacienteDocumentoItem[];
 }
 
 export interface PacienteDocumentosOut {
@@ -7276,13 +7284,20 @@ export const listarDocumentosPaciente = (pacienteId: number, tipoDocumento?: str
 
 export const uploadDocumentoPaciente = (formData: FormData) =>
   api
-    .post<PacienteDocumentoItem>("/api/paciente-documentos/upload", formData, {
+    .post<PacienteDocumentoUploadOut>("/api/paciente-documentos/upload", formData, {
       headers: { "Content-Type": "multipart/form-data" },
     })
     .then((r) => r.data);
 
 export const excluirDocumentoPaciente = (docId: number) =>
   api.delete<{ ok: boolean; id: number }>(`/api/paciente-documentos/${docId}`).then((r) => r.data);
+
+export const excluirGrupoDocumentos = (grupoId: string) =>
+  api
+    .delete<{ ok: boolean; grupo_id: string; removidos: number }>(
+      `/api/paciente-documentos/grupo/${grupoId}`
+    )
+    .then((r) => r.data);
 
 export const importarDocumentosEmMassa = (formData: FormData) =>
   api

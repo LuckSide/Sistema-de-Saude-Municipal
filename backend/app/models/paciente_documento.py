@@ -31,6 +31,10 @@ class PacienteDocumento(SQLModel, table=True):
     titulo: str = Field(default="", max_length=200)
     descricao: str = Field(default="", max_length=500)
 
+    # Lançamento que agrupa vários PDFs com o mesmo título (ex.: "Raio X Abdome").
+    # Documentos antigos ficam sem grupo e cada um aparece como lançamento próprio.
+    grupo_id: str | None = Field(default=None, max_length=40, index=True)
+
     nome_arquivo_original: str = Field(default="", max_length=255)
     nome_arquivo_sistema: str = Field(default="", max_length=255)
     caminho_storage: str = Field(default="", max_length=500)

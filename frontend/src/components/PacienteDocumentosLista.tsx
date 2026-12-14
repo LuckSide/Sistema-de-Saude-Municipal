@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Eye, FileText, FlaskConical, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  Eye,
+  FileText,
+  FlaskConical,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import {
   abrirDocumentoPacienteAutenticado,
   excluirDocumentoPaciente,
+  excluirGrupoDocumentos,
   listarDocumentosPaciente,
   msgErro,
   type PacienteDocumentoItem,
@@ -27,16 +38,69 @@ function formatarDataBr(iso?: string | null): string {
   return iso;
 }
 
+interface LancamentoDocumentos {
+  chave: string;
+  grupoId: string | null;
+  titulo: string;
+  descricao: string;
+  tipoLabel: string;
+  fonte: "documento" | "laboratorio";
+  dataReferencia: string;
+  criadoPor: string;
+  tamanhoTotal: number;
+  itens: PacienteDocumentoItem[];
+}
+
+/** Agrupa os PDFs do mesmo lançamento; documentos antigos viram lançamentos de 1 PDF. */
+function montarLancamentos(itens: PacienteDocumentoItem[]): LancamentoDocumentos[] {
+  const mapa = new Map<string, PacienteDocumentoItem[]>();
+  itens.forEach((item) => {
+    const chave = item.grupo_id ? `g:${item.grupo_id}` : `i:${item.id}`;
+    const lista = mapa.get(chave);
+    if (lista) lista.push(item);
+    else mapa.set(chave, [item]);
+  });
+
+  const grupos = Array.from(mapa.entries()).map(([chave, lista]) => {
+    const ordenados = [...lista].sort(
+      (a, b) => (a.id_registro || 0) - (b.id_registro || 0)
+    );
+    const primeiro = ordenados[0];
+    const dataReferencia = ordenados.reduce((maior, item) => {
+      const valor = item.data_documento || item.criado_em || "";
+      return valor > maior ? valor : maior;
+    }, "");
+    return {
+      chave,
+      grupoId: primeiro.grupo_id,
+      titulo: primeiro.titulo || primeiro.nome_arquivo,
+      descricao: primeiro.descricao,
+      tipoLabel: primeiro.tipo_documento_label,
+      fonte: primeiro.fonte,
+      dataReferencia,
+      criadoPor: primeiro.criado_por_nome,
+      tamanhoTotal: ordenados.reduce((soma, item) => soma + (item.tamanho_bytes || 0), 0),
+      itens: ordenados,
+    };
+  });
+
+  grupos.sort((a, b) => b.dataReferencia.localeCompare(a.dataReferencia));
+  return grupos;
+}
+
 interface PacienteDocumentosListaProps {
   pacienteId: number;
   podeExcluir?: boolean;
   refreshKey?: number;
+  /** Lançamento recém-anexado que deve aparecer aberto na listagem. */
+  expandirGrupoId?: string | null;
 }
 
 export default function PacienteDocumentosLista({
   pacienteId,
   podeExcluir = false,
   refreshKey = 0,
+  expandirGrupoId = null,
 }: PacienteDocumentosListaProps) {
   const { confirmar } = useConfirm();
   const tiposDocumento = useTiposDocumentoPaciente();
@@ -46,6 +110,7 @@ export default function PacienteDocumentosLista({
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [abrindoId, setAbrindoId] = useState<string | null>(null);
+  const [abertos, setAbertos] = useState<Record<string, boolean>>({});
 
   const carregar = useCallback(async () => {
     if (!pacienteId) return;
@@ -66,15 +131,50 @@ export default function PacienteDocumentosLista({
     carregar();
   }, [carregar, refreshKey]);
 
-  const itensVisiveis = useMemo(() => {
+  useEffect(() => {
+    if (!expandirGrupoId) return;
+    setAbertos((prev) => ({ ...prev, [`g:${expandirGrupoId}`]: true }));
+  }, [expandirGrupoId]);
+
+  const lancamentos = useMemo(() => montarLancamentos(itens), [itens]);
+
+  const lancamentosVisiveis = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    if (!termo) return itens;
-    return itens.filter((item) =>
-      [item.titulo, item.descricao, item.nome_arquivo, item.tipo_documento_label, item.criado_por_nome]
+    if (!termo) return lancamentos;
+    return lancamentos.filter((grupo) =>
+      [
+        grupo.titulo,
+        grupo.descricao,
+        grupo.tipoLabel,
+        grupo.criadoPor,
+        ...grupo.itens.flatMap((item) => [
+          item.titulo,
+          item.descricao,
+          item.nome_arquivo,
+          item.tipo_documento_label,
+          item.criado_por_nome,
+        ]),
+      ]
         .filter(Boolean)
         .some((valor) => String(valor).toLowerCase().includes(termo))
     );
-  }, [itens, busca]);
+  }, [lancamentos, busca]);
+
+  const totalPdfsVisiveis = lancamentosVisiveis.reduce(
+    (soma, grupo) => soma + grupo.itens.length,
+    0
+  );
+
+  function estaAberto(grupo: LancamentoDocumentos): boolean {
+    return abertos[grupo.chave] ?? grupo.itens.length === 1;
+  }
+
+  function alternar(grupo: LancamentoDocumentos) {
+    setAbertos((prev) => {
+      const atual = prev[grupo.chave] ?? grupo.itens.length === 1;
+      return { ...prev, [grupo.chave]: !atual };
+    });
+  }
 
   async function handleAbrir(item: PacienteDocumentoItem) {
     setAbrindoId(item.id);
@@ -91,8 +191,8 @@ export default function PacienteDocumentosLista({
   async function handleExcluir(item: PacienteDocumentoItem) {
     if (item.fonte !== "documento") return;
     const ok = await confirmar({
-      titulo: "Remover documento?",
-      descricao: `Deseja remover o documento "${item.titulo}" do prontuário do paciente?`,
+      titulo: "Remover PDF?",
+      descricao: `Deseja remover o PDF "${item.nome_arquivo}" deste lançamento?`,
       textoConfirmar: "Remover",
       variante: "danger",
     });
@@ -102,6 +202,23 @@ export default function PacienteDocumentosLista({
       carregar();
     } catch (err) {
       setErro(msgErro(err, "Erro ao remover documento."));
+    }
+  }
+
+  async function handleExcluirLancamento(grupo: LancamentoDocumentos) {
+    if (!grupo.grupoId) return;
+    const ok = await confirmar({
+      titulo: "Excluir lançamento inteiro?",
+      descricao: `Deseja remover o lançamento "${grupo.titulo}" e seus ${grupo.itens.length} PDF(s) do prontuário do paciente?`,
+      textoConfirmar: "Excluir lançamento",
+      variante: "danger",
+    });
+    if (!ok) return;
+    try {
+      await excluirGrupoDocumentos(grupo.grupoId);
+      carregar();
+    } catch (err) {
+      setErro(msgErro(err, "Erro ao excluir o lançamento."));
     }
   }
 
@@ -120,8 +237,12 @@ export default function PacienteDocumentosLista({
               {carregando
                 ? "Carregando anexos…"
                 : busca.trim()
-                  ? `${itensVisiveis.length} de ${itens.length} documento${itens.length === 1 ? "" : "s"}`
-                  : `${itens.length} documento${itens.length === 1 ? "" : "s"}`}
+                  ? `${lancamentosVisiveis.length} de ${lancamentos.length} lançamento${
+                      lancamentos.length === 1 ? "" : "s"
+                    } · ${totalPdfsVisiveis} PDF${totalPdfsVisiveis === 1 ? "" : "s"}`
+                  : `${lancamentos.length} lançamento${
+                      lancamentos.length === 1 ? "" : "s"
+                    } · ${itens.length} PDF${itens.length === 1 ? "" : "s"}`}
             </p>
           </div>
         </div>
@@ -195,195 +316,171 @@ export default function PacienteDocumentosLista({
               : "Os documentos anexados ao prontuário e os laudos do laboratório aparecerão aqui."}
           </p>
         </div>
-      ) : itensVisiveis.length === 0 ? (
+      ) : lancamentosVisiveis.length === 0 ? (
         <div className="rounded-xl border border-dashed border-sus-900/20 bg-sand/20 p-8 text-center">
           <Search className="mx-auto h-8 w-8 text-sus-900/25" />
           <p className="mt-2 text-sm font-semibold text-sus-950">Nenhum documento encontrado</p>
           <p className="mt-1 text-xs text-ink/60">Revise a busca ou limpe os filtros aplicados.</p>
         </div>
       ) : (
-        <>
-          {/* Desktop: tabela */}
-          <div className="hidden overflow-x-auto rounded-xl border border-sus-900/10 md:block">
-            <table className="w-full min-w-[680px] text-left text-xs">
-              <thead className="bg-sand text-[11px] font-semibold uppercase tracking-wide text-sus-900/60">
-                <tr>
-                  <th className="px-3 py-2.5">Documento</th>
-                  <th className="px-3 py-2.5">Tipo</th>
-                  <th className="px-3 py-2.5">Data</th>
-                  <th className="px-3 py-2.5">Tamanho</th>
-                  <th className="px-3 py-2.5">Origem / Envio</th>
-                  <th className="px-3 py-2.5 text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {itensVisiveis.map((item) => {
-                  const ehLab = item.fonte === "laboratorio";
-                  return (
-                    <tr
-                      key={item.id}
-                      className="border-b border-sus-900/5 transition last:border-0 hover:bg-sand/30"
-                    >
-                      <td className="px-3 py-3">
-                        <div className="flex items-start gap-2.5">
-                          <div
-                            className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                              ehLab ? "bg-indigo-50 text-indigo-700" : "bg-teal/10 text-teal"
-                            }`}
-                          >
-                            {ehLab ? <FlaskConical className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-semibold text-sus-950" title={item.titulo}>
-                              {item.titulo}
-                            </p>
-                            {item.descricao && (
-                              <p className="mt-0.5 line-clamp-1 text-[11px] text-ink/60">{item.descricao}</p>
-                            )}
-                            <p className="mt-0.5 truncate font-mono text-[10px] text-ink/45" title={item.nome_arquivo}>
-                              {item.nome_arquivo}
-                            </p>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex flex-col items-start gap-1">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              ehLab ? "bg-indigo-100 text-indigo-800" : "bg-sus-900/10 text-sus-900"
-                            }`}
-                          >
-                            {item.tipo_documento_label}
-                          </span>
-                          {ehLab && (
-                            <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              Laudo Laboratório
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-ink/70">
-                        {formatarDataBr(item.data_documento || item.criado_em)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-3 text-ink/70">{formatarBytes(item.tamanho_bytes)}</td>
-                      <td className="px-3 py-3">
-                        <p className="text-ink/70">{item.criado_por_nome || "—"}</p>
-                        <p className="text-[10px] uppercase tracking-wide text-ink/45">
-                          {ehLab ? "Laboratório" : "Anexo manual"}
-                        </p>
-                      </td>
-                      <td className="px-3 py-3">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleAbrir(item)}
-                            disabled={abrindoId === item.id}
-                            title="Visualizar / Baixar PDF"
-                          >
-                            {abrindoId === item.id ? (
-                              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" />
-                            )}
-                            <Download className="h-3.5 w-3.5" />
-                            PDF
-                          </Button>
-                          {podeExcluir && !ehLab && (
-                            <button
-                              type="button"
-                              onClick={() => handleExcluir(item)}
-                              className="rounded-lg p-2 text-red-600 transition hover:bg-red-50"
-                              title="Remover documento"
-                              aria-label="Remover documento"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Mobile: cards */}
-          <div className="space-y-2 md:hidden">
-            {itensVisiveis.map((item) => {
-              const ehLab = item.fonte === "laboratorio";
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-xl border border-sus-900/10 bg-white p-3 transition hover:border-teal/40"
+        <div className="space-y-2">
+          {lancamentosVisiveis.map((grupo) => {
+            const ehLab = grupo.fonte === "laboratorio";
+            const aberto = estaAberto(grupo);
+            return (
+              <div
+                key={grupo.chave}
+                className="overflow-hidden rounded-xl border border-sus-900/10 bg-white transition hover:border-teal/30"
+              >
+                <button
+                  type="button"
+                  onClick={() => alternar(grupo)}
+                  aria-expanded={aberto}
+                  className="flex w-full items-start gap-3 p-3 text-left transition hover:bg-sand/30"
                 >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                        ehLab ? "bg-indigo-50 text-indigo-700" : "bg-teal/10 text-teal"
-                      }`}
-                    >
-                      {ehLab ? <FlaskConical className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-sus-950">{item.titulo}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            ehLab ? "bg-indigo-100 text-indigo-800" : "bg-sus-900/10 text-sus-900"
-                          }`}
-                        >
-                          {item.tipo_documento_label}
-                        </span>
-                        {ehLab && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                            Laudo Laboratório
-                          </span>
-                        )}
-                      </div>
-                      {item.descricao && <p className="mt-1 text-xs text-ink/70">{item.descricao}</p>}
-                      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-ink/55">
-                        <span>{formatarDataBr(item.data_documento || item.criado_em)}</span>
-                        <span>{formatarBytes(item.tamanho_bytes)}</span>
-                        {item.criado_por_nome && <span>Por: {item.criado_por_nome}</span>}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-sus-900/5 pt-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleAbrir(item)}
-                      disabled={abrindoId === item.id}
-                    >
-                      {abrindoId === item.id ? (
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5" />
-                      )}
-                      <Download className="h-3.5 w-3.5" />
-                      PDF
-                    </Button>
-                    {podeExcluir && !ehLab && (
-                      <button
-                        type="button"
-                        onClick={() => handleExcluir(item)}
-                        className="rounded-lg p-2 text-red-600 transition hover:bg-red-50"
-                        title="Remover documento"
-                        aria-label="Remover documento"
+                  <span
+                    className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                      ehLab ? "bg-indigo-50 text-indigo-700" : "bg-teal/10 text-teal"
+                    }`}
+                  >
+                    {ehLab ? (
+                      <FlaskConical className="h-4 w-4" />
+                    ) : (
+                      <FileText className="h-4 w-4" />
+                    )}
+                  </span>
+
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span
+                        className="truncate text-sm font-semibold text-sus-950"
+                        title={grupo.titulo}
                       >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                        {grupo.titulo}
+                      </span>
+                      {grupo.itens.length > 1 && (
+                        <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-teal">
+                          {grupo.itens.length} PDFs
+                        </span>
+                      )}
+                      {ehLab && (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          Laudo Laboratório
+                        </span>
+                      )}
+                    </span>
+
+                    {grupo.descricao && (
+                      <span className="mt-0.5 block line-clamp-1 text-[11px] text-ink/60">
+                        {grupo.descricao}
+                      </span>
+                    )}
+
+                    <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-ink/55">
+                      <span
+                        className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${
+                          ehLab ? "bg-indigo-100 text-indigo-800" : "bg-sus-900/10 text-sus-900"
+                        }`}
+                      >
+                        {grupo.tipoLabel}
+                      </span>
+                      <span>{formatarDataBr(grupo.dataReferencia)}</span>
+                      <span>{formatarBytes(grupo.tamanhoTotal)}</span>
+                      {grupo.criadoPor && (
+                        <span>
+                          {ehLab ? "Laboratório" : "Por"}: {grupo.criadoPor}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+
+                  <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-teal">
+                    <span className="hidden sm:inline">{aberto ? "Recolher" : "Abrir"}</span>
+                    {aberto ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                  </span>
+                </button>
+
+                {aberto && (
+                  <div className="border-t border-sus-900/5 bg-sand/20 p-2 sm:p-3">
+                    <div className="space-y-1.5">
+                      {grupo.itens.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex flex-col gap-2 rounded-lg border border-sus-900/10 bg-white px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-teal" />
+                            <div className="min-w-0">
+                              <p
+                                className="truncate text-xs font-semibold text-sus-950"
+                                title={item.nome_arquivo}
+                              >
+                                {item.nome_arquivo}
+                              </p>
+                              <p className="text-[10px] text-ink/50">
+                                {formatarBytes(item.tamanho_bytes)}
+                                {item.data_documento
+                                  ? ` · ${formatarDataBr(item.data_documento)}`
+                                  : ""}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleAbrir(item)}
+                              disabled={abrindoId === item.id}
+                              title="Visualizar / Baixar PDF"
+                            >
+                              {abrindoId === item.id ? (
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                              <Download className="h-3.5 w-3.5" />
+                              PDF
+                            </Button>
+                            {podeExcluir && !ehLab && (
+                              <button
+                                type="button"
+                                onClick={() => handleExcluir(item)}
+                                className="rounded-lg p-2 text-red-600 transition hover:bg-red-50"
+                                title="Remover este PDF"
+                                aria-label="Remover este PDF"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {podeExcluir && grupo.grupoId && grupo.itens.length > 1 && (
+                      <div className="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleExcluirLancamento(grupo)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-600 transition hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Excluir lançamento inteiro ({grupo.itens.length} PDFs)
+                        </button>
+                      </div>
                     )}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );

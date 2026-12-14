@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { CheckCircle2, FileText, ShieldCheck, Upload } from "lucide-react";
+import { CheckCircle2, FileText, ShieldCheck, Upload, X } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import PacienteDocumentosLista from "../components/PacienteDocumentosLista";
 import { Button, Card, Input, Label, Select } from "../components/ui/primitives";
@@ -7,6 +7,19 @@ import { useAuth } from "../hooks/useAuth";
 import { useTiposDocumentoPaciente } from "../hooks/useTiposDocumentoPaciente";
 import { acoesEfetivas, type Acao } from "../permissoes";
 import { msgErro, uploadDocumentoPaciente, type Paciente } from "../services/api";
+
+const LIMITE_POR_ARQUIVO = 25 * 1024 * 1024;
+const LIMITE_LANCAMENTO = 150 * 1024 * 1024;
+
+function formatarTamanho(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function chaveArquivo(arquivo: File): string {
+  return `${arquivo.name}:${arquivo.size}:${arquivo.lastModified}`;
+}
 
 export default function DocumentosPacientes() {
   const { user, can } = useAuth();
@@ -21,13 +34,29 @@ export default function DocumentosPacientes() {
   const [titulo, setTitulo] = useState("");
   const [dataDocumento, setDataDocumento] = useState("");
   const [descricao, setDescricao] = useState("");
-  const [arquivo, setArquivo] = useState<File | null>(null);
+  const [arquivos, setArquivos] = useState<File[]>([]);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [grupoExpandido, setGrupoExpandido] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const tiposDocumento = useTiposDocumentoPaciente();
+
+  function adicionarArquivos(lista: FileList | null) {
+    if (!lista || lista.length === 0) return;
+    setErro("");
+    setSucesso("");
+    const novos = Array.from(lista);
+    setArquivos((prev) => {
+      const existentes = new Set(prev.map(chaveArquivo));
+      return [...prev, ...novos.filter((f) => !existentes.has(chaveArquivo(f)))];
+    });
+  }
+
+  function removerArquivo(indice: number) {
+    setArquivos((prev) => prev.filter((_, i) => i !== indice));
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -38,12 +67,30 @@ export default function DocumentosPacientes() {
       setErro("Selecione um paciente antes de anexar o documento.");
       return;
     }
-    if (!arquivo) {
-      setErro("Selecione um arquivo PDF válido.");
+    if (arquivos.length === 0) {
+      setErro("Selecione ao menos um arquivo PDF.");
       return;
     }
-    if (!arquivo.name.toLowerCase().endsWith(".pdf") && arquivo.type !== "application/pdf") {
-      setErro("Apenas arquivos no formato PDF são permitidos.");
+
+    const invalido = arquivos.find(
+      (f) => !f.name.toLowerCase().endsWith(".pdf") && f.type !== "application/pdf"
+    );
+    if (invalido) {
+      setErro(`O arquivo "${invalido.name}" não é um PDF válido. Apenas PDFs são permitidos.`);
+      return;
+    }
+    const grande = arquivos.find((f) => f.size > LIMITE_POR_ARQUIVO);
+    if (grande) {
+      setErro(`O arquivo "${grande.name}" passa do limite de 25 MB por PDF.`);
+      return;
+    }
+    const totalBytes = arquivos.reduce((soma, f) => soma + f.size, 0);
+    if (totalBytes > LIMITE_LANCAMENTO) {
+      setErro(
+        `A soma dos PDFs deste lançamento passa do limite de ${
+          LIMITE_LANCAMENTO / (1024 * 1024)
+        } MB. Divida em mais de um lançamento.`
+      );
       return;
     }
 
@@ -53,17 +100,23 @@ export default function DocumentosPacientes() {
     fd.append("titulo", titulo.trim());
     fd.append("descricao", descricao.trim());
     if (dataDocumento) fd.append("data_documento", dataDocumento);
-    fd.append("arquivo", arquivo);
+    arquivos.forEach((f) => fd.append("arquivos", f));
 
     setEnviando(true);
     try {
-      await uploadDocumentoPaciente(fd);
-      setSucesso("Documento PDF anexado com sucesso ao prontuário do paciente.");
+      const resp = await uploadDocumentoPaciente(fd);
+      const total = resp.total ?? arquivos.length;
+      setSucesso(
+        total > 1
+          ? `${total} PDFs anexados como um único lançamento no prontuário do paciente.`
+          : "Documento PDF anexado com sucesso ao prontuário do paciente."
+      );
       setTitulo("");
       setDescricao("");
       setDataDocumento("");
-      setArquivo(null);
+      setArquivos([]);
       if (fileRef.current) fileRef.current.value = "";
+      setGrupoExpandido(resp.grupo_id);
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setErro(msgErro(err, "Erro ao anexar o documento PDF."));
@@ -87,7 +140,7 @@ export default function DocumentosPacientes() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-sus-900/10 px-3 py-1 text-[11px] font-semibold text-sus-900">
-            <FileText className="h-3.5 w-3.5" /> Somente PDF · até 25 MB
+            <FileText className="h-3.5 w-3.5" /> PDF · até 25 MB por arquivo
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-teal/10 px-3 py-1 text-[11px] font-semibold text-teal">
             <ShieldCheck className="h-3.5 w-3.5" /> Armazenamento privado
@@ -102,8 +155,10 @@ export default function DocumentosPacientes() {
               <Upload className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-base font-bold text-sus-950">Anexar Documento PDF</h2>
-              <p className="text-xs text-ink/60">Vinculado ao paciente oficial do e-SUS PEC</p>
+              <h2 className="font-display text-base font-bold text-sus-950">Anexar Documentos PDF</h2>
+              <p className="text-xs text-ink/60">
+                Um ou vários PDFs por lançamento, vinculados ao paciente do e-SUS PEC
+              </p>
             </div>
           </div>
 
@@ -135,7 +190,7 @@ export default function DocumentosPacientes() {
                 <Input
                   value={titulo}
                   onChange={(e) => setTitulo(e.target.value)}
-                  placeholder="Ex: Mamografia Bilateral, RX Tórax"
+                  placeholder="Ex: Raio X Abdome, Mamografia Bilateral, RX Tórax"
                 />
               </div>
               <div>
@@ -158,15 +213,61 @@ export default function DocumentosPacientes() {
             </div>
 
             <div>
-              <Label>Arquivo PDF *</Label>
+              <Label>Arquivos PDF *</Label>
               <input
                 ref={fileRef}
                 type="file"
+                multiple
                 accept="application/pdf,.pdf"
-                onChange={(e) => setArquivo(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  adicionarArquivos(e.target.files);
+                  e.target.value = "";
+                }}
                 className="block w-full cursor-pointer rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-xs text-ink transition file:mr-3 file:rounded-lg file:border-0 file:bg-sus-900/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-sus-900 hover:border-sus-900/25 hover:file:bg-sus-900/20"
               />
-              <p className="mt-1 text-[11px] text-ink/55">Apenas PDF válido (máx. 25 MB).</p>
+              <p className="mt-1 text-[11px] text-ink/55">
+                Selecione um ou vários PDFs (até 25 MB cada). Todos ficam agrupados sob o
+                título acima, como um único lançamento.
+              </p>
+
+              {arquivos.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-ink/60">
+                    <span>
+                      {arquivos.length} arquivo{arquivos.length === 1 ? "" : "s"} selecionado
+                      {arquivos.length === 1 ? "" : "s"}
+                    </span>
+                    <span>
+                      {formatarTamanho(arquivos.reduce((soma, f) => soma + f.size, 0))}
+                    </span>
+                  </div>
+                  {arquivos.map((f, i) => (
+                    <div
+                      key={chaveArquivo(f)}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-sus-900/10 bg-sand/30 px-2.5 py-1.5"
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-teal" />
+                        <span className="truncate text-[11px] font-medium text-sus-950" title={f.name}>
+                          {f.name}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <span className="text-[10px] text-ink/50">{formatarTamanho(f.size)}</span>
+                        <button
+                          type="button"
+                          onClick={() => removerArquivo(i)}
+                          className="rounded p-0.5 text-red-600 transition hover:bg-red-50"
+                          title="Remover arquivo da seleção"
+                          aria-label={`Remover ${f.name}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {erro && (
@@ -185,7 +286,11 @@ export default function DocumentosPacientes() {
 
             <Button type="submit" disabled={enviando || !podeCriar} className="w-full justify-center">
               <Upload className="h-4 w-4" />
-              {enviando ? "Enviando PDF…" : "Anexar PDF ao Paciente"}
+              {enviando
+                ? "Enviando PDFs…"
+                : arquivos.length > 1
+                  ? `Anexar ${arquivos.length} PDFs ao Paciente`
+                  : "Anexar PDF ao Paciente"}
             </Button>
             {!podeCriar && (
               <p className="text-center text-[11px] text-ink/55">
@@ -230,6 +335,7 @@ export default function DocumentosPacientes() {
               pacienteId={paciente.id}
               podeExcluir={podeExcluir}
               refreshKey={refreshKey}
+              expandirGrupoId={grupoExpandido}
             />
           )}
         </Card>

@@ -221,6 +221,73 @@ def test_upload_listagem_unificada_filtro_e_download(ctx):
     assert r_dl_lab.content == PDF_LAB
 
 
+def test_upload_multiplos_pdfs_formam_um_lancamento(ctx):
+    client: TestClient = ctx["client"]
+    db: Session = ctx["db"]
+    tok_hosp = ctx["tokens"]["hospital"]
+    tok_admin = ctx["tokens"]["admin"]
+
+    r_up = client.post(
+        "/api/paciente-documentos/upload",
+        headers=_auth(tok_hosp),
+        data={
+            "paciente_id": "101",
+            "tipo_documento": "RESULTADO_RAIO_X",
+            "titulo": "Raio X Abdome",
+            "data_documento": "2026-11-27",
+            "descricao": "Incidências frente e perfil",
+        },
+        files=[
+            ("arquivos", ("rx_abdome_frente.pdf", PDF_MINIMO, "application/pdf")),
+            ("arquivos", ("rx_abdome_perfil.pdf", PDF_MAMOGRAFIA, "application/pdf")),
+        ],
+    )
+    assert r_up.status_code == 200, r_up.text
+    lote = r_up.json()
+    assert lote["total"] == 2
+    assert lote["titulo"] == "Raio X Abdome"
+    assert len(lote["itens"]) == 2
+    grupo_ids = {item["grupo_id"] for item in lote["itens"]}
+    assert grupo_ids == {lote["grupo_id"]}
+
+    # A listagem devolve os dois PDFs sob o mesmo grupo.
+    r_list = client.get("/api/paciente-documentos/paciente/101", headers=_auth(tok_hosp))
+    assert r_list.status_code == 200
+    docs = [i for i in r_list.json()["itens"] if i["fonte"] == "documento"]
+    assert len(docs) == 2
+    assert {d["grupo_id"] for d in docs} == {lote["grupo_id"]}
+    assert {d["nome_arquivo"] for d in docs} == {
+        "rx_abdome_frente.pdf",
+        "rx_abdome_perfil.pdf",
+    }
+
+    # Cada PDF continua acessível individualmente para visualizar/baixar.
+    for doc in docs:
+        r_dl = client.get(doc["download_url"], headers=_auth(tok_hosp))
+        assert r_dl.status_code == 200
+        assert r_dl.content.startswith(b"%PDF-")
+
+    # Exclusão do lançamento inteiro desativa todos os PDFs de uma vez.
+    r_del = client.delete(
+        f"/api/paciente-documentos/grupo/{lote['grupo_id']}",
+        headers=_auth(tok_admin),
+    )
+    assert r_del.status_code == 200
+    assert r_del.json()["removidos"] == 2
+
+    r_list2 = client.get("/api/paciente-documentos/paciente/101", headers=_auth(tok_hosp))
+    assert [i for i in r_list2.json()["itens"] if i["fonte"] == "documento"] == []
+    registros = list(
+        db.exec(
+            select(PacienteDocumento).where(
+                PacienteDocumento.grupo_id == lote["grupo_id"]
+            )
+        ).all()
+    )
+    assert len(registros) == 2
+    assert all(not d.ativo for d in registros)
+
+
 def test_rbac_bloqueio_sem_permissao(ctx):
     client: TestClient = ctx["client"]
     tok_sem = ctx["tokens"]["sem_perm"]

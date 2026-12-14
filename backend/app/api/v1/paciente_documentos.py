@@ -32,6 +32,7 @@ router = APIRouter()
 # Diretório base isolado (fora de pastas públicas/static)
 STORAGE_DOCS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "storage" / "paciente_documentos"
 MAX_PDF_BYTES = 25 * 1024 * 1024  # 25 MB por arquivo PDF
+MAX_GRUPO_BYTES = 150 * 1024 * 1024  # 150 MB por lançamento (vários PDFs)
 MAX_ZIP_BYTES = 150 * 1024 * 1024  # 150 MB por pacote ZIP
 
 TELAS_LEITURA_DOCS = (
@@ -136,6 +137,7 @@ def _serializar_documento(doc: PacienteDocumento) -> dict:
         "tipo_documento_label": TIPOS_DOCUMENTO_VALIDOS.get(doc.tipo_documento, doc.tipo_documento),
         "titulo": doc.titulo or doc.nome_arquivo_original,
         "descricao": doc.descricao,
+        "grupo_id": doc.grupo_id,
         "nome_arquivo": doc.nome_arquivo_original,
         "tamanho_bytes": doc.tamanho_bytes,
         "data_documento": doc.data_documento.isoformat() if doc.data_documento else None,
@@ -359,44 +361,88 @@ async def upload_documento_paciente(
     titulo: str = Form(default=""),
     descricao: str = Form(default=""),
     data_documento: Optional[str] = Form(default=None),
-    arquivo: UploadFile = File(...),
+    arquivo: UploadFile | None = File(default=None),
+    arquivos: list[UploadFile] | None = File(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(need_any_perm("documentos_pacientes", "tfd_pacientes", acoes=("criar",))),
 ):
-    """Anexa um documento PDF ao prontuário do paciente em storage privado."""
+    """Anexa um ou vários PDFs ao prontuário do paciente em storage privado.
+
+    Os arquivos enviados na mesma requisição formam um único lançamento com o
+    título informado (ex.: "Raio X Abdome" com as incidências em PDFs
+    separados). Mantém ``arquivo`` para compatibilidade com clientes antigos.
+    """
     pac = db.get(Paciente, paciente_id)
     if not pac:
         raise HTTPException(status_code=404, detail="Paciente não encontrado.")
 
     tipo_norm = _normalizar_tipo_documento(tipo_documento)
     data_doc = _parse_data_flexivel(data_documento)
-    conteudo = await arquivo.read()
-    sha256 = _validar_pdf_bytes(conteudo)
 
-    nome_orig = Path(arquivo.filename or "documento.pdf").name[:250]
-    nome_sistema, caminho = _gravar_pdf_storage(paciente_id, conteudo, sha256)
+    enviados = [f for f in (arquivos or []) if f is not None]
+    if arquivo is not None:
+        enviados.insert(0, arquivo)
+    if not enviados:
+        raise HTTPException(status_code=400, detail="Selecione ao menos um arquivo PDF.")
 
-    doc = PacienteDocumento(
-        paciente_id=paciente_id,
-        tipo_documento=tipo_norm,
-        titulo=(titulo or "").strip()[:200] or nome_orig,
-        descricao=(descricao or "").strip()[:500],
-        nome_arquivo_original=nome_orig,
-        nome_arquivo_sistema=nome_sistema,
-        caminho_storage=str(caminho),
-        sha256_hash=sha256,
-        tamanho_bytes=len(conteudo),
-        mime_type="application/pdf",
-        data_documento=data_doc,
-        criado_por_id=user.id,
-        criado_por_nome=(getattr(user, "nome", "") or getattr(user, "username", "") or "")[:120],
-        origem="upload_manual",
-        ativo=True,
-    )
-    db.add(doc)
+    preparados: list[tuple[str, bytes, str]] = []
+    total_bytes = 0
+    for ups in enviados:
+        conteudo = await ups.read()
+        sha256 = _validar_pdf_bytes(conteudo)
+        total_bytes += len(conteudo)
+        if total_bytes > MAX_GRUPO_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "A soma dos PDFs do lançamento excede o limite de "
+                    f"{MAX_GRUPO_BYTES // (1024 * 1024)} MB."
+                ),
+            )
+        nome_orig = Path(ups.filename or "documento.pdf").name[:250]
+        preparados.append((nome_orig, conteudo, sha256))
+
+    grupo_id = uuid4().hex
+    descricao_norm = (descricao or "").strip()[:500]
+    titulo_base = (titulo or "").strip()[:200] or Path(preparados[0][0]).stem[:200]
+    usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "")[:120]
+
+    docs: list[PacienteDocumento] = []
+    for nome_orig, conteudo, sha256 in preparados:
+        nome_sistema, caminho = _gravar_pdf_storage(paciente_id, conteudo, sha256)
+        doc = PacienteDocumento(
+            paciente_id=paciente_id,
+            tipo_documento=tipo_norm,
+            titulo=titulo_base,
+            descricao=descricao_norm,
+            grupo_id=grupo_id,
+            nome_arquivo_original=nome_orig,
+            nome_arquivo_sistema=nome_sistema,
+            caminho_storage=str(caminho),
+            sha256_hash=sha256,
+            tamanho_bytes=len(conteudo),
+            mime_type="application/pdf",
+            data_documento=data_doc,
+            criado_por_id=user.id,
+            criado_por_nome=usuario_nome,
+            origem="upload_manual",
+            ativo=True,
+        )
+        db.add(doc)
+        docs.append(doc)
+
     db.commit()
-    db.refresh(doc)
-    return _serializar_documento(doc)
+    for doc in docs:
+        db.refresh(doc)
+
+    itens = [_serializar_documento(doc) for doc in docs]
+    # Mantém o formato antigo no topo (campos do primeiro PDF) e acrescenta o
+    # lançamento completo em ``itens`` para o cliente novo.
+    resposta = dict(itens[0])
+    resposta["grupo_id"] = grupo_id
+    resposta["total"] = len(itens)
+    resposta["itens"] = itens
+    return resposta
 
 
 @router.get("/paciente/{paciente_id}")
@@ -502,6 +548,32 @@ def download_laudo_lab_unificado(
         content_disposition_type="inline",
         headers={"Cache-Control": "no-store"},
     )
+
+
+@router.delete("/grupo/{grupo_id}")
+def excluir_grupo_documentos(
+    grupo_id: str,
+    db: Session = Depends(get_db),
+    _user: User = Depends(need_any_perm("documentos_pacientes", "tfd_pacientes", acoes=("excluir",))),
+):
+    """Desativa (soft-delete) todos os PDFs de um lançamento de uma vez."""
+    docs = list(
+        db.exec(
+            select(PacienteDocumento).where(
+                PacienteDocumento.grupo_id == grupo_id,
+                PacienteDocumento.ativo == True,  # noqa: E712
+            )
+        ).all()
+    )
+    if not docs:
+        raise HTTPException(status_code=404, detail="Lançamento não encontrado ou já removido.")
+    agora = datetime.utcnow()
+    for doc in docs:
+        doc.ativo = False
+        doc.updated_at = agora
+        db.add(doc)
+    db.commit()
+    return {"ok": True, "grupo_id": grupo_id, "removidos": len(docs)}
 
 
 @router.delete("/{doc_id}")

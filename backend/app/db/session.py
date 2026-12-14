@@ -2700,6 +2700,8 @@ def _init_db_impl() -> None:
             "ALTER TABLE lab_fila_psf ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
             "ALTER TABLE lab_solic_mestre ADD COLUMN IF NOT EXISTS public_token VARCHAR(64) DEFAULT '' NOT NULL",
             "ALTER TABLE agendas_profissionais ADD COLUMN IF NOT EXISTS vagas_por_dia INTEGER",
+            # Lançamento que agrupa vários PDFs de documentos de pacientes.
+            "ALTER TABLE paciente_documentos ADD COLUMN IF NOT EXISTS grupo_id VARCHAR(40)",
         ]:
             try:
                 with conn.begin_nested():
@@ -2709,6 +2711,7 @@ def _init_db_impl() -> None:
         for idx_tok in [
             "CREATE INDEX IF NOT EXISTS ix_lab_fila_psf_public_token ON lab_fila_psf (public_token)",
             "CREATE INDEX IF NOT EXISTS ix_lab_solic_mestre_public_token ON lab_solic_mestre (public_token)",
+            "CREATE INDEX IF NOT EXISTS ix_paciente_documentos_grupo_id ON paciente_documentos (grupo_id)",
         ]:
             try:
                 with conn.begin_nested():
