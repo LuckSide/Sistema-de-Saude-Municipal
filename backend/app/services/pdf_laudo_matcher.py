@@ -346,8 +346,20 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ),
     ConceitoExame(
         "CURVA_GLICEMICA",
-        ("CURVA GLICEMICA",),
-        ("CURVA GLICEMICA", "GLICOSE 1", "GLICOSE 2", "GLICEMIA 1", "GLICEMIA 2"),
+        ("CURVA GLICEMICA", "TOLERANCIA A GLICOSE", "CURVA DE TOLERANCIA"),
+        (
+            # Título usado pelos laboratórios no laudo
+            "CURVA DE TOLERANCIA A GLICOSE",
+            "TESTE DE TOLERANCIA A GLICOSE",
+            "TOLERANCIA A GLICOSE",
+            "CURVA DE TOLERANCIA",
+            "CURVA GLICEMICA",
+            # Resultados das dosagens (quando o título não é impresso)
+            "GLICOSE 1",
+            "GLICOSE 2",
+            "GLICEMIA 1",
+            "GLICEMIA 2",
+        ),
     ),
     ConceitoExame(
         "HBA1C",

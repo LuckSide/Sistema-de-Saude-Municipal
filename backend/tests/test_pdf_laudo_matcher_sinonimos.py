@@ -101,6 +101,14 @@ def _rodar(descricao: str, texto: str) -> dict:
             "PESQUISA LABORATORIAL DE ANTICORPOS ANTI-HTLV-1 + HTLV-2 EM GESTANTE",
             "HTLV I E II, ANTICORPOS ANTI - PESQUISA\nRESULTADO",
         ),
+        (
+            "DETERMINACAO DE CURVA GLICEMICA (2 DOSAGENS)",
+            "CURVA DE TOLERANCIA A GLICOSE\n"
+            "Glicose Jejum ... 89 mg/dL\n"
+            "Glicose 60 min ... 142 mg/dL\n"
+            "Glicose 120 min ... 110 mg/dL\n"
+            "RESULTADO",
+        ),
     ],
 )
 def test_reconhece_nomenclaturas_reais_dos_laudos(descricao: str, texto: str):
@@ -139,6 +147,19 @@ def test_exame_particular_fora_do_pedido_e_listado_como_adicional():
 
     assert resultado["exames_faltantes"] == []
     assert "DOSAGEM DE VITAMINA D / 25-OH" in resultado["exames_adicionais"]
+
+
+def test_curva_tolerancia_glicose_reconhecida_pelo_titulo():
+    """O laudo usa "Curva de Tolerância a Glicose" para a curva glicêmica."""
+
+    resultado = _rodar(
+        "DETERMINACAO DE CURVA GLICEMICA (2 DOSAGENS)",
+        "Curva de Tolerância à Glicose\nRESULTADO",
+    )
+
+    assert resultado["exames_faltantes"] == []
+    termo = resultado["exames_solicitados_match"][0]["termo_identificado"]
+    assert "TOLERANCIA" in termo
 
 
 def test_descricao_desconhecida_usa_fallback_literal():
