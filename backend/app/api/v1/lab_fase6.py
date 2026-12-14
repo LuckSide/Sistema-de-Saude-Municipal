@@ -4411,10 +4411,27 @@ def reconferir_laudo_armazenado(
     db.commit()
     db.refresh(conf_db)
 
+    # Laudo que agora fecha limpo (por exemplo, adicionais que não bloqueiam ou
+    # nomenclatura recém-reconhecida) pode ser liberado sem trabalho manual.
+    finalizado = False
+    if res_conf["conferencia_limpa"] and m.status == "em_revisao_secretaria":
+        ajuste_pendente = db.exec(
+            select(LabPedidoAjuste).where(
+                LabPedidoAjuste.solicitacao_id == mid,
+                LabPedidoAjuste.status == "pendente",
+            )
+        ).first()
+        if not ajuste_pendente:
+            vincular_laudo_prontuario(db, m, paciente, arq, usuario_nome)
+            db.refresh(m)
+            finalizado = True
+
     return {
         "ok": True,
         "solicitacao_id": mid,
         "conferencia_id": conf_db.id,
+        "finalizado": finalizado,
+        "novo_status": m.status,
         "match_paciente_ok": res_conf["match_paciente_ok"],
         "status_conferencia": res_conf["status_conferencia"],
         "exames_encontrados": res_conf["exames_encontrados"],

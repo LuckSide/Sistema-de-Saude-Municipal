@@ -4210,6 +4210,8 @@ export type LabReconferencia = {
   ok: boolean;
   solicitacao_id: number;
   conferencia_id: number | null;
+  finalizado: boolean;
+  novo_status: string;
   match_paciente_ok: boolean;
   status_conferencia: string;
   exames_encontrados: string[];

@@ -172,3 +172,42 @@ def test_antibiograma_sem_cultura_negativa_continua_faltante():
     assert resultado["exames_faltantes"] == [
         "ANTIBIOGRAMA C/ CONCENTRACAO INIBITORIA MINIMA"
     ]
+
+
+def _conferencia_completa(monkeypatch, texto: str, descricao: str) -> dict:
+    from app.services import pdf_laudo_matcher as matcher
+
+    monkeypatch.setattr(matcher, "extrair_texto_pdf", lambda _pdf: texto)
+    proc = SimpleNamespace(id=1, descricao=descricao, codigo="")
+    paciente = SimpleNamespace(nome="JOSE APARECIDO DE OLIVEIRA", cpf="", cns="")
+    return matcher.executar_conferencia_completa(
+        b"%PDF-fake", paciente, [SimpleNamespace(sigtap_id=1)], {1: proc}
+    )
+
+
+def test_exame_particular_nao_bloqueia_aprovacao_automatica(monkeypatch):
+    texto = (
+        "Paciente: JOSE APARECIDO DE OLIVEIRA\n"
+        "GLICOSE JEJUM\nRESULTADO: 92 mg/dL\n"
+        "VITAMINA D - 25 HIDROXI\nRESULTADO: 26,0 ng/mL"
+    )
+
+    resultado = _conferencia_completa(monkeypatch, texto, "DOSAGEM DE GLICOSE")
+
+    assert resultado["exames_faltantes"] == []
+    assert resultado["exames_adicionais"] == ["DOSAGEM DE VITAMINA D / 25-OH"]
+    assert resultado["conferencia_limpa"] is True
+    assert resultado["status_conferencia"] == "aprovado_automatico"
+    assert resultado["requer_justificativa"] is False
+    assert "sem impacto na liberação" in resultado["mensagem"]
+
+
+def test_exame_faltante_continua_bloqueando_aprovacao(monkeypatch):
+    texto = "Paciente: JOSE APARECIDO DE OLIVEIRA\nHEMOGRAMA COMPLETO\nRESULTADO"
+
+    resultado = _conferencia_completa(monkeypatch, texto, "DOSAGEM DE GLICOSE")
+
+    assert resultado["exames_faltantes"] == ["DOSAGEM DE GLICOSE"]
+    assert resultado["conferencia_limpa"] is False
+    assert resultado["status_conferencia"] == "inconsistente"
+    assert resultado["requer_justificativa"] is True

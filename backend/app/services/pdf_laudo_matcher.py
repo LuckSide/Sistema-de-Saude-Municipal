@@ -842,23 +842,33 @@ def executar_conferencia_completa(
     # Critério de Aprovação Automática Limpa:
     # 1. Match do paciente confirmado (CPF, CNS ou Nome)
     # 2. Nenhum exame faltante (todos os solicitados presentes)
-    # 3. Nenhum exame adicional/particular misturado detectado
-    conferencia_limpa = bool(match_paciente and len(faltantes) == 0 and len(adicionais) == 0)
+    # Exames fora do pedido SUS (particulares) que o laboratório executou no
+    # mesmo material são apenas informativos: não bloqueiam a liberação.
+    conferencia_limpa = bool(match_paciente and len(faltantes) == 0)
+
+    aviso_adicionais = ""
+    if adicionais:
+        aviso_adicionais = (
+            f" O laudo também traz {len(adicionais)} exame(s) fora do pedido SUS "
+            "(particular), registrados apenas para conferência e sem impacto na liberação."
+        )
 
     if conferencia_limpa:
         status_conf = "aprovado_automatico"
-        mensagem = "Conferência 100% aprovada: paciente e todos os exames conferidos com sucesso no PDF."
+        mensagem = (
+            "Conferência aprovada: paciente e todos os exames solicitados foram "
+            "conferidos com sucesso no PDF."
+            + aviso_adicionais
+        )
     elif not match_paciente:
         status_conf = "inconsistente"
         mensagem = "Divergência Crítica de Paciente: O laudo anexado não aparenta pertencer ao cidadão informado."
     else:
         status_conf = "inconsistente"
-        partes = []
-        if faltantes:
-            partes.append(f"{len(faltantes)} exame(s) faltante(s)")
-        if adicionais:
-            partes.append(f"{len(adicionais)} exame(s) adicional(is) não previsto(s)")
-        mensagem = f"Inconsistências identificadas no laudo: {', '.join(partes)}. Justificativa técnica obrigatória."
+        mensagem = (
+            f"Inconsistências identificadas no laudo: {len(faltantes)} exame(s) "
+            "faltante(s). Justificativa técnica obrigatória."
+        )
 
     return {
         "texto_extraido": texto_pdf,

@@ -378,8 +378,13 @@ export default function RecepcaoLab() {
           ? ` (${resp.total_arquivos} PDFs unificados em um único laudo)`
           : "";
 
+      const adicionaisLaudo = resp.exames_adicionais ?? resp.conferencia?.exames_adicionais ?? [];
+      const notaAdicionais = adicionaisLaudo.length
+        ? ` O laudo também registra ${adicionaisLaudo.length} exame(s) fora do pedido SUS (${adicionaisLaudo.join(", ")}), apenas informativo e sem bloquear a liberação.`
+        : "";
+
       if (resp.novo_status_solicitacao === "realizado" || resp.status_conferencia === "aprovado_automatico" || resp.status_pedido === "realizado") {
-        setOk(`✓ Laudo validado com sucesso!${notaUnificacao} Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.`);
+        setOk(`✓ Laudo validado com sucesso!${notaUnificacao} Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.${notaAdicionais}`);
         carregar();
       } else {
         // Inconsistência detectada: abre o modal de justificativa imediatamente
@@ -1380,21 +1385,25 @@ export default function RecepcaoLab() {
                 </div>
 
                 {/* Exames Adicionais / Particulares */}
-                <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-1.5">
-                  <p className="font-bold text-[11px] uppercase text-amber-900 flex items-center gap-1">
-                    <FileText className="h-3.5 w-3.5 text-amber-600" />
-                    Adicionais ({dadosConferencia?.exames_adicionais?.length || 0})
+                <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3 space-y-1.5">
+                  <p className="font-bold text-[11px] uppercase text-sky-900 flex items-center gap-1">
+                    <FileText className="h-3.5 w-3.5 text-sky-600" />
+                    Fora do pedido SUS ({dadosConferencia?.exames_adicionais?.length || 0})
                   </p>
                   <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
                     {(dadosConferencia?.exames_adicionais || []).map((ex, i) => (
-                      <div key={i} className="text-[11px] bg-white p-1.5 rounded border border-amber-200 text-amber-900">
+                      <div key={i} className="text-[11px] bg-white p-1.5 rounded border border-sky-200 text-sky-900">
                         {ex}
                       </div>
                     ))}
                     {(!dadosConferencia || dadosConferencia.exames_adicionais.length === 0) && (
-                      <p className="text-[11px] text-ink/40 italic">Nenhum exame adicional.</p>
+                      <p className="text-[11px] text-ink/40 italic">Nenhum exame fora do pedido.</p>
                     )}
                   </div>
+                  <p className="text-[10px] italic leading-snug text-sky-800/80">
+                    Exames particulares feitos no mesmo material. São apenas informativos e
+                    não impedem a liberação do pedido.
+                  </p>
                 </div>
               </div>
 

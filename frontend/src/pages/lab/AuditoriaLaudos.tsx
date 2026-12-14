@@ -199,23 +199,35 @@ export default function AuditoriaLaudos() {
     try {
       const r = await labReconferirLaudo(item.solicitacao_id);
       setOk(
-        `Laudo #${item.solicitacao_id} reconferido: ${resumoReconferencia(r)}.`
+        r.finalizado
+          ? `Laudo #${item.solicitacao_id} reconferido e pedido liberado automaticamente (realizado): ${resumoReconferencia(r)}.`
+          : `Laudo #${item.solicitacao_id} reconferido: ${resumoReconferencia(r)}.`
       );
       const atualizado = {
         ...item,
+        status: r.novo_status || item.status,
         conferencia_id: r.conferencia_id,
         match_paciente_ok: r.match_paciente_ok,
         exames_encontrados: r.exames_encontrados,
         exames_faltantes: r.exames_faltantes,
         exames_adicionais: r.exames_adicionais,
       };
-      setLista((prev) =>
-        prev.map((x) =>
-          x.solicitacao_id === item.solicitacao_id ? atualizado : x
-        )
-      );
-      if (itemSelecionado?.solicitacao_id === item.solicitacao_id) {
-        setItemSelecionado(atualizado);
+      if (r.finalizado && filtroStatus === "em_revisao_secretaria") {
+        setLista((prev) =>
+          prev.filter((x) => x.solicitacao_id !== item.solicitacao_id)
+        );
+        if (itemSelecionado?.solicitacao_id === item.solicitacao_id) {
+          setItemSelecionado(null);
+        }
+      } else {
+        setLista((prev) =>
+          prev.map((x) =>
+            x.solicitacao_id === item.solicitacao_id ? atualizado : x
+          )
+        );
+        if (itemSelecionado?.solicitacao_id === item.solicitacao_id) {
+          setItemSelecionado(atualizado);
+        }
       }
     } catch (e: any) {
       setErro(
@@ -241,11 +253,13 @@ export default function AuditoriaLaudos() {
     setErro("");
     setOk("");
     let sucesso = 0;
+    let liberados = 0;
     const falhas: string[] = [];
     for (const item of listaFiltrada) {
       try {
-        await labReconferirLaudo(item.solicitacao_id);
+        const r = await labReconferirLaudo(item.solicitacao_id);
         sucesso += 1;
+        if (r.finalizado) liberados += 1;
       } catch (e: any) {
         const motivo = e?.response?.data?.detail || "erro ao reconferir";
         falhas.push(`#${item.solicitacao_id} (${motivo})`);
@@ -254,7 +268,9 @@ export default function AuditoriaLaudos() {
     setReprocessandoLote(false);
     await carregar();
     setOk(
-      `${sucesso} laudo(s) reconferido(s) com o motor atual${sucesso === 1 ? "" : "s"}.`
+      `${sucesso} laudo(s) reconferido(s) com o motor atual` +
+        (liberados ? `, ${liberados} liberado(s) automaticamente` : "") +
+        "."
     );
     if (falhas.length) {
       setErro(
@@ -462,9 +478,13 @@ export default function AuditoriaLaudos() {
                       )}
 
                       {temAdicionais && (
-                        <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-amber-900">
-                          <span className="font-bold text-[10px] uppercase">Adicionais ({item.exames_adicionais.length}):</span>
+                        <div
+                          className="flex items-center gap-1.5 rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 text-sky-900"
+                          title="Exames feitos pelo laboratório no mesmo material, fora do pedido SUS. Não bloqueiam a liberação."
+                        >
+                          <span className="font-bold text-[10px] uppercase">No laudo fora do pedido ({item.exames_adicionais.length}):</span>
                           <span className="truncate max-w-xs">{item.exames_adicionais.join(", ")}</span>
+                          <span className="text-[9px] font-semibold uppercase opacity-70">informativo</span>
                         </div>
                       )}
 
@@ -654,15 +674,19 @@ export default function AuditoriaLaudos() {
 
                     {/* Adicionais */}
                     {(itemSelecionado.exames_adicionais || []).length > 0 && (
-                      <div className="rounded-lg bg-amber-50 border border-amber-200 p-2.5">
-                        <span className="font-bold text-[11px] text-amber-900 block mb-1">
-                          Exames Constantes no Laudo Fora do Pedido SUS:
+                      <div className="rounded-lg bg-sky-50 border border-sky-200 p-2.5">
+                        <span className="font-bold text-[11px] text-sky-900 block mb-1">
+                          Exames no Laudo Fora do Pedido SUS (particular):
                         </span>
-                        <ul className="list-disc pl-4 text-[11px] text-amber-800 space-y-0.5">
+                        <ul className="list-disc pl-4 text-[11px] text-sky-800 space-y-0.5">
                           {itemSelecionado.exames_adicionais.map((ex, idx) => (
                             <li key={idx}>{ex}</li>
                           ))}
                         </ul>
+                        <p className="mt-1 text-[10px] italic text-sky-800/80">
+                          Executados pelo laboratório no mesmo material. São apenas
+                          informativos e não impedem a liberação do pedido.
+                        </p>
                       </div>
                     )}
 
