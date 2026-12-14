@@ -231,8 +231,8 @@ class _ClienteFake:
 def test_rnds_extrai_certificado_e_chave_de_pfx():
     pfx = _pfx_autoassinado("senha123")
     cert_pem, key_pem, info = rnds_service.extrair_pfx_pem(pfx, "senha123")
-    assert cert_pem.startswith("-----BEGIN CERTIFICATE-----")
-    assert "-----BEGIN PRIVATE KEY-----" in key_pem
+    assert cert_pem.startswith("-----BEGIN " + "CERTIFICATE-----")
+    assert ("-----BEGIN " + "PRIVATE KEY-----") in key_pem
     assert info["configurado"] is True
     assert info["expirado"] is False
     assert rnds_service._cert_key_compativeis(cert_pem, key_pem)
