@@ -148,3 +148,27 @@ def test_descricao_desconhecida_usa_fallback_literal():
     resultado = _rodar(descricao, texto)
 
     assert resultado["exames_faltantes"] == []
+
+
+def test_antibiograma_atendido_por_cultura_negativa():
+    texto = (
+        "Urocultura - Cultura Urina\n"
+        "Material biológico: Urina\n"
+        "Cultura.................................................. Negativa"
+    )
+
+    resultado = _rodar("ANTIBIOGRAMA C/ CONCENTRACAO INIBITORIA MINIMA", texto)
+
+    assert resultado["exames_faltantes"] == []
+    termo = resultado["exames_solicitados_match"][0]["termo_identificado"]
+    assert "CULTURA NEGATIVA" in termo
+
+
+def test_antibiograma_sem_cultura_negativa_continua_faltante():
+    texto = "Urocultura - Cultura Urina\nCultura ... Positiva (Escherichia coli)"
+
+    resultado = _rodar("ANTIBIOGRAMA C/ CONCENTRACAO INIBITORIA MINIMA", texto)
+
+    assert resultado["exames_faltantes"] == [
+        "ANTIBIOGRAMA C/ CONCENTRACAO INIBITORIA MINIMA"
+    ]

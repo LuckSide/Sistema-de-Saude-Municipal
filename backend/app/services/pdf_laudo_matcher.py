@@ -645,6 +645,26 @@ def _termo_presente_no_laudo(
     return None
 
 
+# Exames cuja exigência pode ser satisfeita por outro achado do laudo.
+# Antibiograma só existe quando há crescimento bacteriano; cultura negativa
+# encerra o procedimento, mesmo sem página própria de antibiograma.
+EVIDENCIAS_ALTERNATIVAS: dict[str, tuple[tuple[str, str], ...]] = {
+    "ANTIBIOGRAMA": (
+        (r"\bCULTURA\b.{0,120}\bNEGATIV", "CULTURA NEGATIVA (sem antibiograma)"),
+        (r"\bAUSENCIA DE CRESCIMENTO", "AUSÊNCIA DE CRESCIMENTO"),
+        (r"\bSEM CRESCIMENTO", "SEM CRESCIMENTO BACTERIANO"),
+        (r"\bNAO HOUVE CRESCIMENTO", "SEM CRESCIMENTO BACTERIANO"),
+    ),
+}
+
+
+def _evidencia_alternativa(texto_norm: str, conceito: ConceitoExame) -> str | None:
+    for padrao, rotulo in EVIDENCIAS_ALTERNATIVAS.get(conceito.chave, ()):
+        if re.search(padrao, texto_norm):
+            return rotulo
+    return None
+
+
 def _variantes_literais(desc_norm: str) -> list[str]:
     """Fallback para descrições ainda não mapeadas no catálogo de conceitos."""
     variantes = [desc_norm]
@@ -723,6 +743,8 @@ def verificar_procedimentos_laudo(
 
         for conceito, qualificador in conceitos:
             termo_achado = _termo_presente_no_laudo(texto_norm, conceito, qualificador)
+            if not termo_achado:
+                termo_achado = _evidencia_alternativa(texto_norm, conceito)
             if termo_achado:
                 encontrado = True
                 break
