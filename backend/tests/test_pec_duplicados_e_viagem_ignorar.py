@@ -94,6 +94,165 @@ def test_consolidar_pacientes_duplicados_cobre_nasc_1d_cns_e_pec_id(mem_db: Sess
     assert len(restantes) == 3
 
 
+def test_consolidar_cpf_e_cns_com_nascimento_deslocado_um_dia(mem_db: Session):
+    """Unifica cadastro com CPF e cadastro só com CNS do mesmo cidadão.
+
+    O PEC pode gerar dois cidadãos para a mesma pessoa, um com CPF/CNS
+    definitivos e outro só com CNS provisório, com a data de nascimento
+    deslocada em um dia. O nome completo e a mãe são idênticos.
+    """
+    p_cpf = Paciente(
+        nome="ADOLFO SILVESTRE RIBEIRO",
+        cpf="13741933643",
+        cns="700009578630802",
+        nascimento=date(1995, 1, 26),
+        nome_mae="CELESTINA MARIA RIBEIRO",
+        sexo="MASCULINO",
+        co_seq_cidadao_pec=10821,
+        codigo_prontuario="PR-500001",
+    )
+    p_cns = Paciente(
+        nome="ADOLFO SILVESTRE RIBEIRO",
+        cpf="",
+        cns="898000407716949",
+        nascimento=date(1995, 1, 27),
+        nome_mae="CELESTINA MARIA RIBEIRO",
+        sexo="MASCULINO",
+        co_seq_cidadao_pec=4335,
+        codigo_prontuario="PR-500002",
+    )
+    # Mesmo nome e mãe, mas outra pessoa: nascimento 5 dias distante não pode unir.
+    p_outra = Paciente(
+        nome="ADOLFO SILVESTRE RIBEIRO",
+        cpf="",
+        cns="898000407716950",
+        nascimento=date(1995, 2, 2),
+        nome_mae="CELESTINA MARIA RIBEIRO",
+        sexo="MASCULINO",
+        co_seq_cidadao_pec=9999,
+        codigo_prontuario="PR-500003",
+    )
+    mem_db.add_all([p_cpf, p_cns, p_outra])
+    mem_db.commit()
+
+    res = consolidar_pacientes_duplicados(mem_db, remover_inelegiveis_sem_vinculo=False)
+    restantes = list(mem_db.exec(select(Paciente).order_by(Paciente.id)).all())
+
+    assert res["duplicados_mesclados"] == 1
+    assert len(restantes) == 2
+    master = next(p for p in restantes if p.cpf == "13741933643")
+    assert master.cns == "700009578630802"
+    assert master.nascimento == date(1995, 1, 26)
+    assert any(p.cns == "898000407716950" for p in restantes)
+
+    # Reexecutar não deve mesclar nada (idempotente).
+    res2 = consolidar_pacientes_duplicados(mem_db, remover_inelegiveis_sem_vinculo=False)
+    assert res2["duplicados_mesclados"] == 0
+
+
+def test_consolidar_documentos_complementares_com_data_distante(mem_db: Session):
+    """CPF em um cadastro e CNS no outro: mesma pessoa mesmo com data divergente."""
+    p_cpf = Paciente(
+        nome="ELLEN REGINA BERNARDES MIRAVETE MOURA",
+        cpf="35620665895",
+        cns="",
+        nascimento=date(1983, 6, 6),
+        nome_mae="MARTA BERNARDES MIRAVETE",
+        sexo="FEMININO",
+        co_seq_cidadao_pec=29003,
+        codigo_prontuario="PR-500031",
+    )
+    p_cns = Paciente(
+        nome="ELLEN REGINA BERNARDES MIRAVETE MOURA",
+        cpf="",
+        cns="706809700555425",
+        nascimento=date(1983, 3, 6),
+        nome_mae="MARTA BERNARDES MIRAVETE",
+        sexo="FEMININO",
+        co_seq_cidadao_pec=22104,
+        codigo_prontuario="PR-500032",
+    )
+    mem_db.add_all([p_cpf, p_cns])
+    mem_db.commit()
+
+    res = consolidar_pacientes_duplicados(mem_db, remover_inelegiveis_sem_vinculo=False)
+    restantes = list(mem_db.exec(select(Paciente)).all())
+
+    assert res["duplicados_mesclados"] == 1
+    assert len(restantes) == 1
+    assert restantes[0].cpf == "35620665895"
+    assert restantes[0].cns == "706809700555425"
+
+
+def test_nao_unifica_homonimos_com_cpfs_diferentes(mem_db: Session):
+    a = Paciente(
+        nome="MARIA HELENA DE SOUZA",
+        cpf="11122233344",
+        cns="700000000000001",
+        nascimento=date(1988, 4, 10),
+        nome_mae="APARECIDA DE SOUZA",
+        sexo="FEMININO",
+        co_seq_cidadao_pec=7001,
+        codigo_prontuario="PR-500011",
+    )
+    b = Paciente(
+        nome="MARIA HELENA DE SOUZA",
+        cpf="55566677788",
+        cns="700000000000002",
+        nascimento=date(1988, 4, 11),
+        nome_mae="APARECIDA DE SOUZA",
+        sexo="FEMININO",
+        co_seq_cidadao_pec=7002,
+        codigo_prontuario="PR-500012",
+    )
+    mem_db.add_all([a, b])
+    mem_db.commit()
+
+    res = consolidar_pacientes_duplicados(mem_db, remover_inelegiveis_sem_vinculo=False)
+
+    assert res["duplicados_mesclados"] == 0
+    assert len(list(mem_db.exec(select(Paciente)).all())) == 2
+
+
+def test_encontrar_duplicado_por_nome_mae_e_nasc_um_dia(mem_db: Session):
+    from app.services.pec_sync import encontrar_paciente_duplicado
+
+    existente = Paciente(
+        nome="ALINE APARECIDA DE LIMA",
+        cpf="",
+        cns="161071114260000",
+        nascimento=date(1995, 11, 15),
+        nome_mae="MARIA APARECIDA VILELA DE LIMA",
+        sexo="FEMININO",
+        codigo_prontuario="PR-500021",
+    )
+    mem_db.add(existente)
+    mem_db.commit()
+    mem_db.refresh(existente)
+
+    encontrado = encontrar_paciente_duplicado(
+        mem_db,
+        nome="ALINE APARECIDA DE LIMA",
+        cpf="14713115622",
+        nascimento=date(1995, 11, 14),
+        nome_mae="MARIA APARECIDA VILELA DE LIMA",
+    )
+    assert encontrado is not None
+    assert encontrado.id == existente.id
+
+    # Mãe diferente: não é a mesma pessoa.
+    assert (
+        encontrar_paciente_duplicado(
+            mem_db,
+            nome="ALINE APARECIDA DE LIMA",
+            cpf="14713115622",
+            nascimento=date(1995, 11, 14),
+            nome_mae="OUTRA MAE COMPLETAMENTE DIFERENTE",
+        )
+        is None
+    )
+
+
 def test_diagnosticar_laboratorio_ignora_itens_de_solicitacao_cancelada_e_aceita_solicitacao_mestre_id(mem_db: Session):
     pac = Paciente(nome="PACIENTE LAB", cpf="11122233344", codigo_prontuario="PR-200001")
     lab = Laboratorio(nome="LAB CENTRAL", cnes="1234567", ativo=True)

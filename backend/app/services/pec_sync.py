@@ -165,6 +165,74 @@ def comparar_nomes_mae(mae1: Optional[str], mae2: Optional[str]) -> bool:
     return SequenceMatcher(None, s1, s2).ratio() >= 0.86
 
 
+def nomes_mae_iguais_fortes(mae1: Optional[str], mae2: Optional[str]) -> bool:
+    """Igualdade estrita entre nomes de mãe válidos (para regras de alta confiança).
+
+    Diferente de :func:`comparar_nomes_mae`, não aceita só o primeiro nome nem
+    similaridade parcial: exige o nome completo da mãe idêntico após normalização.
+    """
+    n1 = normalizar_nome_sem_prep(limpar_nome_mae(mae1))
+    n2 = normalizar_nome_sem_prep(limpar_nome_mae(mae2))
+    return bool(n1 and n2 and n1 == n2)
+
+
+def sexos_compativeis(sexo1: Optional[str], sexo2: Optional[str]) -> bool:
+    """Conflita apenas quando os dois sexos são conhecidos e diferentes."""
+    s1 = normalizar_nome(sexo1)
+    s2 = normalizar_nome(sexo2)
+    c1 = s1[:1] if s1[:1] in ("M", "F") else ""
+    c2 = s2[:1] if s2[:1] in ("M", "F") else ""
+    return not c1 or not c2 or c1 == c2
+
+
+def identificadores_complementares(
+    cpf1: Optional[str],
+    cns1: Optional[str],
+    cpf2: Optional[str],
+    cns2: Optional[str],
+) -> bool:
+    """Um cadastro só tem CPF e o outro só tem CNS (sem sobreposição de documento)."""
+    cpf1, cns1 = limpar_cpf(cpf1), limpar_cns(cns1)
+    cpf2, cns2 = limpar_cpf(cpf2), limpar_cns(cns2)
+    return bool(
+        (cpf1 and not cns1 and cns2 and not cpf2)
+        or (cpf2 and not cns2 and cns1 and not cpf1)
+    )
+
+
+def mesma_pessoa_por_nome_mae_e_nascimento(p1: Paciente, p2: Paciente) -> bool:
+    """Alta confiança: mesmo nome completo + mesma mãe + sexo compatível.
+
+    Normalmente exige nascimento com diferença de no máximo 1 dia. Cobre o
+    caso em que um cadastro tem CPF e outro só CNS (comum quando o PEC gera um
+    cidadão duplicado com a data de nascimento deslocada em um dia), sem
+    confundir homônimos com mães diferentes ou CPFs divergentes.
+
+    Quando os documentos são complementares (um só tem CPF, o outro só tem
+    CNS), aceita um deslocamento maior de data (até 366 dias), pois o nome
+    completo e a mãe idênticos já apontam para o mesmo cidadão.
+    """
+    nome1 = normalizar_nome_sem_prep(p1.nome)
+    nome2 = normalizar_nome_sem_prep(p2.nome)
+    if not nome1 or nome1 != nome2 or len(nome1.split()) < 2:
+        return False
+    if not p1.nascimento or not p2.nascimento:
+        return False
+    if not nomes_mae_iguais_fortes(p1.nome_mae, p2.nome_mae):
+        return False
+    if not sexos_compativeis(p1.sexo, p2.sexo):
+        return False
+    cpf1, cpf2 = limpar_cpf(p1.cpf), limpar_cpf(p2.cpf)
+    if cpf1 and cpf2 and cpf1 != cpf2:
+        return False
+    diff_dias = abs((p1.nascimento - p2.nascimento).days)
+    if diff_dias > 1:
+        complementares = identificadores_complementares(p1.cpf, p1.cns, p2.cpf, p2.cns)
+        if not (complementares and diff_dias <= 366):
+            return False
+    return True
+
+
 def nomes_sao_compativeis(nome1: Optional[str], nome2: Optional[str]) -> bool:
     """Compara dois nomes completos de cidadão tolerando preposições e sobrenome de casado,
     sem confundir gêmeos ou irmãos (ex: MARIA CLARA SILVA vs MARIA PAULA SILVA -> False).
@@ -1382,6 +1450,9 @@ def _registros_compatíveis_para_mescla(p1: Paciente, p2: Paciente) -> bool:
         and nomes_doc_ok
         and comparar_nomes_mae(p1.nome_mae, p2.nome_mae)
     )
+    # Mesmo nome completo + mesma mãe + sexo compatível e nascimento a até 1 dia:
+    # é o padrão de duplicidade em que um cadastro tem CPF e o outro só CNS.
+    mesmo_nome_mae_proximo = mesma_pessoa_por_nome_mae_e_nascimento(p1, p2)
     if cpf1 and cpf2 and cpf1 != cpf2 and not mesmo_cns_forte:
         return False
     # Mesmo CNS sem conflito de CPF e nome compatível/similar = mesma pessoa (tolera erro de digitação em nascimento/mãe)
@@ -1398,14 +1469,21 @@ def _registros_compatíveis_para_mescla(p1: Paciente, p2: Paciente) -> bool:
         and p1.nascimento == p2.nascimento
         and not (cpf1 and cpf2)
     )
-    if cns1 and cns2 and cns1 != cns2 and not mesmo_cpf and not mesmo_nome_completo_e_nasc:
+    if (
+        cns1
+        and cns2
+        and cns1 != cns2
+        and not mesmo_cpf
+        and not mesmo_nome_completo_e_nasc
+        and not mesmo_nome_mae_proximo
+    ):
         return False
     if p1.nascimento and p2.nascimento and p1.nascimento != p2.nascimento:
         diff_dias = abs((p1.nascimento - p2.nascimento).days)
-        if not mesmo_cpf and not (mesmo_cns and diff_dias <= 2 and nomes_doc_ok):
+        if not mesmo_cpf and not (mesmo_cns and diff_dias <= 2 and nomes_doc_ok) and not mesmo_nome_mae_proximo:
             return False
     if not comparar_nomes_mae(p1.nome_mae, p2.nome_mae):
-        if not mesmo_cpf and not mesmo_nome_completo_e_nasc:
+        if not mesmo_cpf and not mesmo_nome_completo_e_nasc and not mesmo_nome_mae_proximo:
             return False
     return True
 
@@ -1670,6 +1748,10 @@ def consolidar_pacientes_duplicados(
     """Unifica cidadãos duplicados em `tfd_pacientes` (CPF, CNS, Nome+Nascimento+Mãe) em lote
     de alta velocidade e remove cadastros oriundos do PEC sem vínculos que estejam em óbito,
     mudança de município ou inativos.
+
+    Também une o caso em que um cadastro tem CPF e o outro só tem CNS, com o
+    mesmo nome completo, a mesma mãe e a data de nascimento deslocada em até
+    um dia (ou documentos complementares com data mais distante).
     """
     tabelas = _tabelas_existentes(db)
     ids_vinculo, ids_usuario, tabela_ids_map = _coletar_ids_com_vinculo(db, tabelas, com_mapa_tabelas=True)
@@ -1810,6 +1892,43 @@ def consolidar_pacientes_duplicados(
                     cluster.append(pid_b)
             if len(cluster) > 1:
                 _mesclar_grupo_mem(cluster)
+
+    # 3c. Mesmo nome + mesma mãe + mesmo sexo, com nascimento a menos de 2 dias:
+    # cobre o caso em que o PEC gerou um cadastro só com CNS e outro com CPF/CNS.
+    por_nome_mae: dict[tuple[str, str], list[int]] = {}
+    for pid, p in por_id.items():
+        if pid in removidos_ids or not p.nascimento:
+            continue
+        nome_sp = normalizar_nome_sem_prep(p.nome)
+        if not nome_sp or len(nome_sp.split()) < 2:
+            continue
+        mae_sp = normalizar_nome_sem_prep(limpar_nome_mae(p.nome_mae))
+        if not mae_sp:
+            continue
+        por_nome_mae.setdefault((nome_sp, mae_sp), []).append(pid)
+
+    for g_ids in por_nome_mae.values():
+        if len(g_ids) <= 1 or len(g_ids) > 50:
+            continue
+        ordenados = sorted(
+            (pid for pid in g_ids if pid not in removidos_ids and por_id[pid].nascimento),
+            key=lambda pid: por_id[pid].nascimento,
+        )
+        cluster: list[int] = []
+        for pid in ordenados:
+            if not cluster:
+                cluster = [pid]
+                continue
+            base = por_id[cluster[0]]
+            cand = por_id[pid]
+            if mesma_pessoa_por_nome_mae_e_nascimento(base, cand):
+                cluster.append(pid)
+            else:
+                if len(cluster) > 1:
+                    _mesclar_grupo_mem(cluster)
+                cluster = [pid]
+        if len(cluster) > 1:
+            _mesclar_grupo_mem(cluster)
 
     # 4. Registros legados sem data de nascimento e sem CPF/CNS com âncora única pelo nome completo
     for nome_sp, g_ids in por_nome_so.items():
@@ -1953,6 +2072,22 @@ def encontrar_paciente_duplicado(
             return p
         if nome_sp and nascimento and p.nascimento == nascimento:
             if nomes_sao_compativeis(nome, p.nome) and comparar_nomes_mae(nome_mae, p.nome_mae):
+                if not (cpf_c and p_cpf and cpf_c != p_cpf):
+                    return p
+        # Mesmo nome completo + mesma mãe com nascimento próximo: caso clássico
+        # de um cadastro com CPF e outro só com CNS (duplicidade criada pelo PEC).
+        if (
+            nome_sp
+            and nascimento
+            and p.nascimento
+            and len(nome_sp.split()) >= 2
+            and nomes_mae_iguais_fortes(nome_mae, p.nome_mae)
+        ):
+            diff_dias = abs((p.nascimento - nascimento).days)
+            documentos_complementares = identificadores_complementares(
+                cpf_c, cns_c, p_cpf, p_cns
+            )
+            if diff_dias <= 1 or (documentos_complementares and diff_dias <= 366):
                 if not (cpf_c and p_cpf and cpf_c != p_cpf):
                     return p
     return None
@@ -2128,6 +2263,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         nome_nasc_map: dict[tuple[str, str], list[int]] = {}
         nome_sp_nasc_map: dict[tuple[str, str], list[int]] = {}
         nome_sp_sem_nasc_map: dict[str, list[int]] = {}
+        nome_sp_map: dict[str, list[int]] = {}
         pec_id_map: dict[int, int] = {}
         prontuarios_usados: set[str] = {
             (p.codigo_prontuario or "").strip()
@@ -2159,6 +2295,10 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                     lst.append(pid)
             if n_sp and dt_s:
                 lst = nome_sp_nasc_map.setdefault((n_sp, dt_s), [])
+                if pid not in lst:
+                    lst.append(pid)
+            if n_sp:
+                lst = nome_sp_map.setdefault(n_sp, [])
                 if pid not in lst:
                     lst.append(pid)
             if n_sp and not dt_s and not cpf_p and not cns_p:
@@ -2269,6 +2409,33 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                     # Se nome completo (3+ termos) e nascimento são idênticos e não há conflito de CPF, ainda consolida
                                     if not (nome_completo_3_ou_mais and not (cpf and cpf_c)):
                                         continue
+                                candidatos_ids.append(cid)
+
+                        # Mesmo nome completo + mesma mãe com nascimento a 1 dia:
+                        # recupera o cadastro local CPF/CNS quando o PEC traz um
+                        # cidadão duplicado só com CNS e a data deslocada.
+                        if nome_sp and dt_nasc and len(nome_sp.split()) >= 2:
+                            for cid in nome_sp_map.get(nome_sp, []):
+                                if cid in candidatos_ids:
+                                    continue
+                                cand = pacientes_cache.get(cid)
+                                if not cand or not cand.nascimento:
+                                    continue
+                                diff_dias = abs((cand.nascimento - dt_nasc).days)
+                                if diff_dias > 1 and not (
+                                    diff_dias <= 366
+                                    and identificadores_complementares(
+                                        cpf, cns, cand.cpf, cand.cns
+                                    )
+                                ):
+                                    continue
+                                if not nomes_mae_iguais_fortes(cand.nome_mae, nome_mae_raw):
+                                    continue
+                                if not sexos_compativeis(cand.sexo, row_map.get("no_sexo")):
+                                    continue
+                                cpf_c = limpar_cpf(cand.cpf)
+                                if cpf and cpf_c and cpf != cpf_c:
+                                    continue
                                 candidatos_ids.append(cid)
 
                         # Legado sem nascimento e sem CPF/CNS com nome idêntico e mãe compatível
