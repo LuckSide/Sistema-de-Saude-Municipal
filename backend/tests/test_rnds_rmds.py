@@ -72,6 +72,38 @@ def _certificado_autoassinado() -> tuple[str, str]:
     return pem_cert, pem_key
 
 
+def _pfx_autoassinado(senha: str = "senha123") -> bytes:
+    """Gera um PKCS#12 (A1) de teste protegido por senha."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography.x509.oid import NameOID
+
+    chave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    nome = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Guape Teste RNDS A1")])
+    agora = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(nome)
+        .issuer_name(nome)
+        .public_key(chave.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(agora - timedelta(days=1))
+        .not_valid_after(agora + timedelta(days=365))
+        .sign(chave, hashes.SHA256())
+    )
+    return pkcs12.serialize_key_and_certificates(
+        name=b"Guape Teste RNDS A1",
+        key=chave,
+        cert=cert,
+        cas=None,
+        encryption_algorithm=serialization.BestAvailableEncryption(
+            senha.encode("utf-8")
+        ),
+    )
+
+
 @pytest.fixture(name="session")
 def session_fixture():
     engine = create_engine(
@@ -194,6 +226,56 @@ class _ClienteFake:
 
 
 # ------------------------------------------------------------------- RNDS
+
+
+def test_rnds_extrai_certificado_e_chave_de_pfx():
+    pfx = _pfx_autoassinado("senha123")
+    cert_pem, key_pem, info = rnds_service.extrair_pfx_pem(pfx, "senha123")
+    assert cert_pem.startswith("-----BEGIN CERTIFICATE-----")
+    assert "-----BEGIN PRIVATE KEY-----" in key_pem
+    assert info["configurado"] is True
+    assert info["expirado"] is False
+    assert rnds_service._cert_key_compativeis(cert_pem, key_pem)
+
+    # Senha errada não expõe detalhes internos e falha como configuração.
+    with pytest.raises(rnds_service.RndsErroConfiguracao):
+        rnds_service.extrair_pfx_pem(pfx, "senha-errada")
+
+
+def test_api_rnds_importa_pfx_e_salva_sem_senha(session: Session):
+    pfx = _pfx_autoassinado("senha123")
+    app.dependency_overrides[get_db] = lambda: session
+    app.dependency_overrides[get_current_user_senha_ok] = lambda: _usuario("cfg_rnds")
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/integracoes/rnds/certificado/pfx",
+            files={"file": ("certificado.pfx", pfx, "application/x-pkcs12")},
+            data={"senha": "senha123"},
+        )
+        assert resp.status_code == 200, resp.text
+        corpo = resp.json()
+        assert corpo["ok"] is True
+        assert corpo["cadeia"] == 1
+        assert corpo["certificado"]["configurado"] is True
+        assert corpo["certificado"]["expirado"] is False
+
+        cfg = session.get(IntegrationSettings, 1)
+        assert cfg is not None
+        assert "BEGIN CERTIFICATE" in (cfg.rnds_cert_pem or "")
+        assert "BEGIN PRIVATE KEY" in (cfg.rnds_key_pem or "")
+        # A chave privada não é gravada dentro do campo do certificado.
+        assert "PRIVATE KEY" not in (cfg.rnds_cert_pem or "")
+
+        falha = client.post(
+            "/api/integracoes/rnds/certificado/pfx",
+            files={"file": ("certificado.pfx", pfx, "application/x-pkcs12")},
+            data={"senha": "errada"},
+        )
+        assert falha.status_code == 400
+        assert "pfx" in falha.json()["detail"].lower()
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_rnds_headers_exatos_e_cns_modulo_11():

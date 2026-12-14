@@ -5,8 +5,11 @@
 - **Ambientes**: `homologacao` (`ehr-auth-hmg`/`ehr-services.hmg`) e `producao`
   regional MG (`mg-ehr-auth`/`mg-ehr-services`). URLs podem ser sobrescritas
   em Configurações → RNDS ou por `RNDS_AUTH_URL` / `RNDS_SERVICES_URL`.
-- **mTLS**: certificado ICP-Brasil e chave privada PEM são validados quanto a
-  legibilidade, expiração e correspondência antes de abrir a conexão.
+- **mTLS**: certificado ICP-Brasil e chave privada em PEM são validados quanto a
+  legibilidade, expiração e correspondência antes de abrir a conexão. Em
+  Configurações → RNDS é possível importar o certificado A1 (.pfx/.p12) com a
+  senha: o servidor extrai certificado (com a cadeia, se houver) e chave para
+  PEM sem senha e não armazena o arquivo nem a senha.
 - **Headers EHR Services**: `X-Authorization-Server: Bearer <token>`,
   `Authorization: <CNS do profissional>` (15 dígitos, módulo 11) e
   `Content-Type: application/fhir+json`.

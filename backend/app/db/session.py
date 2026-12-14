@@ -1709,6 +1709,18 @@ def _init_db_impl() -> None:
                     conn.execute(text(f"ALTER TABLE integration_settings ADD COLUMN {col} {ddl}"))
                 except Exception:
                     pass
+        # Certificado A1 importado de .pfx pode trazer a cadeia completa
+        # (folha + ACs) e passar dos 8000 caracteres do VARCHAR original.
+        for _col_cert in ("rnds_cert_pem", "rnds_key_pem"):
+            try:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE integration_settings "
+                        f"ALTER COLUMN {_col_cert} TYPE TEXT"
+                    )
+                )
+            except Exception:
+                pass
 
         # Padroniza sincronização automática do SIGTAP para diária (1x ao dia - 24 horas)
         try:

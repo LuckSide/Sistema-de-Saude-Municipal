@@ -11,7 +11,16 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
@@ -25,6 +34,7 @@ router = APIRouter()
 
 FONTES_PEC = ("auto", "postgres", "files", "mock")
 AMBIENTES_RNDS = ("homologacao", "producao")
+MAX_PFX_BYTES = 4 * 1024 * 1024
 URL_RE = re.compile(r"^https?://[A-Za-z0-9._:-]{1,200}(/[A-Za-z0-9._~:/?#@!$&'()*+,;=-]{0,200})?$")
 
 
@@ -390,6 +400,53 @@ def salvar_rnds(data: RndsIn, db: Session = Depends(get_db), user: User = Depend
     except Exception:
         pass
     return _out(c)
+
+
+@router.post("/integracoes/rnds/certificado/pfx")
+def importar_certificado_rnds_pfx(
+    file: UploadFile = File(...),
+    senha: str = Form(default=""),
+    db: Session = Depends(get_db),
+    user: User = Depends(need_perm("cfg_rnds", "editar")),
+):
+    """Importa certificado A1 (.pfx/.p12), extrai o par PEM e salva para o mTLS.
+
+    O arquivo e a senha não ficam armazenados: apenas o certificado e a chave
+    privada já convertidos para PEM sem senha (exigência do ``ssl`` do Python).
+    """
+    _ = user
+    from app.services import rnds_service
+
+    nome = (file.filename or "").strip()
+    ext = nome.rsplit(".", 1)[-1].lower() if "." in nome else ""
+    if ext and ext not in ("pfx", "p12", "pkcs12"):
+        raise HTTPException(status_code=400, detail="Envie um arquivo .pfx ou .p12")
+    conteudo = file.file.read(MAX_PFX_BYTES + 1)
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Arquivo .pfx vazio")
+    if len(conteudo) > MAX_PFX_BYTES:
+        raise HTTPException(
+            status_code=400, detail="Arquivo .pfx acima do limite de tamanho permitido"
+        )
+    try:
+        cert_pem, key_pem, info = rnds_service.extrair_pfx_pem(conteudo, senha)
+    except rnds_service.RndsErroConfiguracao as exc:
+        raise HTTPException(status_code=400, detail=exc.mensagem)
+
+    c = get_conf(db)
+    c.rnds_cert_pem = cert_pem
+    c.rnds_key_pem = key_pem
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    rnds_service.limpar_cache_token()
+    return {
+        "ok": True,
+        "arquivo": nome[:120],
+        "cadeia": cert_pem.count("BEGIN CERTIFICATE"),
+        "certificado": info,
+        "detalhe": "Certificado A1 importado; certificado e chave já estão configurados.",
+    }
 
 
 @router.post("/integracoes/pec/testar")

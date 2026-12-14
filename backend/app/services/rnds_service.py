@@ -246,6 +246,72 @@ def _cert_key_compativeis(cert_pem: str, key_pem: str) -> bool:
         return False
 
 
+def extrair_pfx_pem(conteudo: bytes, senha: str) -> tuple[str, str, dict[str, Any]]:
+    """Extrai certificado + chave de um arquivo PKCS#12 (.pfx/.p12).
+
+    Certificados A1 da ICP-Brasil são distribuídos nesse formato, com senha.
+    O mTLS da RNDS precisa do par em PEM sem senha, então convertemos aqui e
+    devolvemos ``(cert_pem, key_pem, info)``. A cadeia intermediária, quando
+    presente, acompanha o certificado no mesmo PEM.
+    """
+    if not conteudo:
+        raise RndsErroConfiguracao("Arquivo .pfx vazio.")
+    try:
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            NoEncryption,
+            PrivateFormat,
+            pkcs12,
+        )
+
+        senha_bytes = senha.encode("utf-8") if senha else b""
+        chave, cert, adicionais = pkcs12.load_key_and_certificates(
+            conteudo, senha_bytes
+        )
+    except ImportError:
+        raise RndsErroConfiguracao(
+            "Suporte a PKCS#12 indisponível no servidor (instale 'cryptography')."
+        )
+    except Exception:
+        raise RndsErroConfiguracao(
+            "Não foi possível abrir o .pfx. Verifique a senha e se o arquivo é "
+            "um certificado A1 válido (.pfx/.p12)."
+        )
+
+    if chave is None or cert is None:
+        raise RndsErroConfiguracao(
+            "O .pfx não contém certificado e chave privada no mesmo arquivo."
+        )
+
+    cert_pem = cert.public_bytes(Encoding.PEM).decode("ascii")
+    if adicionais:
+        cert_pem += "".join(
+            c.public_bytes(Encoding.PEM).decode("ascii") for c in adicionais
+        )
+    try:
+        key_pem = chave.private_bytes(
+            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+        ).decode("ascii")
+    except Exception:
+        raise RndsErroConfiguracao(
+            "Não foi possível converter a chave privada do .pfx para PEM."
+        )
+
+    if not _cert_key_compativeis(cert_pem, key_pem):
+        raise RndsErroConfiguracao(
+            "O certificado e a chave privada do .pfx não correspondem entre si."
+        )
+
+    info = info_certificado(cert_pem)
+    if not info.get("configurado") or info.get("ilegivel"):
+        raise RndsErroConfiguracao("Certificado do .pfx ilegível.")
+    if info.get("expirado"):
+        raise RndsErroConfiguracao(
+            "O certificado do .pfx está expirado. Use um certificado válido."
+        )
+    return cert_pem, key_pem, info
+
+
 def construir_contexto_ssl(cfg: RndsConfig) -> ssl.SSLContext:
     """Cria SSLContext com verificação do servidor e certificado cliente (two-way SSL)."""
     cert = _normalizar_pem(cfg.cert_pem)

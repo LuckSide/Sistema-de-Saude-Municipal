@@ -777,6 +777,21 @@ export const validarRnds = () =>
     certificado: { configurado: boolean; subject?: string; issuer?: string; valido_de?: string; valido_ate?: string; dias_restantes?: number; expirado?: boolean };
     chave_configurada: boolean; pendencias: string[];
   }>("/api/integracoes/rnds/validar").then((r) => r.data);
+export type RndsPfxImportOut = {
+  ok: boolean;
+  arquivo: string;
+  cadeia: number;
+  certificado: RndsCertificadoInfo;
+  detalhe?: string;
+};
+export const importarCertificadoPfxRnds = (arquivo: File, senha: string) => {
+  const form = new FormData();
+  form.append("file", arquivo);
+  form.append("senha", senha);
+  return api
+    .post<RndsPfxImportOut>("/api/integracoes/rnds/certificado/pfx", form)
+    .then((r) => r.data);
+};
 export type AvisoPacienteNovoImport = {
   linha: number;
   nome: string;

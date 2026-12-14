@@ -73,6 +73,7 @@ import {
   enviarRemessaRmds,
   resolverConflitosCodigos,
   importarArquivoCnes,
+  importarCertificadoPfxRnds,
   importarFilas,
   importarViagensCarro,
   labSigtap,
@@ -2543,12 +2544,16 @@ function AbaRnds() {
   const [secret, setSecret] = useState("");
   const [cert, setCert] = useState("");
   const [key, setKey] = useState("");
+  const [pfxArquivo, setPfxArquivo] = useState<File | null>(null);
+  const [pfxSenha, setPfxSenha] = useState("");
+  const [pfxBusy, setPfxBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [validando, setValidando] = useState(false);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [val, setVal] = useState<RndsTesteConexao | null>(null);
   const certRef = useRef<HTMLInputElement>(null);
+  const pfxRef = useRef<HTMLInputElement>(null);
   const [prontidao, setProntidao] = useState<RndsProntidao | null>(null);
   const [teste, setTeste] = useState<RndsTesteConexao | null>(null);
   const [envios, setEnvios] = useState<RndsEnvioLog[]>([]);
@@ -2632,6 +2637,33 @@ function AbaRnds() {
     }
   }
 
+  async function importarPfx() {
+    if (!pfxArquivo) {
+      setErro("Selecione o arquivo .pfx ou .p12.");
+      return;
+    }
+    setErro("");
+    setOk("");
+    setPfxBusy(true);
+    try {
+      const r = await importarCertificadoPfxRnds(pfxArquivo, pfxSenha);
+      setCfg(await fetchIntegracoes());
+      setProntidao(await fetchRndsProntidao().catch(() => null));
+      setPfxArquivo(null);
+      setPfxSenha("");
+      if (pfxRef.current) pfxRef.current.value = "";
+      setOk(
+        `Certificado A1 importado (${r.cadeia} certificado(s) na cadeia` +
+          (r.certificado.valido_ate ? `, válido até ${r.certificado.valido_ate}` : "") +
+          ")."
+      );
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao importar o .pfx."));
+    } finally {
+      setPfxBusy(false);
+    }
+  }
+
   async function testarConexao() {
     setTeste(null);
     setErro("");
@@ -2699,8 +2731,37 @@ function AbaRnds() {
             <Input value={servicesUrl} onChange={(e) => setServicesUrl(e.target.value)} placeholder="https://ehr-services.hmg.saude.gov.br/api" />
           </div>
         </div>
+        <div className="rounded-xl border border-sus-900/10 bg-sand/30 p-3">
+          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-sus-900/60">
+            Certificado A1 (.pfx / .p12)
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              ref={pfxRef}
+              type="file"
+              accept=".pfx,.p12"
+              onChange={(e) => setPfxArquivo(e.target.files?.[0] ?? null)}
+              className="text-xs text-ink/60 file:mr-2 file:rounded-lg file:border-0 file:bg-sus-900 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-white"
+            />
+            <Input
+              type="password"
+              value={pfxSenha}
+              onChange={(e) => setPfxSenha(e.target.value)}
+              placeholder="Senha do .pfx"
+              autoComplete="new-password"
+            />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button onClick={importarPfx} disabled={pfxBusy || !pfxArquivo}>
+              {pfxBusy ? "Importando…" : "Importar certificado A1"}
+            </Button>
+            <span className="text-xs text-ink/50">
+              O arquivo e a senha não ficam salvos: o servidor extrai certificado e chave.
+            </span>
+          </div>
+        </div>
         <div>
-          <Label>Certificado digital X.509 (PEM)</Label>
+          <Label>Ou cole o certificado digital X.509 (PEM)</Label>
           <textarea
             value={cert || ""}
             onChange={(e) => setCert(e.target.value)}
