@@ -119,6 +119,11 @@ const vazioFila = {
 
 const NOMES_DIA = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"];
 
+/** Status exibido: a viagem concluída já aconteceu ("realizada"). */
+function rotuloStatusViagem(status: string): string {
+  return status === "concluida" ? "realizada" : status;
+}
+
 /** Nome dinâmico da viagem p/ cards e modais (nunca exibe só a placa). */
 function nomeViagem(v: { destino: string; hora_saida: string; id: number }): string {
   const dest = (v.destino || "A definir").trim() || "A definir";
@@ -179,7 +184,7 @@ function CampoMotorista({
 
 export default function QuadroViagens() {
   const { confirmar } = useConfirm();
-  const { can, retroativoBloqueado, podeEditarPassadas } = useAuth();
+  const { can, retroativoBloqueado, podeEditarPassadas, podeAlterarPassageirosPassadas } = useAuth();
   const { notificarUndo } = useUndo();
   const RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com datas retroativas.";
   const PASSADA_MSG = "Seu perfil não possui permissão para alterar viagens de datas passadas.";
@@ -311,6 +316,19 @@ export default function QuadroViagens() {
   const viagemDirty = useMemo(
     () => !!editViagem && JSON.stringify(formViagem) !== JSON.stringify(formViagemOriginal),
     [editViagem, formViagem, formViagemOriginal],
+  );
+  // Viagem já ocorrida: dados (motorista/veículo/status) podem ser corrigidos,
+  // mas remover/alterar passageiros exige a tela exclusiva de viagens passadas.
+  const passageirosPassadaBloqueados =
+    !!editViagem && editViagem.data_viagem < hoje && !podeAlterarPassageirosPassadas;
+  const acompanhantesViagem = useMemo(
+    () =>
+      editViagem
+        ? editViagem.passageiros.filter(
+            (p) => p.presente && ((p.acompanhante || "").trim() !== "" || p.acompanhante_id)
+          ).length
+        : 0,
+    [editViagem]
   );
   const viagemBackdrop = useBackdropClose({
     onClose: () => setEditViagem(null),
@@ -500,7 +518,7 @@ export default function QuadroViagens() {
       viagemAlvo = d.destinos.flatMap((x) => x.viagens).find((v) => v.id === vid);
       if (viagemAlvo) break;
     }
-    if (viagemAlvo && viagemAlvo.data_viagem < hoje && !podeEditarPassadas) {
+    if (viagemAlvo && viagemAlvo.data_viagem < hoje && !podeAlterarPassageirosPassadas) {
       setErro(PASSADA_MSG);
       setArrastando(null);
       return;
@@ -554,7 +572,7 @@ export default function QuadroViagens() {
         if (!destinoViagem) destinoViagem = d.destinos.flatMap((x) => x.viagens).find((v) => v.id === vidDestino);
         if (origem && destinoViagem) break;
       }
-      if (((origem && origem.data_viagem < hoje) || (destinoViagem && destinoViagem.data_viagem < hoje)) && !podeEditarPassadas) {
+      if (((origem && origem.data_viagem < hoje) || (destinoViagem && destinoViagem.data_viagem < hoje)) && !podeAlterarPassageirosPassadas) {
         setErro(PASSADA_MSG);
         return;
       }
@@ -616,7 +634,7 @@ export default function QuadroViagens() {
       }
       if (snap) break;
     }
-    if (viagemAlvo && viagemAlvo.data_viagem < hoje && !podeEditarPassadas) {
+    if (viagemAlvo && viagemAlvo.data_viagem < hoje && !podeAlterarPassageirosPassadas) {
       setErro(PASSADA_MSG);
       setArrastando(null);
       return;
@@ -931,7 +949,7 @@ export default function QuadroViagens() {
   }
 
   async function gerarViagemAuto(data: string, destino: string) {
-    if (data < hoje && !podeEditarPassadas) {
+    if (data < hoje && !podeAlterarPassageirosPassadas) {
       setErro(PASSADA_MSG);
       return;
     }
@@ -980,7 +998,7 @@ export default function QuadroViagens() {
       setErro("Destino e data da viagem são obrigatórios.");
       return;
     }
-    if (orgViagem.data_viagem < hoje && !podeEditarPassadas) {
+    if (orgViagem.data_viagem < hoje && !podeAlterarPassageirosPassadas) {
       setErro(PASSADA_MSG);
       return;
     }
@@ -1609,7 +1627,7 @@ export default function QuadroViagens() {
 
   async function confirmarExclusaoViagem() {
     if (!excluirViagem) return;
-    if (excluirViagem.data_viagem < hoje && !podeEditarPassadas) {
+    if (excluirViagem.data_viagem < hoje && !podeAlterarPassageirosPassadas) {
       setErro(PASSADA_MSG);
       return;
     }
@@ -2139,7 +2157,7 @@ export default function QuadroViagens() {
                       >
                         <div className="mb-1.5 flex min-w-0 items-center gap-1.5">
                           <p className="min-w-0 truncate text-xs font-extrabold text-sus-950">{dd.destino}</p>
-                          {podeGerirFrota && podeEditar && dd.viagens.length === 0 && (data >= hoje || podeEditarPassadas) && (
+                          {podeGerirFrota && podeEditar && dd.viagens.length === 0 && (data >= hoje || podeAlterarPassageirosPassadas) && (
                             <button
                               type="button"
                               onClick={() => gerarViagemAuto(data, dd.destino)}
@@ -2192,7 +2210,7 @@ export default function QuadroViagens() {
                               if (!podeEditar) { setArrastando(null); return; }
                               const f = e.dataTransfer.getData("text/fila");
                               if (f) {
-                                if (data < hoje && !podeEditarPassadas) {
+                                if (data < hoje && !podeAlterarPassageirosPassadas) {
                                   setErro(PASSADA_MSG);
                                   setArrastando(null);
                                   return;
@@ -2203,7 +2221,7 @@ export default function QuadroViagens() {
                               }
                               const d = e.dataTransfer.getData("text/pass");
                               if (d) {
-                                if (data < hoje && !podeEditarPassadas) {
+                                if (data < hoje && !podeAlterarPassageirosPassadas) {
                                   setErro(PASSADA_MSG);
                                   setArrastando(null);
                                   return;
@@ -2219,15 +2237,17 @@ export default function QuadroViagens() {
                               {v.nome || nomeViagem(v)}
                             </p>
                             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
-                              <p className={`min-w-0 flex-1 truncate rounded bg-sus-900/10 font-display font-bold text-sus-900 ${escalaGrade.viagemVeiculo}`} title={v.veiculo_id ? (v.veiculo_placa ? `${v.veiculo_modelo || "Veículo"} · placa ${v.veiculo_placa}` : (v.veiculo_modelo || "Veículo")) : "Viagem sem veículo — A definir carro"}>{v.veiculo_id ? (v.veiculo_modelo || "Veículo") : "A definir carro"}</p>
-                              <span className="ml-auto shrink-0 font-extrabold text-xs" title={v.veiculo_placa ? `Placa ${v.veiculo_placa}` : "Sem veículo"}>{v.ocupados}/{v.capacidade || "—"}</span>
+                              <p className={`min-w-0 flex-1 truncate rounded bg-sus-900/10 font-display font-bold text-sus-900 ${escalaGrade.viagemVeiculo}`} title={v.veiculo_id ? (v.veiculo_placa ? `${v.veiculo_modelo || "Veículo"} · placa ${v.veiculo_placa}` : (v.veiculo_modelo || "Veículo")) : "Viagem sem carro definido"}>{v.veiculo_id ? (v.veiculo_modelo || "Veículo") : "Sem carro"}</p>
+                              {v.veiculo_id && (
+                                <span className="ml-auto shrink-0 font-extrabold text-xs" title={v.veiculo_placa ? `Placa ${v.veiculo_placa} · ${v.ocupados}/${v.capacidade || "—"} assentos` : `${v.ocupados}/${v.capacidade || "—"} assentos`}>{v.ocupados}/{v.capacidade || "—"}</span>
+                              )}
                             </div>
                             {v.veiculo_placa && v.veiculo_modelo && (
                               <p className="mt-0.5 truncate text-[11px] font-medium text-ink/60" title={`Placa ${v.veiculo_placa}`}>Placa {v.veiculo_placa}</p>
                             )}
                             {!v.veiculo_id && v.passageiros.length > 0 && (
-                              <p className="mt-1.5 w-full truncate text-xs font-bold text-amber-700" title={`${v.passageiros.length} passageiro(s) sem veículo`}>
-                                Sem veículo · {v.passageiros.length} passageiro(s)
+                              <p className="mt-1.5 w-full truncate text-xs font-bold text-amber-700" title={`${v.passageiros.length} passageiro(s) sem carro definido`}>
+                                {v.passageiros.length} passageiro(s)
                               </p>
                             )}
                             {sugestao[`viag:${v.id}`] && (
@@ -2268,22 +2288,24 @@ export default function QuadroViagens() {
                             )}
                             <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-sus-900/5 pt-2">
                               <span className="shrink-0 rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sus-900">
-                                {v.status}
+                                {rotuloStatusViagem(v.status)}
                               </span>
                               {podeVerPacientes && (
                                 <div className={`flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 ${escalaGrade.modo === "compacto" ? "basis-full" : ""}`}>
-                                  <button
-                                    type="button"
-                                    onClick={(ev) => {
-                                      ev.stopPropagation();
-                                      abrirModalAddPassageiro(v);
-                                    }}
-                                    className="inline-flex min-h-[30px] min-w-0 max-w-full flex-1 basis-[120px] items-center justify-center gap-1 rounded-lg bg-teal px-2 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:brightness-110"
-                                    title="Adicionar pessoas à viagem"
-                                  >
-                                    <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="min-w-0">Adicionar pessoas</span>
-                                  </button>
+                                  {(v.data_viagem >= hoje || podeAlterarPassageirosPassadas) && (
+                                    <button
+                                      type="button"
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        abrirModalAddPassageiro(v);
+                                      }}
+                                      className="inline-flex min-h-[30px] min-w-0 max-w-full flex-1 basis-[120px] items-center justify-center gap-1 rounded-lg bg-teal px-2 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:brightness-110"
+                                      title="Adicionar pessoas à viagem"
+                                    >
+                                      <UserPlus className="h-3.5 w-3.5 shrink-0" />
+                                      <span className="min-w-0">Adicionar pessoas</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={(ev) => {
@@ -2981,7 +3003,8 @@ export default function QuadroViagens() {
                   {nomeViagem(editViagem)}
                 </p>
                 <p className="mt-0.5 text-xs text-ink/55">
-                  {fmtDia(editViagem.data_viagem)} · {editViagem.passageiros.length} passageiro(s) · {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos
+                  {fmtDia(editViagem.data_viagem)} · {editViagem.passageiros.length} passageiro(s)
+                  {acompanhantesViagem > 0 ? ` · ${acompanhantesViagem} acompanhante(s)` : ""} · {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos
                 </p>
               </div>
               <button
@@ -3026,7 +3049,7 @@ export default function QuadroViagens() {
                     <Select value={formViagem.status || editViagem.status || "agendada"} onChange={(e) => setFormViagem({ ...formViagem, status: e.target.value })}>
                       <option value="agendada">Agendada</option>
                       <option value="andamento">Em andamento</option>
-                      <option value="concluida">Concluída</option>
+                      <option value="concluida">Realizada</option>
                       <option value="cancelada">Cancelada</option>
                     </Select>
                   </div>
@@ -3083,20 +3106,23 @@ export default function QuadroViagens() {
                     </p>
                     <p className="mt-0.5 text-[11px] text-ink/55">
                       {editViagem.ocupados}/{editViagem.capacidade || "—"} assentos ocupados
+                      {acompanhantesViagem > 0 ? ` · ${acompanhantesViagem} acompanhante(s)` : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const alvo = editViagem;
-                        void sairDaViagem(() => abrirModalAddPassageiro(alvo));
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-white hover:brightness-110"
-                      title="Adicionar passageiro"
-                    >
-                      <UserPlus className="h-4 w-4" /> Adicionar
-                    </button>
+                    {!passageirosPassadaBloqueados && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const alvo = editViagem;
+                          void sairDaViagem(() => abrirModalAddPassageiro(alvo));
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal px-3 py-2 text-xs font-bold text-white hover:brightness-110"
+                        title="Adicionar passageiro"
+                      >
+                        <UserPlus className="h-4 w-4" /> Adicionar
+                      </button>
+                    )}
                     {podeVerPacientes && (
                       <button
                         type="button"
@@ -3109,6 +3135,13 @@ export default function QuadroViagens() {
                     )}
                   </div>
                 </div>
+
+                {passageirosPassadaBloqueados && (
+                  <p className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                    Viagem já realizada: você pode corrigir motorista, veículo e status, mas remover
+                    passageiros exige a permissão “Viagens — alterar/editar datas passadas”.
+                  </p>
+                )}
 
                 <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5 lg:max-h-[52vh]">
                   {editViagem.passageiros.length === 0 && (
@@ -3144,22 +3177,26 @@ export default function QuadroViagens() {
                           >
                             <MessageCircle className="h-4 w-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void devolver(vid, pid); }); }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
-                            title="Excluir da viagem e devolver o pedido à fila"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Devolver
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void removerDaFila(vid, pid); }); }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
-                            title="Excluir da viagem e cancelar/remover o pedido da fila"
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Excluir
-                          </button>
+                          {!passageirosPassadaBloqueados && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void devolver(vid, pid); }); }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
+                                title="Excluir da viagem e devolver o pedido à fila"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Devolver
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { const vid = editViagem.id; const pid = p.id; void sairDaViagem(() => { void removerDaFila(vid, pid); }); }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-700 hover:bg-red-100"
+                                title="Excluir da viagem e cancelar/remover o pedido da fila"
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Excluir
+                              </button>
+                            </>
+                          )}
                         </div>
                         {(p.tratamento || p.hora_consulta || p.unidade) && (
                           <p className="mt-1 truncate text-[11px] text-ink/55">
@@ -3182,7 +3219,7 @@ export default function QuadroViagens() {
                       <ReceiptText className="h-4 w-4" /> Faturar viagem
                     </button>
                   )}
-                  {podeEditar && (
+                  {podeEditar && !passageirosPassadaBloqueados && (
                     <button
                       type="button"
                       onClick={() => { const alvo = editViagem; void sairDaViagem(() => setExcluirViagem(alvo)); }}

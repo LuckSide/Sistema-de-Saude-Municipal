@@ -115,29 +115,54 @@ RETRO_MSG = "Seu perfil não possui permissão para realizar lançamentos com da
 VIAGEM_PASSADA_MSG = "Seu perfil não possui permissão para alterar viagens de datas passadas."
 
 
-def exige_permissao_viagem_passada(user: User, valor) -> None:
-    """Se a data da viagem for anterior a hoje e o usuário não for superusuário,
-    exigir que possua tem_tela(ator, 'tfd_viagens_passadas') e user.permite_retroativo != False.
-    """
+def _viagem_em_data_passada(valor) -> bool:
+    """True quando a data informada é anterior ao dia local (Brasília)."""
     from datetime import date as _date
 
+    from app.core.datas import hoje_local
+
     if valor is None:
-        return
+        return False
     try:
         if isinstance(valor, str):
-            from datetime import date
-            valor = date.fromisoformat(valor[:10])
-        passada = valor < _date.today()
+            valor = _date.fromisoformat(valor[:10])
+        return valor < hoje_local()
     except Exception:
-        return
-    if not passada:
+        return False
+
+
+def exige_permissao_viagem_passada(user: User, valor) -> None:
+    """Edição dos dados da viagem passada (motorista, veículo, status, horários).
+
+    A permissão de lançamento retroativo (`permite_retroativo`) já basta: quem
+    gerencia a frota precisa conseguir informar depois qual motorista/veículo
+    fez a viagem. A tela exclusiva ``tfd_viagens_passadas`` também libera.
+    """
+    if not _viagem_em_data_passada(valor):
         return
     if bool(getattr(user, "is_superuser", False)):
         return
-    if getattr(user, "permite_retroativo", True) is False:
-        raise HTTPException(403, RETRO_MSG)
+    if getattr(user, "permite_retroativo", True) is not False:
+        return
+    if tem_tela(user, "tfd_viagens_passadas"):
+        return
+    raise HTTPException(403, RETRO_MSG)
+
+
+def exige_permissao_passageiros_viagem_passada(user: User, valor) -> None:
+    """Alterar passageiros de uma viagem passada exige a tela exclusiva.
+
+    Remover quem já viajou (ou excluir a viagem) continua bloqueado — o
+    sistema deve reclamar —, mas a simples edição do motorista/veículo não.
+    """
+    if not _viagem_em_data_passada(valor):
+        return
+    if bool(getattr(user, "is_superuser", False)):
+        return
     if not tem_tela(user, "tfd_viagens_passadas"):
         raise HTTPException(403, VIAGEM_PASSADA_MSG)
+    if getattr(user, "permite_retroativo", True) is False:
+        raise HTTPException(403, RETRO_MSG)
 
 
 def medico_do_usuario(db: Session, user: User) -> Medico | None:
@@ -2073,7 +2098,7 @@ def excluir_viagem(vid: int, db: Session = Depends(get_db), ator: User = Depends
     obj = db.get(Viagem, vid)
     if not obj:
         raise HTTPException(404, "Viagem não encontrada")
-    exige_permissao_viagem_passada(ator, obj.data_viagem)
+    exige_permissao_passageiros_viagem_passada(ator, obj.data_viagem)
     for vp in db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == vid)).all():
         if vp.viagem_fila_id:
             fila = db.get(ViagemFila, vp.viagem_fila_id)
@@ -2150,7 +2175,7 @@ def add_passageiro(
         raise HTTPException(404, "Viagem não encontrada")
     if viagem.veiculo_id:
         db.exec(select(Veiculo).where(Veiculo.id == viagem.veiculo_id).with_for_update()).first()
-    exige_permissao_viagem_passada(ator, viagem.data_viagem)
+    exige_permissao_passageiros_viagem_passada(ator, viagem.data_viagem)
     if not db.get(Paciente, data.paciente_id):
         raise HTTPException(404, "Paciente não encontrado")
     dup = db.exec(
@@ -2248,7 +2273,7 @@ def remover_passageiro(
     viagem = db.get(Viagem, vid)
     if not viagem:
         raise HTTPException(404, "Viagem não encontrada")
-    exige_permissao_viagem_passada(ator, viagem.data_viagem)
+    exige_permissao_passageiros_viagem_passada(ator, viagem.data_viagem)
     obj = db.get(ViagemPaciente, vpid)
     if not obj or obj.viagem_id != vid:
         raise HTTPException(404, "Passageiro não encontrado")
@@ -9162,7 +9187,7 @@ def gerar_viagem_automatica(
     except ValueError:
         raise HTTPException(400, "Data da viagem inválida")
 
-    exige_permissao_viagem_passada(ator, dt_viag)
+    exige_permissao_passageiros_viagem_passada(ator, dt_viag)
     exige_sem_retroativo(ator, dt_viag, True)
 
     fila = [

@@ -323,37 +323,140 @@ def test_agendamento_de_exame_com_medico_e_unidade(db):
     assert ex_agendado.unidade_saude_id == uni.id
 
 
-def test_bloqueio_viagem_retroativa_sem_permissao():
-    user_sem_perm = User(
-        username="operador_comum",
+def test_edicao_viagem_passada_libera_motorista_mas_protege_passageiros():
+    """Dados da viagem passada bastam a permissão retroativa; passageiros não."""
+    from app.api.v1.tfd import (
+        exige_permissao_passageiros_viagem_passada,
+        exige_permissao_viagem_passada,
+    )
+    from app.core.datas import hoje_local
+
+    ontem = hoje_local() - timedelta(days=1)
+
+    gestor_frota = User(
+        username="gestor_frota",
         is_superuser=False,
         permite_retroativo=True,
-        telas="tfd",
+        telas="tfd,tfd_viagens,tfd_frota_gestao",
     )
-    # Não possui a permissão exclusiva "tfd_viagens_passadas"
-    pode_editar = (
-        user_sem_perm.is_superuser
-        or (
-            user_sem_perm.permite_retroativo is not False
-            and tem_tela(user_sem_perm, "tfd_viagens_passadas")
-        )
-    )
-    assert pode_editar is False
+    # Pode corrigir depois qual motorista/veículo fez a viagem passada.
+    exige_permissao_viagem_passada(gestor_frota, ontem)
+    # Mas não pode remover quem já viajou nem excluir a viagem passada.
+    with pytest.raises(HTTPException) as erro:
+        exige_permissao_passageiros_viagem_passada(gestor_frota, ontem)
+    assert erro.value.status_code == 403
 
-    user_com_perm = User(
+    sem_retroativo = User(
+        username="operador_comum",
+        is_superuser=False,
+        permite_retroativo=False,
+        telas="tfd,tfd_viagens",
+    )
+    with pytest.raises(HTTPException) as erro_retro:
+        exige_permissao_viagem_passada(sem_retroativo, ontem)
+    assert erro_retro.value.status_code == 403
+
+    supervisora = User(
         username="supervisora",
         is_superuser=False,
         permite_retroativo=True,
-        telas="tfd,tfd_viagens_passadas",
+        telas="tfd,tfd_viagens,tfd_viagens_passadas",
     )
-    pode_editar_super = (
-        user_com_perm.is_superuser
-        or (
-            user_com_perm.permite_retroativo is not False
-            and tem_tela(user_com_perm, "tfd_viagens_passadas")
-        )
+    exige_permissao_viagem_passada(supervisora, ontem)
+    exige_permissao_passageiros_viagem_passada(supervisora, ontem)
+
+
+def test_atualizar_viagem_passada_define_motorista_sem_tela_exclusiva(db: Session):
+    """Gestor de frota com retroativo corrige motorista/status de viagem passada."""
+    from app.api.v1.tfd import atualizar_viagem
+    from app.core.datas import hoje_local
+    from app.schemas.tfd import ViagemIn
+
+    ontem = hoje_local() - timedelta(days=1)
+    viagem = Viagem(
+        destino="PASSOS",
+        data_viagem=ontem,
+        hora_saida="05:00",
+        hora_retorno="14:00",
+        status="agendada",
     )
-    assert pode_editar_super is True
+    db.add(viagem)
+    db.commit()
+    db.refresh(viagem)
+
+    gestor_frota = User(
+        username="gestor_frota_api",
+        is_superuser=False,
+        permite_retroativo=True,
+        telas="tfd,tfd_viagens,tfd_frota_gestao,tfd_motoristas",
+        acoes='{"tfd_viagens": ["ver", "editar"]}',
+    )
+    saida = atualizar_viagem(
+        viagem.id,
+        ViagemIn(
+            destino="PASSOS",
+            data_viagem=ontem,
+            hora_saida="05:00",
+            hora_retorno="14:00",
+            status="concluida",
+            motorista="João Motorista",
+        ),
+        db=db,
+        ator=gestor_frota,
+    )
+    assert saida.status == "concluida"
+    assert saida.motorista == "João Motorista"
+
+    db.refresh(viagem)
+    assert viagem.status == "concluida"
+    assert viagem.motorista == "João Motorista"
+
+
+def test_finalizar_viagens_passadas_conclui_e_confirma_pendentes(db: Session):
+    """Viagem de ontem vira 'realizada' e não deixa passageiro aguardando."""
+    from app.core.datas import hoje_local
+    from app.services.tfd_viagens_finalizacao import finalizar_viagens_passadas
+
+    hoje = hoje_local()
+    ontem = hoje - timedelta(days=1)
+    pac = Paciente(nome="Paciente Viagem Passada", cpf="12345678901")
+    db.add(pac)
+    db.commit()
+    db.refresh(pac)
+
+    passada = Viagem(destino="PASSOS", data_viagem=ontem, status="agendada")
+    de_hoje = Viagem(destino="PASSOS", data_viagem=hoje, status="agendada")
+    cancelada = Viagem(destino="PASSOS", data_viagem=ontem, status="cancelada")
+    db.add_all([passada, de_hoje, cancelada])
+    db.commit()
+    db.refresh(passada)
+    db.refresh(de_hoje)
+    db.refresh(cancelada)
+
+    vp = ViagemPaciente(
+        viagem_id=passada.id,
+        paciente_id=pac.id,
+        presente=True,
+        status_confirmacao="pendente",
+    )
+    db.add(vp)
+    db.commit()
+    db.refresh(vp)
+
+    resultado = finalizar_viagens_passadas(db, hoje)
+    assert resultado == {"viagens": 1, "passageiros": 1}
+
+    db.refresh(passada)
+    db.refresh(de_hoje)
+    db.refresh(cancelada)
+    db.refresh(vp)
+    assert passada.status == "concluida"
+    assert vp.status_confirmacao == "confirmado"
+    assert de_hoje.status == "agendada"
+    assert cancelada.status == "cancelada"
+
+    # Idempotente: uma segunda passada não reencontra a viagem.
+    assert finalizar_viagens_passadas(db, hoje) == {"viagens": 0, "passageiros": 0}
 
 
 # =====================================================================

@@ -43,6 +43,9 @@ import { copiarTextoClipboard } from "../../utils/clipboard";
 
 const STATUS = ["agendada", "andamento", "concluida", "cancelada"];
 
+/** O valor no banco é "concluida"; para quem acompanha a viagem ela foi "realizada". */
+const rotuloStatus = (s: string) => (s === "concluida" ? "realizada" : s);
+
 const vazio = {
   destino: "",
   unidade: "",
@@ -357,7 +360,7 @@ export default function TfdViagens() {
           >
             <option value="">Todos status</option>
             {STATUS.map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{rotuloStatus(s)}</option>
             ))}
           </Select>
           <div className="flex items-center gap-2">
@@ -423,7 +426,7 @@ export default function TfdViagens() {
                 <td className="px-4 py-3 font-semibold">{v.data_viagem.split("-").reverse().join("/")} {v.hora_saida}</td>
                 <td className="px-4 py-3">{v.destino}<p className="text-xs text-ink/50">{v.unidade || v.finalidade}</p></td>
                 <td className="px-4 py-3 text-xs" title={v.veiculo_placa ? `Placa ${v.veiculo_placa}` : "Sem veículo"}>{v.veiculo_modelo || "A definir"}{v.veiculo_placa ? <span className="block text-ink/50">Placa {v.veiculo_placa}</span> : null}</td>
-                <td className="px-4 py-3"><span className="rounded-full bg-sus-900/10 px-2 py-0.5 text-xs font-semibold">{v.status}</span></td>
+                <td className="px-4 py-3"><span className="rounded-full bg-sus-900/10 px-2 py-0.5 text-xs font-semibold">{rotuloStatus(v.status)}</span></td>
                 <td className="px-4 py-3">{v.passageiros}</td>
                 <td className="px-4 py-3"><div className="flex justify-end gap-1">
                   <button onClick={() => setSel(v)} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Passageiros"><UserPlus className="h-4 w-4" /></button>
@@ -908,7 +911,7 @@ export default function TfdViagens() {
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
                     className="mt-1 text-xs"
                   >
-                    {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
+                    {STATUS.map((s) => <option key={s} value={s}>{rotuloStatus(s)}</option>)}
                   </Select>
                 </div>
                 <div className="md:col-span-2">

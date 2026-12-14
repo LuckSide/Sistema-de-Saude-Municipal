@@ -33,8 +33,10 @@ type AuthCtx = {
   isRestritoMedicosEspecificos: boolean;
   /** Trava de lançamentos retroativos (data < hoje), salvo flag ou superuser. */
   retroativoBloqueado: boolean;
-  /** Permissão para alterar viagens em datas passadas. */
+  /** Permissão para alterar os dados de viagens em datas passadas (motorista, veículo, status). */
   podeEditarPassadas: boolean;
+  /** Permissão exclusiva para alterar passageiros/excluir viagens já ocorridas. */
+  podeAlterarPassageirosPassadas: boolean;
   /** Pode alterar prioridade/justificativa deste pedido (superuser ou médico envolvido). */
   podeAlterarPrioridade: (medicoIdDoPedido?: number | null) => boolean;
   precisaTrocarSenha: boolean;
@@ -118,7 +120,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const retroativoBloqueado = !!user && !user.is_superuser && user.permite_retroativo === false;
 
-  const podeEditarPassadas = !!user && (user.is_superuser || (user.permite_retroativo !== false && (concedida(user.telas, "tfd_viagens_passadas") || concedida(user.telas, "usuarios"))));
+  // Dados da viagem passada (inclusive definir depois qual motorista/veículo fez
+  // a viagem) bastam a permissão de lançamento retroativo. A tela exclusiva
+  // continua valendo como concessão específica.
+  const podeEditarPassadas = !!user && (user.is_superuser || user.permite_retroativo !== false || concedida(user.telas, "tfd_viagens_passadas"));
+  // Já alterar a lista de passageiros (remover quem viajou) ou excluir a viagem
+  // passada continua exigindo a tela exclusiva, além do retroativo liberado.
+  const podeAlterarPassageirosPassadas = !!user && (user.is_superuser || (user.permite_retroativo !== false && concedida(user.telas, "tfd_viagens_passadas")));
 
   const podeAlterarPrioridade = useCallback(
     (medicoIdDoPedido?: number | null) => {
@@ -135,8 +143,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
-    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPrioridade, precisaTrocarSenha]
+    () => ({ user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPassageirosPassadas, podeAlterarPrioridade, precisaTrocarSenha }),
+    [user, loading, login, logout, refreshMe, can, isMedico, isLancamentoRestrito, isTfdCentral, isPsf, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos, retroativoBloqueado, podeEditarPassadas, podeAlterarPassageirosPassadas, podeAlterarPrioridade, precisaTrocarSenha]
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

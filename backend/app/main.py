@@ -41,6 +41,10 @@ from app.services.rnds_rmds_worker import (
 )
 from app.services.sigtap_worker import iniciar_worker_sigtap, parar_worker_sigtap
 from app.services.startup_hygiene import iniciar_higienizacao_startup
+from app.services.tfd_viagens_finalizacao import (
+    iniciar_worker_viagens,
+    parar_worker_viagens,
+)
 from app.services.whatsapp_reminder_worker import (
     iniciar_worker_lembretes_whatsapp,
     parar_worker_lembretes_whatsapp,
@@ -95,6 +99,7 @@ async def lifespan(app: FastAPI):
         iniciar_worker_sigtap()
         iniciar_worker_lembretes_whatsapp()
         iniciar_worker_rnds_rmds()
+        iniciar_worker_viagens()
         iniciar_higienizacao_startup()
     try:
         yield
@@ -104,6 +109,7 @@ async def lifespan(app: FastAPI):
             parar_worker_sigtap()
             parar_worker_lembretes_whatsapp()
             parar_worker_rnds_rmds()
+            parar_worker_viagens()
         try:
             from app.services.pec_tunnel import parar_tunel
             parar_tunel()
