@@ -4324,6 +4324,112 @@ def listar_auditoria_laudos(
     return itens_out
 
 
+@router.post("/exames/auditoria-laudos/{mid}/reconferir", response_model=dict)
+def reconferir_laudo_armazenado(
+    mid: int,
+    db: Session = Depends(get_db),
+    user=Depends(need_any_perm("lab_auditoria_laudos", "lab_audit", "lab", "lab_orcamento", acoes=("editar",))),
+):
+    """Refaz a conferência automática de um laudo já armazenado.
+
+    Serve para aplicar melhorias no motor de match a PDFs recebidos antes da
+    atualização, sem exigir novo envio pelo laboratório. Grava uma nova
+    fotografia da conferência (histórico preservado) e não altera a decisão
+    da Secretaria nem o status do pedido.
+    """
+    m = db.get(SolicitacaoMestre, mid)
+    if not m:
+        raise HTTPException(404, "Solicitação não encontrada.")
+    if m.status == "cancelado":
+        raise HTTPException(400, "Pedido cancelado não pode ter o laudo reconferido.")
+
+    arq, caminho_arq = obter_arquivo_laudo_disponivel(db, mid, m.laudo_arquivo_id)
+    if not arq:
+        raise HTTPException(409, "Este pedido não possui laudo anexado para reconferir.")
+    if not caminho_arq:
+        raise HTTPException(
+            409,
+            "O PDF do laudo não está disponível no storage do servidor; "
+            "solicite o reenvio ao laboratório.",
+        )
+
+    try:
+        conteudo = caminho_arq.read_bytes()
+    except OSError:
+        raise HTTPException(409, "Não foi possível ler o PDF do laudo no storage.")
+
+    paciente = db.get(Paciente, m.paciente_id)
+    if not paciente:
+        raise HTTPException(404, "Paciente vinculado à solicitação não encontrado.")
+
+    itens = list(db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == mid)).all())
+    sigtap_ids = [it.sigtap_id for it in itens]
+    procs = (
+        db.exec(
+            select(SigtapProcedimento).where(SigtapProcedimento.id.in_(sigtap_ids))
+        ).all()
+        if sigtap_ids
+        else []
+    )
+    procs_map = {p.id: p for p in procs}
+
+    res_conf = executar_conferencia_completa(conteudo, paciente, itens, procs_map)
+
+    conf_db = LabConferenciaAutomatica(
+        solicitacao_id=mid,
+        arquivo_id=arq.id or 0,
+        match_paciente_ok=res_conf["match_paciente_ok"],
+        paciente_criterio_match=res_conf["paciente_criterio_match"],
+        dados_paciente_encontrados_json=json.dumps(
+            res_conf["dados_paciente_encontrados"], ensure_ascii=False
+        ),
+        status_conferencia=res_conf["status_conferencia"],
+        exames_solicitados_json=json.dumps(
+            res_conf["exames_solicitados_match"], ensure_ascii=False
+        ),
+        exames_encontrados_json=json.dumps(res_conf["exames_encontrados"], ensure_ascii=False),
+        exames_faltantes_json=json.dumps(res_conf["exames_faltantes"], ensure_ascii=False),
+        exames_adicionais_json=json.dumps(res_conf["exames_adicionais"], ensure_ascii=False),
+        total_solicitados=res_conf["total_solicitados"],
+        total_encontrados=res_conf["total_encontrados"],
+        total_faltantes=res_conf["total_faltantes"],
+        total_adicionais=res_conf["total_adicionais"],
+        score_confianca=res_conf["score_confianca"],
+    )
+    db.add(conf_db)
+
+    usuario_nome = getattr(user, "nome", "") or getattr(user, "username", "") or "Auditoria"
+    ts = datetime.now().strftime("%d/%m/%Y %H:%M")
+    obs = (
+        f"[Laudo reconferido por {usuario_nome} em {ts}: "
+        f"{res_conf['total_encontrados']}/{res_conf['total_solicitados']} exames conferidos]"
+    )
+    m.observacao_laboratorio = (
+        f"{m.observacao_laboratorio} | {obs}" if m.observacao_laboratorio else obs
+    )
+    db.add(m)
+    db.commit()
+    db.refresh(conf_db)
+
+    return {
+        "ok": True,
+        "solicitacao_id": mid,
+        "conferencia_id": conf_db.id,
+        "match_paciente_ok": res_conf["match_paciente_ok"],
+        "status_conferencia": res_conf["status_conferencia"],
+        "exames_encontrados": res_conf["exames_encontrados"],
+        "exames_faltantes": res_conf["exames_faltantes"],
+        "exames_adicionais": res_conf["exames_adicionais"],
+        "total_solicitados": res_conf["total_solicitados"],
+        "total_encontrados": res_conf["total_encontrados"],
+        "total_faltantes": res_conf["total_faltantes"],
+        "total_adicionais": res_conf["total_adicionais"],
+        "score_confianca": res_conf["score_confianca"],
+        "requer_justificativa": res_conf["requer_justificativa"],
+        "mensagem": "Conferência refeita com o motor de match atual.",
+    }
+
+
 @router.post("/exames/auditoria-laudos/{mid}/decisao", response_model=dict)
 def decidir_auditoria_laudo(
     mid: int,

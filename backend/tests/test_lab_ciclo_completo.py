@@ -794,3 +794,102 @@ def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch
     db_session.refresh(mestre)
     assert mestre.status == "realizado"
     assert mestre.status_auditoria == "aprovado_secretaria"
+
+
+def test_reconferir_laudo_aplica_motor_atual_sem_alterar_status(
+    db_session, monkeypatch, tmp_path
+):
+    """O botão de reconferência atualiza faltantes/adicionais do PDF guardado."""
+    from app.api.v1.lab_fase6 import reconferir_laudo_armazenado
+    from app.models.lab_fase6 import LabConferenciaAutomatica, ItemSolic
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    hemograma = next(p for p in procs if "HEMOGRAMA" in p.descricao)
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[hemograma.id],
+        agendado_por="regulacao",
+        justificativa="Laudo com nomenclatura divergente",
+    )
+    mestre.status = "em_revisao_secretaria"
+    mestre.status_auditoria = "inconsistencia_detectada"
+    db_session.add(mestre)
+    db_session.commit()
+    db_session.refresh(mestre)
+    itens_antes = db_session.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == mestre.id)
+    ).all()
+    assert [i.sigtap_id for i in itens_antes] == [hemograma.id]
+
+    pasta = tmp_path / "2026-12"
+    pasta.mkdir(parents=True)
+    caminho = pasta / "laudo_SL_000003_abcdef123456.pdf"
+    caminho.write_bytes(_pdf_minimo("HEMOGRAMA COMPLETO - RESULTADO"))
+
+    arquivo = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema=caminho.name,
+        caminho_storage=str(caminho),
+        sha256_hash="d" * 64,
+        tamanho_bytes=caminho.stat().st_size,
+    )
+    db_session.add(arquivo)
+    db_session.commit()
+    db_session.refresh(arquivo)
+    mestre.laudo_arquivo_id = arquivo.id
+    db_session.add(mestre)
+
+    # Fotografia antiga, do motor anterior, marcando o exame como faltante.
+    antiga = LabConferenciaAutomatica(
+        solicitacao_id=mestre.id,
+        arquivo_id=arquivo.id,
+        match_paciente_ok=True,
+        status_conferencia="inconsistente",
+        exames_faltantes_json=json.dumps([hemograma.descricao]),
+        total_solicitados=1,
+        total_faltantes=1,
+    )
+    db_session.add(antiga)
+    db_session.commit()
+
+    class UsuarioAuditor:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Auditor da Secretaria"
+        telas = "lab,lab_auditoria_laudos"
+
+    resposta = reconferir_laudo_armazenado(
+        mid=mestre.id, db=db_session, user=UsuarioAuditor()
+    )
+
+    assert resposta["ok"] is True
+    assert resposta["exames_faltantes"] == []
+    assert resposta["total_encontrados"] == 1
+    assert "HEMOGRAMA" in resposta["exames_encontrados"][0]
+
+    db_session.refresh(mestre)
+    assert mestre.status == "em_revisao_secretaria"
+    assert "[Laudo reconferido" in mestre.observacao_laboratorio
+
+    conferencias = list(
+        db_session.exec(
+            select(LabConferenciaAutomatica)
+            .where(LabConferenciaAutomatica.solicitacao_id == mestre.id)
+            .order_by(LabConferenciaAutomatica.id)
+        ).all()
+    )
+    assert len(conferencias) == 2
+    assert json.loads(conferencias[-1].exames_faltantes_json) == []
+    assert json.loads(conferencias[0].exames_faltantes_json) == [hemograma.descricao]

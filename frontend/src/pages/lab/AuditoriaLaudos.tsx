@@ -22,11 +22,23 @@ import {
   labAbrirLaudoPdf,
   labFetchLaudoPdfBlob,
   labLaudoPdfUrl,
+  labReconferirLaudo,
   msgErroBlob,
   type LabAuditoriaItem,
+  type LabReconferencia,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useConfirm } from "../../components/ConfirmDialog";
+
+function resumoReconferencia(r: LabReconferencia): string {
+  const partes = [
+    `${r.total_encontrados}/${r.total_solicitados} exames conferidos no PDF`,
+  ];
+  if (r.total_faltantes) partes.push(`${r.total_faltantes} faltante(s)`);
+  if (r.total_adicionais) partes.push(`${r.total_adicionais} adicional(is)`);
+  if (!r.match_paciente_ok) partes.push("paciente não identificado");
+  return partes.join(", ");
+}
 
 export default function AuditoriaLaudos() {
   const { confirmar } = useConfirm();
@@ -47,6 +59,8 @@ export default function AuditoriaLaudos() {
   const [pdfTentativa, setPdfTentativa] = useState(0);
   const [parecerAuditor, setParecerAuditor] = useState("");
   const [processandoDecisao, setProcessandoDecisao] = useState(false);
+  const [reconferindoId, setReconferindoId] = useState<number | null>(null);
+  const [reprocessandoLote, setReprocessandoLote] = useState(false);
 
   useEffect(() => {
     let ativo = true;
@@ -177,6 +191,80 @@ export default function AuditoriaLaudos() {
     }
   }
 
+  async function reconferirLaudo(item: LabAuditoriaItem) {
+    if (reconferindoId || reprocessandoLote) return;
+    setReconferindoId(item.solicitacao_id);
+    setErro("");
+    setOk("");
+    try {
+      const r = await labReconferirLaudo(item.solicitacao_id);
+      setOk(
+        `Laudo #${item.solicitacao_id} reconferido: ${resumoReconferencia(r)}.`
+      );
+      const atualizado = {
+        ...item,
+        conferencia_id: r.conferencia_id,
+        match_paciente_ok: r.match_paciente_ok,
+        exames_encontrados: r.exames_encontrados,
+        exames_faltantes: r.exames_faltantes,
+        exames_adicionais: r.exames_adicionais,
+      };
+      setLista((prev) =>
+        prev.map((x) =>
+          x.solicitacao_id === item.solicitacao_id ? atualizado : x
+        )
+      );
+      if (itemSelecionado?.solicitacao_id === item.solicitacao_id) {
+        setItemSelecionado(atualizado);
+      }
+    } catch (e: any) {
+      setErro(
+        e?.response?.data?.detail ||
+          `Não foi possível reconferir o laudo #${item.solicitacao_id}.`
+      );
+    } finally {
+      setReconferindoId(null);
+    }
+  }
+
+  async function reconferirFila() {
+    if (reprocessandoLote || reconferindoId || listaFiltrada.length === 0) return;
+    const conf = await confirmar({
+      titulo: "Reconferir laudos da fila",
+      descricao: `O sistema vai reler o PDF já armazenado de ${listaFiltrada.length} pedido(s) com o motor de conferência atual. A decisão da Secretaria não é alterada; apenas as listas de exames encontrados, faltantes e adicionais são atualizadas.`,
+      textoConfirmar: "Reconferir laudos",
+      variante: "primary",
+    });
+    if (!conf) return;
+
+    setReprocessandoLote(true);
+    setErro("");
+    setOk("");
+    let sucesso = 0;
+    const falhas: string[] = [];
+    for (const item of listaFiltrada) {
+      try {
+        await labReconferirLaudo(item.solicitacao_id);
+        sucesso += 1;
+      } catch (e: any) {
+        const motivo = e?.response?.data?.detail || "erro ao reconferir";
+        falhas.push(`#${item.solicitacao_id} (${motivo})`);
+      }
+    }
+    setReprocessandoLote(false);
+    await carregar();
+    setOk(
+      `${sucesso} laudo(s) reconferido(s) com o motor atual${sucesso === 1 ? "" : "s"}.`
+    );
+    if (falhas.length) {
+      setErro(
+        `${falhas.length} laudo(s) não puderam ser reconferidos: ${falhas
+          .slice(0, 4)
+          .join("; ")}${falhas.length > 4 ? "…" : ""}`
+      );
+    }
+  }
+
   return (
     <div className="space-y-5">
       {/* Cabeçalho */}
@@ -203,6 +291,18 @@ export default function AuditoriaLaudos() {
             <ShieldAlert className="h-3.5 w-3.5 text-amber-600" />
             Contestações e Ajustes de Exames
           </Link>
+          <Button
+            type="button"
+            onClick={() => void reconferirFila()}
+            disabled={reprocessandoLote || listaFiltrada.length === 0}
+            title="Relê os PDFs já armazenados com o motor de conferência atual"
+            className="border border-teal/40 bg-teal/10 text-teal hover:bg-teal/20 text-xs flex items-center gap-1.5 !h-9 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${reprocessandoLote ? "animate-spin" : ""}`}
+            />
+            {reprocessandoLote ? "Reconferindo..." : "Reconferir laudos da fila"}
+          </Button>
           <Button
             type="button"
             onClick={() => carregar()}
@@ -386,6 +486,31 @@ export default function AuditoriaLaudos() {
                       <Eye className="h-4 w-4" /> Auditar Laudo & Decidir
                     </Button>
 
+                    <Button
+                      type="button"
+                      onClick={() => void reconferirLaudo(item)}
+                      disabled={
+                        reconferindoId !== null ||
+                        reprocessandoLote ||
+                        item.arquivo_disponivel === false
+                      }
+                      title={
+                        item.arquivo_disponivel === false
+                          ? "PDF indisponível: não há como reconferir sem o arquivo."
+                          : "Relê o PDF com o motor de conferência atual"
+                      }
+                      className="!h-9 text-xs border border-teal/40 bg-teal/10 text-teal hover:bg-teal/20 font-semibold flex items-center gap-1.5 w-full sm:w-auto disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          reconferindoId === item.solicitacao_id ? "animate-spin" : ""
+                        }`}
+                      />
+                      {reconferindoId === item.solicitacao_id
+                        ? "Reconferindo..."
+                        : "Reconferir laudo"}
+                    </Button>
+
                     {item.arquivo_disponivel === false ? (
                       <span className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 w-full sm:w-auto">
                         <AlertCircle className="h-3.5 w-3.5" /> PDF indisponível
@@ -486,9 +611,31 @@ export default function AuditoriaLaudos() {
 
                 {/* Exames Solicitados vs Faltantes vs Adicionais */}
                 <div className="space-y-2">
-                  <p className="font-bold text-[11px] uppercase text-sus-900/70">
-                    Conferência de Exames
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold text-[11px] uppercase text-sus-900/70">
+                      Conferência de Exames
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void reconferirLaudo(itemSelecionado)}
+                      disabled={
+                        reconferindoId !== null ||
+                        reprocessandoLote ||
+                        itemSelecionado.arquivo_disponivel === false
+                      }
+                      title="Relê o PDF com o motor de conferência atual"
+                      className="inline-flex items-center gap-1 rounded-lg border border-teal/40 bg-teal/10 px-2 py-1 text-[10px] font-bold text-teal hover:bg-teal/20 disabled:opacity-40"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${
+                          reconferindoId === itemSelecionado.solicitacao_id
+                            ? "animate-spin"
+                            : ""
+                        }`}
+                      />
+                      Reconferir
+                    </button>
+                  </div>
 
                   <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                     {/* Faltantes */}

@@ -4206,6 +4206,29 @@ export const labAuditoriaLaudoDecidir = (
 ): Promise<{ ok: boolean; novo_status: string; mensagem: string }> =>
   api.post(`/api/exames/auditoria-laudos/${mid}/decisao`, payload).then((r) => r.data);
 
+export type LabReconferencia = {
+  ok: boolean;
+  solicitacao_id: number;
+  conferencia_id: number | null;
+  match_paciente_ok: boolean;
+  status_conferencia: string;
+  exames_encontrados: string[];
+  exames_faltantes: string[];
+  exames_adicionais: string[];
+  total_solicitados: number;
+  total_encontrados: number;
+  total_faltantes: number;
+  total_adicionais: number;
+  score_confianca: number;
+  requer_justificativa: boolean;
+  mensagem: string;
+};
+
+export const labReconferirLaudo = (mid: number): Promise<LabReconferencia> =>
+  api
+    .post<LabReconferencia>(`/api/exames/auditoria-laudos/${mid}/reconferir`)
+    .then((r) => r.data);
+
 export type AuditItemDet = {
   id: number;
   sigtap_id: number;
