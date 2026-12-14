@@ -14,6 +14,7 @@ import logging
 import re
 import subprocess
 import unicodedata
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -271,85 +272,425 @@ def verificar_match_paciente(texto_pdf: str, paciente: Paciente) -> tuple[bool, 
 # 3. CONFERÊNCIA DE EXAMES (SOLICITADOS VS LAUDO)
 # ==============================================================================
 
-# Dicionário de sinônimos e palavras-chave clínicas para exames laboratoriais frequentes
-SINONIMOS_EXAMES_LAB: dict[str, list[str]] = {
-    # Hematologia
-    "HEMOGRAMA": ["HEMOGRAMA", "ERITROGRAMA", "LEUCOGRAMA", "PLAQUETAS", "GLOBULOS VERMELHOS", "GLOBULOS BRANCOS", "SERIE VERMELHA", "SERIE BRANCA"],
-    "PLAQUETAS": ["PLAQUETAS", "CONTAGEM DE PLAQUETAS", "TROMBOCITOS"],
-    "VHS": ["VHS", "VELOCIDADE DE HEMOSSEDIMENTACAO", "VELOCIDADE DE SEDIMENTACAO"],
-    "COAGULOGRAMA": ["COAGULOGRAMA", "TEMPO DE PROTROMBINA", "TAP", "TTPA", "INR", "TEMPO DE TROMBOPLASTINA"],
-    "GRUPO SANGUINEO": ["GRUPO SANGUINEO", "FATOR RH", "TIPAGEM SANGUINEA", "ABO"],
+@dataclass(frozen=True)
+class ConceitoExame:
+    """Um exame reconhecível por vários nomes no pedido e no laudo.
 
-    # Bioquímica Básica
-    "GLICOSE": ["GLICOSE", "GLICEMIA", "GLICOSE DE JEJUM", "GLICEMIA DE JEJUM", "GLICOSE BASAL", "DOSAGEM DE GLICOSE"],
-    "HEMOGLOBINA GLICADA": ["HEMOGLOBINA GLICADA", "HB A1C", "HBA1C", "GLICO-HEMOGLOBINA", "A1C"],
-    "UREIA": ["UREIA", "DOSAGEM DE UREIA", "UREIA SERICA"],
-    "CREATININA": ["CREATININA", "DOSAGEM DE CREATININA", "CREATININA SERICA", "CLEARANCE DE CREATININA"],
-    "ACIDO URICO": ["ACIDO URICO", "URICEMIA", "DOSAGEM DE ACIDO URICO"],
-    "COLESTEROL TOTAL": ["COLESTEROL TOTAL", "COLESTEROL - TOTAL", "DOSAGEM DE COLESTEROL TOTAL"],
-    "COLESTEROL HDL": ["HDL", "COLESTEROL HDL", "HDL COLESTEROL", "LIPOPROTEINA DE ALTA DENSIDADE"],
-    "COLESTEROL LDL": ["LDL", "COLESTEROL LDL", "LDL COLESTEROL", "LIPOPROTEINA DE BAIXA DENSIDADE"],
-    "TRIGLICERIDEOS": ["TRIGLICERIDEOS", "TRIGLICERIDES", "TRIGLICERIDIOS", "DOSAGEM DE TRIGLICERIDEOS"],
-    "LIPIDOGRAMA": ["LIPIDOGRAMA", "PERFIL LIPIDICO", "COLESTEROL TOTAL", "TRIGLICERIDEOS", "HDL", "LDL"],
+    ``descricoes`` são trechos que identificam o procedimento na descrição
+    SIGTAP; ``termos_laudo`` são os títulos/termos usados pelos laboratórios.
+    ``qualificadores`` resolve sorologias com classes IGG/IGM: o termo do
+    laudo só conta quando a classe pedida aparece próxima a ele.
+    """
 
-    # Hepático / Enzimas
-    "TGO": ["TGO", "AST", "TRANSAMINASE GLUTAMICO OXALACETICA", "ASPARTATO AMINOTRANSFERASE"],
-    "TGP": ["TGP", "ALT", "TRANSAMINASE GLUTAMICO PIRUVICA", "ALANINA AMINOTRANSFERASE"],
-    "GAMA GT": ["GAMA GT", "GGT", "GAMA-GLUTAMILTRANSFERASE", "GAMA GLUTAMIL"],
-    "FOSFATASE ALCALINA": ["FOSFATASE ALCALINA", "FA"],
-    "BILIRRUBINAS": ["BILIRRUBINAS", "BILIRRUBINA TOTAL", "BILIRRUBINA DIRETA", "BILIRRUBINA INDIRETA"],
-
-    # Urina e Fezes
-    "URINA": ["URINA", "EAS", "URINA TIPO 1", "URINA I", "SUMARIO DE URINA", "ELEMENTOS ANORMAIS", "SEDIMENTOSCOPIA"],
-    "UROCULTURA": ["UROCULTURA", "CULTURA DE URINA", "ANTIBIOGRAMA"],
-    "PARASITOLOGICO": ["PARASITOLOGICO", "EPF", "EXAME PARASITOLOGICO DE FEZES", "PESQUISA DE PARASITAS"],
-    "SANGUE OCULTO": ["SANGUE OCULTO", "PESQUISA DE SANGUE OCULTO"],
-
-    # Hormônios e Imunologia
-    "TSH": ["TSH", "HORMONIO TIREOESTIMULANTE", "TIREOTROFINA", "TIREOTROPINA"],
-    "T4 LIVRE": ["T4 LIVRE", "TIROXINA LIVRE"],
-    "PSA": ["PSA", "ANTIGENO PROSTATICO ESPECIFICO", "PSA TOTAL", "PSA LIVRE"],
-    "VITAMINA D": ["VITAMINA D", "25-HIDROXIVITAMINA D", "25 OH VITAMINA D", "CALCIDIOL"],
-    "VITAMINA B12": ["VITAMINA B12", "CIANOCOBALAMINA", "COBALAMINA"],
-    "FERRITINA": ["FERRITINA", "FERRITINA SERICA"],
-    "FERRO SERICO": ["FERRO SERICO", "DOSAGEM DE FERRO"],
-    "SOROLOGIA": ["SOROLOGIA", "HIV", "VDRL", "SIFILIS", "HEPATITE B", "HEPATITE C", "HBSAG", "ANTI-HCV", "TOXOPLASMOSE"],
-}
-
-# Lista de exames de rastreio de adição/particular não solicitados
-CATALOGO_EXAMES_RASTREIO: dict[str, str] = {
-    "VITAMINA D": "DOSAGEM DE VITAMINA D / 25-OH",
-    "VITAMINA B12": "DOSAGEM DE VITAMINA B12",
-    "FERRITINA": "DOSAGEM DE FERRITINA",
-    "PSA": "DOSAGEM DE ANTÍGENO PROSTÁTICO ESPECÍFICO (PSA)",
-    "HEMOGLOBINA GLICADA": "DOSAGEM DE HEMOGLOBINA GLICADA (HBA1C)",
-    "ACIDO URICO": "DOSAGEM DE ÁCIDO ÚRICO",
-    "TGO": "TRANSAMINASE TGO / AST",
-    "TGP": "TRANSAMINASE TGP / ALT",
-    "GAMA GT": "GAMA GLUTAMILTRANSFERASE (GGT)",
-    "TSH": "DOSAGEM DE TSH",
-    "T4 LIVRE": "DOSAGEM DE T4 LIVRE",
-    "COAGULOGRAMA": "COAGULOGRAMA COMPLETO",
-    "HIV": "SOROLOGIA HIV",
-    "VDRL": "TESTE NÃO TREPONÊMICO VDRL",
-}
+    chave: str
+    descricoes: tuple[str, ...]
+    termos_laudo: tuple[str, ...]
+    qualificadores: tuple[str, ...] = ()
+    rotulo_adicional: str | None = None
 
 
-def _encontrar_sinonimos_para_descricao(descricao: str) -> list[str]:
-    desc_norm = normalizar_texto(descricao)
-    termos = [desc_norm]
+# Catálogo de conceitos clínicos construído a partir das nomenclaturas reais
+# dos laudos (Labcon e Hermes Pardini/Ferreira e Oliveira) e do SIGTAP.
+CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
+    # ------------------------------------------------------------------
+    # Hematologia / coagulação / tipagem
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "HEMOGRAMA",
+        ("HEMOGRAMA", "ERITROGRAMA", "LEUCOGRAMA", "SERIE VERMELHA", "SERIE BRANCA"),
+        ("HEMOGRAMA", "ERITROGRAMA", "LEUCOGRAMA", "SERIE VERMELHA", "SERIE BRANCA"),
+    ),
+    ConceitoExame(
+        "PLAQUETAS",
+        ("CONTAGEM DE PLAQUETAS",),
+        ("CONTAGEM DE PLAQUETAS", "PLAQUETAS", "TROMBOCITOS"),
+    ),
+    ConceitoExame(
+        "VHS",
+        ("VHS", "HEMOSSEDIMENTACAO", "VELOCIDADE DE SEDIMENTACAO"),
+        ("VHS", "HEMOSSEDIMENTACAO", "VELOCIDADE DE SEDIMENTACAO"),
+    ),
+    ConceitoExame(
+        "TAP",
+        ("TEMPO E ATIVIDADE DA PROTROMBINA", "TEMPO DE PROTROMBINA", "TAP"),
+        ("TAP", "TEMPO DE PROTROMBINA", "ATIVIDADE DA PROTROMBINA"),
+    ),
+    ConceitoExame(
+        "TTPA",
+        ("TROMBOPLASTINA", "TTP ATIVADA", "TTPA"),
+        ("TTPA", "TTP", "TROMBOPLASTINA"),
+    ),
+    ConceitoExame(
+        "COAGULOGRAMA",
+        ("COAGULOGRAMA",),
+        ("COAGULOGRAMA",),
+        rotulo_adicional="COAGULOGRAMA COMPLETO",
+    ),
+    ConceitoExame(
+        "GRUPO_ABO",
+        ("GRUPO ABO", "GRUPO SANGUINEO", "TIPAGEM SANGUINEA", "ABO"),
+        ("GRUPO ABO", "GRUPO SANGUINEO", "TIPAGEM SANGUINEA", "ABO"),
+    ),
+    ConceitoExame(
+        "FATOR_RH",
+        ("FATOR RH", "FATOR RHO", "RH D"),
+        ("FATOR RH", "FATOR RHO", "RH D"),
+    ),
+    # ------------------------------------------------------------------
+    # Bioquímica básica / lipídios
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "GLICOSE",
+        ("GLICOSE", "GLICEMIA"),
+        ("GLICOSE", "GLICEMIA"),
+    ),
+    ConceitoExame(
+        "CURVA_GLICEMICA",
+        ("CURVA GLICEMICA",),
+        ("CURVA GLICEMICA", "GLICOSE 1", "GLICOSE 2", "GLICEMIA 1", "GLICEMIA 2"),
+    ),
+    ConceitoExame(
+        "HBA1C",
+        ("HEMOGLOBINA GLICOSILADA", "HEMOGLOBINA GLICADA", "GLICO-HEMOGLOBINA", "HBA1C"),
+        ("HEMOGLOBINA GLICOSILADA", "HEMOGLOBINA GLICADA", "GLICO-HEMOGLOBINA", "HBA1C"),
+        rotulo_adicional="DOSAGEM DE HEMOGLOBINA GLICADA (HBA1C)",
+    ),
+    ConceitoExame(
+        "UREIA",
+        ("UREIA",),
+        ("UREIA",),
+    ),
+    ConceitoExame(
+        "CREATININA",
+        ("CREATININA",),
+        ("CREATININA",),
+    ),
+    ConceitoExame(
+        "ACIDO_URICO",
+        ("ACIDO URICO", "URICEMIA"),
+        ("ACIDO URICO", "URICEMIA"),
+        rotulo_adicional="DOSAGEM DE ÁCIDO ÚRICO",
+    ),
+    ConceitoExame(
+        "COLESTEROL_TOTAL",
+        ("COLESTEROL TOTAL",),
+        ("COLESTEROL TOTAL", "COLESTEROL - TOTAL"),
+    ),
+    ConceitoExame(
+        "COLESTEROL_HDL",
+        ("COLESTEROL HDL", "HDL COLESTEROL", "LIPOPROTEINA DE ALTA DENSIDADE"),
+        ("COLESTEROL HDL", "HDL - COLESTEROL", "HDL COLESTEROL", "LIPOPROTEINA DE ALTA DENSIDADE"),
+    ),
+    ConceitoExame(
+        "COLESTEROL_LDL",
+        ("COLESTEROL LDL", "LDL COLESTEROL", "LIPOPROTEINA DE BAIXA DENSIDADE"),
+        ("COLESTEROL LDL", "LDL - COLESTEROL", "LDL COLESTEROL", "LIPOPROTEINA DE BAIXA DENSIDADE"),
+    ),
+    ConceitoExame(
+        "TRIGLICERIDEOS",
+        ("TRIGLICERIDEOS", "TRIGLICERIDES", "TRIGLICERIDIOS"),
+        ("TRIGLICERIDEOS", "TRIGLICERIDES", "TRIGLICERIDIOS"),
+    ),
+    ConceitoExame(
+        "LIPIDOGRAMA",
+        ("LIPIDOGRAMA", "PERFIL LIPIDICO"),
+        ("LIPIDOGRAMA", "PERFIL LIPIDICO"),
+    ),
+    # ------------------------------------------------------------------
+    # Enzimas hepáticas / bilirrubinas
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "TGO",
+        ("TRANSAMINASE GLUTAMICO-OXALACETICA", "TRANSAMINASE GLUTAMICO OXALACETICA", "OXALOACETICA", "TGO", "ASPARTATO AMINOTRANSFERASE"),
+        ("TGO", "AST", "OXALOACETICA", "ASPARTATO AMINOTRANSFERASE"),
+        rotulo_adicional="TRANSAMINASE TGO / AST",
+    ),
+    ConceitoExame(
+        "TGP",
+        ("TRANSAMINASE GLUTAMICO-PIRUVICA", "TRANSAMINASE GLUTAMICO PIRUVICA", "PIRUVICA", "TGP", "ALANINA AMINOTRANSFERASE"),
+        ("TGP", "ALT", "PIRUVICA", "ALANINA AMINOTRANSFERASE"),
+        rotulo_adicional="TRANSAMINASE TGP / ALT",
+    ),
+    ConceitoExame(
+        "GGT",
+        ("GAMA-GLUTAMIL", "GAMA GLUTAMIL", "GAMA GT", "GGT"),
+        ("GGT", "GAMA-GLUTAMILTRANSFERASE", "GAMA GLUTAMIL TRANSFERASE", "GAMA GLUTAMIL TRANSPEPTIDASE"),
+        rotulo_adicional="GAMA GLUTAMILTRANSFERASE (GGT)",
+    ),
+    ConceitoExame(
+        "FOSFATASE_ALCALINA",
+        ("FOSFATASE ALCALINA",),
+        ("FOSFATASE ALCALINA",),
+    ),
+    ConceitoExame(
+        "BILIRRUBINA",
+        ("BILIRRUBINA",),
+        ("BILIRRUBINA TOTAL", "BILIRRUBINA DIRETA", "BILIRRUBINA INDIRETA"),
+    ),
+    # ------------------------------------------------------------------
+    # Urina / fezes / proteínas
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "URINA_EAS",
+        ("ANALISE DE CARACTERES FISICOS", "ELEMENTOS E SEDIMENTO", "URINA ROTINA", "URINA TIPO", "SUMARIO DE URINA", "EAS"),
+        ("URINA ROTINA", "EAS", "URINA TIPO I", "URINA TIPO 1", "URINA TIPO", "ELEMENTOS ANORMAIS", "SEDIMENTOSCOPIA"),
+    ),
+    ConceitoExame(
+        "UROCULTURA",
+        ("CULTURA DE BACTERIAS", "CULTURA DE URINA", "UROCULTURA"),
+        ("UROCULTURA", "CULTURA DE URINA", "CULTURA DE BACTERIAS"),
+    ),
+    ConceitoExame(
+        "ANTIBIOGRAMA",
+        ("ANTIBIOGRAMA",),
+        ("ANTIBIOGRAMA",),
+    ),
+    ConceitoExame(
+        "PARASITOLOGICO",
+        ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
+        ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
+    ),
+    ConceitoExame(
+        "SANGUE_OCULTO",
+        ("SANGUE OCULTO",),
+        ("SANGUE OCULTO",),
+    ),
+    ConceitoExame(
+        "PROTEINAS_URINA_24H",
+        ("PROTEINAS URINA", "PROTEINURIA", "PROTEINAS DE 24", "URINA DE 24 HORAS"),
+        ("PROTEINURIA", "PROTEINAS - DOSAGEM", "PROTEINAS 24 HORAS", "URINA DE 24 HORAS"),
+    ),
+    ConceitoExame(
+        "PROTEINAS_TOTAIS",
+        ("PROTEINAS TOTAIS",),
+        ("PROTEINAS TOTAIS", "PROTEINA TOTAL"),
+    ),
+    ConceitoExame(
+        "ELETROFORESE_HB",
+        ("ELETROFORESE DE HEMOGLOBINA",),
+        ("ELETROFORESE DE HEMOGLOBINA",),
+    ),
+    ConceitoExame(
+        "ELETROFORESE_PROTEINAS",
+        ("ELETROFORESE DE PROTEINAS",),
+        ("ELETROFORESE DE PROTEINAS",),
+    ),
+    # ------------------------------------------------------------------
+    # Hormônios / vitaminas / minerais
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "TSH",
+        ("TIREOESTIMULANTE", "TIREOTROFINA", "TSH"),
+        ("TSH", "TIREOESTIMULANTE", "TIREOTROFINA", "HORMONIO TIREOESTIMULANTE"),
+        rotulo_adicional="DOSAGEM DE TSH",
+    ),
+    ConceitoExame(
+        "T4_LIVRE",
+        ("TIROXINA LIVRE", "T4 LIVRE"),
+        ("T4 LIVRE", "TIROXINA LIVRE"),
+        rotulo_adicional="DOSAGEM DE T4 LIVRE",
+    ),
+    ConceitoExame(
+        "PSA",
+        ("PSA", "ANTIGENO PROSTATICO ESPECIFICO"),
+        ("PSA", "ANTIGENO PROSTATICO ESPECIFICO"),
+        rotulo_adicional="DOSAGEM DE ANTÍGENO PROSTÁTICO ESPECÍFICO (PSA)",
+    ),
+    ConceitoExame(
+        "VITAMINA_D",
+        ("VITAMINA D", "25-HIDROXIVITAMINA D", "25 HIDROXI", "HIDROXIVITAMINA", "CALCIDIOL"),
+        ("VITAMINA D", "25-HIDROXIVITAMINA D", "25 HIDROXI", "HIDROXIVITAMINA", "CALCIDIOL"),
+        rotulo_adicional="DOSAGEM DE VITAMINA D / 25-OH",
+    ),
+    ConceitoExame(
+        "VITAMINA_B12",
+        ("VITAMINA B12", "CIANOCOBALAMINA"),
+        ("VITAMINA B12", "CIANOCOBALAMINA"),
+        rotulo_adicional="DOSAGEM DE VITAMINA B12",
+    ),
+    ConceitoExame(
+        "FERRITINA",
+        ("FERRITINA",),
+        ("FERRITINA",),
+        rotulo_adicional="DOSAGEM DE FERRITINA",
+    ),
+    ConceitoExame(
+        "FERRO_SERICO",
+        ("FERRO SERICO", "DOSAGEM DE FERRO"),
+        ("FERRO SERICO", "DOSAGEM DE FERRO"),
+    ),
+    ConceitoExame(
+        "CALCIO",
+        ("CALCIO",),
+        ("CALCIO",),
+    ),
+    ConceitoExame(
+        "POTASSIO",
+        ("POTASSIO",),
+        ("POTASSIO",),
+    ),
+    ConceitoExame(
+        "SODIO",
+        ("SODIO",),
+        ("SODIO",),
+    ),
+    ConceitoExame(
+        "MAGNESIO",
+        ("MAGNESIO",),
+        ("MAGNESIO",),
+    ),
+    # ------------------------------------------------------------------
+    # Sorologias / imunologia
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "VDRL",
+        ("VDRL", "SIFILIS", "TREPONEMICO"),
+        ("VDRL", "LUES", "SIFILIS"),
+        rotulo_adicional="TESTE NÃO TREPONÊMICO VDRL",
+    ),
+    ConceitoExame(
+        "HIV",
+        ("HIV",),
+        ("HIV", "ANTI-HIV"),
+        rotulo_adicional="SOROLOGIA HIV",
+    ),
+    ConceitoExame(
+        "HEPATITE_B",
+        ("HEPATITE B", "HBSAG", "ANTI-HBS"),
+        ("HEPATITE B", "HBSAG", "ANTI-HBS"),
+    ),
+    ConceitoExame(
+        "HEPATITE_C",
+        ("HEPATITE C", "ANTI-HCV", "HCV"),
+        ("HEPATITE C", "ANTI-HCV"),
+    ),
+    ConceitoExame(
+        "TOXOPLASMOSE",
+        ("TOXOPLASMA", "TOXOPLASMOSE"),
+        ("TOXOPLASMOSE",),
+        qualificadores=("IGG", "IGM"),
+    ),
+    ConceitoExame(
+        "CITOMEGALOVIRUS",
+        ("CITOMEGALOVIRUS",),
+        ("CITOMEGALOVIRUS",),
+        qualificadores=("IGG", "IGM"),
+    ),
+    ConceitoExame(
+        "HTLV",
+        ("HTLV",),
+        ("HTLV",),
+    ),
+    ConceitoExame(
+        "COOMBS",
+        ("ANTIGLOBULINA HUMANA", "COOMBS"),
+        ("COOMBS INDIRETO", "COOMBS", "ANTIGLOBULINA HUMANA", "ANTICORPOS IRREGULARES"),
+    ),
+)
 
-    # Quebra palavras principais
-    for chave, variantes in SINONIMOS_EXAMES_LAB.items():
-        if chave in desc_norm:
-            termos.extend(variantes)
 
-    # Limpeza de prefixos "DOSAGEM DE", "DETERMINACAO DE", etc.
-    limpo = re.sub(r"^(DOSAGEM DE|DETERMINACAO DE|PESQUISA DE|TESTE DE|EXAME DE)\s+", "", desc_norm)
+_PREFIXOS_DESCRICAO = (
+    "PESQUISA LABORATORIAL DE ANTICORPOS ",
+    "DETERMINACAO DIRETA E REVERSA DE ",
+    "PESQUISA LABORATORIAL DE ",
+    "DETERMINACAO DE ",
+    "PESQUISA DE ",
+    "TESTE INDIRETO DE ",
+    "TESTE DE ",
+    "EXAME DE ",
+    "ANALISE DE ",
+    "CONTAGEM DE ",
+    "DOSAGEM DE ",
+)
+
+
+def _conceitos_da_descricao(desc_norm: str) -> list[tuple[ConceitoExame, str | None]]:
+    """Relaciona a descrição SIGTAP aos conceitos clínicos que ela representa."""
+    achados: list[tuple[ConceitoExame, str | None]] = []
+    for conceito in CONCEITOS_EXAMES_LAB:
+        if not any(fragmento in desc_norm for fragmento in conceito.descricoes):
+            continue
+
+        qualificador: str | None = None
+        if conceito.qualificadores:
+            qualificador = next(
+                (
+                    q
+                    for q in conceito.qualificadores
+                    if re.search(r"\b" + re.escape(q) + r"\b", desc_norm)
+                ),
+                None,
+            )
+            if not qualificador:
+                # Sem IGG/IGM explícito não há como diferenciar as sorologias.
+                continue
+        achados.append((conceito, qualificador))
+    return achados
+
+
+def _termo_presente_no_laudo(
+    texto_norm: str,
+    conceito: ConceitoExame,
+    qualificador: str | None = None,
+) -> str | None:
+    """Procura o termo do conceito no laudo, respeitando o qualificador IGG/IGM."""
+    for termo in conceito.termos_laudo:
+        padrao = r"\b" + re.escape(termo) + r"\b"
+        for achado in re.finditer(padrao, texto_norm):
+            if not conceito.qualificadores or not qualificador:
+                return termo
+            janela = texto_norm[max(0, achado.start() - 40) : achado.end() + 100]
+            if re.search(r"\b" + re.escape(qualificador) + r"\b", janela):
+                return termo
+    return None
+
+
+def _variantes_literais(desc_norm: str) -> list[str]:
+    """Fallback para descrições ainda não mapeadas no catálogo de conceitos."""
+    variantes = [desc_norm]
+
+    limpo = desc_norm
+    for prefixo in _PREFIXOS_DESCRICAO:
+        if limpo.startswith(prefixo):
+            limpo = limpo[len(prefixo) :].strip()
+            break
     if limpo and limpo != desc_norm:
-        termos.append(limpo)
+        variantes.append(limpo)
 
-    return list(dict.fromkeys(termos))
+    sem_parenteses = re.sub(r"\s*\([^)]*\)", "", desc_norm).strip()
+    if sem_parenteses and sem_parenteses not in variantes:
+        variantes.append(sem_parenteses)
+
+    return list(dict.fromkeys(v for v in variantes if v))
+
+
+def _termo_com_contexto_de_resultado(
+    texto_norm: str, conceito: ConceitoExame
+) -> bool:
+    """Confirma que o exame aparece no laudo como resultado, não só em nota.
+
+    Percorre todas as ocorrências do termo (não apenas a primeira) e aceita
+    quando alguma delas está próxima de elementos típicos de um resultado
+    laboratorial (título do exame, método, material, valores de referência).
+    """
+    marcadores = (
+        "RESULTADO",
+        "VALOR DE REFERENCIA",
+        "VALORES DE REFERENCIA",
+        "VALORES REFERENCIAIS",
+        "METODO",
+        "CONCENTRACAO",
+        "VR",
+    )
+    for termo in conceito.termos_laudo:
+        padrao = r"\b" + re.escape(termo) + r"\b"
+        for achado in re.finditer(padrao, texto_norm):
+            contexto = texto_norm[
+                max(0, achado.start() - 60) : min(len(texto_norm), achado.end() + 300)
+            ]
+            if any(marcador in contexto for marcador in marcadores):
+                return True
+    return False
 
 
 def verificar_procedimentos_laudo(
@@ -369,18 +710,30 @@ def verificar_procedimentos_laudo(
         proc = procs_map.get(item.sigtap_id)
         desc = proc.descricao if proc else f"Procedimento #{item.sigtap_id}"
         cod = proc.codigo if proc else ""
+        desc_norm = normalizar_texto(desc)
 
-        candidatos = _encontrar_sinonimos_para_descricao(desc)
+        conceitos = _conceitos_da_descricao(desc_norm)
+        # Mesmo que o exame não seja localizado, se ele foi pedido não pode ser
+        # classificado como "adicional/particular" no laudo.
+        for conceito, _ in conceitos:
+            chaves_solicitadas_detectadas.add(conceito.chave)
+
         encontrado = False
-        termo_achado = None
+        termo_achado: str | None = None
 
-        for c in candidatos:
-            # Procura o termo como palavra/frase delimitada
-            padrao = r"\b" + re.escape(c) + r"\b"
-            if re.search(padrao, texto_norm):
+        for conceito, qualificador in conceitos:
+            termo_achado = _termo_presente_no_laudo(texto_norm, conceito, qualificador)
+            if termo_achado:
                 encontrado = True
-                termo_achado = c
                 break
+
+        # Fallback: descrição literal (compatível com nomes ainda não catalogados)
+        if not encontrado:
+            for candidato in _variantes_literais(desc_norm):
+                if re.search(r"\b" + re.escape(candidato) + r"\b", texto_norm):
+                    encontrado = True
+                    termo_achado = candidato
+                    break
 
         # Tenta também pelo código SIGTAP explícito (ex: 02.02.01.012-0 ou 0202010120)
         if not encontrado and cod:
@@ -391,10 +744,6 @@ def verificar_procedimentos_laudo(
 
         if encontrado:
             exames_encontrados.append(desc)
-            # Guarda chaves conhecidas para não marcar falsos exames adicionais
-            for chave in SINONIMOS_EXAMES_LAB:
-                if chave in normalizar_texto(desc):
-                    chaves_solicitadas_detectadas.add(chave)
         else:
             exames_faltantes.append(desc)
 
@@ -407,25 +756,13 @@ def verificar_procedimentos_laudo(
 
     # Detecção de exames adicionais / procedimentos particulares misturados
     exames_adicionais: list[str] = []
-    for chave, rotulo in CATALOGO_EXAMES_RASTREIO.items():
-        if chave in chaves_solicitadas_detectadas:
+    for conceito in CONCEITOS_EXAMES_LAB:
+        if not conceito.rotulo_adicional:
             continue
-        # Se nenhuma variante do exame foi solicitada, mas aparece no PDF como título de exame
-        variantes = SINONIMOS_EXAMES_LAB.get(chave, [chave])
-        presente_no_laudo = False
-        for v in variantes:
-            padrao = r"\b" + re.escape(v) + r"\b"
-            # Exige que apareça associado a palavras típicas de resultado (ex: resultado, valor de referencia, metodo)
-            if re.search(padrao, texto_norm):
-                # Checagem de contexto para evitar falso positivo em notas de rodapé
-                idx = texto_norm.find(v)
-                contexto = texto_norm[max(0, idx - 50) : min(len(texto_norm), idx + 250)]
-                if any(ind in contexto for ind in ["RESULTADO", "VALOR DE REFERENCIA", "METODO", "VR:", "CONCENTRACAO"]):
-                    presente_no_laudo = True
-                    break
-
-        if presente_no_laudo:
-            exames_adicionais.append(rotulo)
+        if conceito.chave in chaves_solicitadas_detectadas:
+            continue
+        if _termo_com_contexto_de_resultado(texto_norm, conceito):
+            exames_adicionais.append(conceito.rotulo_adicional)
 
     total_solic = len(itens_solicitados)
     total_enc = len(exames_encontrados)
