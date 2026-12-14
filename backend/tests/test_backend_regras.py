@@ -831,13 +831,32 @@ def test_etapa2_seguranca_regras_servidor(session):
         permite_retroativo=True,
         is_superuser=False,
     )
+    # Com o lançamento retroativo liberado, a presença pode ser corrigida
+    # depois da viagem (quem gerencia a frota informa o que aconteceu).
+    confirmada = atualizar_confirmacao_passageiro(
+        viagem_passada.id,
+        vp.id,
+        ViagemStatusConfirmacaoIn(status_confirmacao="confirmado"),
+        db=session,
+        ator=user_viagem_comum,
+    )
+    assert confirmada.status_confirmacao == "confirmado"
+
+    # Sem lançamento retroativo e sem a tela exclusiva, segue bloqueado.
+    user_sem_retroativo = User(
+        username="op_viagem_sem_retro",
+        telas="tfd,tfd_viagens",
+        acoes='{"tfd_viagens":["editar"]}',
+        permite_retroativo=False,
+        is_superuser=False,
+    )
     with pytest.raises(HTTPException) as exc_via:
         atualizar_confirmacao_passageiro(
             viagem_passada.id,
             vp.id,
             ViagemStatusConfirmacaoIn(status_confirmacao="confirmado"),
             db=session,
-            ator=user_viagem_comum,
+            ator=user_sem_retroativo,
         )
     assert exc_via.value.status_code == 403
 
