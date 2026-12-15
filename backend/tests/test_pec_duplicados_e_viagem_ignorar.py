@@ -9,7 +9,7 @@ from app.core.deps import get_db
 from app.core.security import create_access_token, hash_password
 from app.main import app
 from app.models.lab_fase6 import FilaPsf, ItemSolic, Laboratorio, SolicitacaoMestre
-from app.models.tfd import ExameFila, Paciente, TipoFila
+from app.models.tfd import ExameFila, Paciente, TipoFila, ViagemFila
 from app.models.user import User
 from app.services.gerenciamento_dados import diagnosticar_laboratorio
 from app.services.pec_sync import consolidar_pacientes_duplicados
@@ -370,6 +370,183 @@ def test_ignorar_agendados_e_bloqueio_exclusao_tipo_fila(mem_db: Session):
         # 4. Excluir TipoFila em uso retorna 409
         r4 = client.delete(f"/api/tfd/tipos/{tipo.id}", headers=headers)
         assert r4.status_code == 409
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_puxar_agendados_agrupa_varios_procedimentos_em_uma_pessoa(mem_db: Session):
+    """Três exames do mesmo paciente/dia/destino geram uma única pessoa na fila."""
+    admin = User(
+        username="admin_puxar",
+        nome="Admin Puxar",
+        password_hash=hash_password("123456"),
+        is_superuser=True,
+        area="painel",
+        is_active=True,
+        must_change_password=False,
+    )
+    pac = Paciente(nome="IGOR EDUARDO SOARES DE OLIVEIRA", cpf="99988877766", codigo_prontuario="PR-400001")
+    outro = Paciente(nome="OUTRA PESSOA", cpf="11122233344", codigo_prontuario="PR-400002")
+    mem_db.add_all([admin, pac, outro])
+    mem_db.commit()
+    mem_db.refresh(admin)
+    mem_db.refresh(pac)
+    mem_db.refresh(outro)
+
+    dia = date(2026, 11, 23)
+    exames = [
+        ExameFila(
+            paciente_id=pac.id,
+            exame="0301010072 - CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA",
+            status="agendado",
+            data_pedido=date(2026, 11, 1),
+            data_agendada=dia,
+            unidade_nome="ESF RECANTO DO LAGO",
+            destino="ESF RECANTO DO LAGO",
+        ),
+        ExameFila(
+            paciente_id=pac.id,
+            exame="9999999214 - RX PERNA PERFIL (ESQUERDA)",
+            status="agendado",
+            data_pedido=date(2026, 11, 1),
+            data_agendada=dia,
+            unidade_nome="ESF RECANTO DO LAGO",
+            destino="ESF RECANTO DO LAGO",
+        ),
+        ExameFila(
+            paciente_id=pac.id,
+            exame="9999999213 - RX PERNA AP (ESQUERDA)",
+            status="agendado",
+            data_pedido=date(2026, 11, 1),
+            data_agendada=dia,
+            unidade_nome="ESF RECANTO DO LAGO",
+            destino="ESF RECANTO DO LAGO",
+        ),
+        ExameFila(
+            paciente_id=outro.id,
+            exame="0205020143 - ULTRASSONOGRAFIA OBSTETRICA",
+            status="agendado",
+            data_pedido=date(2026, 11, 1),
+            data_agendada=dia,
+            unidade_nome="UBS CENTRO",
+            destino="UBS CENTRO",
+        ),
+        ExameFila(
+            paciente_id=pac.id,
+            exame="0202010473 - DOSAGEM DE GLICOSE",
+            status="agendado",
+            data_pedido=date(2026, 11, 2),
+            data_agendada=date(2026, 12, 1),
+            unidade_nome="ESF RECANTO DO LAGO",
+            destino="ESF RECANTO DO LAGO",
+        ),
+    ]
+    mem_db.add_all(exames)
+    mem_db.commit()
+    for ex in exames:
+        mem_db.refresh(ex)
+
+    from app.api.v1.auth import get_current_user
+
+    def _override_db():
+        yield mem_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        client = TestClient(app)
+
+        # Prévia: uma pessoa para os 3 procedimentos + uma pessoa no outro dia.
+        r1 = client.get("/api/tfd/viagens-fila/candidatos-agendados")
+        assert r1.status_code == 200, r1.text
+        cands = r1.json()
+        assert len(cands) == 3
+        igor = next(c for c in cands if c["paciente_id"] == pac.id and c["data_agendada"] == "2026-11-23")
+        assert len(igor["exame_fila_ids"]) == 3
+        assert "CONSULTA MEDICA" in igor["exame"]
+        assert "RX PERNA PERFIL" in igor["exame"]
+        assert "RX PERNA AP" in igor["exame"]
+
+        # Seleciona apenas UM dos procedimentos: ainda cria uma pessoa só.
+        r2 = client.post(
+            "/api/tfd/viagens-fila/puxar-agendados",
+            json={"ids": [igor["exame_fila_id"]]},
+            params={"data": "2026-11-23"},
+        )
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["criados"] == 1
+
+        fila = mem_db.exec(select(ViagemFila).where(ViagemFila.paciente_id == pac.id)).all()
+        assert len(fila) == 1
+        assert fila[0].data_consulta == dia
+        # O transporte leva todos os procedimentos do dia no tratamento.
+        assert "CONSULTA MEDICA" in fila[0].tratamento
+        assert "RX PERNA PERFIL" in fila[0].tratamento
+        assert "RX PERNA AP" in fila[0].tratamento
+
+        # O grupo do dia some da prévia (mesmo com exames sem vínculo direto).
+        r3 = client.get("/api/tfd/viagens-fila/candidatos-agendados")
+        assert r3.status_code == 200
+        restantes = r3.json()
+        assert all(c["data_agendada"] != "2026-11-23" or c["paciente_id"] != pac.id for c in restantes)
+        assert any(c["paciente_id"] == pac.id and c["data_agendada"] == "2026-12-01" for c in restantes)
+
+        # Puxar de novo não duplica a pessoa.
+        r4 = client.post("/api/tfd/viagens-fila/puxar-agendados", json={}, params={"data": "2026-11-23"})
+        assert r4.status_code == 200
+        assert r4.json()["criados"] == 1  # apenas a outra pessoa (UBS CENTRO)
+        assert len(mem_db.exec(select(ViagemFila).where(ViagemFila.paciente_id == pac.id)).all()) == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_ignorar_agendados_expande_o_grupo_do_paciente(mem_db: Session):
+    admin = User(
+        username="admin_ignorar_grupo",
+        nome="Admin Ignorar",
+        password_hash=hash_password("123456"),
+        is_superuser=True,
+        area="painel",
+        is_active=True,
+        must_change_password=False,
+    )
+    pac = Paciente(nome="PACIENTE GRUPO", cpf="55566677788", codigo_prontuario="PR-400003")
+    mem_db.add_all([admin, pac])
+    mem_db.commit()
+    mem_db.refresh(admin)
+    mem_db.refresh(pac)
+
+    dia = date(2026, 11, 23)
+    a = ExameFila(
+        paciente_id=pac.id, exame="RX 1", status="agendado",
+        data_pedido=date(2026, 11, 1), data_agendada=dia,
+        unidade_nome="ESF A", destino="ESF A",
+    )
+    b = ExameFila(
+        paciente_id=pac.id, exame="RX 2", status="agendado",
+        data_pedido=date(2026, 11, 1), data_agendada=dia,
+        unidade_nome="ESF A", destino="ESF A",
+    )
+    mem_db.add_all([a, b])
+    mem_db.commit()
+    mem_db.refresh(a)
+    mem_db.refresh(b)
+
+    from app.api.v1.auth import get_current_user
+
+    def _override_db():
+        yield mem_db
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: admin
+    try:
+        client = TestClient(app)
+        r = client.post("/api/tfd/viagens-fila/ignorar-agendados", json={"ids": [a.id]})
+        assert r.status_code == 200, r.text
+        assert r.json()["ignorados"] == 2
+        for ex_id in (a.id, b.id):
+            ex = mem_db.get(ExameFila, ex_id)
+            assert ex.ignorar_fila_viagem is True
     finally:
         app.dependency_overrides.clear()
 

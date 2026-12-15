@@ -1347,8 +1347,8 @@ export default function QuadroViagens() {
       const r = await tfdPuxarAgendados(undefined, [...selCand]);
       setPuxarAberto(false);
       setOk(
-        `${r.criados} agendado(s) puxados para a fila.` +
-        (r.ignorados ? ` ${r.ignorados} deixado(s) de fora.` : "")
+        `${r.criados} pessoa(s) adicionada(s) à fila de viagens.` +
+        (r.ignorados ? ` ${r.ignorados} deixada(s) de fora.` : "")
       );
       await recarregar();
     } catch {
@@ -1727,14 +1727,13 @@ export default function QuadroViagens() {
     if (modo === "amplo") {
       return {
         modo,
-        // Na visão de 1 dia há largura de sobra: os grupos de destino podem
-        // ficar lado a lado. Grupos com 2+ viagens expandem (col-span-full).
-        multiColuna: !ehMobile,
-        destinosGrid: ehMobile
-          ? "grid min-w-0 grid-cols-1 gap-2.5"
-          : "grid min-w-0 grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3",
-        viagensGrid: "grid min-w-0 gap-2.5",
-        viagensGridCols: "repeat(auto-fit, minmax(min(260px, 100%), 1fr))",
+        // Na visão de 1 dia há largura de sobra: cada destino ocupa a linha
+        // inteira e as viagens ficam em 2 colunas (1 no mobile). Preferimos
+        // dois cards curtos e alinhados a um card único esticado.
+        multiColuna: false,
+        destinosGrid: "grid min-w-0 grid-cols-1 gap-2.5",
+        viagensGrid: "grid min-w-0 grid-cols-1 gap-2.5 md:grid-cols-2",
+        viagensGridCols: null as string | null,
         grupoPad: "p-3",
         colunaPad: "p-3.5 sm:p-4",
         diaNome: "text-xs font-bold",
@@ -2170,7 +2169,11 @@ export default function QuadroViagens() {
                         </div>
                         <div
                           className={escalaGrade.viagensGrid}
-                          style={{ gridTemplateColumns: escalaGrade.viagensGridCols }}
+                          style={
+                            escalaGrade.viagensGridCols
+                              ? { gridTemplateColumns: escalaGrade.viagensGridCols }
+                              : undefined
+                          }
                         >
                           {dd.viagens.map((v) => {
                         const chave = `${v.id}`;
@@ -2286,12 +2289,12 @@ export default function QuadroViagens() {
                                 )}
                               </div>
                             )}
-                            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-sus-900/5 pt-2">
+                            <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-sus-900/5 pt-2">
                               <span className="shrink-0 rounded-lg bg-sus-900/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-sus-900">
                                 {rotuloStatusViagem(v.status)}
                               </span>
                               {podeVerPacientes && (
-                                <div className={`flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5 ${escalaGrade.modo === "compacto" ? "basis-full" : ""}`}>
+                                <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
                                   {(v.data_viagem >= hoje || podeAlterarPassageirosPassadas) && (
                                     <button
                                       type="button"
@@ -2299,11 +2302,11 @@ export default function QuadroViagens() {
                                         ev.stopPropagation();
                                         abrirModalAddPassageiro(v);
                                       }}
-                                      className="inline-flex min-h-[30px] min-w-0 max-w-full flex-1 basis-[120px] items-center justify-center gap-1 rounded-lg bg-teal px-2 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:brightness-110"
+                                      className="inline-flex min-h-[30px] items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-teal px-2.5 py-1 text-center text-[10px] font-bold leading-tight text-white transition hover:brightness-110"
                                       title="Adicionar pessoas à viagem"
                                     >
                                       <UserPlus className="h-3.5 w-3.5 shrink-0" />
-                                      <span className="min-w-0">Adicionar pessoas</span>
+                                      <span>Adicionar pessoas</span>
                                     </button>
                                   )}
                                   <button
@@ -2312,7 +2315,7 @@ export default function QuadroViagens() {
                                       ev.stopPropagation();
                                       setVisualizarOrdem(v);
                                     }}
-                                    className="inline-flex min-h-[30px] max-w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-sus-900/10 px-2.5 py-1 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
+                                    className="inline-flex min-h-[30px] items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-sus-900/10 px-2.5 py-1 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
                                     title="Imprimir ordem de circulação"
                                   >
                                     <Printer className="h-3.5 w-3.5 shrink-0" /> Imprimir
@@ -2536,7 +2539,8 @@ export default function QuadroViagens() {
               <div>
                 <p className="font-display text-base font-bold text-sus-950">Puxar agendados para a fila</p>
                 <p className="mt-0.5 text-xs text-ink/55">
-                  {candidatos.length} agendado(s) fora da fila. Desmarque quem <b>não</b> precisa de transporte.
+                  {candidatos.length} pessoa(s) agendada(s) fora da fila. Cada pessoa entra uma vez,
+                  mesmo com vários procedimentos no mesmo dia. Desmarque quem <b>não</b> precisa de transporte.
                 </p>
               </div>
               <button onClick={() => setPuxarAberto(false)} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>

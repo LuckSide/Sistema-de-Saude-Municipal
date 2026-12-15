@@ -1248,6 +1248,8 @@ export const tfdIgnorarAgendados = (ids: number[]) =>
   ).then((r) => r.data);
 export type CandidatoPuxar = {
   exame_fila_id: number;
+  /** Todos os pedidos que compõem a pessoa (mesmo dia/destino). */
+  exame_fila_ids?: number[];
   paciente_id: number;
   paciente_nome: string;
   exame: string;

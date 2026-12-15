@@ -8455,8 +8455,60 @@ def excluir_fila_viagem(
     db.commit()
 
 
-def _candidatos_puxar(db: Session, data: str | None) -> list:
-    """Agendados ainda fora da fila de transporte (prévia do puxar)."""
+def _chave_agrupamento_agendado(e) -> tuple:
+    """Uma pessoa por dia/destino: vários procedimentos geram um só transporte.
+
+    O mesmo paciente pode ter consulta e vários exames marcados para o mesmo
+    dia e local; todos são atendidos na mesma viagem e não podem duplicar a
+    pessoa na fila nem no quadro.
+    """
+    return (
+        int(e.paciente_id),
+        e.data_agendada.isoformat() if e.data_agendada else "",
+        (e.unidade_nome or e.destino or "").strip().upper(),
+    )
+
+
+def _chave_viagem_fila(f) -> tuple:
+    return (
+        int(f.paciente_id),
+        f.data_consulta.isoformat() if f.data_consulta else "",
+        (f.unidade or f.destino or "").strip().upper(),
+    )
+
+
+def _agrupar_agendados(exames: list) -> list[dict]:
+    """Agrupa pedidos agendados do mesmo paciente/dia/destino em um candidato."""
+    grupos: dict[tuple, dict] = {}
+    for e in exames:
+        chave = _chave_agrupamento_agendado(e)
+        grupo = grupos.get(chave)
+        if not grupo:
+            grupo = {
+                "paciente_id": int(e.paciente_id),
+                "exame_fila_id": int(e.id),
+                "exame_fila_ids": [],
+                "exames": [],
+                "destino": (e.unidade_nome or e.destino or "").strip() or "A definir",
+                "unidade": e.unidade_nome or "",
+                "data_agendada": e.data_agendada,
+                "hora_agendada": "",
+                "prioridade": e.prioridade or "rotina",
+            }
+            grupos[chave] = grupo
+        grupo["exame_fila_ids"].append(int(e.id))
+        texto = (e.exame or "").strip()
+        if texto and texto not in grupo["exames"]:
+            grupo["exames"].append(texto)
+        if not grupo["hora_agendada"] and e.hora_agendada:
+            grupo["hora_agendada"] = e.hora_agendada
+        if (e.prioridade or "") == "urgente":
+            grupo["prioridade"] = "urgente"
+    return list(grupos.values())
+
+
+def _candidatos_puxar(db: Session, data: str | None) -> list[dict]:
+    """Agendados ainda fora da fila de transporte (uma pessoa por dia/destino)."""
     base = select(ExameFila).where(
         ExameFila.ativo == True,  # noqa: E712
         ExameFila.status == "agendado",
@@ -8473,27 +8525,35 @@ def _candidatos_puxar(db: Session, data: str | None) -> list:
             )
         except ValueError:
             return []
-    existentes = {
-        (o.exame_fila_id) for o in db.exec(
+    existentes = list(
+        db.exec(
             select(ViagemFila).where(ViagemFila.status.in_(["aguardando", "alocado"]))
-        ).all() if o.exame_fila_id
-    }
-    return [e for e in db.exec(base.order_by(ExameFila.data_agendada)).all()
-            if e.id not in existentes]
+        ).all()
+    )
+    existentes_ids = {o.exame_fila_id for o in existentes if o.exame_fila_id}
+    existentes_chaves = {_chave_viagem_fila(o) for o in existentes}
+
+    exames = [
+        e
+        for e in db.exec(base.order_by(ExameFila.data_agendada, ExameFila.id)).all()
+        if e.id not in existentes_ids and _chave_agrupamento_agendado(e) not in existentes_chaves
+    ]
+    return _agrupar_agendados(exames)
 
 
-def _candidato_out(db: Session, e) -> dict:
-    pac = db.get(Paciente, e.paciente_id)
+def _candidato_out(db: Session, grupo: dict) -> dict:
+    pac = db.get(Paciente, grupo["paciente_id"])
     return {
-        "exame_fila_id": e.id,
-        "paciente_id": e.paciente_id,
+        "exame_fila_id": grupo["exame_fila_id"],
+        "exame_fila_ids": grupo["exame_fila_ids"],
+        "paciente_id": grupo["paciente_id"],
         "paciente_nome": pac.nome if pac else "?",
-        "exame": e.exame or "",
-        "destino": (e.unidade_nome or e.destino or "").strip() or "A definir",
-        "unidade": e.unidade_nome or "",
-        "data_agendada": e.data_agendada.isoformat() if e.data_agendada else "",
-        "hora_agendada": e.hora_agendada or "",
-        "prioridade": e.prioridade or "rotina",
+        "exame": " · ".join(grupo["exames"])[:300],
+        "destino": grupo["destino"],
+        "unidade": grupo["unidade"],
+        "data_agendada": grupo["data_agendada"].isoformat() if grupo["data_agendada"] else "",
+        "hora_agendada": grupo["hora_agendada"] or "",
+        "prioridade": grupo["prioridade"] or "rotina",
     }
 
 
@@ -8503,8 +8563,8 @@ def candidatos_puxar(
     db: Session = Depends(get_db),
     _=Depends(need_perm("tfd_viagens")),
 ):
-    """Prévia do puxar-agendados: quem entraria na fila (p/ seleção no dialog)."""
-    return [_candidato_out(db, e) for e in _candidatos_puxar(db, data)]
+    """Prévia do puxar-agendados: uma pessoa por dia/destino (procedimentos somados)."""
+    return [_candidato_out(db, g) for g in _candidatos_puxar(db, data)]
 
 
 @router.post("/viagens-fila/puxar-agendados", response_model=dict)
@@ -8515,6 +8575,10 @@ def puxar_agendados(
     _=Depends(need_perm("tfd_viagens", "criar")),
 ):
     """Traz exames/consultas com data marcada para a fila de transporte.
+
+    Vários procedimentos do mesmo paciente no mesmo dia/destino geram uma
+    única entrada na fila (a pessoa viaja uma vez). Os procedimentos são
+    somados no campo de tratamento.
 
     body {"ids": [...]} limita aos selecionados no dialog; sem "ids",
     mantém o comportamento legado (todos os candidatos).
@@ -8528,23 +8592,24 @@ def puxar_agendados(
             raise HTTPException(400, "IDs inválidos")
     criados = 0
     ignorados = 0
-    for e in _candidatos_puxar(db, data):
-        if ids is not None and e.id not in ids:
+    for grupo in _candidatos_puxar(db, data):
+        ids_grupo = set(grupo["exame_fila_ids"])
+        if ids is not None and not (ids_grupo & ids):
             ignorados += 1
             continue
         try:
             with db.begin_nested():
                 db.add(ViagemFila(
-                    paciente_id=e.paciente_id,
-                    destino=(e.unidade_nome or e.destino or "").strip() or "A definir",
-                    unidade=e.unidade_nome or "",
-                    tratamento=(e.exame or "")[:150],
-                    data_consulta=e.data_agendada,
-                    hora_consulta=e.hora_agendada or "",
+                    paciente_id=grupo["paciente_id"],
+                    destino=grupo["destino"],
+                    unidade=grupo["unidade"],
+                    tratamento=(" · ".join(grupo["exames"]))[:150],
+                    data_consulta=grupo["data_agendada"],
+                    hora_consulta=grupo["hora_agendada"] or "",
                     acompanhante=False,
-                    prioridade=e.prioridade or "rotina",
+                    prioridade=grupo["prioridade"] or "rotina",
                     status="aguardando",
-                    exame_fila_id=e.id,
+                    exame_fila_id=grupo["exame_fila_id"],
                 ))
                 db.flush()
             criados += 1
@@ -8560,7 +8625,12 @@ def ignorar_agendados_fila(
     db: Session = Depends(get_db),
     _=Depends(need_perm("tfd_viagens", "editar")),
 ):
-    """Marca exames agendados para que não apareçam mais na lista de puxar para a fila de viagens."""
+    """Marca exames agendados para que não apareçam mais na lista de puxar para a fila de viagens.
+
+    Como a prévia agrupa vários procedimentos do mesmo paciente/dia/destino em
+    uma pessoa, ignorar uma pessoa ignora também todos os procedimentos que
+    formam aquele grupo.
+    """
     raw_ids = corpo.get("ids") if isinstance(corpo, dict) else None
     if not isinstance(raw_ids, list) or not raw_ids:
         raise HTTPException(400, "Informe ao menos um pedido para ignorar.")
@@ -8568,7 +8638,15 @@ def ignorar_agendados_fila(
         ids = [int(i) for i in raw_ids]
     except (TypeError, ValueError):
         raise HTTPException(400, "IDs inválidos.")
-    itens = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids))).all())
+    selecionados = set(ids)
+    ids_expandidos: set[int] = set(ids)
+    try:
+        for grupo in _candidatos_puxar(db, None):
+            if selecionados & set(grupo["exame_fila_ids"]):
+                ids_expandidos.update(grupo["exame_fila_ids"])
+    except Exception:
+        pass
+    itens = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids_expandidos))).all())
     atualizados = 0
     for ex in itens:
         if not ex.ignorar_fila_viagem:
