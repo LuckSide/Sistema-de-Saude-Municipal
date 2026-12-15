@@ -6,9 +6,28 @@ const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL ?? "",
 });
 
+// Token também em memória: se o localStorage for limpo no meio da sessão
+// (outra aba deslogou, limpeza do navegador), o header não some das
+// requisições seguintes — sem isso o backend responde 401 "Not authenticated"
+// no meio de um fluxo (ex.: adicionar passageiro) com a tela ainda logada.
+let tokenMemoria: string | null = null;
+
+export function definirTokenMemoria(token: string | null): void {
+  tokenMemoria = token;
+  try {
+    if (token) localStorage.setItem("guape:token", token);
+    else localStorage.removeItem("guape:token");
+  } catch {
+    /* armazenamento indisponível: vale só a memória */
+  }
+}
+
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("guape:token");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
+  const token = tokenMemoria ?? localStorage.getItem("guape:token");
+  if (token) {
+    tokenMemoria = token;
+    config.headers.Authorization = `Bearer ${token}`;
+  }
   return config;
 });
 
@@ -64,7 +83,7 @@ api.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401) {
-      localStorage.removeItem("guape:token");
+      definirTokenMemoria(null);
       if (window.location.pathname !== "/login") window.location.href = "/login";
     } else {
       // Normaliza o detalhe p/ todas as telas exibirem pt-BR claro.

@@ -333,6 +333,68 @@ def test_grade_semanal_payload_com_status_confirmacao(db: Session):
     assert "/confirmar-presenca/tok-conf-1" in p0["link_confirmacao"]
 
 
+def test_add_passageiro_http_autenticacao_e_permissao():
+    """POST /viagens/{id}/passageiros via HTTP: sem header -> 401 'Not authenticated'
+    (o relato do bug); token sem ação 'criar' em tfd_viagens -> 403; token válido -> 201."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.pool import StaticPool
+
+    from app.core.deps import get_db
+    from app.core.security import create_access_token
+    from app.main import app as fastapi_app
+
+    engine_http = create_engine(
+        "sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    SQLModel.metadata.create_all(engine_http)
+
+    def _override_get_db():
+        with Session(engine_http) as s:
+            yield s
+
+    fastapi_app.dependency_overrides[get_db] = _override_get_db
+    try:
+        with Session(engine_http) as s:
+            operador = User(
+                username="http_op", password_hash="hash", nome="Operador",
+                telas="tfd,tfd_viagens", acoes="{}", is_superuser=False,
+                is_active=True, must_change_password=False,
+            )
+            somente_ver = User(
+                username="http_ver", password_hash="hash", nome="Só vê",
+                telas="tfd_viagens", acoes='{"tfd_viagens":["ver"]}',
+                is_superuser=False, is_active=True, must_change_password=False,
+            )
+            pac = Paciente(nome="Paciente Http", cpf="000.111.222-33", municipio="Guapé")
+            s.add_all([operador, somente_ver, pac])
+            s.commit()
+            s.refresh(pac)
+            viag = Viagem(destino="Passos", data_viagem=date.today() + timedelta(days=1), status="agendada")
+            s.add(viag)
+            s.commit()
+            s.refresh(viag)
+            vid, pid = viag.id, pac.id
+
+        client = TestClient(fastapi_app, raise_server_exceptions=False)
+        url = f"/api/tfd/viagens/{vid}/passageiros"
+        payload = {"paciente_id": pid}
+
+        r_sem = client.post(url, json=payload)
+        assert r_sem.status_code == 401
+        assert r_sem.json()["detail"] == "Not authenticated"
+
+        token_ver = create_access_token("http_ver")
+        r_ver = client.post(url, json=payload, headers={"Authorization": f"Bearer {token_ver}"})
+        assert r_ver.status_code == 403
+
+        token_op = create_access_token("http_op")
+        r_ok = client.post(url, json=payload, headers={"Authorization": f"Bearer {token_op}"})
+        assert r_ok.status_code == 201, r_ok.text
+        assert r_ok.json()["paciente_id"] == pid
+    finally:
+        fastapi_app.dependency_overrides.pop(get_db, None)
+
+
 def test_worker_disparo_lembrete_viagem_dia_anterior(db: Session):
     # Habilita WhatsApp nas configurações de integração
     cfg = IntegrationSettings(

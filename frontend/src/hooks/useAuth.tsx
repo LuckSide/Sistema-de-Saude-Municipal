@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { fetchMe, login as apiLogin, type Usuario } from "../services/api";
+import { definirTokenMemoria, fetchMe, login as apiLogin, type Usuario } from "../services/api";
 import { acoesEfetivas, concedida, type Acao } from "../permissoes";
 
 type AuthCtx = {
@@ -54,15 +54,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       return;
     }
+    definirTokenMemoria(token);
     fetchMe()
       .then(setUser)
-      .catch(() => localStorage.removeItem("guape:token"))
+      .catch(() => definirTokenMemoria(null))
       .finally(() => setLoading(false));
   }, []);
 
   const login = useCallback(async (u: string, p: string) => {
     const { token, must_change_password } = await apiLogin(u, p);
-    localStorage.setItem("guape:token", token);
+    definirTokenMemoria(token);
     const me = await fetchMe();
     const usuario = { ...me, must_change_password: me.must_change_password || must_change_password };
     setUser(usuario);
@@ -77,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
-    localStorage.removeItem("guape:token");
+    definirTokenMemoria(null);
     setUser(null);
     window.location.href = "/login";
   }, []);
