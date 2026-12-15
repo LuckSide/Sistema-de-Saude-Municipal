@@ -19,6 +19,7 @@ from app.models.lab_fase6 import (
     VagaLab,
 )
 from app.models.suporte import TicketSuporte
+from app.models.settings import SystemSettings  # noqa: F401 — cria a tabela no metadata
 from app.models.tfd import Paciente
 from app.models.user import User
 from app.schemas.cadastros_saude import UnidadeIn
@@ -92,13 +93,33 @@ def _tipo(db: Session, *, limite: str | None = "150.00", codigo: str = "SECRETAR
     )
 
 
-def test_limite_padrao_recorrente_bloqueia_e_gera_um_unico_ticket(db: Session):
+def _limite_lab(db: Session, tipo_id: int, lab_id: int, limite: str | None):
+    cfg = db.exec(
+        select(LabTipoMarcacaoLaboratorio).where(
+            LabTipoMarcacaoLaboratorio.tipo_marcacao_id == tipo_id,
+            LabTipoMarcacaoLaboratorio.laboratorio_id == lab_id,
+        )
+    ).first()
+    if cfg is None:
+        cfg = LabTipoMarcacaoLaboratorio(
+            tipo_marcacao_id=tipo_id,
+            laboratorio_id=lab_id,
+            permitido=True,
+        )
+    cfg.limite_mensal_padrao = Decimal(limite) if limite is not None else None
+    db.add(cfg)
+    db.commit()
+    return cfg
+
+
+def test_limite_por_laboratorio_bloqueia_e_gera_um_unico_ticket(db: Session):
     lab, _lab2, proc, pac = _cenario(db)
-    tipo = _tipo(db, limite="150.00")
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "150.00")
     dia = date.today() + timedelta(days=12)
     _vaga(db, lab.id, dia)
 
-    # 1º lançamento: R$ 100 dentro do teto padrão recorrente.
+    # 1º lançamento: R$ 100 dentro do teto do laboratório.
     m1 = criar_solicitacao_mestre(
         db,
         paciente_id=pac.id,
@@ -110,7 +131,7 @@ def test_limite_padrao_recorrente_bloqueia_e_gera_um_unico_ticket(db: Session):
     assert m1.tipo_marcacao_direta_id == tipo.id
     assert db.exec(select(TicketSuporte)).all() == []
 
-    # 2º lançamento: ultrapassa R$ 150 -> bloqueio + ticket.
+    # 2º lançamento: ultrapassa R$ 150 do laboratório -> bloqueio + ticket.
     with pytest.raises(HTTPException) as exc:
         criar_solicitacao_mestre(
             db,
@@ -145,9 +166,10 @@ def test_limite_padrao_recorrente_bloqueia_e_gera_um_unico_ticket(db: Session):
     assert len(db.exec(select(SolicitacaoMestre)).all()) == 1
 
 
-def test_lancamento_que_esgota_o_teto_gera_ticket_na_hora(db: Session):
+def test_lancamento_que_esgota_o_teto_do_lab_gera_ticket_na_hora(db: Session):
     lab, _lab2, proc, pac = _cenario(db)
-    tipo = _tipo(db, limite="100.00")
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "100.00")
     dia = date.today() + timedelta(days=13)
     _vaga(db, lab.id, dia)
 
@@ -166,9 +188,73 @@ def test_lancamento_que_esgota_o_teto_gera_ticket_na_hora(db: Session):
     assert "Valor consumido: R$ 100.00" in tickets[0].descricao
 
 
-def test_edicao_que_estoura_o_teto_nao_altera_o_pedido(db: Session):
+def test_teto_do_tipo_nao_bloqueia_pois_o_controle_e_por_laboratorio(db: Session):
+    """O antigo teto geral do tipo fica apenas como legado e não limita nada."""
     lab, _lab2, proc, pac = _cenario(db)
-    tipo = _tipo(db, limite="150.00")
+    tipo = _tipo(db, limite="50.00")  # teto geral antigo, menor que o gasto
+    _limite_lab(db, tipo.id, lab.id, "200.00")
+    dia = date.today() + timedelta(days=15)
+    _vaga(db, lab.id, dia, total=10)
+
+    # R$ 100 + R$ 100 = R$ 200: passa do teto antigo do tipo (R$ 50), mas
+    # respeita o limite do laboratório (R$ 200).
+    for _ in range(2):
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert len(db.exec(select(SolicitacaoMestre)).all()) == 2
+    assert db.exec(select(TicketSuporte).where(TicketSuporte.descricao.contains("total do tipo"))).all() == []
+
+    # O bloqueio só acontece quando o próprio laboratório estoura.
+    with pytest.raises(HTTPException) as exc:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 2},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert exc.value.status_code == 409
+    assert "R$ 200.00" in exc.value.detail
+
+
+def test_limites_de_laboratorios_diferentes_sao_independentes(db: Session):
+    lab, lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "100.00")
+    _limite_lab(db, tipo.id, lab2.id, "100.00")
+    dia = date.today() + timedelta(days=16)
+    _vaga(db, lab.id, dia)
+    _vaga(db, lab2.id, dia)
+
+    # Esgota o laboratório 1.
+    criar_solicitacao_mestre(
+        db, paciente_id=pac.id, data_agendada=dia, laboratorio_id=lab.id,
+        itens={proc.id: 1}, tipo_marcacao_direta_id=tipo.id,
+    )
+    with pytest.raises(HTTPException):
+        criar_solicitacao_mestre(
+            db, paciente_id=pac.id, data_agendada=dia, laboratorio_id=lab.id,
+            itens={proc.id: 1}, tipo_marcacao_direta_id=tipo.id,
+        )
+
+    # O laboratório 2 continua com o saldo próprio intacto.
+    criar_solicitacao_mestre(
+        db, paciente_id=pac.id, data_agendada=dia, laboratorio_id=lab2.id,
+        itens={proc.id: 1}, tipo_marcacao_direta_id=tipo.id,
+    )
+
+
+def test_edicao_que_estoura_o_teto_do_lab_nao_altera_o_pedido(db: Session):
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "150.00")
     dia = date.today() + timedelta(days=14)
     _vaga(db, lab.id, dia)
     m = criar_solicitacao_mestre(
@@ -369,8 +455,10 @@ def test_unidade_com_multiplos_medicos_e_trava_psf(db: Session):
         validar_trava_psf_usuario(db, ator, unidade.id + 999, m1.id, "")
 
 
-def test_painel_de_tipos_serializa_valores_decimais(db: Session):
-    tipo = _tipo(db, limite="250.00")
+def test_painel_de_tipos_serializa_limites_por_laboratorio(db: Session):
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "250.00")
     comp = date.today().strftime("%Y-%m")
     painel = lab_fase6.painel_tipos_marcacao_direta(
         competencia=comp, db=db, _=None
@@ -379,8 +467,52 @@ def test_painel_de_tipos_serializa_valores_decimais(db: Session):
     assert len(painel.tipos) == 1
     item = painel.tipos[0]
     assert item.id == tipo.id
+    # O tipo não tem teto próprio: a soma é apenas a dos laboratórios.
     assert Decimal(str(item.limite_efetivo)) == Decimal("250.00")
     assert Decimal(str(painel.total_limite)) == Decimal("250.00")
+
+    lab_cfg = next(
+        l for l in item.laboratorios if l.laboratorio_id == lab.id
+    )
+    assert lab_cfg.permitido is True
+    assert Decimal(str(lab_cfg.limite_efetivo)) == Decimal("250.00")
+    assert Decimal(str(lab_cfg.valor_consumido)) == Decimal("0.00")
+    assert Decimal(str(lab_cfg.saldo_disponivel)) == Decimal("250.00")
+    assert lab_cfg.bloqueado is False
+
+
+def test_painel_mostra_consumo_e_saldo_por_laboratorio(db: Session):
+    lab, lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "300.00")
+    _limite_lab(db, tipo.id, lab2.id, "200.00")
+    hoje = date.today()
+    # Mantém a data dentro da competência corrente (inclusive no fim do mês).
+    dia = hoje if hoje.day > 20 else hoje.replace(day=20)
+    _vaga(db, lab.id, dia)
+    _vaga(db, lab2.id, dia)
+
+    criar_solicitacao_mestre(
+        db, paciente_id=pac.id, data_agendada=dia, laboratorio_id=lab.id,
+        itens={proc.id: 1}, tipo_marcacao_direta_id=tipo.id,
+    )
+
+    comp = date.today().strftime("%Y-%m")
+    painel = lab_fase6.painel_tipos_marcacao_direta(
+        competencia=comp, db=db, _=None
+    )
+    item = painel.tipos[0]
+    assert Decimal(str(item.limite_efetivo)) == Decimal("500.00")
+    assert Decimal(str(painel.total_limite)) == Decimal("500.00")
+    assert Decimal(str(painel.total_consumido)) == Decimal("100.00")
+    assert Decimal(str(painel.total_saldo)) == Decimal("400.00")
+
+    por_lab = {l.laboratorio_id: l for l in item.laboratorios}
+    assert Decimal(str(por_lab[lab.id].valor_consumido)) == Decimal("100.00")
+    assert Decimal(str(por_lab[lab.id].saldo_disponivel)) == Decimal("200.00")
+    assert por_lab[lab.id].bloqueado is False
+    assert Decimal(str(por_lab[lab2.id].valor_consumido)) == Decimal("0.00")
+    assert Decimal(str(por_lab[lab2.id].saldo_disponivel)) == Decimal("200.00")
 
 
 def test_competencia_de_data():

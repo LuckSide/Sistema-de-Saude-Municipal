@@ -3486,6 +3486,11 @@ export type LabTipoMarcacaoLaboratorio = {
   laboratorio_nome: string;
   permitido: boolean;
   limite_mensal_padrao: number | string | null;
+  /** Calculados para a competência consultada. */
+  limite_efetivo?: number | string | null;
+  valor_consumido?: number | string;
+  saldo_disponivel?: number | string | null;
+  bloqueado?: boolean;
 };
 
 export type LabTipoMarcacaoLimite = {

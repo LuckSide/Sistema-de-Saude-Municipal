@@ -620,7 +620,7 @@ export default function LabMarcacao() {
     }
     if (tipoSelecionado?.bloqueado) {
       setErro(
-        `O limite mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
+        `Todos os laboratórios permitidos para ${tipoSelecionado.nome} estão sem saldo na competência ${tipoSelecionado.competencia}. ` +
           "O lançamento está bloqueado. Entre em contato com a Secretaria de Saúde.",
       );
       return;

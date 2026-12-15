@@ -39,6 +39,11 @@ class LabTipoMarcacaoLaboratorioIn(BaseModel):
 class LabTipoMarcacaoLaboratorioOut(LabTipoMarcacaoLaboratorioIn):
     id: int
     laboratorio_nome: str = ""
+    # Calculados para a competência consultada (controle por prestador).
+    limite_efetivo: Decimal | None = None
+    valor_consumido: Decimal = Decimal("0.00")
+    saldo_disponivel: Decimal | None = None
+    bloqueado: bool = False
 
 
 class LabTipoMarcacaoLimiteIn(BaseModel):
@@ -77,6 +82,7 @@ class LabTipoMarcacaoDiretaOut(LabTipoMarcacaoDiretaIn):
     limites: list[LabTipoMarcacaoLimiteOut] = Field(default_factory=list)
     # Calculados para a competência consultada.
     competencia: str = ""
+    # Soma informativa dos limites por laboratório (não é um teto geral).
     limite_efetivo: Decimal | None = None
     valor_consumido: Decimal = Decimal("0.00")
     saldo_disponivel: Decimal | None = None
