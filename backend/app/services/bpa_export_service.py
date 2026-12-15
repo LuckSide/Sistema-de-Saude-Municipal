@@ -570,6 +570,19 @@ def gerar_bpa_completo_municipio(
     """
     aaaamm, yyyy_mm, dt_inicio, dt_fim = normalizar_competencia(competencia)
     cfg = _carregar_parametros_institucionais_bpa(db)
+
+    # Garante que viagens de dias anteriores já estejam concluídas e com os
+    # passageiros pendentes confirmados antes de montar a remessa. O worker
+    # faz isso periodicamente; aqui a regra também vale no momento da
+    # exportação, para a competência nunca sair sem o transporte realizado.
+    try:
+        from app.services.tfd_viagens_finalizacao import finalizar_viagens_passadas
+
+        finalizar_viagens_passadas(db)
+    except Exception:
+        # A exportação não deve falhar por causa da finalização automática.
+        pass
+
     from app.services.sigtap_competencia_service import (
         carregar_mapa_sigtap_competencia,
         resolver_valor_sigtap_competencia,
@@ -1304,6 +1317,78 @@ def gerar_bpa_completo_municipio(
     }
 
 
+def montar_preview_exportacao(dados: dict[str, Any]) -> dict[str, Any]:
+    """Separa o conteúdo que será exportado em transporte TFD e produção dos pacientes.
+
+    A prévia usa exatamente as linhas que entram no arquivo oficial (.OUT):
+    os itens BPA-C consolidados e os itens BPA-I individualizados. O transporte
+    TFD (deslocamento de usuário e acompanhante) aparece separado da produção
+    assistencial, para conferência antes do download.
+    """
+
+    itens_c = dados.get("itens_bpa_c") or []
+    itens_i = dados.get("itens_bpa_i") or []
+
+    def _eh_transporte(item: dict[str, Any]) -> bool:
+        return (item.get("origem") or "").strip().upper().startswith("TFD")
+
+    transporte = [it for it in itens_i if _eh_transporte(it)]
+    producao_individual = [it for it in itens_i if not _eh_transporte(it)]
+
+    def _resumo(itens: list[dict[str, Any]]) -> dict[str, Any]:
+        pacientes = {
+            (it.get("paciente_cpf") or it.get("paciente_cns") or it.get("paciente_nome"))
+            for it in itens
+            if it.get("paciente_nome")
+        }
+        return {
+            "total_itens": len(itens),
+            "total_pacientes": len(pacientes),
+            "total_quantidade": sum(int(it.get("quantidade") or 0) for it in itens),
+            "valor_total": round(sum(float(it.get("valor_total") or 0) for it in itens), 2),
+        }
+
+    por_origem: dict[str, dict[str, Any]] = {}
+    for item in transporte + producao_individual:
+        chave = item.get("origem") or "Outros"
+        atual = por_origem.setdefault(
+            chave,
+            {"origem": chave, "total_itens": 0, "total_quantidade": 0, "valor_total": 0.0},
+        )
+        atual["total_itens"] += 1
+        atual["total_quantidade"] += int(item.get("quantidade") or 0)
+        atual["valor_total"] += float(item.get("valor_total") or 0)
+
+    for atual in por_origem.values():
+        atual["valor_total"] = round(atual["valor_total"], 2)
+
+    return {
+        "transporte_tfd": {
+            **_resumo(transporte),
+            "itens": transporte,
+        },
+        "producao_pacientes": {
+            **_resumo(producao_individual),
+            "itens": producao_individual,
+        },
+        "producao_consolidada": {
+            "total_itens": len(itens_c),
+            "total_quantidade": sum(int(it.get("quantidade") or 0) for it in itens_c),
+            "valor_total": round(
+                sum(float(it.get("valor_total") or 0) for it in itens_c), 2
+            ),
+            "itens": itens_c,
+        },
+        "por_origem": sorted(
+            por_origem.values(), key=lambda x: (-x["total_itens"], x["origem"])
+        ),
+        "total_geral_itens": len(itens_c) + len(itens_i),
+        "valor_total_geral": round(
+            sum(float(it.get("valor_total") or 0) for it in itens_c + itens_i), 2
+        ),
+    }
+
+
 def obter_demonstrativo_faturamento(
     db: Session,
     competencia: str,
@@ -1317,6 +1402,16 @@ def obter_demonstrativo_faturamento(
     """
     aaaamm, yyyy_mm, dt_inicio, dt_fim = normalizar_competencia(competencia)
     cfg = _carregar_parametros_institucionais_bpa(db)
+
+    # Mesmo encerramento aplicado na geração do .OUT: o demonstrativo precisa
+    # refletir as viagens passadas como realizadas e os passageiros confirmados.
+    try:
+        from app.services.tfd_viagens_finalizacao import finalizar_viagens_passadas
+
+        finalizar_viagens_passadas(db)
+    except Exception:
+        pass
+
     from app.services.sigtap_competencia_service import (
         carregar_mapa_sigtap_competencia,
         resolver_valor_sigtap_competencia,

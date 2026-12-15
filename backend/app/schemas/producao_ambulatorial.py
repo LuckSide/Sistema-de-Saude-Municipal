@@ -86,6 +86,48 @@ class ProducaoAmbulatorialLoteCreate(ProducaoAmbulatorialBase):
     pacientes: list[ProducaoLotePaciente] = Field(min_length=1, max_length=200)
 
 
+class ProducaoGrupoPacienteOut(BaseModel):
+    """Paciente exibido dentro de um grupo de produção coletiva."""
+
+    paciente_id: int
+    nome: str
+    cpf: str = ""
+    cns: str = ""
+    nascimento: date | None = None
+    sexo: str = ""
+    idade: int | None = None
+
+
+class ProducaoGrupoCreate(BaseModel):
+    """Criação de um grupo de pacientes para lançamento BPA-C coletivo."""
+
+    nome: str = Field(..., min_length=1, max_length=120)
+    descricao: str = Field(default="", max_length=250)
+    paciente_ids: list[int] = []
+
+
+class ProducaoGrupoUpdate(BaseModel):
+    nome: str | None = Field(default=None, min_length=1, max_length=120)
+    descricao: str | None = Field(default=None, max_length=250)
+    paciente_ids: list[int] | None = None
+    ativo: bool | None = None
+
+
+class ProducaoGrupoOut(BaseModel):
+    id: int
+    nome: str
+    descricao: str = ""
+    ativo: bool = True
+    total_pacientes: int = 0
+    pacientes: list[ProducaoGrupoPacienteOut] = []
+
+
+class ProducaoGrupoLancamentoIn(ProducaoAmbulatorialCreate):
+    """Lançamento de um procedimento BPA-C para todos os membros de um grupo."""
+
+    grupo_id: int
+
+
 class ProducaoAmbulatorialUpdate(BaseModel):
     unidade_saude_id: int | None = None
     medico_id: int | None = None

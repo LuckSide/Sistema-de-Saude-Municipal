@@ -782,7 +782,11 @@ def _init_db_impl() -> None:
         FarmaciaLinkPublico,
     )
     from app.models.suporte import TicketSuporte  # noqa: F401
-    from app.models.producao_ambulatorial import ProducaoAmbulatorial  # noqa: F401
+    from app.models.producao_ambulatorial import (  # noqa: F401
+        ProducaoAmbulatorial,
+        ProducaoGrupo,
+        ProducaoGrupoPaciente,
+    )
     from app.models.agenda_profissional import (  # noqa: F401
         AgendaProfissional,
         AgendamentoProfissional,
@@ -802,6 +806,10 @@ def _init_db_impl() -> None:
                 TicketSuporte.__table__.create(conn, checkfirst=True)
             if "perfis_usuario_template" not in insp.get_table_names():
                 PerfilUsuarioTemplate.__table__.create(conn, checkfirst=True)
+            if "producao_grupos" not in insp.get_table_names():
+                ProducaoGrupo.__table__.create(conn, checkfirst=True)
+            if "producao_grupo_pacientes" not in insp.get_table_names():
+                ProducaoGrupoPaciente.__table__.create(conn, checkfirst=True)
         except Exception:
             pass
 

@@ -37,6 +37,11 @@ import api, {
   buscarProcedimentosSigtapProducao,
   criarProducaoAmbulatorial,
   criarProducoesAmbulatoriaisLote,
+  criarGrupoProducao,
+  atualizarGrupoProducao,
+  excluirGrupoProducao,
+  lancarProducaoEmGrupo,
+  listarGruposProducao,
   excluirProducaoAmbulatorial,
   listarEquipesSaudeProducao,
   listarMedicos,
@@ -55,6 +60,9 @@ import api, {
   type ProducaoAmbulatorialIn,
   type ProducaoComprovanteParams,
   type ProducaoComprovanteProfissional,
+  type ProducaoGrupo,
+  type ProducaoGrupoLancamentoIn,
+  type ProducaoGrupoPaciente,
   type ProducaoLotePaciente,
   type ResumoCompetenciaProducao,
   type SigtapCbo,
@@ -114,6 +122,29 @@ function intervaloCompetencia(comp: string): { inicio: string; fim: string } {
   };
 }
 
+/** Converte o resumo de um membro do grupo para o tipo Paciente usado na busca. */
+function grupoPacienteParaPaciente(g: ProducaoGrupoPaciente): Paciente {
+  return {
+    id: g.paciente_id,
+    nome: g.nome || "",
+    cpf: g.cpf || "",
+    cns: g.cns || "",
+    sexo: g.sexo || "",
+    nascimento: g.nascimento,
+    telefone: "",
+    endereco: "",
+    endereco_numero: "",
+    complemento: "",
+    bairro: "",
+    municipio: "",
+    cep: "",
+    unidade_saude_id: null,
+    equipe_esf: "",
+    acs_nome: "",
+    observacoes: "",
+  };
+}
+
 export default function ProducaoProfissional() {
   const { user, can } = useAuth();
   const { notificarUndo } = useUndo();
@@ -168,6 +199,20 @@ export default function ProducaoProfissional() {
   const [loteBuscaId, setLoteBuscaId] = useState<string | number>("");
   const [loteBuscaObj, setLoteBuscaObj] = useState<Paciente | null>(null);
   const [loteBuscaKey, setLoteBuscaKey] = useState<number>(0);
+
+  // Grupos de pacientes para lançamento coletivo BPA-C
+  const [gruposProducao, setGruposProducao] = useState<ProducaoGrupo[]>([]);
+  const [grupoSelecionadoId, setGrupoSelecionadoId] = useState<number | "">("");
+  const [gerenciandoGrupo, setGerenciandoGrupo] = useState<boolean>(false);
+  const [grupoEditandoId, setGrupoEditandoId] = useState<number | null>(null);
+  const [grupoNome, setGrupoNome] = useState<string>("");
+  const [grupoDescricao, setGrupoDescricao] = useState<string>("");
+  const [grupoPacientes, setGrupoPacientes] = useState<Paciente[]>([]);
+  const [grupoBuscaId, setGrupoBuscaId] = useState<string | number>("");
+  const [grupoBuscaObj, setGrupoBuscaObj] = useState<Paciente | null>(null);
+  const [grupoBuscaKey, setGrupoBuscaKey] = useState<number>(0);
+  const [salvandoGrupo, setSalvandoGrupo] = useState<boolean>(false);
+  const [erroGrupo, setErroGrupo] = useState<string>("");
 
   // Autocomplete Procedimento SIGTAP
   const [buscaProcTexto, setBuscaProcTexto] = useState<string>("");
@@ -257,6 +302,21 @@ export default function ProducaoProfissional() {
     carregarAuxiliares();
   }, [user]);
 
+  // Grupos de pacientes reutilizáveis no lançamento coletivo BPA-C.
+  useEffect(() => {
+    let vivo = true;
+    listarGruposProducao()
+      .then((lista) => {
+        if (vivo) setGruposProducao(lista);
+      })
+      .catch(() => {
+        if (vivo) setGruposProducao([]);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
   // Catálogo de ocupações CBO (SIGTAP) para o seletor pesquisável do lançamento.
   // Carregado sob demanda (ao abrir o modal) e uma única vez.
   const cbosTentouCarregarRef = useRef(false);
@@ -325,6 +385,22 @@ export default function ProducaoProfissional() {
     if (!formUnidadeId) return equipes;
     return equipes.filter((eq) => eq.unidade_saude_id === Number(formUnidadeId));
   }, [equipes, formUnidadeId]);
+
+  const grupoSelecionado = useMemo(
+    () => gruposProducao.find((g) => g.id === Number(grupoSelecionadoId)) ?? null,
+    [gruposProducao, grupoSelecionadoId]
+  );
+
+  // Total de procedimentos que o lançamento vai gerar, por modo.
+  const quantidadePrevistaLancamento = useMemo(() => {
+    if (modoLancamento === "grupo") {
+      return grupoSelecionado ? grupoSelecionado.total_pacientes : Number(formQuantidade || 0);
+    }
+    if (modoLancamento === "lote") {
+      return lotePacientes.length * Number(formQuantidade || 0);
+    }
+    return Number(formQuantidade || 0);
+  }, [modoLancamento, grupoSelecionado, lotePacientes.length, formQuantidade]);
 
   // Ao trocar de unidade, limpa a equipe vinculada que não pertence à nova unidade.
   useEffect(() => {
@@ -624,6 +700,135 @@ export default function ProducaoProfissional() {
     setLotePacientes((atual) => atual.filter((p) => p.id !== id));
   }
 
+  // Ajusta o instrumento conforme o modo: grupo sempre BPA-C quando o
+  // procedimento permitir; lote sempre BPA-I quando permitir.
+  function instrumentoDoModo(
+    proc: { instrumento?: string | null; instrumentos_permitidos?: string | null } | null,
+    modo: "individual" | "grupo" | "lote",
+    atual: string,
+  ): string {
+    if (!proc || modo === "individual") return atual;
+    const permitidos = (proc.instrumentos_permitidos || proc.instrumento || "")
+      .toUpperCase()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const tem = (i: string) => permitidos.includes(i);
+    if (modo === "grupo" && tem("BPA-C")) return "BPA-C";
+    if (modo === "lote" && tem("BPA-I")) return "BPA-I";
+    return atual;
+  }
+
+  function trocarModoLancamento(modo: "individual" | "grupo" | "lote") {
+    setModoLancamento(modo);
+    setInstrumentoSelecionado((atual) =>
+      instrumentoDoModo(procSelecionado, modo, atual),
+    );
+  }
+
+  async function recarregarGrupos(selecionar?: number | "") {
+    try {
+      const lista = await listarGruposProducao();
+      setGruposProducao(lista);
+      if (selecionar !== undefined) setGrupoSelecionadoId(selecionar);
+    } catch (e) {
+      setErroGrupo(msgErro(e, "Falha ao carregar os grupos de pacientes."));
+    }
+  }
+
+  function iniciarNovoGrupo() {
+    setGerenciandoGrupo(true);
+    setGrupoEditandoId(null);
+    setGrupoNome("");
+    setGrupoDescricao("");
+    setGrupoPacientes([]);
+    setGrupoBuscaId("");
+    setGrupoBuscaObj(null);
+    setGrupoBuscaKey((k) => k + 1);
+    setErroGrupo("");
+  }
+
+  function iniciarEdicaoGrupo() {
+    if (!grupoSelecionado) return;
+    setGerenciandoGrupo(true);
+    setGrupoEditandoId(grupoSelecionado.id);
+    setGrupoNome(grupoSelecionado.nome);
+    setGrupoDescricao(grupoSelecionado.descricao || "");
+    setGrupoPacientes(grupoSelecionado.pacientes.map(grupoPacienteParaPaciente));
+    setGrupoBuscaId("");
+    setGrupoBuscaObj(null);
+    setGrupoBuscaKey((k) => k + 1);
+    setErroGrupo("");
+  }
+
+  function adicionarPacienteGrupo(p: Paciente | null) {
+    if (!p) return;
+    if (grupoPacientes.some((x) => x.id === p.id)) {
+      setErroGrupo(`${p.nome} já está neste grupo.`);
+    } else {
+      setGrupoPacientes((atual) => [...atual, p]);
+      setErroGrupo("");
+    }
+    setGrupoBuscaId("");
+    setGrupoBuscaObj(null);
+    setGrupoBuscaKey((k) => k + 1);
+  }
+
+  function removerPacienteGrupo(id: number) {
+    setGrupoPacientes((atual) => atual.filter((p) => p.id !== id));
+  }
+
+  async function salvarGrupo() {
+    const nome = grupoNome.trim();
+    if (!nome) {
+      setErroGrupo("Informe um nome para o grupo.");
+      return;
+    }
+    if (grupoPacientes.length === 0) {
+      setErroGrupo("Adicione ao menos um paciente ao grupo.");
+      return;
+    }
+
+    setSalvandoGrupo(true);
+    setErroGrupo("");
+    try {
+      const payload = {
+        nome,
+        descricao: grupoDescricao.trim(),
+        paciente_ids: grupoPacientes.map((p) => p.id),
+      };
+      const salvo = grupoEditandoId
+        ? await atualizarGrupoProducao(grupoEditandoId, payload)
+        : await criarGrupoProducao(payload);
+      await recarregarGrupos(salvo.id);
+      setGerenciandoGrupo(false);
+      setGrupoEditandoId(null);
+      setMensagemSucesso(`Grupo "${salvo.nome}" salvo com ${salvo.total_pacientes} paciente(s).`);
+      setTimeout(() => setMensagemSucesso(""), 4000);
+    } catch (e) {
+      setErroGrupo(msgErro(e, "Falha ao salvar o grupo de pacientes."));
+    } finally {
+      setSalvandoGrupo(false);
+    }
+  }
+
+  async function excluirGrupoSelecionado() {
+    if (!grupoSelecionado) return;
+    const confirmar = window.confirm(
+      `Remover o grupo "${grupoSelecionado.nome}"? A produção já lançada não será apagada.`,
+    );
+    if (!confirmar) return;
+    try {
+      await excluirGrupoProducao(grupoSelecionado.id);
+      setGrupoSelecionadoId("");
+      setGerenciandoGrupo(false);
+      setGrupoEditandoId(null);
+      await recarregarGrupos("");
+    } catch (e) {
+      setErroGrupo(msgErro(e, "Falha ao remover o grupo de pacientes."));
+    }
+  }
+
   function pacienteLotePayload(p: Paciente): ProducaoLotePaciente {
     const cpf = (p.cpf || "").replace(/\D/g, "");
     const cns = (p.cns || "").replace(/\D/g, "");
@@ -694,6 +899,13 @@ export default function ProducaoProfissional() {
     setLotePacientes([]);
     setLoteBuscaId("");
     setLoteBuscaObj(null);
+    setGrupoSelecionadoId("");
+    setGerenciandoGrupo(false);
+    setGrupoEditandoId(null);
+    setGrupoPacientes([]);
+    setGrupoBuscaId("");
+    setGrupoBuscaObj(null);
+    setErroGrupo("");
 
     // Mantém médico e unidade atuais ou do user
     if (!formMedicoId && user?.medico_id) setFormMedicoId(user.medico_id);
@@ -722,6 +934,13 @@ export default function ProducaoProfissional() {
     setLotePacientes([]);
     setLoteBuscaId("");
     setLoteBuscaObj(null);
+    setGrupoSelecionadoId("");
+    setGerenciandoGrupo(false);
+    setGrupoEditandoId(null);
+    setGrupoPacientes([]);
+    setGrupoBuscaId("");
+    setGrupoBuscaObj(null);
+    setErroGrupo("");
     setFormCbo(prod.cbo_codigo);
     setInstrumentoSelecionado(prod.instrumento_registro || "BPA-C");
     setIdadePacienteInformada(
@@ -823,6 +1042,17 @@ export default function ProducaoProfissional() {
         "Lançamento em grupo/coletivo é exclusivo de procedimentos BPA-C (produção consolidada). Selecione outro procedimento ou volte ao modo individual.",
       );
       return;
+    }
+
+    if (modoLancamento === "grupo" && !editandoId && grupoSelecionadoId) {
+      if (!grupoSelecionado) {
+        setErroForm("O grupo selecionado não foi encontrado. Atualize a lista de grupos.");
+        return;
+      }
+      if (grupoSelecionado.total_pacientes === 0) {
+        setErroForm("O grupo selecionado não possui participantes. Edite o grupo e adicione pacientes.");
+        return;
+      }
     }
 
     if (modoLancamento === "lote") {
@@ -958,7 +1188,14 @@ export default function ProducaoProfissional() {
       return;
     }
 
-    if (!ehBpaI && procSelecionado.exige_idade_bpa && idadePacienteInformada.trim() === "") {
+    if (
+      modoLancamento === "grupo" &&
+      grupoSelecionadoId &&
+      grupoSelecionado?.total_pacientes
+    ) {
+      // A idade do BPA-C é apurada individualmente por participante no servidor.
+      // O usuário não informa uma idade única para o grupo.
+    } else if (!ehBpaI && procSelecionado.exige_idade_bpa && idadePacienteInformada.trim() === "") {
       setErroForm("Este procedimento exige a informação da idade do paciente no BPA-C.");
       return;
     }
@@ -1002,6 +1239,12 @@ export default function ProducaoProfissional() {
 
     setSalvando(true);
     try {
+      // No lançamento por grupo, cada participante recebe 1 procedimento.
+      // A quantidade total do BPA-C é a soma dos participantes.
+      const quantidadeEfetiva =
+        modoLancamento === "grupo" && grupoSelecionadoId
+          ? 1
+          : Number(formQuantidade);
       const payload: ProducaoAmbulatorialIn = {
         medico_id: Number(formMedicoId),
         unidade_saude_id: Number(formUnidadeId),
@@ -1013,7 +1256,7 @@ export default function ProducaoProfissional() {
         competencia,
         data_atendimento: formDataAtendimento,
         instrumento_registro: instrEfetivo,
-        quantidade: Number(formQuantidade),
+        quantidade: quantidadeEfetiva,
         idade_paciente_informada:
           !ehBpaI && idadePacienteInformada.trim() !== "" ? Number(idadePacienteInformada) : null,
         paciente_id: ehBpaI && pacienteId ? Number(pacienteId) : null,
@@ -1049,6 +1292,27 @@ export default function ProducaoProfissional() {
         await atualizarProducaoAmbulatorial(editandoId, payload);
         setMensagemSucesso("Lançamento atualizado com sucesso!");
         setUltimaEmissao(null);
+      } else if (modoLancamento === "grupo" && grupoSelecionadoId) {
+        const resultado = await lancarProducaoEmGrupo({
+          ...payload,
+          grupo_id: Number(grupoSelecionadoId),
+        });
+        setMensagemSucesso(
+          `${resultado.total} produção(ões) lançada(s) para o grupo "${grupoSelecionado?.nome || ""}".`,
+        );
+        if (resultado.ids.length > 0) {
+          setUltimaEmissao({ ids: resultado.ids, data: payload.data_atendimento });
+          notificarUndo({
+            titulo: `Grupo "${grupoSelecionado?.nome || ""}" lançado`,
+            descricao: `Clique em Desfazer para remover as ${resultado.total} produções deste grupo.`,
+            onUndo: async () => {
+              await Promise.all(
+                resultado.ids.map((id) => excluirProducaoAmbulatorial(id)),
+              );
+              await recarregarDados();
+            },
+          });
+        }
       } else {
         const criado = await criarProducaoAmbulatorial(payload);
         setMensagemSucesso("Produção lançada e validada com sucesso no SIA/SUS!");
@@ -1701,7 +1965,7 @@ export default function ProducaoProfissional() {
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setModoLancamento(m.id)}
+                      onClick={() => trocarModoLancamento(m.id)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                         modoLancamento === m.id
                           ? "bg-sus-900 text-white"
@@ -1714,12 +1978,217 @@ export default function ProducaoProfissional() {
                 </div>
               </div>
               {modoLancamento === "grupo" && (
-                <div className="rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-2.5 text-xs text-teal-950">
-                  <p className="font-bold">Lançamento em grupo/coletivo ativo</p>
-                  <p className="mt-0.5 text-[11px]">
-                    Informe a quantidade total de participantes/atendimentos no campo “Quantidade de Procedimentos”.
-                    O registro será gravado com origem <strong>LANCAMENTO_GRUPO</strong> e instrumento BPA-C.
-                  </p>
+                <div className="space-y-3 rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-3 text-xs text-teal-950">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold">Grupo de pacientes (BPA-C)</p>
+                      <p className="mt-0.5 text-[11px]">
+                        Selecione um grupo salvo para lançar o procedimento para todos os participantes.
+                        A quantidade do BPA-C é calculada pela quantidade de membros.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={iniciarNovoGrupo}
+                        className="rounded-lg bg-teal px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-teal-700"
+                      >
+                        + Novo grupo
+                      </button>
+                      {grupoSelecionado && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={iniciarEdicaoGrupo}
+                            className="rounded-lg border border-teal/40 bg-white px-2.5 py-1.5 text-[11px] font-bold text-teal-950 hover:bg-teal/10"
+                          >
+                            Editar grupo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={excluirGrupoSelecionado}
+                            className="rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-50"
+                          >
+                            Excluir
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                    <select
+                      value={grupoSelecionadoId}
+                      onChange={(e) => setGrupoSelecionadoId(e.target.value ? Number(e.target.value) : "")}
+                      disabled={Boolean(editandoId)}
+                      className="w-full rounded-xl border border-teal/30 bg-white px-3 py-2 text-xs font-semibold text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30 disabled:bg-sus-900/5"
+                    >
+                      <option value="">
+                        {gruposProducao.length === 0
+                          ? "Nenhum grupo cadastrado — crie o primeiro"
+                          : "Selecione um grupo de pacientes…"}
+                      </option>
+                      {gruposProducao.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.nome} ({g.total_pacientes} paciente{g.total_pacientes === 1 ? "" : "s"})
+                        </option>
+                      ))}
+                    </select>
+                    {!grupoSelecionado && (
+                      <span className="self-center rounded-lg bg-white/70 px-2.5 py-2 text-[11px] font-semibold text-ink/60">
+                        Sem grupo: usa a quantidade manual
+                      </span>
+                    )}
+                  </div>
+
+                  {grupoSelecionado && (
+                    <div className="overflow-hidden rounded-xl border border-teal/20 bg-white">
+                      <div className="flex items-center justify-between border-b border-sus-900/10 bg-teal/5 px-3 py-2">
+                        <span className="font-bold text-sus-950">
+                          {grupoSelecionado.total_pacientes} participante(s)
+                        </span>
+                        {grupoSelecionado.descricao && (
+                          <span className="truncate pl-2 text-[11px] text-ink/60">{grupoSelecionado.descricao}</span>
+                        )}
+                      </div>
+                      <div className="max-h-44 divide-y divide-sus-900/5 overflow-y-auto">
+                        {grupoSelecionado.pacientes.map((p) => (
+                          <div key={p.paciente_id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                            <span className="truncate text-xs font-semibold text-sus-950">{p.nome}</span>
+                            <span className="shrink-0 text-[10px] text-ink/60">
+                              {p.idade != null ? `${p.idade} ano(s)` : "idade não informada"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {gerenciandoGrupo && (
+                    <div className="space-y-3 rounded-xl border border-teal/40 bg-white p-3">
+                      <div className="flex items-center justify-between">
+                        <p className="font-bold text-sus-950">
+                          {grupoEditandoId ? "Editar grupo de pacientes" : "Novo grupo de pacientes"}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGerenciandoGrupo(false);
+                            setErroGrupo("");
+                          }}
+                          className="rounded-lg p-1 text-ink/50 hover:bg-sus-900/5 hover:text-sus-950"
+                          title="Fechar"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-sus-950">
+                            Nome do grupo *
+                          </label>
+                          <input
+                            type="text"
+                            value={grupoNome}
+                            onChange={(e) => setGrupoNome(e.target.value)}
+                            placeholder="Ex.: Grupo de Hipertensos da UBS Centro"
+                            maxLength={120}
+                            className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-xs text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-sus-950">
+                            Descrição (opcional)
+                          </label>
+                          <input
+                            type="text"
+                            value={grupoDescricao}
+                            onChange={(e) => setGrupoDescricao(e.target.value)}
+                            placeholder="Ex.: Atendimento mensal na UBS"
+                            maxLength={250}
+                            className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-xs text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
+                          />
+                        </div>
+                      </div>
+
+                      <BuscaPacienteAutocomplete
+                        key={grupoBuscaKey}
+                        pacienteId={grupoBuscaId}
+                        pacienteInicial={grupoBuscaObj}
+                        onSelect={adicionarPacienteGrupo}
+                        label="Adicionar paciente ao grupo"
+                        placeholder="Digite nome, CPF ou CNS e clique no paciente…"
+                        obrigatorio={false}
+                      />
+
+                      {grupoPacientes.length > 0 ? (
+                        <div className="overflow-hidden rounded-xl border border-sus-900/10">
+                          <div className="flex items-center justify-between border-b border-sus-900/10 bg-sus-900/5 px-3 py-1.5 text-[11px] font-bold text-sus-950">
+                            <span>{grupoPacientes.length} paciente(s) no grupo</span>
+                            <button
+                              type="button"
+                              onClick={() => setGrupoPacientes([])}
+                              className="text-red-600 hover:text-red-700"
+                            >
+                              Limpar lista
+                            </button>
+                          </div>
+                          <div className="max-h-44 divide-y divide-sus-900/5 overflow-y-auto">
+                            {grupoPacientes.map((p) => (
+                              <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                                <span className="truncate font-semibold text-sus-950">{p.nome}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => removerPacienteGrupo(p.id)}
+                                  className="rounded p-1 text-ink/50 hover:bg-red-50 hover:text-red-600"
+                                  title={`Remover ${p.nome}`}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="rounded-xl border border-dashed border-sus-900/15 px-3 py-3 text-center text-[11px] text-ink/50">
+                          Nenhum paciente adicionado ao grupo ainda.
+                        </p>
+                      )}
+
+                      {erroGrupo && (
+                        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                          {erroGrupo}
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGerenciandoGrupo(false);
+                            setErroGrupo("");
+                          }}
+                          className="rounded-lg border border-sus-900/15 bg-white px-3 py-1.5 text-[11px] font-bold text-sus-900 hover:bg-sus-900/5"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={salvarGrupo}
+                          disabled={salvandoGrupo}
+                          className="rounded-lg bg-teal px-3 py-1.5 text-[11px] font-bold text-white hover:bg-teal-700 disabled:opacity-60"
+                        >
+                          {salvandoGrupo ? "Salvando…" : grupoEditandoId ? "Salvar alterações" : "Criar grupo"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!gerenciandoGrupo && erroGrupo && (
+                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                      {erroGrupo}
+                    </p>
+                  )}
                 </div>
               )}
               {modoLancamento === "lote" && (
@@ -1875,7 +2344,9 @@ export default function ProducaoProfissional() {
                           setProcSelecionado(item);
                           setBuscaProcTexto(`${item.codigo} - ${item.descricao}`);
                           const padrao = (item.instrumento || "BPA-C").toUpperCase();
-                          setInstrumentoSelecionado(padrao);
+                          setInstrumentoSelecionado(
+                            instrumentoDoModo(item, modoLancamento, padrao),
+                          );
                           if (item.servicos_permitidos && item.servicos_permitidos.length === 1) {
                             setServicoCodigo(item.servicos_permitidos[0].servico_codigo);
                             setClassificacaoCodigo(item.servicos_permitidos[0].classificacao_codigo);
@@ -2049,44 +2520,67 @@ export default function ProducaoProfissional() {
 
                 <div>
                   <label className="block text-xs font-semibold text-sus-950 mb-1">
-                    {modoLancamento === "grupo"
-                      ? "Quantidade de participantes / atendimentos do grupo *"
-                      : modoLancamento === "lote"
-                        ? "Quantidade por paciente *"
-                        : "Quantidade de Procedimentos *"}
+                    {modoLancamento === "grupo" && grupoSelecionadoId
+                      ? "Participantes do grupo (calculado automaticamente)"
+                      : modoLancamento === "grupo"
+                        ? "Quantidade de participantes / atendimentos do grupo *"
+                        : modoLancamento === "lote"
+                          ? "Quantidade por paciente *"
+                          : "Quantidade de Procedimentos *"}
                   </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="number"
                       min={1}
                       max={procSelecionado?.qtd_maxima ? procSelecionado.qtd_maxima : 9999}
-                      value={formQuantidade}
+                      value={
+                        modoLancamento === "grupo" && grupoSelecionado
+                          ? grupoSelecionado.total_pacientes
+                          : formQuantidade
+                      }
+                      disabled={modoLancamento === "grupo" && Boolean(grupoSelecionado)}
                       onChange={(e) => setFormQuantidade(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      className="w-full text-xs font-bold rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
+                      className="w-full text-xs font-bold rounded-xl border border-sus-900/20 bg-white px-3 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30 disabled:bg-sus-900/5"
                       required
                     />
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setFormQuantidade((q) => q + 1)}
-                        className="px-2.5 py-2 bg-sus-900/5 hover:bg-sus-900/10 rounded-lg text-xs font-bold text-sus-900"
-                      >
-                        +1
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFormQuantidade((q) => q + 5)}
-                        className="px-2.5 py-2 bg-sus-900/5 hover:bg-sus-900/10 rounded-lg text-xs font-bold text-sus-900"
-                      >
-                        +5
-                      </button>
-                    </div>
+                    {!(modoLancamento === "grupo" && grupoSelecionado) && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setFormQuantidade((q) => q + 1)}
+                          className="px-2.5 py-2 bg-sus-900/5 hover:bg-sus-900/10 rounded-lg text-xs font-bold text-sus-900"
+                        >
+                          +1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFormQuantidade((q) => q + 5)}
+                          className="px-2.5 py-2 bg-sus-900/5 hover:bg-sus-900/10 rounded-lg text-xs font-bold text-sus-900"
+                        >
+                          +5
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* BLOCO CONDICIONAL BPA-C COM EXIGÊNCIA DE IDADE */}
-              {procSelecionado && instrumentoSelecionado !== "BPA-I" && (procSelecionado.exige_idade_bpa || idadePacienteInformada !== "") && (
+              {procSelecionado &&
+                instrumentoSelecionado !== "BPA-I" &&
+                (modoLancamento === "grupo" && grupoSelecionado ? (
+                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-900">
+                    <p className="font-bold">Idade no BPA-C calculada por participante</p>
+                    <p className="mt-0.5 text-[11px] text-indigo-800/80">
+                      A idade de cada membro do grupo é apurada a partir da data de nascimento
+                      no momento do lançamento. Não é necessário informar uma idade única.
+                    </p>
+                  </div>
+                ) : null)}
+              {procSelecionado &&
+                instrumentoSelecionado !== "BPA-I" &&
+                !(modoLancamento === "grupo" && grupoSelecionado) &&
+                (procSelecionado.exige_idade_bpa || idadePacienteInformada !== "") && (
                 <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-2xl grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                   <div>
                     <p className="text-xs font-bold text-indigo-900">
@@ -2550,17 +3044,35 @@ export default function ProducaoProfissional() {
                 {ocultarValores ? (
                   <div>
                     <p className="text-[11px] text-sus-900/50">
-                      {modoLancamento === "lote" ? "Pacientes no lote" : "Procedimentos"}
+                      {modoLancamento === "grupo"
+                        ? grupoSelecionado
+                          ? "Participantes do grupo"
+                          : "Procedimentos"
+                        : modoLancamento === "lote"
+                          ? "Pacientes no lote"
+                          : "Procedimentos"}
                     </p>
                     <p className="text-lg font-bold text-sus-950">
-                      {modoLancamento === "lote" ? lotePacientes.length : formQuantidade}
+                      {modoLancamento === "grupo"
+                        ? grupoSelecionado
+                          ? grupoSelecionado.total_pacientes
+                          : formQuantidade
+                        : modoLancamento === "lote"
+                          ? lotePacientes.length
+                          : formQuantidade}
                     </p>
                   </div>
                 ) : (
                   <div>
-                    <p className="text-[11px] text-sus-900/50">Valor Financeiro Total Previsto:</p>
+                    <p className="text-[11px] text-sus-900/50">
+                      Valor Financeiro Total Previsto
+                      {modoLancamento === "grupo" && grupoSelecionado
+                        ? ` (${grupoSelecionado.total_pacientes} participante(s))`
+                        : ""}
+                      :
+                    </p>
                     <p className="text-lg font-bold text-emerald-700">
-                      {formatarMoeda((procSelecionado?.valor_total || 0) * formQuantidade)}
+                      {formatarMoeda((procSelecionado?.valor_total || 0) * quantidadePrevistaLancamento)}
                     </p>
                   </div>
                 )}

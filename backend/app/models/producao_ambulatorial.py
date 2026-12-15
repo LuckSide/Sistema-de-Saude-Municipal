@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import Column, Date, DateTime
+from sqlalchemy import Column, Date, DateTime, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.models.user import User  # noqa: F401
@@ -57,6 +57,48 @@ class ProducaoAmbulatorial(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=False), nullable=False),
     )
     atualizado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False), nullable=False),
+    )
+
+
+class ProducaoGrupo(SQLModel, table=True):
+    """Grupo de pacientes reutilizável para lançamentos coletivos (BPA-C).
+
+    O grupo guarda apenas a lista de participantes. Os dados de cada
+    paciente são fotografados no momento do lançamento, para que a
+    produção já gravada não mude se o cadastro do paciente for alterado.
+    """
+
+    __tablename__ = "producao_grupos"
+
+    id: int | None = Field(default=None, primary_key=True)
+    nome: str = Field(max_length=120, index=True)
+    descricao: str = Field(default="", max_length=250)
+    ativo: bool = Field(default=True, index=True)
+    usuario_id: int | None = Field(default=None, foreign_key="usuarios.id")
+    criado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False), nullable=False),
+    )
+    atualizado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False), nullable=False),
+    )
+
+
+class ProducaoGrupoPaciente(SQLModel, table=True):
+    """Participante de um grupo de produção coletiva."""
+
+    __tablename__ = "producao_grupo_pacientes"
+    __table_args__ = (
+        UniqueConstraint("grupo_id", "paciente_id", name="uq_producao_grupo_paciente"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    grupo_id: int = Field(foreign_key="producao_grupos.id", index=True)
+    paciente_id: int = Field(foreign_key="tfd_pacientes.id", index=True)
+    criado_em: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False), nullable=False),
     )

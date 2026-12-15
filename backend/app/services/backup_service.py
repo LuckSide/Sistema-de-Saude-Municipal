@@ -100,7 +100,11 @@ from app.models.oxigenio import (  # noqa: F401
     TrocaCilindroHistorico,
 )
 from app.models.paciente_documento import PacienteDocumento
-from app.models.producao_ambulatorial import ProducaoAmbulatorial
+from app.models.producao_ambulatorial import (
+    ProducaoAmbulatorial,
+    ProducaoGrupo,
+    ProducaoGrupoPaciente,
+)
 from app.models.settings import SystemSettings
 from app.models.suporte import TicketSuporte
 from app.models.tfd import (
@@ -181,7 +185,7 @@ MODELOS_LEGADOS = [
 ]
 TABELAS_LEGADAS: frozenset[str] = frozenset(m.__tablename__ for m in MODELOS_LEGADOS)
 
-# Todos os modelos persistidos do sistema (52 tabelas: núcleo + TFD + SIGTAP + Lab + APAC + Oxigênio + Farmácia + Integrações)
+# Todos os modelos persistidos do sistema (núcleo + TFD + SIGTAP + Lab + APAC + Oxigênio + Farmácia + Integrações)
 TODOS_MODELOS: list[type[SQLModel]] = [
     *MODELOS_LEGADOS,
     UsuarioMedico,
@@ -233,6 +237,8 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     EquipeProfissional,
     Prestador,
     ProducaoAmbulatorial,
+    ProducaoGrupo,
+    ProducaoGrupoPaciente,
     TicketSuporte,
     LabFeriadoBloqueio,
     LabContrato,

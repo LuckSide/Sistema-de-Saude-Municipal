@@ -11,6 +11,7 @@ import {
   Coins,
   Download,
   ExternalLink,
+  Eye,
   FileCheck,
   FileSpreadsheet,
   FileText,
@@ -73,7 +74,7 @@ export default function FaturamentoBpa() {
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
 
-  const [abaAtiva, setAbaAtiva] = useState<"todos" | "bpac" | "bpai" | "criticas" | "demonstrativo">("todos");
+  const [abaAtiva, setAbaAtiva] = useState<"todos" | "bpac" | "bpai" | "previa" | "criticas" | "demonstrativo">("todos");
   const [termoBusca, setTermoBusca] = useState("");
   const [filtroTipoCritica, setFiltroTipoCritica] = useState<"todas" | "bloqueantes" | "avisos">("todas");
   const [modalForcarAberto, setModalForcarAberto] = useState(false);
@@ -632,6 +633,18 @@ export default function FaturamentoBpa() {
             </button>
             <button
               type="button"
+              onClick={() => setAbaAtiva("previa")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${
+                abaAtiva === "previa"
+                  ? "bg-white text-sus-950 shadow-xs"
+                  : "text-ink/65 hover:text-sus-950"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5 text-teal" />
+              <span>Prévia da Exportação</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setAbaAtiva("criticas")}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 ${
                 abaAtiva === "criticas"
@@ -675,6 +688,225 @@ export default function FaturamentoBpa() {
             />
           </div>
         </div>
+
+        {/* CONTEÚDO DA ABA: PRÉVIA DA EXPORTAÇÃO */}
+        {abaAtiva === "previa" && (
+          <div className="space-y-4 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-sus-900/10 pb-3">
+              <div>
+                <h3 className="font-display text-base font-bold text-sus-950">
+                  Prévia do que será exportado (.OUT)
+                </h3>
+                <p className="text-xs text-ink/65">
+                  Confira o transporte TFD e a produção dos pacientes antes de gerar o arquivo oficial.
+                  Competência <strong className="text-sus-950">{resumo?.competencia ?? competencia}</strong>
+                  {resumo?.cnes_exportado ? ` · CNES ${resumo.cnes_exportado}` : " · Todo o município"}.
+                </p>
+              </div>
+              {resumo?.preview_exportacao && (
+                <div className="rounded-xl border border-sus-900/10 bg-sand/40 px-3 py-2 text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-ink/50">
+                    Total geral ({resumo.preview_exportacao.total_geral_itens} linhas)
+                  </p>
+                  <p className="font-mono text-base font-bold text-emerald-700">
+                    {resumo.preview_exportacao.valor_total_geral.toLocaleString("pt-BR", {
+                      style: "currency",
+                      currency: "BRL",
+                    })}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {loading ? (
+              <div className="py-12 text-center text-ink/50">
+                <div className="inline-block mb-2 h-6 w-6 animate-spin rounded-full border-2 border-teal border-t-transparent" />
+                <p className="text-xs">Montando a prévia da exportação...</p>
+              </div>
+            ) : !resumo?.preview_exportacao ? (
+              <div className="py-12 text-center text-ink/45">
+                <Eye className="mx-auto mb-2 h-8 w-8 text-ink/30" />
+                <p className="font-semibold text-sus-950">Prévia indisponível</p>
+                <p className="mt-1 text-xs text-ink/50">
+                  Atualize os dados da competência para visualizar o conteúdo da exportação.
+                </p>
+              </div>
+            ) : (
+              (() => {
+                const previa = resumo.preview_exportacao;
+                const secoes = [
+                  {
+                    key: "tfd",
+                    titulo: "Transporte TFD (Grupo 08)",
+                    descricao: "Deslocamentos de usuários e acompanhantes incluídos no BPA-I.",
+                    dados: previa.transporte_tfd,
+                    cor: "amber",
+                  },
+                  {
+                    key: "pacientes",
+                    titulo: "Produção dos pacientes (BPA-I)",
+                    descricao: "Consultas, exames e procedimentos individualizados por paciente.",
+                    dados: previa.producao_pacientes,
+                    cor: "teal",
+                  },
+                  {
+                    key: "consolidada",
+                    titulo: "Produção consolidada (BPA-C)",
+                    descricao: "Procedimentos consolidados por profissional, procedimento e idade.",
+                    dados: previa.producao_consolidada,
+                    cor: "blue",
+                  },
+                ] as const;
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {secoes.map((s) => (
+                        <div
+                          key={s.key}
+                          className={`rounded-xl border bg-white p-3 ${
+                            s.cor === "amber"
+                              ? "border-amber-200"
+                              : s.cor === "teal"
+                                ? "border-teal/30"
+                                : "border-blue-200"
+                          }`}
+                        >
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-ink/50">
+                            {s.titulo}
+                          </p>
+                          <p className="mt-1 font-mono text-xl font-bold text-sus-950">
+                            {s.dados.total_itens}
+                            <span className="ml-1 text-[11px] font-semibold text-ink/50">linhas</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-ink/60">
+                            {s.key === "consolidada"
+                              ? `${s.dados.total_quantidade.toLocaleString("pt-BR")} procedimentos`
+                              : `${s.dados.total_pacientes ?? 0} paciente(s) · ${s.dados.total_quantidade.toLocaleString("pt-BR")} procedimento(s)`}
+                          </p>
+                          <p className="mt-1 font-mono text-sm font-bold text-emerald-700">
+                            {s.dados.valor_total.toLocaleString("pt-BR", {
+                              style: "currency",
+                              currency: "BRL",
+                            })}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {previa.por_origem.length > 0 && (
+                      <div className="overflow-hidden rounded-xl border border-sus-900/10">
+                        <div className="flex items-center gap-2 border-b border-sus-900/10 bg-sand/60 px-3 py-2">
+                          <Layers className="h-4 w-4 text-teal" />
+                          <span className="text-xs font-bold text-sus-950">Itens por origem</span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-sus-900/10 bg-white text-[10px] uppercase text-sus-900/60">
+                                <th className="px-3 py-2">Origem</th>
+                                <th className="px-2 py-2 text-right">Linhas</th>
+                                <th className="px-2 py-2 text-right">Quantidade</th>
+                                <th className="px-3 py-2 text-right">Valor SUS</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-sus-900/5">
+                              {previa.por_origem.map((o) => (
+                                <tr key={o.origem}>
+                                  <td className="px-3 py-1.5 font-medium text-sus-950">{o.origem}</td>
+                                  <td className="px-2 py-1.5 text-right font-mono">{o.total_itens}</td>
+                                  <td className="px-2 py-1.5 text-right font-mono">{o.total_quantidade}</td>
+                                  <td className="px-3 py-1.5 text-right font-mono font-bold text-emerald-700">
+                                    {o.valor_total.toLocaleString("pt-BR", {
+                                      style: "currency",
+                                      currency: "BRL",
+                                    })}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {secoes.map((s) => (
+                      <div key={s.key} className="overflow-hidden rounded-xl border border-sus-900/10">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/60 px-3 py-2">
+                          <div>
+                            <p className="text-xs font-bold text-sus-950">{s.titulo}</p>
+                            <p className="text-[11px] text-ink/55">{s.descricao}</p>
+                          </div>
+                          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-ink/60">
+                            {s.dados.total_itens} linha(s)
+                          </span>
+                        </div>
+                        {s.dados.itens.length === 0 ? (
+                          <p className="px-3 py-4 text-center text-[11px] text-ink/45">
+                            Nenhum item desta seção na competência selecionada.
+                          </p>
+                        ) : (
+                          <div className="max-h-72 overflow-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="sticky top-0 bg-white shadow-xs">
+                                <tr className="border-b border-sus-900/10 text-[10px] uppercase text-sus-900/60">
+                                  <th className="px-3 py-2">Paciente / Identificação</th>
+                                  <th className="px-2 py-2">Data</th>
+                                  <th className="px-2 py-2">Procedimento</th>
+                                  <th className="px-2 py-2 text-right">Qtd</th>
+                                  <th className="px-3 py-2 text-right">Valor SUS</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-sus-900/5">
+                                {s.dados.itens.map((it, idx) => (
+                                  <tr key={`${s.key}-${idx}`} className="hover:bg-sand/30">
+                                    <td className="max-w-[220px] truncate px-3 py-1.5 font-medium text-sus-950">
+                                      {it.paciente_nome || "Produção consolidada"}
+                                      {it.paciente_cns ? (
+                                        <span className="block font-mono text-[10px] text-ink/50">
+                                          CNS {it.paciente_cns}
+                                        </span>
+                                      ) : it.paciente_cpf ? (
+                                        <span className="block font-mono text-[10px] text-ink/50">
+                                          CPF {it.paciente_cpf}
+                                        </span>
+                                      ) : null}
+                                    </td>
+                                    <td className="px-2 py-1.5 font-mono text-[11px] text-ink/65">
+                                      {it.data_atendimento
+                                        ? it.data_atendimento.split("-").reverse().join("/")
+                                        : "—"}
+                                    </td>
+                                    <td className="max-w-[260px] px-2 py-1.5">
+                                      <span className="block font-mono text-[10px] text-ink/50">
+                                        {it.procedimento}
+                                      </span>
+                                      <span className="block truncate text-[11px] text-ink/75" title={it.descricao}>
+                                        {it.descricao}
+                                      </span>
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right font-mono font-bold text-sus-950">
+                                      {it.quantidade}
+                                    </td>
+                                    <td className="px-3 py-1.5 text-right font-mono font-bold text-emerald-700">
+                                      {it.valor_total.toLocaleString("pt-BR", {
+                                        style: "currency",
+                                        currency: "BRL",
+                                      })}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
 
         {/* CONTEÚDO DA ABA: CRÍTICAS PREVENTIVAS */}
         {abaAtiva === "criticas" && (
@@ -967,7 +1199,7 @@ export default function FaturamentoBpa() {
         )}
 
         {/* CONTEÚDO DAS ABAS DE REGISTROS (TODOS, BPA-C, BPA-I) */}
-        {abaAtiva !== "criticas" && abaAtiva !== "demonstrativo" && (
+        {abaAtiva !== "criticas" && abaAtiva !== "demonstrativo" && abaAtiva !== "previa" && (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>

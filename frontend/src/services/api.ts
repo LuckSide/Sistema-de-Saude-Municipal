@@ -6487,6 +6487,30 @@ export interface BpaItemResumo {
   paciente_cns?: string;
 }
 
+export interface BpaPreviewGrupo {
+  total_itens: number;
+  total_pacientes?: number;
+  total_quantidade: number;
+  valor_total: number;
+  itens: BpaItemResumo[];
+}
+
+export interface BpaPreviewOrigem {
+  origem: string;
+  total_itens: number;
+  total_quantidade: number;
+  valor_total: number;
+}
+
+export interface BpaPreviewExportacao {
+  transporte_tfd: BpaPreviewGrupo;
+  producao_pacientes: BpaPreviewGrupo;
+  producao_consolidada: BpaPreviewGrupo;
+  por_origem: BpaPreviewOrigem[];
+  total_geral_itens: number;
+  valor_total_geral: number;
+}
+
 export interface BpaResumoCompleto {
   competencia: string;
   competencia_aaaamm: string;
@@ -6504,6 +6528,7 @@ export interface BpaResumoCompleto {
   valor_total_estimado: number;
   itens_bpa_c: BpaItemResumo[];
   itens_bpa_i: BpaItemResumo[];
+  preview_exportacao?: BpaPreviewExportacao;
   arquivo_nome_out: string;
   arquivo_nome_csv: string;
 }
@@ -6789,6 +6814,35 @@ export interface ProducaoAmbulatorialLoteIn extends Omit<ProducaoAmbulatorialIn,
   pacientes: ProducaoLotePaciente[];
 }
 
+export interface ProducaoGrupoPaciente {
+  paciente_id: number;
+  nome: string;
+  cpf: string;
+  cns: string;
+  nascimento: string | null;
+  sexo: string;
+  idade?: number | null;
+}
+
+export interface ProducaoGrupo {
+  id: number;
+  nome: string;
+  descricao: string;
+  ativo: boolean;
+  total_pacientes: number;
+  pacientes: ProducaoGrupoPaciente[];
+}
+
+export interface ProducaoGrupoIn {
+  nome: string;
+  descricao?: string;
+  paciente_ids: number[];
+}
+
+export interface ProducaoGrupoLancamentoIn extends ProducaoAmbulatorialIn {
+  grupo_id: number;
+}
+
 export interface ResumoTopProcedimento {
   procedimento_codigo: string;
   procedimento_nome: string;
@@ -6892,6 +6946,53 @@ export async function criarProducoesAmbulatoriaisLote(
 ): Promise<{ ok: boolean; total: number; ids: number[] }> {
   const { data } = await api.post<{ ok: boolean; total: number; ids: number[] }>(
     "/api/v1/producoes-ambulatoriais/lote-pacientes",
+    payload
+  );
+  return data;
+}
+
+// ---------- Grupos de pacientes para lançamento coletivo (BPA-C) ----------
+
+export async function listarGruposProducao(
+  incluirInativos = false
+): Promise<ProducaoGrupo[]> {
+  const { data } = await api.get<ProducaoGrupo[]>(
+    "/api/v1/producoes-ambulatoriais/grupos",
+    { params: { incluir_inativos: incluirInativos } }
+  );
+  return data;
+}
+
+export async function criarGrupoProducao(
+  payload: ProducaoGrupoIn
+): Promise<ProducaoGrupo> {
+  const { data } = await api.post<ProducaoGrupo>(
+    "/api/v1/producoes-ambulatoriais/grupos",
+    payload
+  );
+  return data;
+}
+
+export async function atualizarGrupoProducao(
+  id: number,
+  payload: Partial<ProducaoGrupoIn> & { ativo?: boolean }
+): Promise<ProducaoGrupo> {
+  const { data } = await api.put<ProducaoGrupo>(
+    `/api/v1/producoes-ambulatoriais/grupos/${id}`,
+    payload
+  );
+  return data;
+}
+
+export async function excluirGrupoProducao(id: number): Promise<void> {
+  await api.delete(`/api/v1/producoes-ambulatoriais/grupos/${id}`);
+}
+
+export async function lancarProducaoEmGrupo(
+  payload: ProducaoGrupoLancamentoIn
+): Promise<{ ok: boolean; total: number; ids: number[] }> {
+  const { data } = await api.post<{ ok: boolean; total: number; ids: number[] }>(
+    "/api/v1/producoes-ambulatoriais/grupos/lancar",
     payload
   );
   return data;

@@ -17,6 +17,7 @@ from sqlmodel import Session
 from app.core.deps import get_db
 from app.services.bpa_export_service import (
     gerar_bpa_completo_municipio,
+    montar_preview_exportacao,
     obter_demonstrativo_faturamento,
 )
 from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
@@ -66,6 +67,7 @@ def obter_resumo_bpa(
             "valor_total_estimado": dados["valor_total_estimado"],
             "itens_bpa_c": dados["itens_bpa_c"],
             "itens_bpa_i": dados["itens_bpa_i"],
+            "preview_exportacao": montar_preview_exportacao(dados),
             "arquivo_nome_out": dados["arquivo_nome_out"],
             "arquivo_nome_csv": dados["arquivo_nome_csv"],
         }

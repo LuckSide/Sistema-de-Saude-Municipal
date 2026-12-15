@@ -18,9 +18,20 @@ from app.schemas.producao_ambulatorial import (
     ProducaoAmbulatorialOut,
     ProducaoAmbulatorialUpdate,
     ProducaoComprovanteProfissional,
+    ProducaoGrupoCreate,
+    ProducaoGrupoLancamentoIn,
+    ProducaoGrupoOut,
+    ProducaoGrupoUpdate,
     ResumoCompetenciaOut,
 )
 from app.services.producao_comprovante_service import montar_comprovante_profissional
+from app.services.producao_grupo_service import (
+    atualizar_grupo,
+    criar_grupo,
+    criar_producao_grupo,
+    excluir_grupo,
+    listar_grupos,
+)
 from app.services.producao_service import (
     atualizar_producao,
     calcular_idade_em_anos,
@@ -442,6 +453,72 @@ def resumo_competencia(
     if not eh_admin:
         _mascarar_valores_resumo(resumo)
     return resumo
+
+
+# ==============================================================================
+# GRUPOS DE PACIENTES PARA LANÇAMENTO COLETIVO (BPA-C)
+# ==============================================================================
+
+
+@router.get("/grupos", response_model=list[ProducaoGrupoOut])
+def listar_grupos_producao(
+    incluir_inativos: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Lista os grupos de pacientes reutilizáveis nos lançamentos coletivos."""
+    return listar_grupos(db, incluir_inativos=incluir_inativos)
+
+
+@router.post("/grupos", response_model=ProducaoGrupoOut, status_code=201)
+def cadastrar_grupo_producao(
+    dados: ProducaoGrupoCreate,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Cria um grupo de pacientes (nome + participantes)."""
+    return criar_grupo(db, dados, usuario=ator)
+
+
+@router.put("/grupos/{grupo_id}", response_model=ProducaoGrupoOut)
+def editar_grupo_producao(
+    grupo_id: int,
+    dados: ProducaoGrupoUpdate,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Edita o nome, a descrição e/ou os participantes de um grupo."""
+    return atualizar_grupo(db, grupo_id, dados, usuario=ator)
+
+
+@router.delete("/grupos/{grupo_id}", status_code=204)
+def remover_grupo_producao(
+    grupo_id: int,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Remove um grupo de pacientes (a produção já lançada é preservada)."""
+    excluir_grupo(db, grupo_id)
+    return None
+
+
+@router.post("/grupos/lancar", response_model=dict[str, Any], status_code=201)
+def lancar_producao_em_grupo(
+    dados: ProducaoGrupoLancamentoIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Lança o mesmo procedimento BPA-C para todos os participantes do grupo.
+
+    A operação é atômica: se um participante falhar na validação do
+    SIGTAP/SIA, nenhum registro do grupo é gravado.
+    """
+    registros = criar_producao_grupo(db, dados, usuario=ator)
+    return {
+        "ok": True,
+        "total": len(registros),
+        "ids": [r.id for r in registros],
+    }
 
 
 @router.post("", response_model=ProducaoAmbulatorialOut, status_code=201)
