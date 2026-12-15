@@ -131,7 +131,7 @@ export default function Agendamentos() {
   const [recepcionandoLote, setRecepcionandoLote] = useState(false);
   const [modalLoteStatus, setModalLoteStatus] = useState<"realizado" | "faltou" | "cancelado" | "desistiu" | null>(null);
   const [cancelamentoJust, setCancelamentoJust] = useState<
-    { tipo: "individual" } | { tipo: "lote" } | null
+    { tipo: "individual" | "lote"; devolverFila?: boolean } | null
   >(null);
   const [cancelandoJust, setCancelandoJust] = useState(false);
   const [resultadoLote, setResultadoLote] = useState("");
@@ -140,6 +140,8 @@ export default function Agendamentos() {
   // Modal de Ação Individual por agendamento
   const [sel, setSel] = useState<Exame | null>(null);
   const [resultado, setResultado] = useState("");
+  const [confirmandoFalta, setConfirmandoFalta] = useState(false);
+  const [justificativaFalta, setJustificativaFalta] = useState("");
   const [agindo, setAgindo] = useState(false);
   const [erroModal, setErroModal] = useState("");
   const [modalLeituraQR, setModalLeituraQR] = useState(false);
@@ -203,6 +205,7 @@ export default function Agendamentos() {
   const edicaoBackdrop = useBackdropClose(() => setEditando(null), !!editando);
   const loteHorarioBackdrop = useBackdropClose(() => setModalLoteHorario(false), modalLoteHorario);
   const agendarFilaBackdrop = useBackdropClose(() => setModalAgendarFila(false), modalAgendarFila);
+  const faltaBackdrop = useBackdropClose(() => setConfirmandoFalta(false), confirmandoFalta);
 
   // Cálculo dos dias visíveis em torno da data de referência
   const semanaPills = useMemo(() => {
@@ -418,10 +421,11 @@ export default function Agendamentos() {
   async function executarStatusLote(
     status: "realizado" | "faltou" | "cancelado" | "desistiu",
     motivoCancelamento?: string,
+    devolverParaFila = false,
   ) {
     if (selMulti.length === 0) return;
     if (status === "cancelado" && !motivoCancelamento) {
-      setCancelamentoJust({ tipo: "lote" });
+      setCancelamentoJust({ tipo: "lote", devolverFila: devolverParaFila });
       return;
     }
     setSalvandoLote(true);
@@ -433,6 +437,7 @@ export default function Agendamentos() {
         status,
         resultadoLote,
         motivoCancelamento,
+        devolverParaFila,
       );
       const rotulo =
         status === "realizado"
@@ -441,7 +446,9 @@ export default function Agendamentos() {
             ? "marcado(s) como falta"
             : status === "desistiu"
               ? "registrado(s) como desistência"
-              : "cancelado(s)";
+              : devolverParaFila
+                ? "devolvido(s) à fila de espera"
+                : "cancelado(s)";
       setOk(`${res.atualizados} atendimento(s) ${rotulo} com sucesso!`);
       setSelMulti([]);
       setModalLoteStatus(null);
@@ -458,6 +465,8 @@ export default function Agendamentos() {
   function abrirAcao(e: Exame) {
     setSel(e);
     setResultado(e.resultado ?? "");
+    setJustificativaFalta("");
+    setConfirmandoFalta(false);
     setErroModal("");
     setCidIndividual(e.cid_codigo ? { codigo: e.cid_codigo, descricao: e.cid_descricao || "" } : null);
     setBuscaCidIndiv("");
@@ -618,10 +627,12 @@ export default function Agendamentos() {
   async function acaoStatus(
     status: "faltou" | "realizado" | "cancelado" | "desistiu",
     motivoCancelamento?: string,
+    devolverParaFila = false,
+    justificativaFalta?: string,
   ) {
     if (!sel) return;
     if (status === "cancelado" && !motivoCancelamento) {
-      setCancelamentoJust({ tipo: "individual" });
+      setCancelamentoJust({ tipo: "individual", devolverFila: devolverParaFila });
       return;
     }
     const alvo = sel;
@@ -629,14 +640,16 @@ export default function Agendamentos() {
     setAgindo(true);
     setErroModal("");
     try {
+      // realizado: laudo (campo do modal); faltou: justificativa do diálogo de confirmação.
+      const textoDesfecho = status === "faltou" ? (justificativaFalta ?? resultado) : resultado;
       await tfdAtendimentoStatus(
         alvo.id,
         status,
-        // realizado: laudo; faltou: justificativa da ausência (mesmo campo).
-        (status === "realizado" || status === "faltou") && resultado.trim()
-          ? resultado.trim()
+        (status === "realizado" || status === "faltou") && textoDesfecho.trim()
+          ? textoDesfecho.trim()
           : undefined,
         motivoCancelamento,
+        devolverParaFila,
       );
       setSel(null);
       setOk(
@@ -646,12 +659,16 @@ export default function Agendamentos() {
           ? `Atendimento realizado registrado p/ ${alvo.paciente_nome}.`
           : status === "desistiu"
           ? `Desistência registrada p/ ${alvo.paciente_nome}.`
+          : devolverParaFila
+          ? `Agendamento de ${alvo.paciente_nome} cancelado e pedido devolvido à fila de espera.`
           : `Agendamento de ${alvo.paciente_nome} cancelado.`,
       );
       await carregar();
       if (status === "cancelado") {
         notificarUndo({
-          titulo: `Agendamento de ${alvo.paciente_nome} cancelado.`,
+          titulo: devolverParaFila
+            ? `Agendamento de ${alvo.paciente_nome} devolvido à fila.`
+            : `Agendamento de ${alvo.paciente_nome} cancelado.`,
           descricao: "Desfazer restaura o status anterior em 5s.",
           onUndo: async () => {
             await tfdAtualizarExame(alvo.id, {
@@ -689,6 +706,25 @@ export default function Agendamentos() {
     }
   }
 
+  // Desfaz uma falta lançada por engano: faltou -> agendado (limpa a justificativa).
+  async function acaoDesfazerFalta() {
+    if (!sel || sel.status !== "faltou") return;
+    const alvo = sel;
+    setAgindo(true);
+    setErroModal("");
+    try {
+      await tfdAtendimentoStatus(alvo.id, "agendado");
+      setSel(null);
+      setOk(`Falta desfeita para ${alvo.paciente_nome} — atendimento voltou para agendado.`);
+      await carregar();
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao desfazer a falta.";
+      setErroModal(msg);
+    } finally {
+      setAgindo(false);
+    }
+  }
+
   async function confirmarJustificativaCancelamento(
     valor: JustificativaCancelamentoValor,
   ) {
@@ -698,9 +734,9 @@ export default function Agendamentos() {
     setCancelandoJust(true);
     try {
       if (modo.tipo === "lote") {
-        await executarStatusLote("cancelado", motivo);
+        await executarStatusLote("cancelado", motivo, !!modo.devolverFila);
       } else {
-        await acaoStatus("cancelado", motivo);
+        await acaoStatus("cancelado", motivo, !!modo.devolverFila);
       }
       setCancelamentoJust(null);
     } finally {
@@ -1176,6 +1212,15 @@ export default function Agendamentos() {
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-purple-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-purple-700 transition"
                 >
                   <UserMinus className="h-4 w-4" /> Desistência
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCancelamentoJust({ tipo: "lote", devolverFila: true })}
+                  title="Cancela os agendamentos selecionados e devolve todos à fila de espera"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-sky-700 transition"
+                >
+                  <Undo2 className="h-4 w-4" /> Devolver à fila
                 </button>
 
                 <button
@@ -1676,13 +1721,13 @@ export default function Agendamentos() {
 
             <div className="mb-4 space-y-1.5">
               <Label className="text-xs font-bold text-sus-950">
-                Resultado (ao marcar realizado) ou justificativa da falta (opcional):
+                Resultado / Observações do Atendimento (ao marcar realizado, opcional):
               </Label>
               <textarea
                 value={resultado}
                 onChange={(e) => setResultado(e.target.value)}
                 rows={3}
-                placeholder="Ex.: laudo/resultado do atendimento ou motivo da falta (transporte, atraso, não compareceu, foi orientado a remarcar)..."
+                placeholder="Descreva o resultado ou laudo emitido..."
                 className="w-full rounded-xl border border-sus-900/15 p-2 text-xs outline-none focus:border-teal"
               />
             </div>
@@ -1722,12 +1767,31 @@ export default function Agendamentos() {
 
               <button
                 type="button"
-                onClick={() => acaoStatus("faltou")}
+                onClick={() => {
+                  setJustificativaFalta("");
+                  setConfirmandoFalta(true);
+                }}
                 disabled={agindo || (sel.status !== "agendado" && sel.status !== "recepcionado")}
                 className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-200 disabled:opacity-40 transition"
               >
                 <UserX className="h-4 w-4" /> Marcar como Faltou
               </button>
+
+              {sel.status === "faltou" && (
+                <button
+                  type="button"
+                  onClick={acaoDesfazerFalta}
+                  disabled={agindo}
+                  title={
+                    sel.resultado
+                      ? `Falta registrada: "${sel.resultado}". Desfazer volta o atendimento para agendado.`
+                      : "Desfazer a falta lançada por engano e voltar para agendado"
+                  }
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-40 transition"
+                >
+                  <Undo2 className="h-4 w-4" /> Desfazer falta (voltar p/ agendado)
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1745,6 +1809,16 @@ export default function Agendamentos() {
                 className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-40 transition"
               >
                 <XCircle className="h-4 w-4" /> Cancelar
+              </button>
+
+              <button
+                type="button"
+                onClick={() => acaoStatus("cancelado", undefined, true)}
+                disabled={agindo || (sel.status !== "agendado" && sel.status !== "recepcionado")}
+                title="Cancela o agendamento e devolve o pedido à fila de espera (aguardando), sem perder a solicitação"
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-40 transition"
+              >
+                <Undo2 className="h-4 w-4" /> Cancelar e devolver à fila
               </button>
             </div>
           </div>
@@ -2464,14 +2538,81 @@ export default function Agendamentos() {
         </div>
       )}
 
+      {/* MODAL: CONFIRMAR FALTA (individual) — com justificativa opcional */}
+      {confirmandoFalta && sel && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/40 p-4"
+          {...faltaBackdrop}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="mb-3 flex items-start justify-between gap-2 border-b border-sus-900/10 pb-2.5">
+              <h3 className="font-display text-base font-bold text-sus-950 flex items-center gap-1.5">
+                <UserX className="h-4 w-4 text-amber-600" /> Marcar como faltou
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmandoFalta(false)}
+                className="rounded-lg p-1 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-ink/70 mb-3">
+              Confirma que <strong>{sel.paciente_nome}</strong> faltou
+              {sel.exame ? <> — <strong>{sel.exame}</strong></> : ""}?
+              Se foi erro, dá para desfazer depois (volta para agendado).
+            </p>
+
+            <div className="mb-4">
+              <Label className="text-xs font-bold text-sus-950">
+                Justificativa da falta (opcional):
+              </Label>
+              <textarea
+                value={justificativaFalta}
+                onChange={(e) => setJustificativaFalta(e.target.value)}
+                placeholder="Ex: Transporte não compareceu, paciente avisou que está enfermo, houve atraso na outra consulta..."
+                rows={3}
+                autoFocus
+                className="mt-1 w-full rounded-xl border border-sus-900/15 p-2 text-xs outline-none focus:border-teal"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setConfirmandoFalta(false)} className="text-xs">
+                Voltar
+              </Button>
+              <Button
+                onClick={() => {
+                  setConfirmandoFalta(false);
+                  void acaoStatus("faltou", undefined, false, justificativaFalta);
+                }}
+                disabled={agindo}
+                className="bg-amber-600 text-white text-xs font-bold hover:bg-amber-700"
+              >
+                {agindo ? "Salvando…" : "Confirmar falta"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <JustificativaCancelamentoModal
         aberto={!!cancelamentoJust}
         onClose={() => setCancelamentoJust(null)}
         onConfirm={confirmarJustificativaCancelamento}
         titulo={
-          cancelamentoJust?.tipo === "lote"
-            ? "Cancelar agendamentos selecionados"
-            : "Cancelar agendamento"
+          cancelamentoJust?.devolverFila
+            ? cancelamentoJust?.tipo === "lote"
+              ? "Cancelar e devolver à fila"
+              : "Cancelar e devolver à fila"
+            : cancelamentoJust?.tipo === "lote"
+              ? "Cancelar agendamentos selecionados"
+              : "Cancelar agendamento"
         }
         pacienteNome={
           cancelamentoJust?.tipo === "individual" ? sel?.paciente_nome : undefined
@@ -2483,7 +2624,9 @@ export default function Agendamentos() {
               : undefined
             : `${selMulti.length} agendamento(s) selecionado(s)`
         }
-        textoConfirmar="Cancelar agendamento"
+        textoConfirmar={
+          cancelamentoJust?.devolverFila ? "Cancelar e devolver à fila" : "Cancelar agendamento"
+        }
         processando={cancelandoJust}
       />
     </div>

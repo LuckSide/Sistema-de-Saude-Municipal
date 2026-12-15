@@ -587,6 +587,157 @@ def test_faltou_com_justificativa_e_estorno_apos_desfecho(session: Session):
         assert obj.resultado == "Faltou por atraso do transporte"
 
 
+def test_desfazer_falta_volta_para_agendado(session: Session):
+    """status="agendado" só desfaz falta: limpa justificativa/recepção; a partir
+    de agendado/recepcionado o endpoint rejeita (não é um status de desfecho)."""
+    from app.api.v1.tfd import (
+        AtendimentoStatusIn,
+        definir_status_atendimento,
+        recepcionar_exame,
+    )
+
+    pac = Paciente(nome="Paulo Erro", cpf="999.888.777-66", municipio="Guapé")
+    session.add(pac)
+    session.commit()
+    operador = User(username="recepcao3", password_hash="hash", telas="tfd_agenda", is_superuser=True)
+
+    ex = ExameFila(
+        paciente_id=pac.id,
+        exame="ELETROCARDIOGRAMA",
+        data_pedido=date.today(),
+        status="agendado",
+        data_agendada=date.today(),
+        cid_codigo="R00",
+        ativo=True,
+    )
+    session.add(ex)
+    session.commit()
+    session.refresh(ex)
+
+    # De agendado, "agendado" não é desfecho válido: rejeita.
+    with pytest.raises(HTTPException) as exc0:
+        definir_status_atendimento(
+            ex.id, AtendimentoStatusIn(status="agendado"), db=session, ator=operador
+        )
+    assert exc0.value.status_code == 400
+
+    recepcionar_exame(ex.id, db=session, ator=operador)
+    session.refresh(ex)
+    assert ex.recepcionado_em is not None
+
+    faltou = definir_status_atendimento(
+        ex.id,
+        AtendimentoStatusIn(status="faltou", resultado="Marcado faltou por engano"),
+        db=session,
+        ator=operador,
+    )
+    assert faltou.status == "faltou"
+    assert faltou.resultado == "Marcado faltou por engano"
+
+    desfeito = definir_status_atendimento(
+        ex.id, AtendimentoStatusIn(status="agendado"), db=session, ator=operador
+    )
+    assert desfeito.status == "agendado"
+    assert (desfeito.resultado or "") == ""
+    assert desfeito.recepcionado_em is None
+    session.refresh(ex)
+    assert ex.data_agendada is not None  # a data do agendamento é mantida
+
+
+def test_cancelar_devolvendo_para_fila_individual_e_lote(session: Session):
+    """Cancelar com devolver_para_fila: pedido volta a aguardando (sem data
+    nem recepção), sem virar cancelado/remoção; exige motivo como o cancelamento."""
+    from app.api.v1.tfd import (
+        AtendimentoStatusIn,
+        AtendimentoStatusLoteIn,
+        definir_status_atendimento,
+        definir_status_atendimento_lote,
+        recepcionar_exame,
+    )
+
+    pac = Paciente(nome="João Retorno", cpf="777.888.999-00", municipio="Guapé")
+    session.add(pac)
+    session.commit()
+    operador = User(username="recepcao2", password_hash="hash", telas="tfd_agenda", is_superuser=True)
+
+    def _agendado_recepcionado() -> ExameFila:
+        ex = ExameFila(
+            paciente_id=pac.id,
+            exame="RESSONANCIA",
+            data_pedido=date.today(),
+            status="agendado",
+            data_agendada=date.today(),
+            hora_agendada="08:00",
+            cid_codigo="M54",
+            ativo=True,
+        )
+        session.add(ex)
+        session.commit()
+        session.refresh(ex)
+        recepcionar_exame(ex.id, db=session, ator=operador)
+        session.refresh(ex)
+        return ex
+
+    # Sem motivo: continua exigindo justificativa (como o cancelamento).
+    ex0 = _agendado_recepcionado()
+    with pytest.raises(HTTPException) as exc0:
+        definir_status_atendimento(
+            ex0.id,
+            AtendimentoStatusIn(status="cancelado", devolver_para_fila=True),
+            db=session,
+            ator=operador,
+        )
+    assert exc0.value.status_code == 400
+
+    # Flag fora do cancelamento: inválida.
+    with pytest.raises(HTTPException) as exc1:
+        definir_status_atendimento(
+            ex0.id,
+            AtendimentoStatusIn(status="faltou", devolver_para_fila=True),
+            db=session,
+            ator=operador,
+        )
+    assert exc1.value.status_code == 400
+
+    # Individual: recepcionado -> aguardando, sem data/hora/recepção/remoção.
+    devolvido = definir_status_atendimento(
+        ex0.id,
+        AtendimentoStatusIn(
+            status="cancelado",
+            motivo_cancelamento="Atendimento cancelado pelo prestador",
+            devolver_para_fila=True,
+        ),
+        db=session,
+        ator=operador,
+    )
+    assert devolvido.status == "aguardando"
+    assert devolvido.data_agendada is None
+    assert devolvido.recepcionado_em is None
+    session.refresh(ex0)
+    assert (ex0.motivo_remocao or "") == ""
+
+    # Lote: todos os selecionados voltam à fila de uma vez.
+    ex_a = _agendado_recepcionado()
+    ex_b = _agendado_recepcionado()
+    res = definir_status_atendimento_lote(
+        AtendimentoStatusLoteIn(
+            ids=[ex_a.id, ex_b.id],
+            status="cancelado",
+            motivo_cancelamento="Agenda do dia cancelada",
+            devolver_para_fila=True,
+        ),
+        db=session,
+        ator=operador,
+    )
+    assert res["atualizados"] == 2
+    for eid in (ex_a.id, ex_b.id):
+        obj = session.get(ExameFila, eid)
+        assert obj.status == "aguardando"
+        assert obj.data_agendada is None
+        assert obj.recepcionado_em is None
+        assert (obj.motivo_remocao or "") == ""
+
+
 def test_busca_justificativa_fila(session: Session):
     """Garante filtragem e pesquisa de exames na fila pelo texto da justificativa médica."""
     from app.api.v1.tfd import listar_exames

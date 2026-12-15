@@ -2251,15 +2251,18 @@ export const tfdEstornarRecepcaoExame = (id: number) =>
   api.post<Exame>(`/api/tfd/exames/${id}/estornar-recepcao`).then((r) => r.data);
 export const tfdAtendimentoStatus = (
   id: number,
-  status: "faltou" | "realizado" | "cancelado" | "desistiu",
+  // "agendado" = desfazer uma falta lançada por engano (faltou -> agendado).
+  status: "faltou" | "realizado" | "cancelado" | "desistiu" | "agendado",
   resultado?: string,
   motivo_cancelamento?: string,
+  devolver_para_fila?: boolean,
 ) =>
   api
     .post<Exame>(`/api/tfd/exames/${id}/atendimento-status`, {
       status,
       resultado: resultado ?? "",
       motivo_cancelamento: motivo_cancelamento ?? "",
+      devolver_para_fila: devolver_para_fila ?? false,
     })
     .then((r) => r.data);
 export const tfdRecepcionarLote = (
@@ -2279,6 +2282,7 @@ export const tfdAtendimentoStatusLote = (
   status: "faltou" | "realizado" | "cancelado" | "desistiu",
   resultado?: string,
   motivo_cancelamento?: string,
+  devolver_para_fila?: boolean,
 ) =>
   api
     .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/atendimento-status-lote", {
@@ -2286,6 +2290,7 @@ export const tfdAtendimentoStatusLote = (
       status,
       resultado: resultado ?? "",
       motivo_cancelamento: motivo_cancelamento ?? "",
+      devolver_para_fila: devolver_para_fila ?? false,
     })
     .then((r) => r.data);
 

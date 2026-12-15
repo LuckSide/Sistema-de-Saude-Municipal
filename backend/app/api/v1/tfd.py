@@ -5921,6 +5921,9 @@ class AtendimentoStatusIn(BaseModel):
     status: str
     resultado: str = ""
     motivo_cancelamento: str = Field(default="", max_length=500)
+    # Só com status="cancelado": cancela o agendamento mas devolve o pedido
+    # à fila de espera (aguardando, sem data/hora) em vez de cancelar o pedido.
+    devolver_para_fila: bool = False
 
 
 @router.post("/exames/{eid}/atendimento-status", response_model=ExameOut)
@@ -5932,13 +5935,18 @@ def definir_status_atendimento(
 
     Aceita a partir de agendado/recepcionado. O texto de ``resultado`` guarda
     o laudo (realizado) e a justificativa da falta (faltou). Motivo obrigatório
-    ao cancelar.
+    ao cancelar. Com ``devolver_para_fila``, o cancelamento do agendamento
+    devolve o pedido à fila (aguardando, sem data) em vez de cancelá-lo.
+    ``status="agendado"`` desfaz uma falta lançada por engano (faltou -> agendado,
+    limpando justificativa e registro de recepção).
     """
     alvo = (data.status or "").strip().lower()
     if alvo in ("desistencia", "desistir"):
         alvo = "desistiu"
-    if alvo not in ("faltou", "realizado", "cancelado", "desistiu"):
-        raise HTTPException(400, "Status inválido (use faltou, realizado, cancelado ou desistiu).")
+    if alvo not in ("faltou", "realizado", "cancelado", "desistiu", "agendado"):
+        raise HTTPException(400, "Status inválido (use faltou, realizado, cancelado, desistiu ou agendado).")
+    if data.devolver_para_fila and alvo != "cancelado":
+        raise HTTPException(400, "Devolver para a fila só vale ao cancelar o agendamento.")
     motivo_cancel = (data.motivo_cancelamento or "").strip()
     if alvo == "cancelado" and not motivo_cancel:
         raise HTTPException(400, "Informe a justificativa do cancelamento.")
@@ -5948,23 +5956,46 @@ def definir_status_atendimento(
     from app.services.users import validar_acesso_tipo_fila_tfd
 
     validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
-    if (obj.status or "") not in ("agendado", "recepcionado"):
+    if alvo == "agendado":
+        # Desfazer falta: só quem está "faltou" volta para agendado.
+        if (obj.status or "") != "faltou":
+            raise HTTPException(400, f"Só uma falta lançada pode ser desfeita (atual: {obj.status or '—'}).")
+    elif (obj.status or "") not in ("agendado", "recepcionado"):
         raise HTTPException(400, f"Só agendados/recepcionados mudam de status (atual: {obj.status or '—'}).")
     if alvo in ("realizado", "faltou"):
         # realizado: laudo/resultado; faltou: justificativa da ausência.
         texto = (data.resultado or "").strip()
         obj.resultado = texto[:2000] if texto else ""
     obj.status_anterior = obj.status or ""
+    status_antes = obj.status_anterior
     obj.status = alvo
+    if alvo == "agendado":
+        # Falta desfeita: limpa justificativa e recepção, volta a aguardar atendimento.
+        obj.resultado = ""
+        obj.recepcionado_em = None
+        obj.recepcionado_por = ""
+        obj.status_anterior = ""
     if alvo == "cancelado":
         import json as _json
         from app.models.audit import AuditLog
 
         agora = datetime.now()
         usuario_nome = (ator.nome or ator.username or "Operador")[:120]
-        obj.motivo_remocao = motivo_cancel[:500]
-        obj.removido_em = agora
-        obj.removido_por = usuario_nome
+        if data.devolver_para_fila:
+            # Cancela o agendamento, mas o pedido volta à fila de espera:
+            # sem data/hora e sem recepção registrada (não é remoção).
+            obj.status = "aguardando"
+            obj.data_agendada = None
+            obj.hora_agendada = ""
+            obj.recepcionado_em = None
+            obj.recepcionado_por = ""
+            obj.status_anterior = ""
+            evento = "cancelamento_devolvido_fila"
+        else:
+            evento = "cancelamento_agendamento"
+            obj.motivo_remocao = motivo_cancel[:500]
+            obj.removido_em = agora
+            obj.removido_por = usuario_nome
         db.add(AuditLog(
             user_id=ator.id,
             user_name=usuario_nome,
@@ -5972,9 +6003,9 @@ def definir_status_atendimento(
             entity="EXAM",
             entity_id=obj.id,
             details=_json.dumps({
-                "evento": "cancelamento_agendamento",
+                "evento": evento,
                 "motivo": motivo_cancel[:500],
-                "status_anterior": obj.status_anterior,
+                "status_anterior": status_antes,
                 "exame": (obj.exame or "")[:80],
             }, ensure_ascii=False)[:2000],
             timestamp=agora,
@@ -6002,6 +6033,8 @@ class AtendimentoStatusLoteIn(BaseModel):
     status: str
     resultado: str = ""
     motivo_cancelamento: str = Field(default="", max_length=500)
+    # Só com status="cancelado": devolve todos à fila de espera (aguardando).
+    devolver_para_fila: bool = False
 
 
 @router.post("/exames/recepcionar-lote")
@@ -6075,12 +6108,18 @@ def definir_status_atendimento_lote(
     db: Session = Depends(get_db),
     ator: User = Depends(need_perm("tfd_agenda", "editar")),
 ):
-    """Define desfecho do atendimento em lote (realizado, faltou, cancelado, desistiu)."""
+    """Define desfecho do atendimento em lote (realizado, faltou, cancelado, desistiu).
+
+    Com ``devolver_para_fila`` (só no cancelamento), todos voltam à fila de
+    espera (aguardando, sem data) em vez de ficarem cancelados.
+    """
     alvo = (data.status or "").strip().lower()
     if alvo in ("desistencia", "desistir"):
         alvo = "desistiu"
     if alvo not in ("realizado", "faltou", "cancelado", "desistiu"):
         raise HTTPException(400, "Status inválido (use realizado, faltou, cancelado ou desistiu).")
+    if data.devolver_para_fila and alvo != "cancelado":
+        raise HTTPException(400, "Devolver para a fila só vale ao cancelar o agendamento.")
     motivo_cancel = (data.motivo_cancelamento or "").strip()
     if alvo == "cancelado" and not motivo_cancel:
         raise HTTPException(400, "Informe a justificativa do cancelamento.")
@@ -6100,9 +6139,21 @@ def definir_status_atendimento_lote(
                 import json as _json
                 from app.models.audit import AuditLog
 
-                obj.motivo_remocao = motivo_cancel[:500]
-                obj.removido_em = agora
-                obj.removido_por = usuario_nome
+                status_antes = obj.status_anterior
+                if data.devolver_para_fila:
+                    # Volta à fila de espera: sem data/hora e sem recepção.
+                    obj.status = "aguardando"
+                    obj.data_agendada = None
+                    obj.hora_agendada = ""
+                    obj.recepcionado_em = None
+                    obj.recepcionado_por = ""
+                    obj.status_anterior = ""
+                    evento = "cancelamento_devolvido_fila_lote"
+                else:
+                    evento = "cancelamento_agendamento_lote"
+                    obj.motivo_remocao = motivo_cancel[:500]
+                    obj.removido_em = agora
+                    obj.removido_por = usuario_nome
                 db.add(AuditLog(
                     user_id=ator.id,
                     user_name=usuario_nome,
@@ -6110,9 +6161,9 @@ def definir_status_atendimento_lote(
                     entity="EXAM",
                     entity_id=obj.id,
                     details=_json.dumps({
-                        "evento": "cancelamento_agendamento_lote",
+                        "evento": evento,
                         "motivo": motivo_cancel[:500],
-                        "status_anterior": obj.status_anterior,
+                        "status_anterior": status_antes,
                         "exame": (obj.exame or "")[:80],
                     }, ensure_ascii=False)[:2000],
                     timestamp=agora,
