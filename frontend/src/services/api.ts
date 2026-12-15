@@ -1347,6 +1347,8 @@ export type Exame = {
   recepcionado_em?: string | null;
   recepcionado_por?: string;
   status_anterior?: string;
+  pedido_fisico_recebido_em?: string | null;
+  pedido_fisico_recebido_por?: string;
   paciente_nome: string;
   paciente_cpf?: string;
   paciente_endereco?: string;
@@ -2301,6 +2303,8 @@ export interface MetricasAgendados {
   realizados: number;
   faltaram: number;
   cancelados: number;
+  pedido_fisico_recebidos?: number;
+  pedido_fisico_pendentes?: number;
   taxa_comparecimento: number;
   taxa_absenteismo: number;
 }
@@ -2329,6 +2333,8 @@ export interface ItemAgendadoRelatorio {
   resultado: string;
   recepcionado_em?: string | null;
   recepcionado_por?: string;
+  pedido_fisico_recebido_em?: string | null;
+  pedido_fisico_recebido_por?: string;
 }
 
 export interface RelatorioAgendadosRes {
@@ -2349,10 +2355,15 @@ export const tfdRelatorioAgendados = (params?: {
   procedimento?: string;
   segmentacao?: string;
   escopo?: string;
+  pedido_fisico?: string;
   q?: string;
   page?: number;
   limit?: number;
 }) => api.get<RelatorioAgendadosRes>("/api/tfd/relatorios/agendados", { params }).then((r) => r.data);
+
+/** Marca/desmarca que o pedido em papel já chegou à sala do TFD (só usuário TFD). */
+export const tfdMarcarPedidoFisicoRecebido = (id: number, recebido: boolean) =>
+  api.post<Exame>(`/api/tfd/exames/${id}/pedido-fisico-recebido`, { recebido }).then((r) => r.data);
 export const tfdConsultarExamePublico = (token: string) =>
   api.get<ExamePublico>(`/api/tfd/public/exames/${token}`).then((r) => r.data);
 

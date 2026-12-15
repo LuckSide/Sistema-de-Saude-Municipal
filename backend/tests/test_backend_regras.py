@@ -587,6 +587,83 @@ def test_faltou_com_justificativa_e_estorno_apos_desfecho(session: Session):
         assert obj.resultado == "Faltou por atraso do transporte"
 
 
+def test_pedido_fisico_recebido_tfd_e_filtro_relatorio(session: Session):
+    """Botão/meter do papel: só usuário TFD marca/desmarca o recebimento do
+    pedido físico; o relatório filtra recebido x pendente (ainda no PSF)."""
+    from datetime import timedelta
+
+    from app.api.v1.tfd import (
+        PedidoFisicoRecebidoIn,
+        marcar_pedido_fisico_recebido,
+        obter_relatorio_agendados,
+    )
+
+    pac = Paciente(nome="Ana Papel", cpf="111.222.333-44", municipio="Guapé")
+    session.add(pac)
+    session.commit()
+
+    def _pedido() -> ExameFila:
+        ex = ExameFila(
+            paciente_id=pac.id,
+            exame="COLONOSCOPIA",
+            data_pedido=date.today() - timedelta(days=2),
+            status="aguardando",
+            ativo=True,
+        )
+        session.add(ex)
+        session.commit()
+        session.refresh(ex)
+        return ex
+
+    ex1 = _pedido()
+    ex2 = _pedido()
+    tfd_user = User(username="sala_tfd", password_hash="hash", telas="tfd_agenda", is_superuser=False)
+    nao_tfd = User(username="psf_user", password_hash="hash", telas="dashboard", is_superuser=False)
+    session.add_all([tfd_user, nao_tfd])
+    session.commit()
+
+    # Não-TFD não marca (403); TFD marca e desmarca.
+    with pytest.raises(HTTPException) as exc:
+        marcar_pedido_fisico_recebido(
+            ex1.id, PedidoFisicoRecebidoIn(recebido=True), db=session, ator=nao_tfd
+        )
+    assert exc.value.status_code == 403
+
+    marcado = marcar_pedido_fisico_recebido(
+        ex1.id, PedidoFisicoRecebidoIn(recebido=True), db=session, ator=tfd_user
+    )
+    assert marcado.pedido_fisico_recebido_em is not None
+    assert marcado.pedido_fisico_recebido_por == "sala_tfd"
+
+    desmarcado = marcar_pedido_fisico_recebido(
+        ex1.id, PedidoFisicoRecebidoIn(recebido=False), db=session, ator=tfd_user
+    )
+    assert desmarcado.pedido_fisico_recebido_em is None
+
+    marcar_pedido_fisico_recebido(
+        ex1.id, PedidoFisicoRecebidoIn(recebido=True), db=session, ator=tfd_user
+    )
+
+    hoje = date.today().isoformat()
+    desde = (date.today() - timedelta(days=7)).isoformat()
+    rel_recebidos = obter_relatorio_agendados(
+        data_de=desde, data_ate=hoje, escopo="todos", pedido_fisico="recebido",
+        db=session, ator=tfd_user,
+    )
+    ids_recebidos = {i["id"] for i in rel_recebidos["itens"]}
+    assert ex1.id in ids_recebidos and ex2.id not in ids_recebidos
+
+    rel_pendentes = obter_relatorio_agendados(
+        data_de=desde, data_ate=hoje, escopo="todos", pedido_fisico="pendente",
+        db=session, ator=tfd_user,
+    )
+    ids_pendentes = {i["id"] for i in rel_pendentes["itens"]}
+    assert ex2.id in ids_pendentes and ex1.id not in ids_pendentes
+
+    item1 = next(i for i in rel_recebidos["itens"] if i["id"] == ex1.id)
+    assert item1["pedido_fisico_recebido_em"]
+
+
 def test_desfazer_falta_volta_para_agendado(session: Session):
     """status="agendado" só desfaz falta: limpa justificativa/recepção; a partir
     de agendado/recepcionado o endpoint rejeita (não é um status de desfecho)."""

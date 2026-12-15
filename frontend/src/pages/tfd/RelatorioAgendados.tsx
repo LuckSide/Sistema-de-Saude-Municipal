@@ -14,6 +14,7 @@ import {
   fetchMedicos,
   fetchUnidadesSaude,
   tfdCatalogoExames,
+  tfdMarcarPedidoFisicoRecebido,
   tfdRelatorioAgendados,
   tfdTipos,
   pagData,
@@ -24,6 +25,7 @@ import {
   type TipoFila,
   type UnidadeSaude,
 } from "../../services/api";
+import { useAuth } from "../../hooks/useAuth";
 import { Button, Card, Input, Label } from "../../components/ui/primitives";
 import { Combobox } from "../../components/ui/combobox";
 import ExportarExcel from "../../components/ExportarExcel";
@@ -60,8 +62,20 @@ const STATUS_ROTULOS: Record<string, { label: string; badge: string }> = {
   cancelado: { label: "Cancelado", badge: "bg-red-100 text-red-800 border-red-200" },
 };
 
+function fmtDataHora(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = iso.slice(0, 10).split("-");
+  const h = iso.slice(11, 16);
+  return d.length === 3 ? `${d[2]}/${d[1]}/${d[0]}${h ? ` ${h}` : ""}` : iso;
+}
+
 export default function RelatorioAgendados() {
   const hoje = hojeISO();
+  const { user } = useAuth();
+  // Botão "pedido físico recebido" só para usuário TFD (mesmo critério do backend).
+  const ehTfd =
+    !!user?.is_superuser ||
+    (user?.telas ?? []).some((t) => t === "tfd" || t.startsWith("tfd_"));
 
   // Filtros de período (padrão: mês corrente)
   const [dataDe, setDataDe] = useState<string>(getPrimeiroDiaMes(hoje));
@@ -75,6 +89,8 @@ export default function RelatorioAgendados() {
   const [procedimentoFiltro, setProcedimentoFiltro] = useState<string>("");
   const [segmentacao, setSegmentacao] = useState<string>("");
   const [escopo, setEscopo] = useState<string>("fila");
+  const [pedidoFisicoFiltro, setPedidoFisicoFiltro] = useState<string>("");
+  const [marcandoFisicoId, setMarcandoFisicoId] = useState<number | null>(null);
 
   // Catálogos
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
@@ -186,6 +202,7 @@ export default function RelatorioAgendados() {
         procedimento: procedimentoFiltro || undefined,
         segmentacao: segmentacao || undefined,
         escopo: escopo || undefined,
+        pedido_fisico: pedidoFisicoFiltro || undefined,
         page: p,
         limit: 100,
       });
@@ -206,7 +223,33 @@ export default function RelatorioAgendados() {
     setPage(1);
     carregarRelatorio(1).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataDe, dataAte, unidadeId, medicoId, statusFiltro, tipoFila, procedimentoFiltro, segmentacao, escopo]);
+  }, [dataDe, dataAte, unidadeId, medicoId, statusFiltro, tipoFila, procedimentoFiltro, segmentacao, escopo, pedidoFisicoFiltro]);
+
+  async function alternarPedidoFisico(it: ItemAgendadoRelatorio) {
+    const recebido = !it.pedido_fisico_recebido_em;
+    setMarcandoFisicoId(it.id);
+    setErro("");
+    try {
+      const r = await tfdMarcarPedidoFisicoRecebido(it.id, recebido);
+      const emFmt = fmtDataHora(r.pedido_fisico_recebido_em ?? null);
+      setItens((atual) =>
+        atual.map((x) =>
+          x.id === it.id
+            ? { ...x, pedido_fisico_recebido_em: emFmt, pedido_fisico_recebido_por: r.pedido_fisico_recebido_por ?? "" }
+            : x,
+        ),
+      );
+      setMetricas((m) => ({
+        ...m,
+        pedido_fisico_recebidos: Math.max(0, (m.pedido_fisico_recebidos ?? 0) + (recebido ? 1 : -1)),
+        pedido_fisico_pendentes: Math.max(0, (m.pedido_fisico_pendentes ?? 0) + (recebido ? -1 : 1)),
+      }));
+    } catch {
+      setErro("Falha ao marcar o recebimento do pedido físico. Tente novamente.");
+    } finally {
+      setMarcandoFisicoId(null);
+    }
+  }
 
   function aplicarPeriodoPredefinido(tipo: "hoje" | "esta_semana" | "semana_passada" | "este_mes" | "mes_anterior") {
     const h = hojeISO();
@@ -416,7 +459,31 @@ export default function RelatorioAgendados() {
               ))}
             </div>
 
-            {(unidadeId || medicoId || statusFiltro || tipoFila || procedimentoFiltro || segmentacao || escopo !== "fila") && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold text-ink/70">Pedido físico:</span>
+              <div className="inline-flex rounded-xl border border-sus-900/15 bg-sand/50 p-1">
+                {[
+                  { id: "", rotulo: "Todos" },
+                  { id: "recebido", rotulo: "Já no TFD" },
+                  { id: "pendente", rotulo: "Ainda no PSF" },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPedidoFisicoFiltro(opt.id)}
+                    className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+                      pedidoFisicoFiltro === opt.id
+                        ? "bg-teal text-white shadow-xs"
+                        : "text-sus-900 hover:bg-white"
+                    }`}
+                  >
+                    {opt.rotulo}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(unidadeId || medicoId || statusFiltro || tipoFila || procedimentoFiltro || segmentacao || pedidoFisicoFiltro || escopo !== "fila") && (
               <Button
                 variant="outline"
                 onClick={() => {
@@ -426,6 +493,7 @@ export default function RelatorioAgendados() {
                   setTipoFila("");
                   setProcedimentoFiltro("");
                   setSegmentacao("");
+                  setPedidoFisicoFiltro("");
                   setEscopo("fila");
                 }}
                 className="text-xs h-7 ml-2 border-sus-900/20 text-sus-900 hover:bg-sand"
@@ -581,6 +649,12 @@ export default function RelatorioAgendados() {
         <div className="border-b border-sus-900/10 bg-sand/30 px-4 py-3 flex items-center justify-between">
           <span className="font-display text-xs font-bold text-sus-950">
             Registros Encontrados: {total} registro(s) no período
+            {metricas.pedido_fisico_recebidos !== undefined && (
+              <span className="font-medium text-ink/60">
+                {" "}· {metricas.pedido_fisico_recebidos} pedido(s) físico(s) já no TFD ·{" "}
+                {metricas.pedido_fisico_pendentes ?? 0} ainda no PSF
+              </span>
+            )}
           </span>
           <span className="text-[11px] text-ink/60">
             Página {page} de {pages}
@@ -601,6 +675,7 @@ export default function RelatorioAgendados() {
                 <th className="px-3 py-2.5 text-center">Status</th>
                 <th className="px-3 py-2.5">Resultado / Desfecho</th>
                 <th className="px-3 py-2.5">Recepção / Check-in</th>
+                <th className="px-3 py-2.5">Pedido Físico (TFD)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-sus-900/5">
@@ -674,13 +749,50 @@ export default function RelatorioAgendados() {
                         <span className="text-ink/40">—</span>
                       )}
                     </td>
+                    <td className="px-3 py-2.5 text-[11px] whitespace-nowrap print:hidden">
+                      {it.pedido_fisico_recebido_em ? (
+                        <div>
+                          <p className="font-semibold text-teal flex items-center gap-1">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> Já no TFD
+                          </p>
+                          <p className="text-[10px] text-ink/50">
+                            {it.pedido_fisico_recebido_em}
+                            {it.pedido_fisico_recebido_por ? ` · por ${it.pedido_fisico_recebido_por}` : ""}
+                          </p>
+                          {ehTfd && (
+                            <button
+                              type="button"
+                              onClick={() => alternarPedidoFisico(it)}
+                              disabled={marcandoFisicoId === it.id}
+                              className="mt-0.5 text-[10px] font-semibold text-red-600 hover:underline disabled:opacity-50"
+                              title="Desfazer a marcação (pedido ainda está no PSF)"
+                            >
+                              {marcandoFisicoId === it.id ? "Desfazendo…" : "Desfazer marcação"}
+                            </button>
+                          )}
+                        </div>
+                      ) : ehTfd ? (
+                        <button
+                          type="button"
+                          onClick={() => alternarPedidoFisico(it)}
+                          disabled={marcandoFisicoId === it.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-teal/40 bg-teal/5 px-2 py-1 text-[11px] font-bold text-teal hover:bg-teal/15 disabled:opacity-50 transition"
+                          title="Indicar que o pedido em papel já chegou à sala do TFD"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          {marcandoFisicoId === it.id ? "Marcando…" : "Marcar recebido no TFD"}
+                        </button>
+                      ) : (
+                        <span className="text-ink/40 italic">Ainda no PSF</span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
 
               {itens.length === 0 && !carregando && (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-xs text-ink/60">
+                  <td colSpan={11} className="py-12 text-center text-xs text-ink/60">
                     Nenhum registro encontrado para os filtros selecionados.
                   </td>
                 </tr>

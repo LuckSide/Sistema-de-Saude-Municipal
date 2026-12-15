@@ -1048,6 +1048,8 @@ def _init_db_impl() -> None:
             "resultado": "VARCHAR(2000) DEFAULT '' NOT NULL",
             "recepcionado_em": "TIMESTAMP",
             "recepcionado_por": "VARCHAR(120) DEFAULT '' NOT NULL",
+            "pedido_fisico_recebido_em": "TIMESTAMP",
+            "pedido_fisico_recebido_por": "VARCHAR(120) DEFAULT '' NOT NULL",
             "criado_por": "VARCHAR(120) DEFAULT '' NOT NULL",
             "status_anterior": "VARCHAR(20) DEFAULT '' NOT NULL",
         }.items():

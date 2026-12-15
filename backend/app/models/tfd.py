@@ -329,6 +329,10 @@ class ExameFila(SQLModel, table=True):
     resultado: str = Field(default="", max_length=2000)  # resultado/laudo do exame realizado
     recepcionado_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
     recepcionado_por: str = Field(default="", max_length=120)
+    # Controle local do TFD: pedido em papel já recebido na sala do TFD
+    # (independe do status na fila; controla PSF x TFD dos físicos).
+    pedido_fisico_recebido_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
+    pedido_fisico_recebido_por: str = Field(default="", max_length=120)
     criado_por: str = Field(default="", max_length=120)
     status_anterior: str = Field(default="", max_length=20)  # p/ estornar recepção
     public_token: str = Field(default="", max_length=64, index=True)

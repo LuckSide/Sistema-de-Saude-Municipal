@@ -5917,6 +5917,53 @@ def estornar_recepcao_exame(
     return _com_posicao(db, [obj])[0]
 
 
+def _eh_usuario_tfd(ator: User) -> bool:
+    """Usuário do TFD: superuser ou qualquer tela ``tfd``/``tfd_*`` concedida."""
+    if bool(getattr(ator, "is_superuser", False)):
+        return True
+    from app.services.permissoes import telas_list
+
+    return any(t == "tfd" or t.startswith("tfd_") for t in telas_list(ator))
+
+
+class PedidoFisicoRecebidoIn(BaseModel):
+    recebido: bool
+
+
+@router.post("/exames/{eid}/pedido-fisico-recebido", response_model=ExameOut)
+def marcar_pedido_fisico_recebido(
+    eid: int,
+    data: PedidoFisicoRecebidoIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Marca/desmarca que o pedido em papel já chegou à sala do TFD.
+
+    Controle local (PSF x TFD) dos físicos: não muda o status na fila.
+    Restrito a usuário TFD — quem só consulta o relatório não marca.
+    """
+    if not _eh_usuario_tfd(ator):
+        raise HTTPException(403, "Apenas usuários do TFD podem marcar o recebimento do pedido físico.")
+    from datetime import datetime
+
+    obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
+    if not obj or not obj.ativo:
+        raise HTTPException(404, "Lançamento não encontrado")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    if data.recebido:
+        obj.pedido_fisico_recebido_em = datetime.now()
+        obj.pedido_fisico_recebido_por = (ator.nome or ator.username or "")[:120]
+    else:
+        obj.pedido_fisico_recebido_em = None
+        obj.pedido_fisico_recebido_por = ""
+    db.add(obj)
+    db.commit()
+    db.refresh(obj)
+    return _com_posicao(db, [obj])[0]
+
+
 class AtendimentoStatusIn(BaseModel):
     status: str
     resultado: str = ""
@@ -6185,13 +6232,17 @@ def obter_relatorio_agendados(
     procedimento: str = Query(default="", max_length=150),
     segmentacao: str = Query(default="", max_length=50),
     escopo: str = Query(default="agendados", max_length=50),
+    pedido_fisico: str = Query(default="", max_length=20),
     q: str = Query(default="", max_length=80),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=1000),
     db: Session = Depends(get_db),
     ator: User = Depends(need_any_perm("tfd_agenda", "tfd_relatorio_agendados", "tfd_exames", "tfd")),
 ):
-    """Relatório detalhado de agendamentos e solicitações com métricas de resultados, absenteísmo e segmentação."""
+    """Relatório detalhado de agendamentos e solicitações com métricas de resultados, absenteísmo e segmentação.
+
+    ``pedido_fisico``: "recebido" (papel já no TFD), "pendente" (ainda no PSF) ou "" (todos).
+    """
     esc = (escopo or "").lower() if isinstance(escopo, str) else "agendados"
     if esc == "fila":
         # Apenas solicitações em espera na fila
@@ -6250,6 +6301,12 @@ def obter_relatorio_agendados(
     if isinstance(procedimento, str) and procedimento.strip():
         filtros.append(ExameFila.exame.ilike(f"%{procedimento.strip()}%"))
 
+    # Pedido físico (papel): já recebido na sala do TFD x ainda no PSF.
+    if isinstance(pedido_fisico, str) and pedido_fisico.strip().lower() == "recebido":
+        filtros.append(ExameFila.pedido_fisico_recebido_em.isnot(None))
+    elif isinstance(pedido_fisico, str) and pedido_fisico.strip().lower() == "pendente":
+        filtros.append(ExameFila.pedido_fisico_recebido_em.is_(None))  # noqa: E711
+
     # Segmentação: Consultas Especializadas vs. Exames Especializados (Item 6)
     seg = (segmentacao or "").lower() if isinstance(segmentacao, str) else ""
     if seg in ("consultas", "consulta"):
@@ -6291,6 +6348,7 @@ def obter_relatorio_agendados(
     realizados = sum(1 for e in todos if e.status == "realizado")
     faltaram = sum(1 for e in todos if e.status == "faltou")
     cancelados = sum(1 for e in todos if e.status == "cancelado")
+    pedido_fisico_recebidos = sum(1 for e in todos if e.pedido_fisico_recebido_em is not None)
 
     taxa_comparecimento = round(((recepcionados + realizados) / total) * 100, 1) if total > 0 else 0.0
     taxa_absenteismo = round((faltaram / total) * 100, 1) if total > 0 else 0.0
@@ -6331,6 +6389,10 @@ def obter_relatorio_agendados(
             "resultado": e.resultado or "",
             "recepcionado_em": e.recepcionado_em.strftime("%d/%m/%Y %H:%M") if e.recepcionado_em else None,
             "recepcionado_por": e.recepcionado_por or "",
+            "pedido_fisico_recebido_em": (
+                e.pedido_fisico_recebido_em.strftime("%d/%m/%Y %H:%M") if e.pedido_fisico_recebido_em else None
+            ),
+            "pedido_fisico_recebido_por": e.pedido_fisico_recebido_por or "",
         })
 
     pages = max(1, (total + limite - 1) // limite)
@@ -6343,6 +6405,8 @@ def obter_relatorio_agendados(
             "faltaram": faltaram,
             "faltas": faltaram,
             "cancelados": cancelados,
+            "pedido_fisico_recebidos": pedido_fisico_recebidos,
+            "pedido_fisico_pendentes": total - pedido_fisico_recebidos,
             "taxa_comparecimento": taxa_comparecimento,
             "comparecimento_pct": taxa_comparecimento,
             "taxa_absenteismo": taxa_absenteismo,

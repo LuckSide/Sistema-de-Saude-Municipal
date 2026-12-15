@@ -585,6 +585,9 @@ class ExameOut(ExameBase):
     recepcionado_em: datetime | None = None
     recepcionado_por: str = ""
     status_anterior: str = ""
+    # Pedido físico (papel) já recebido na sala do TFD — controle local PSF x TFD.
+    pedido_fisico_recebido_em: datetime | None = None
+    pedido_fisico_recebido_por: str = ""
     # Alerta de situação cadastral do paciente (óbito, mudança, inativo)
     criado_por_nome: str = ""
     agendado_por_nome: str = ""
