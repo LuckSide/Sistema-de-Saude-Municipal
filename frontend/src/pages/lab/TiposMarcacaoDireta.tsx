@@ -460,16 +460,6 @@ export default function TiposMarcacaoDireta() {
         </Card>
       </div>
 
-      <div className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-xs text-sky-900">
-        <Wallet className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>
-          O controle é <b>por laboratório</b>: cada prestador tem o próprio limite e o saldo
-          aparece na matriz abaixo. <b>Não existe teto geral do tipo</b> — as somas no topo são
-          apenas referência. O lançamento é bloqueado somente quando o laboratório escolhido
-          esgota o próprio limite.
-        </span>
-      </div>
-
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,380px)_1fr]">
         <Card className="overflow-hidden border-sus-900/10">
           <div className="border-b border-sus-900/10 bg-sand/30 px-4 py-3 text-xs font-bold uppercase tracking-wide text-sus-900/70">
