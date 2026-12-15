@@ -5883,16 +5883,31 @@ def recepcionar_exame(
 def estornar_recepcao_exame(
     eid: int, db: Session = Depends(get_db), ator: User = Depends(need_perm("tfd_agenda", "editar"))
 ):
-    """Reverte recepção lançada por engano: recepcionado -> status anterior."""
+    """Reverte a recepção lançada por engano, voltando ao status pré-recepção.
+
+    Vale para quem ainda está "recepcionado" e para quem já teve desfecho
+    (faltou/realizado/desistiu) com recepção registrada.
+    """
     obj = db.exec(select(ExameFila).where(ExameFila.id == eid).with_for_update()).first()
     if not obj or not obj.ativo:
         raise HTTPException(404, "Agendamento não encontrado")
     from app.services.users import validar_acesso_tipo_fila_tfd
 
     validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
-    if (obj.status or "") != "recepcionado":
-        raise HTTPException(400, f"Só recepcionados podem ser estornados (atual: {obj.status or '—'}).")
-    obj.status = (obj.status_anterior or "agendado").strip() or "agendado"
+    status_atual = (obj.status or "").strip()
+    # Estornável enquanto a recepção estiver registrada — inclusive após o
+    # desfecho (faltou/realizado/desistiu), quando o status já não é mais
+    # "recepcionado" (era isso que deixava o botão sempre desativado).
+    # Cancelado fica de fora: cancelamento tem fluxo próprio de desfazer.
+    if status_atual == "cancelado" or (
+        status_atual != "recepcionado" and obj.recepcionado_em is None
+    ):
+        raise HTTPException(
+            400,
+            f"Só atendimentos recepcionados podem ter a recepção estornada (atual: {status_atual or '—'}).",
+        )
+    anterior = (obj.status_anterior or "").strip()
+    obj.status = anterior if anterior in ("agendado", "aguardando") else "agendado"
     obj.status_anterior = ""
     obj.recepcionado_em = None
     obj.recepcionado_por = ""
@@ -5915,8 +5930,9 @@ def definir_status_atendimento(
 ):
     """Gestão do atendimento: faltou | realizado (+resultado) | cancelado | desistiu.
 
-    Aceita a partir de agendado/recepcionado. Resultado obrigatório
-    ao marcar realizado e motivo obrigatório ao cancelar.
+    Aceita a partir de agendado/recepcionado. O texto de ``resultado`` guarda
+    o laudo (realizado) e a justificativa da falta (faltou). Motivo obrigatório
+    ao cancelar.
     """
     alvo = (data.status or "").strip().lower()
     if alvo in ("desistencia", "desistir"):
@@ -5934,7 +5950,8 @@ def definir_status_atendimento(
     validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if (obj.status or "") not in ("agendado", "recepcionado"):
         raise HTTPException(400, f"Só agendados/recepcionados mudam de status (atual: {obj.status or '—'}).")
-    if alvo == "realizado":
+    if alvo in ("realizado", "faltou"):
+        # realizado: laudo/resultado; faltou: justificativa da ausência.
         texto = (data.resultado or "").strip()
         obj.resultado = texto[:2000] if texto else ""
     obj.status_anterior = obj.status or ""
@@ -6076,7 +6093,8 @@ def definir_status_atendimento_lote(
         if (obj.status or "") in ("agendado", "recepcionado"):
             obj.status_anterior = obj.status or ""
             obj.status = alvo
-            if alvo == "realizado" and data.resultado:
+            if alvo in ("realizado", "faltou") and data.resultado:
+                # realizado: laudo; faltou: justificativa da ausência aplicada a todos.
                 obj.resultado = data.resultado[:2000]
             if alvo == "cancelado":
                 import json as _json

@@ -140,7 +140,6 @@ export default function Agendamentos() {
   // Modal de Ação Individual por agendamento
   const [sel, setSel] = useState<Exame | null>(null);
   const [resultado, setResultado] = useState("");
-  const [mostraResultado, setMostraResultado] = useState(false);
   const [agindo, setAgindo] = useState(false);
   const [erroModal, setErroModal] = useState("");
   const [modalLeituraQR, setModalLeituraQR] = useState(false);
@@ -459,7 +458,6 @@ export default function Agendamentos() {
   function abrirAcao(e: Exame) {
     setSel(e);
     setResultado(e.resultado ?? "");
-    setMostraResultado(false);
     setErroModal("");
     setCidIndividual(e.cid_codigo ? { codigo: e.cid_codigo, descricao: e.cid_descricao || "" } : null);
     setBuscaCidIndiv("");
@@ -565,23 +563,36 @@ export default function Agendamentos() {
     }
   }
 
-  async function acaoRecepcionar() {
-    if (!sel) return;
-    const cidFinal = cidIndividual?.codigo || sel.cid_codigo;
+  // Sem argumento: usa o paciente do modal (com CID digitado no modal).
+  // Com argumento (botão inline da lista): recepciona esse paciente direto —
+  // chamar setSel()+acaoRecepcionar() usava o sel anterior (estado assíncrono).
+  async function acaoRecepcionar(alvoArg?: Exame) {
+    const alvo = alvoArg ?? sel;
+    if (!alvo) return;
+    const doModal = !alvoArg;
+    const cidFinal = (doModal ? cidIndividual?.codigo : undefined) || alvo.cid_codigo;
     if (!cidFinal) {
-      setErroModal("É obrigatório selecionar ou preencher o CID-10 para recepcionar este paciente.");
+      const msg = "É obrigatório selecionar ou preencher o CID-10 para recepcionar este paciente.";
+      if (doModal) setErroModal(msg);
+      else setErro(msg);
       return;
     }
     setAgindo(true);
     setErroModal("");
+    setErro("");
     try {
-      await tfdRecepcionarExame(sel.id, cidIndividual?.codigo, cidIndividual?.descricao);
-      setSel(null);
-      setOk(`Recepção confirmada para ${sel.paciente_nome}.`);
+      await tfdRecepcionarExame(
+        alvo.id,
+        doModal ? cidIndividual?.codigo : undefined,
+        doModal ? cidIndividual?.descricao : undefined,
+      );
+      if (doModal) setSel(null);
+      setOk(`Recepção confirmada para ${alvo.paciente_nome}.`);
       await carregar();
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao recepcionar.";
-      setErroModal(msg);
+      if (doModal) setErroModal(msg);
+      else setErro(msg);
     } finally {
       setAgindo(false);
     }
@@ -621,7 +632,10 @@ export default function Agendamentos() {
       await tfdAtendimentoStatus(
         alvo.id,
         status,
-        status === "realizado" && resultado.trim() ? resultado.trim() : undefined,
+        // realizado: laudo; faltou: justificativa da ausência (mesmo campo).
+        (status === "realizado" || status === "faltou") && resultado.trim()
+          ? resultado.trim()
+          : undefined,
         motivoCancelamento,
       );
       setSel(null);
@@ -1142,7 +1156,7 @@ export default function Agendamentos() {
 
                 <button
                   type="button"
-                  onClick={() => setModalLoteStatus("realizado")}
+                  onClick={() => { setResultadoLote(""); setModalLoteStatus("realizado"); }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition"
                 >
                   <CheckCircle2 className="h-4 w-4" /> Marcar Realizado
@@ -1150,7 +1164,7 @@ export default function Agendamentos() {
 
                 <button
                   type="button"
-                  onClick={() => setModalLoteStatus("faltou")}
+                  onClick={() => { setResultadoLote(""); setModalLoteStatus("faltou"); }}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-600 px-3 text-xs font-bold text-white shadow-xs hover:bg-amber-700 transition"
                 >
                   <UserX className="h-4 w-4" /> Marcar Faltou
@@ -1266,10 +1280,7 @@ export default function Agendamentos() {
                           {it.status === "agendado" && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setSel(it);
-                                acaoRecepcionar();
-                              }}
+                              onClick={() => acaoRecepcionar(it)}
                               className="rounded-lg bg-teal/15 px-2.5 py-1 text-[11px] font-bold text-teal hover:bg-teal/25 transition"
                               title="Confirmar recepção / check-in do paciente"
                             >
@@ -1663,35 +1674,23 @@ export default function Agendamentos() {
               </Button>
             </div>
 
-            <div className="mb-2">
-              <button
-                type="button"
-                onClick={() => setMostraResultado((v) => !v)}
-                className="text-xs font-semibold text-teal hover:underline flex items-center gap-1"
-              >
-                {mostraResultado ? "− Ocultar campo de laudo / observação" : "+ Informar laudo / resultado (opcional)"}
-              </button>
+            <div className="mb-4 space-y-1.5">
+              <Label className="text-xs font-bold text-sus-950">
+                Resultado (ao marcar realizado) ou justificativa da falta (opcional):
+              </Label>
+              <textarea
+                value={resultado}
+                onChange={(e) => setResultado(e.target.value)}
+                rows={3}
+                placeholder="Ex.: laudo/resultado do atendimento ou motivo da falta (transporte, atraso, não compareceu, foi orientado a remarcar)..."
+                className="w-full rounded-xl border border-sus-900/15 p-2 text-xs outline-none focus:border-teal"
+              />
             </div>
-
-            {mostraResultado && (
-              <div className="mb-4 space-y-1.5">
-                <Label className="text-xs font-bold text-sus-950">
-                  Resultado / Observações do Atendimento:
-                </Label>
-                <textarea
-                  value={resultado}
-                  onChange={(e) => setResultado(e.target.value)}
-                  rows={3}
-                  placeholder="Descreva o resultado ou laudo emitido..."
-                  className="w-full rounded-xl border border-sus-900/15 p-2 text-xs outline-none focus:border-teal"
-                />
-              </div>
-            )}
 
             <div className="flex flex-wrap gap-2 pt-2 border-t border-sus-900/10">
               <button
                 type="button"
-                onClick={acaoRecepcionar}
+                onClick={() => acaoRecepcionar()}
                 disabled={agindo || sel.status !== "agendado"}
                 className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-teal/15 px-3 py-1.5 text-xs font-bold text-teal hover:bg-teal/25 disabled:opacity-40 transition"
               >
@@ -1701,7 +1700,12 @@ export default function Agendamentos() {
               <button
                 type="button"
                 onClick={acaoEstornar}
-                disabled={agindo || sel.status !== "recepcionado"}
+                disabled={agindo || (sel.status !== "recepcionado" && !sel.recepcionado_em)}
+                title={
+                  sel.recepcionado_em
+                    ? `Recepção registrada em ${String(sel.recepcionado_em).slice(0, 10).split("-").reverse().join("/")} — estornar volta o atendimento para agendado`
+                    : "Disponível após recepcionar o paciente"
+                }
                 className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-sus-900/10 px-3 py-1.5 text-xs font-bold text-sus-900 hover:bg-sus-900/15 disabled:opacity-40 transition"
               >
                 <RotateCcw className="h-4 w-4" /> Estornar Recepção
@@ -1782,13 +1786,21 @@ export default function Agendamentos() {
               Confirma a alteração de status em lote para os <strong>{selMulti.length}</strong> pacientes selecionados?
             </p>
 
-            {modalLoteStatus === "realizado" && (
+            {(modalLoteStatus === "realizado" || modalLoteStatus === "faltou") && (
               <div className="mb-4">
-                <Label className="text-xs font-bold text-sus-950">Resultado padrão (opcional):</Label>
+                <Label className="text-xs font-bold text-sus-950">
+                  {modalLoteStatus === "faltou"
+                    ? "Justificativa da falta (opcional, aplicada a todos):"
+                    : "Resultado padrão (opcional):"}
+                </Label>
                 <textarea
                   value={resultadoLote}
                   onChange={(e) => setResultadoLote(e.target.value)}
-                  placeholder="Ex: Exame realizado sem intercorrências..."
+                  placeholder={
+                    modalLoteStatus === "faltou"
+                      ? "Ex: Transporte não compareceu ao local de embarque..."
+                      : "Ex: Exame realizado sem intercorrências..."
+                  }
                   rows={2}
                   className="mt-1 w-full rounded-xl border border-sus-900/15 p-2 text-xs outline-none focus:border-teal"
                 />

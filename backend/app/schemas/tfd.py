@@ -580,6 +580,11 @@ class ExameOut(ExameBase):
     unidade_bairro: str = ""
     unidade_municipio: str = ""
     unidade_cep: str = ""
+    # Recepção (check-in): expostos p/ habilitar "Estornar Recepção" no front
+    # mesmo após o desfecho (faltou/realizado), quando o status já saiu de "recepcionado".
+    recepcionado_em: datetime | None = None
+    recepcionado_por: str = ""
+    status_anterior: str = ""
     # Alerta de situação cadastral do paciente (óbito, mudança, inativo)
     criado_por_nome: str = ""
     agendado_por_nome: str = ""

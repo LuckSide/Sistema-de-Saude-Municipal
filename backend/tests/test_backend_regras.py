@@ -507,6 +507,86 @@ def test_recepcao_validacao_cid_individual_e_lote(session: Session):
     assert rec_ok.cid_codigo == "I50"
 
 
+def test_faltou_com_justificativa_e_estorno_apos_desfecho(session: Session):
+    """Faltou guarda a justificativa (resultado); estornar recepção funciona
+    mesmo depois do desfecho, voltando para agendado sem recepção registrada."""
+    from app.api.v1.tfd import (
+        AtendimentoStatusIn,
+        AtendimentoStatusLoteIn,
+        definir_status_atendimento,
+        definir_status_atendimento_lote,
+        estornar_recepcao_exame,
+        recepcionar_exame,
+        RecepcionarExameIn,
+    )
+
+    pac = Paciente(nome="Maria Falta", cpf="333.444.555-66", municipio="Guapé")
+    session.add(pac)
+    session.commit()
+    operador = User(username="recepcao", password_hash="hash", telas="tfd_agenda", is_superuser=True)
+
+    def _agendado(cid: str = "M54"):
+        ex = ExameFila(
+            paciente_id=pac.id,
+            exame="ULTRASSONOGRAFIA",
+            data_pedido=date.today(),
+            status="agendado",
+            data_agendada=date.today(),
+            cid_codigo=cid,
+            ativo=True,
+        )
+        session.add(ex)
+        session.commit()
+        session.refresh(ex)
+        return ex
+
+    # Estornar sem recepção registrada: continua bloqueado.
+    ex0 = _agendado()
+    with pytest.raises(HTTPException) as exc0:
+        estornar_recepcao_exame(ex0.id, db=session, ator=operador)
+    assert exc0.value.status_code == 400
+
+    # Fluxo principal: recepciona -> marca faltou com justificativa -> estorna.
+    ex = _agendado()
+    rec = recepcionar_exame(ex.id, db=session, ator=operador)
+    assert rec.status == "recepcionado"
+    assert rec.recepcionado_em is not None
+
+    faltou = definir_status_atendimento(
+        ex.id,
+        AtendimentoStatusIn(status="faltou", resultado="Paciente não compareceu (transporte)"),
+        db=session,
+        ator=operador,
+    )
+    assert faltou.status == "faltou"
+    assert faltou.resultado == "Paciente não compareceu (transporte)"
+    assert faltou.recepcionado_em is not None
+
+    estornado = estornar_recepcao_exame(ex.id, db=session, ator=operador)
+    assert estornado.status == "agendado"
+    assert estornado.recepcionado_em is None
+    assert estornado.recepcionado_por == ""
+
+    # Lote: justificativa da falta aplicada a todos os recepcionados/agendados.
+    ex_a = _agendado()
+    ex_b = _agendado()
+    recepcionar_exame(ex_b.id, db=session, ator=operador)
+    res = definir_status_atendimento_lote(
+        AtendimentoStatusLoteIn(
+            ids=[ex_a.id, ex_b.id],
+            status="faltou",
+            resultado="Faltou por atraso do transporte",
+        ),
+        db=session,
+        ator=operador,
+    )
+    assert res["atualizados"] == 2
+    for eid in (ex_a.id, ex_b.id):
+        obj = session.get(ExameFila, eid)
+        assert obj.status == "faltou"
+        assert obj.resultado == "Faltou por atraso do transporte"
+
+
 def test_busca_justificativa_fila(session: Session):
     """Garante filtragem e pesquisa de exames na fila pelo texto da justificativa médica."""
     from app.api.v1.tfd import listar_exames
