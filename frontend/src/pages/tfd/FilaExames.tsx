@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { gerarQrDataUri } from "../../utils/qrSvg";
 import { createPortal } from "react-dom";
@@ -265,6 +265,11 @@ export default function FilaExames() {
     return "aguardando";
   });
   const [q, setQ] = useState(() => sp.get("q") || "");
+  // Busca ao vivo da fila: ``q`` é o texto digitado; ``qDebounce`` só muda
+  // ~300ms após parar de digitar, evitando uma ida ao banco por tecla.
+  const [qDebounce, setQDebounce] = useState(() => sp.get("q") || "");
+  const qBuscaMontadaRef = useRef(true);
+  const carregarSeqRef = useRef(0);
   const [prio, setPrio] = useState("");
   const [tipoFila, setTipoFila] = useState("");
   const [proc, setProc] = useState("");
@@ -665,22 +670,26 @@ export default function FilaExames() {
       page: p,
       limit: limitAtual,
     };
+    const seq = ++carregarSeqRef.current;
     setCarregando(true);
     setErro("");
     try {
       const r = await tfdExames(params);
+      // Resposta de uma busca superada pela digitação não pode sobrescrever a atual.
+      if (seq !== carregarSeqRef.current) return;
       setLista(pagData<Exame>(r));
       const m = pagMeta(r);
       setTotal(m.total);
       setPage(m.page);
       setPages(m.pages);
     } catch (e: unknown) {
+      if (seq !== carregarSeqRef.current) return;
       console.error("Erro ao carregar fila de procedimentos:", e);
       const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? "Falha ao carregar fila de procedimentos.";
       setErro(msg);
       setLista([]);
     } finally {
-      setCarregando(false);
+      if (seq === carregarSeqRef.current) setCarregando(false);
     }
   }
 
@@ -749,6 +758,25 @@ export default function FilaExames() {
       }).catch(() => {});
     }
   }, [sp, lista, detalhe, q]);
+
+  // Busca da fila ao vivo: ao parar de digitar (300ms), recarrega já filtrado
+  // pelo termo — sem precisar de Enter/botão (que seguem funcionando).
+  useEffect(() => {
+    const t = setTimeout(() => setQDebounce(q), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  useEffect(() => {
+    // A montagem inicial já carrega pelo efeito de ``filtro`` acima.
+    if (qBuscaMontadaRef.current) {
+      qBuscaMontadaRef.current = false;
+      return;
+    }
+    setPage(1);
+    setSel([]);
+    carregar(1).catch(() => setErro("Falha ao carregar fila."));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qDebounce]);
 
   useEffect(() => {
     const t = setTimeout(() => setBuscaDebounce(buscaPac), 250);
@@ -2385,8 +2413,9 @@ export default function FilaExames() {
                                 placeholder="Digite o nome, CPF (com ou sem pontuação) ou CNS…"
                                 value={buscaPac}
                                 onChange={(e) => {
+                                  // Só atualiza o texto: a busca dispara pelo
+                                  // debounce de 250ms (efeito de buscaDebounce).
                                   setBuscaPac(e.target.value);
-                                  setBuscaDebounce(e.target.value);
                                 }}
                                 className="pl-10 pr-4"
                                 autoComplete="off"

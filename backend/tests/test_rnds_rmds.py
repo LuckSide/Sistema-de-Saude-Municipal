@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import zipfile
 from datetime import date, datetime, timedelta, timezone
 
@@ -44,14 +45,14 @@ from app.services import rmds_service, rnds_service
 # --------------------------------------------------------------- fixtures
 
 
-def _certificado_autoassinado() -> tuple[str, str]:
+def _certificado_autoassinado(cn: str = "Guape Teste RNDS") -> tuple[str, str]:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID
 
     chave = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    nome = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Guape Teste RNDS")])
+    nome = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
     agora = datetime.now(timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -118,8 +119,8 @@ def session_fixture():
             IntegrationSettings(
                 id=1,
                 rnds_ambiente="homologacao",
-                rnds_client_id="cliente-rnds",
-                rnds_secret="segredo-rnds",
+                rnds_identificador_solicitante="BR-SOL-2026-001",
+                rnds_cnes_autorizado="2146479",
                 rnds_cert_pem=cert,
                 rnds_key_pem=key,
                 rnds_enviar_resultados_automatico=True,
@@ -151,6 +152,7 @@ def session_fixture():
         medico = Medico(
             id=1,
             nome="DR. JOAO CARLOS",
+            cpf="11144477735",
             cns="700508575563459",
             cbo_codigo="225142",
             cbo_descricao="MÉDICO CLÍNICO",
@@ -194,10 +196,17 @@ def _bundle(db: Session) -> dict:
 
 
 class _Resposta:
-    def __init__(self, status_code: int, corpo: dict | None = None, texto: str = ""):
+    def __init__(
+        self,
+        status_code: int,
+        corpo: dict | None = None,
+        texto: str = "",
+        headers: dict[str, str] | None = None,
+    ):
         self.status_code = status_code
         self._corpo = corpo or {}
         self.text = texto or json.dumps(self._corpo)
+        self.headers = headers or {}
 
     def json(self):
         return self._corpo
@@ -211,15 +220,44 @@ class _ClienteFake:
         self.chamadas: list[tuple[str, dict]] = []
         self.fechado = False
 
+    def get(self, url, **kwargs):
+        self.chamadas.append((url, kwargs))
+        if url.endswith("/token"):
+            return _Resposta(
+                self.token_status,
+                {"access_token": "jwt-token", "expires_in": 1_800_000},
+            )
+        if url.endswith("/metadata"):
+            return _Resposta(
+                200,
+                {
+                    "resourceType": "CapabilityStatement",
+                    "fhirVersion": "4.0.1",
+                    "software": {"name": "RNDS FHIR R4 TEST Server", "version": "1.0"},
+                },
+            )
+        if "/PractitionerRole/" in url:
+            return _Resposta(
+                200,
+                {
+                    "resourceType": "PractitionerRole",
+                    "practitioner": {"reference": "Practitioner/700508575563459"},
+                    "organization": {"reference": "Organization/2146479"},
+                },
+            )
+        if "/Practitioner/" in url:
+            return _Resposta(200, {"resourceType": "Practitioner", "id": "700508575563459"})
+        return _Resposta(200, {"ok": True})
+
     def post(self, url, **kwargs):
         self.chamadas.append((url, kwargs))
         if url.endswith("/token"):
             return _Resposta(self.token_status, {"access_token": "jwt-token", "expires_in": 3600})
-        return _Resposta(self.fhir_status, self.fhir_corpo)
-
-    def get(self, url, **kwargs):
-        self.chamadas.append((url, kwargs))
-        return _Resposta(200, {"ok": True})
+        return _Resposta(
+            self.fhir_status,
+            self.fhir_corpo,
+            headers={"Location": "https://rnds.exemplo/fhir/r4/Bundle/bundle-1"},
+        )
 
     def close(self):
         self.fechado = True
@@ -294,8 +332,10 @@ def test_rnds_bundle_fhir_r4_e_identifier_brrnds(session: Session):
     bundle = _bundle(session)
     assert bundle["resourceType"] == "Bundle"
     assert bundle["type"] == "document"
-    assert "/BRRNDS-" in bundle["identifier"]["system"]
-    assert bundle["identifier"]["value"]
+    assert "/BRRNDS-BR-SOL-2026-001" in bundle["identifier"]["system"]
+    assert bundle["identifier"]["value"] == "REL-SL-2601-000001"
+    # O identificador do solicitante não é o CNES.
+    assert "2146479" not in bundle["identifier"]["system"]
     tipos = {e["resource"]["resourceType"] for e in bundle["entry"]}
     assert {"Composition", "Patient", "Organization", "Practitioner", "Observation", "Specimen"} <= tipos
     paciente = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Patient")
@@ -319,13 +359,17 @@ def test_rnds_validacao_cnes_cbo_ehr_err906(session: Session):
     assert exc.value.codigo == "EHR-ERR906"
 
 
-def test_rnds_token_cache_renovacao_e_envio_idempotente(session: Session, monkeypatch):
+def test_rnds_token_mtls_get_cache_renovacao_e_envio_idempotente(session: Session, monkeypatch):
     rnds_service.limpar_cache_token()
     cfg = rnds_service.carregar_config(session)
     cliente = _ClienteFake()
     token = rnds_service.obter_token(cfg, client=cliente)
     assert token == "jwt-token"
-    # Segunda chamada usa cache e não refaz POST /token
+    # A RNDS autentica por GET + certificado, sem client_id/secret.
+    url, kwargs = cliente.chamadas[0]
+    assert url.endswith("/token")
+    assert "data" not in kwargs and "auth" not in kwargs
+    # Segunda chamada usa cache e não refaz GET /token
     antes = len(cliente.chamadas)
     assert rnds_service.obter_token(cfg, client=cliente) == "jwt-token"
     assert len(cliente.chamadas) == antes
@@ -333,10 +377,14 @@ def test_rnds_token_cache_renovacao_e_envio_idempotente(session: Session, monkey
     bundle = _bundle(session)
     log = rnds_service.enviar_bundle(
         session, bundle, tipo_recurso="REL", recurso_id=1, paciente_id=1,
-        usuario="teste", client=cliente,
+        usuario="teste", medico_id=1, client=cliente,
     )
     assert log.status == rnds_service.STATUS_ENVIADO
     assert log.enviado_em is not None
+    assert log.rnds_id == "bundle-1"
+    assert log.rnds_location.endswith("/Bundle/bundle-1")
+    assert log.cns_profissional == "700508575563459"
+    assert log.medico_id == 1
 
     # Cabeçalhos realmente enviados ao FHIR
     url, kwargs = [c for c in cliente.chamadas if "/fhir/r4/Bundle" in c[0]][-1]
@@ -352,6 +400,48 @@ def test_rnds_token_cache_renovacao_e_envio_idempotente(session: Session, monkey
     assert exc.value.codigo == "EHR-ERR866"
     # Nenhuma segunda chamada FHIR do mesmo bundle
     assert len([c for c in cliente.chamadas if "/fhir/r4/Bundle" in c[0]]) == 1
+
+
+def test_rnds_expiracao_token_aceita_expires_in_em_milissegundos():
+    agora = time.time()
+    expira = rnds_service._expiracao_token("jwt-sem-exp", 1_800_000)
+    assert agora + 1700 < expira < agora + 1900
+
+
+def test_rnds_extrai_cpf_do_titular_do_ecpf():
+    cert, _ = _certificado_autoassinado("FULANO DE TAL:12345678909")
+    assert rnds_service._cpf_titular_certificado(cert) == "12345678909"
+    cert_pj, _ = _certificado_autoassinado("EMPRESA LTDA:12345678000199")
+    assert rnds_service._cpf_titular_certificado(cert_pj) == ""
+
+
+def test_rnds_resolver_recusa_profissional_de_outro_titular(session: Session):
+    from dataclasses import replace
+
+    cert, _ = _certificado_autoassinado("OUTRO TITULAR:12345678909")
+    cfg = replace(rnds_service.carregar_config(session), cert_pem=cert)
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc:
+        rnds_service.resolver_cns_profissional(session, 1, cfg=cfg)
+    assert exc.value.codigo == "EHR-ERR906"
+    assert "titular do certificado" in exc.value.mensagem
+
+
+def test_rnds_testar_conexao_consulta_metadata(session: Session, monkeypatch):
+    rnds_service.limpar_cache_token()
+    cliente = _ClienteFake()
+    monkeypatch.setattr(rnds_service, "_novo_http_client", lambda cfg: cliente)
+    resultado = rnds_service.testar_conexao(session)
+    assert resultado["ok"] is True
+    assert resultado["metadata_ok"] is True
+    assert "RNDS FHIR R4 TEST Server" in resultado["servidor"]
+    assert resultado["token_obtido"] is True
+    assert resultado["profissional_verificado"] is True
+    assert resultado["vinculo_verificado"] is True
+    urls = [c[0] for c in cliente.chamadas]
+    assert any(u.endswith("/token") for u in urls)
+    assert any(u.endswith("/fhir/r4/metadata") for u in urls)
+    assert any("/PractitionerRole/700508575563459-2146479" in u for u in urls)
+    assert not any("/fhir/r4/Bundle" in u for u in urls)
 
 
 def test_rnds_operation_outcome_vira_erro_validacao(session: Session):
@@ -381,6 +471,8 @@ def test_rnds_enfileirar_resultado_automatico(session: Session):
     assert log is not None
     assert log.status == rnds_service.STATUS_PENDENTE
     assert log.tipo_recurso == "REL"
+    assert log.medico_id == 1
+    assert log.cns_profissional == ""  # CNS só é resolvido no envio
     # Idempotente: não duplica fila
     assert rnds_service.enfileirar_resultado_laboratorial(session, 1) is None
 

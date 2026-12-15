@@ -354,6 +354,7 @@ def criar_solicitacao_mestre(
     justificativa: str = "",
     hora_agendada: str = "07:00",
     tipo_marcacao_direta_id: int | None = None,
+    usuario_admin: bool = False,
 ) -> SolicitacaoMestre:
     """Cria mestre + itens com quantidade em transação única.
 
@@ -514,6 +515,7 @@ def criar_solicitacao_mestre(
             data_agendada=data_agendada,
             valor_novo=valor_estimado,
             usuario_nome=agendado_por,
+            usuario_admin=usuario_admin,
         )
 
     # Transação única
@@ -1952,6 +1954,7 @@ def editar_pedido_exames(
     hora_agendada: str = "",
     usuario_nome: str = "Operador",
     commit: bool = True,
+    usuario_admin: bool = False,
 ) -> dict:
     """Permite à regulação/operador editar os exames e dados de um pedido agendado."""
     mestre = db.get(SolicitacaoMestre, solicitacao_id)
@@ -2018,6 +2021,7 @@ def editar_pedido_exames(
             valor_novo=valor_novo_pedido,
             usuario_nome=usuario_nome,
             excluir_solicitacao_id=mestre.id,
+            usuario_admin=usuario_admin,
         )
         competencia_edicao = competencia_de(mestre.data_agendada)
 

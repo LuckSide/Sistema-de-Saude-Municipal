@@ -43,10 +43,10 @@ AMBIENTES = ("homologacao", "producao")
 
 URLS_AUTH = {
     "homologacao": "https://ehr-auth-hmg.saude.gov.br/api",
-    "producao": "https://mg-ehr-auth.saude.gov.br/api",
+    "producao": "https://ehr-auth.saude.gov.br/api",
 }
 URLS_SERVICES = {
-    "homologacao": "https://ehr-services.hmg.saude.gov.br/api",
+    "homologacao": "https://ehr-services-hmg.saude.gov.br/api",
     "producao": "https://mg-ehr-services.saude.gov.br/api",
 }
 
@@ -103,12 +103,11 @@ class RndsErroDuplicidade(RndsErro):
 @dataclass(frozen=True)
 class RndsConfig:
     ambiente: str
-    client_id: str
-    secret: str
     cert_pem: str
     key_pem: str
     auth_url: str
     services_url: str
+    identificador_solicitante: str = ""
 
     @property
     def token_url(self) -> str:
@@ -139,10 +138,11 @@ def carregar_config(db: Session | None = None) -> RndsConfig:
     if ambiente not in AMBIENTES:
         ambiente = "homologacao"
 
-    client_id = _campo(conf, "rnds_client_id") or os.getenv("RNDS_CLIENT_ID", "")
-    secret = _campo(conf, "rnds_secret") or os.getenv("RNDS_SECRET", "")
     cert_pem = _campo(conf, "rnds_cert_pem") or os.getenv("RNDS_CERT_PEM", "")
     key_pem = _campo(conf, "rnds_key_pem") or os.getenv("RNDS_KEY_PEM", "")
+    identificador_solicitante = _campo(
+        conf, "rnds_identificador_solicitante"
+    ) or os.getenv("RNDS_IDENTIFICADOR_SOLICITANTE", "")
 
     auth_url = (
         _campo(conf, "rnds_auth_url")
@@ -157,12 +157,11 @@ def carregar_config(db: Session | None = None) -> RndsConfig:
 
     return RndsConfig(
         ambiente=ambiente,
-        client_id=client_id.strip(),
-        secret=secret.strip(),
         cert_pem=cert_pem.strip(),
         key_pem=key_pem.strip(),
         auth_url=auth_url,
         services_url=services_url,
+        identificador_solicitante=identificador_solicitante.strip(),
     )
 
 
@@ -376,12 +375,19 @@ def _novo_http_client(cfg: RndsConfig):
 # -------------------------------------------------------------- token / auth
 
 
+def _chave_cache_token(cfg: RndsConfig) -> str:
+    """Cache isolado por ambiente + certificado (evita reutilizar token de outro e-CPF)."""
+    impressao = hashlib.sha256(_normalizar_pem(cfg.cert_pem).encode("utf-8")).hexdigest()[:16]
+    return f"{cfg.ambiente}:{impressao}"
+
+
 def _expiracao_token(access_token: str, expires_in: Any = None) -> float:
-    if expires_in:
-        try:
-            return time.time() + max(int(expires_in), 60)
-        except Exception:
-            pass
+    """Calcula o instante de expiração do JWT.
+
+    A RNDS devolve ``expires_in`` em **milissegundos** (ex.: ``1800000`` para
+    30 minutos) no token de produção. Quando o JWT traz ``exp``, ele é a fonte
+    de verdade; só então usamos ``expires_in`` convertendo ms para segundos.
+    """
     try:
         import jwt
 
@@ -391,17 +397,27 @@ def _expiracao_token(access_token: str, expires_in: Any = None) -> float:
             return float(exp)
     except Exception:
         pass
+    if expires_in:
+        try:
+            valor = float(expires_in)
+            # expires_in > 24h só faz sentido em milissegundos.
+            if valor > 86400:
+                valor = valor / 1000.0
+            return time.time() + max(valor, 60.0)
+        except Exception:
+            pass
     return time.time() + 300
 
 
 def obter_token(
     cfg: RndsConfig, *, client: Any = None, force: bool = False
 ) -> str:
-    """Obtém/cacheia o JWT do EHR Auth, renovando antes de expirar."""
-    if not cfg.client_id or not cfg.secret:
-        raise RndsErroConfiguracao("Client ID e Secret da RNDS não configurados.")
+    """Obtém/cacheia o JWT do EHR Auth via mTLS (GET, sem client_id/secret).
 
-    chave = f"{cfg.ambiente}:{cfg.client_id}"
+    O credenciamento da RNDS autentica exclusivamente pelo certificado
+    ICP-Brasil apresentado no handshake mTLS: não há ``client_id``/``secret``.
+    """
+    chave = _chave_cache_token(cfg)
     if not force:
         with _TOKEN_LOCK:
             cache = _TOKEN_CACHE.get(chave)
@@ -411,16 +427,14 @@ def obter_token(
     proprio = client is None
     http = client or _novo_http_client(cfg)
     try:
-        resposta = http.post(
+        resposta = http.get(
             cfg.token_url,
-            data={"grant_type": "client_credentials"},
-            auth=(cfg.client_id, cfg.secret),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={"Accept": "application/json"},
         )
         if resposta.status_code >= 400:
             raise RndsErroConfiguracao(
-                "EHR Auth recusou as credenciais "
-                f"(HTTP {resposta.status_code}). Verifique client_id/secret e o certificado."
+                "EHR Auth recusou a autenticação "
+                f"(HTTP {resposta.status_code}). Verifique o certificado mTLS e o ambiente."
             )
         try:
             corpo = resposta.json()
@@ -446,15 +460,67 @@ def limpar_cache_token() -> None:
         _TOKEN_CACHE.clear()
 
 
+def _cpf_titular_certificado(cert_pem: str) -> str:
+    """Extrai o CPF do titular de um e-CPF (vazio para e-CNPJ/ilegível).
+
+    O CN dos certificados ICP-Brasil de pessoa física termina em ``:CPF``.
+    """
+    texto = _normalizar_pem(cert_pem)
+    if not texto:
+        return ""
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.backends import default_backend
+
+        cert = x509.load_pem_x509_certificate(texto.encode(), default_backend())
+        cn = ""
+        for attr in cert.subject:
+            if attr.oid.dotted_string == "2.5.4.3":
+                cn = str(attr.value or "")
+                break
+        m = re.search(r":(\d{11})$", cn.strip())
+        return m.group(1) if m else ""
+    except Exception:
+        return ""
+
+
 def resolver_cns_profissional(
-    db: Session, medico_id: int | None = None
+    db: Session,
+    medico_id: int | None = None,
+    *,
+    cfg: RndsConfig | None = None,
 ) -> tuple[str, str]:
-    """Retorna ``(cns, nome)`` de um profissional habilitado, validado no módulo 11."""
+    """Retorna ``(cns, nome)`` de um profissional habilitado, validado no módulo 11.
+
+    Quando o certificado é um e-CPF, o profissional escolhido precisa ser o
+    próprio titular (CPF do certificado), pois é o CNS dele que autentica o
+    header ``Authorization``. Para e-CNPJ não há CPF no certificado e a escolha
+    fica com o ``medico_id`` do pedido.
+    """
     from app.models.cadastros_saude import Medico
 
+    cpf_titular = _cpf_titular_certificado(cfg.cert_pem) if cfg else ""
     medico = None
     if medico_id:
         medico = db.get(Medico, medico_id)
+    if medico is None and cpf_titular:
+        candidatos = db.exec(
+            select(Medico)
+            .where(Medico.cpf != "")
+            .where(Medico.ativo == True)  # noqa: E712
+            .order_by(Medico.id)
+        ).all()
+        medico = next(
+            (m for m in candidatos if so_digitos(m.cpf or "") == cpf_titular), None
+        )
+        if medico is None:
+            raise RndsErroValidacao(
+                "O certificado pertence ao CPF "
+                f"{cpf_titular[:3]}***{cpf_titular[-2:]}, que não está cadastrado "
+                "como profissional ativo com CNS. Confira o CPF do cadastro do "
+                "profissional (aba Profissionais) ou use o certificado correto.",
+                codigo="EHR-ERR906",
+            )
     if medico is None:
         medico = db.exec(
             select(Medico)
@@ -467,6 +533,15 @@ def resolver_cns_profissional(
             "Nenhum profissional com CNS cadastrado para autenticar na RNDS.",
             codigo="EHR-ERR906",
         )
+    if cpf_titular:
+        cpf_medico = so_digitos(medico.cpf or "")
+        if cpf_medico and cpf_medico != cpf_titular:
+            raise RndsErroValidacao(
+                f"O profissional '{medico.nome}' (CPF {cpf_medico[:3]}***) não é "
+                "o titular do certificado apresentado. O header Authorization "
+                "exige o CNS do titular do e-CPF.",
+                codigo="EHR-ERR906",
+            )
     cns = so_digitos(medico.cns)
     ok, msg = valida_cns(cns)
     if not ok:
@@ -493,6 +568,152 @@ def cabecalhos_fhir(
         "Content-Type": content_type,
         "Accept": content_type,
     }
+
+
+def identificador_solicitante(cfg: RndsConfig) -> str:
+    """Identificador do solicitante fornecido pelo DATASUS (não é o CNES).
+
+    É o sufixo do ``Bundle.identifier.system`` (``BRRNDS-<identificador>``).
+    """
+    valor = re.sub(r"[^0-9A-Za-z._-]", "", (cfg.identificador_solicitante or "").strip())
+    if not valor:
+        raise RndsErroConfiguracao(
+            "Identificador do solicitante (fornecido pelo DATASUS) não configurado. "
+            "O Bundle.identifier exige o system "
+            "'http://www.saude.gov.br/fhir/r4/NamingSystem/BRRNDS-<identificador>'."
+        )
+    return valor
+
+
+def consultar_metadata(
+    cfg: RndsConfig, token: str, *, client: Any = None
+) -> dict[str, Any]:
+    """Lê o CapabilityStatement dos EHR Services (somente leitura)."""
+    proprio = client is None
+    http = client or _novo_http_client(cfg)
+    try:
+        resposta = http.get(
+            f"{cfg.fhir_base}/metadata",
+            headers={
+                "X-Authorization-Server": f"Bearer {token}",
+                "Accept": "application/fhir+json",
+            },
+        )
+        if resposta.status_code >= 400:
+            raise RndsErroConfiguracao(
+                f"EHR Services recusou a consulta de metadados (HTTP {resposta.status_code})."
+            )
+        try:
+            corpo = resposta.json()
+        except Exception:
+            raise RndsErroConfiguracao("EHR Services retornou metadados inválidos (não JSON).")
+        if not isinstance(corpo, dict) or corpo.get("resourceType") != "CapabilityStatement":
+            raise RndsErroConfiguracao(
+                "EHR Services não retornou um CapabilityStatement FHIR válido."
+            )
+        return corpo
+    finally:
+        if proprio:
+            try:
+                http.close()
+            except Exception:
+                pass
+
+
+def consultar_profissional(
+    cfg: RndsConfig, token: str, cns: str, *, client: Any = None
+) -> dict[str, Any]:
+    """Consulta o Practitioner pelo CNS (somente leitura; valida o vínculo)."""
+    cns_d = so_digitos(cns)
+    ok, msg = valida_cns(cns_d)
+    if not ok:
+        raise RndsErroValidacao(f"CNS do profissional inválido: {msg}", codigo="EHR-ERR906")
+    proprio = client is None
+    http = client or _novo_http_client(cfg)
+    try:
+        resposta = http.get(
+            f"{cfg.fhir_base}/Practitioner/{cns_d}",
+            headers={
+                "X-Authorization-Server": f"Bearer {token}",
+                "Authorization": cns_d,
+                "Accept": "application/fhir+json",
+            },
+        )
+        if resposta.status_code >= 400:
+            raise RndsErroValidacao(
+                "RNDS não reconheceu o profissional "
+                f"(HTTP {resposta.status_code}). Verifique CNS e vínculo com o CNES.",
+                codigo="EHR-ERR906",
+                http_status=resposta.status_code,
+            )
+        try:
+            corpo = resposta.json()
+        except Exception:
+            raise RndsErroConfiguracao("RNDS retornou Practitioner inválido (não JSON).")
+        if not isinstance(corpo, dict) or corpo.get("resourceType") != "Practitioner":
+            raise RndsErroValidacao("RNDS não retornou um Practitioner válido.")
+        return corpo
+    finally:
+        if proprio:
+            try:
+                http.close()
+            except Exception:
+                pass
+
+
+def consultar_vinculo_profissional(
+    cfg: RndsConfig,
+    token: str,
+    cns: str,
+    cnes: str,
+    *,
+    client: Any = None,
+) -> dict[str, Any]:
+    """Consulta ``PractitionerRole/<CNS>-<CNES>`` (somente leitura).
+
+    É a prova de que o profissional está lotado no estabelecimento autorizado,
+    com CBO registrado no SCNES — exatamente o vínculo exigido no header
+    ``Authorization``.
+    """
+    cns_d = so_digitos(cns)
+    cnes_d = so_digitos(cnes)
+    ok, msg = valida_cns(cns_d)
+    if not ok:
+        raise RndsErroValidacao(f"CNS do profissional inválido: {msg}", codigo="EHR-ERR906")
+    ok, msg = valida_cnes(cnes_d)
+    if not ok:
+        raise RndsErroValidacao(f"CNES inválido para consulta de vínculo: {msg}", codigo="EHR-ERR906")
+    proprio = client is None
+    http = client or _novo_http_client(cfg)
+    try:
+        resposta = http.get(
+            f"{cfg.fhir_base}/PractitionerRole/{cns_d}-{cnes_d}",
+            headers={
+                "X-Authorization-Server": f"Bearer {token}",
+                "Authorization": cns_d,
+                "Accept": "application/fhir+json",
+            },
+        )
+        if resposta.status_code >= 400:
+            raise RndsErroValidacao(
+                "RNDS não encontrou vínculo do profissional com o CNES "
+                f"{cnes_d} (HTTP {resposta.status_code}).",
+                codigo="EHR-ERR906",
+                http_status=resposta.status_code,
+            )
+        try:
+            corpo = resposta.json()
+        except Exception:
+            raise RndsErroConfiguracao("RNDS retornou PractitionerRole inválido (não JSON).")
+        if not isinstance(corpo, dict) or corpo.get("resourceType") != "PractitionerRole":
+            raise RndsErroValidacao("RNDS não retornou um PractitionerRole válido.")
+        return corpo
+    finally:
+        if proprio:
+            try:
+                http.close()
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------- validação CNES/CBO
@@ -815,10 +1036,17 @@ def build_bundle_rel(
         ],
     }
 
-    id_num = so_digitos(str(id_solicitante)) or cnes or "0000000"
+    id_num = (id_solicitante or "").strip()
+    if not id_num:
+        raise RndsErroConfiguracao(
+            "Identificador do solicitante (DATASUS) ausente para montar o Bundle REL."
+        )
+    codigo_solicitacao = (
+        getattr(solicitacao, "codigo_solicitacao", "") or comp_uid
+    ).strip()
     bundle_identifier = {
         "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
-        "value": f"{tipo}-{getattr(solicitacao, 'codigo_solicitacao', '') or comp_uid}-{uuid4().hex}",
+        "value": f"{tipo}-{codigo_solicitacao}",
     }
     return {
         "resourceType": "Bundle",
@@ -833,6 +1061,7 @@ def build_bundle_rel(
 def build_bundle_rac(
     *,
     paciente: Any,
+    solicitacao: Any | None = None,
     itens: list[Any],
     procs_por_id: dict[int, Any],
     medico: Any,
@@ -901,12 +1130,19 @@ def build_bundle_rac(
         "title": "Solicitação de Regulação",
         "section": [{"title": "Procedimentos solicitados", "entry": [{"reference": r} for r in req_refs]}],
     }
-    id_num = so_digitos(str(id_solicitante)) or cnes or "0000000"
+    id_num = (id_solicitante or "").strip()
+    if not id_num:
+        raise RndsErroConfiguracao(
+            "Identificador do solicitante (DATASUS) ausente para montar o Bundle."
+        )
+    codigo_solicitacao = (
+        getattr(solicitacao, "codigo_solicitacao", "") or comp_uid
+    ).strip()
     return {
         "resourceType": "Bundle",
         "identifier": {
             "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
-            "value": f"{tipo}-{comp_uid}-{uuid4().hex}",
+            "value": f"{tipo}-{codigo_solicitacao}",
         },
         "type": "document",
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1014,6 +1250,7 @@ def _criar_log(
     ambiente: str,
     usuario: str,
     status: str = STATUS_PENDENTE,
+    medico_id: int | None = None,
 ) -> Any:
     from app.models.integracoes import RndsEnvioLog
 
@@ -1022,6 +1259,7 @@ def _criar_log(
         tipo_recurso=tipo_recurso[:10],
         recurso_id=recurso_id,
         paciente_id=paciente_id,
+        medico_id=medico_id,
         bundle_identifier=f"{sistema}|{valor}"[:500],
         bundle_id=str(bundle.get("id") or valor)[:100],
         ambiente=ambiente,
@@ -1047,6 +1285,25 @@ def _buscar_envio_existente(db: Session, bundle_identifier: str) -> Any:
     ).first()
 
 
+def _extrair_id_rnds(
+    resposta: Any, corpo: Any = None
+) -> tuple[str, str]:
+    """Lê o ID RNDS do 201 (``Location``/``Content-Location`` ou corpo do Bundle)."""
+    headers = getattr(resposta, "headers", None) or {}
+    normalizados = {str(k).lower(): str(v) for k, v in dict(headers).items()}
+    location = (
+        normalizados.get("location")
+        or normalizados.get("content-location")
+        or ""
+    ).strip()
+    id_rnds = ""
+    if location:
+        id_rnds = location.rstrip("/").rsplit("/", 1)[-1].split("?")[0]
+    if not id_rnds and isinstance(corpo, dict):
+        id_rnds = str(corpo.get("id") or "").strip()
+    return id_rnds[:200], location[:500]
+
+
 def enviar_bundle(
     db: Session,
     bundle: dict[str, Any],
@@ -1067,6 +1324,8 @@ def enviar_bundle(
     from app.models.integracoes import RndsEnvioLog
 
     _validar_identifier(bundle)
+    if medico_id is None and log_existente is not None:
+        medico_id = getattr(log_existente, "medico_id", None)
     sistema, valor = _bundle_identifier_valor(bundle)
     chave = f"{sistema}|{valor}"[:500]
     existente = _buscar_envio_existente(db, chave)
@@ -1087,12 +1346,24 @@ def enviar_bundle(
         paciente_id=paciente_id,
         ambiente=cfg.ambiente,
         usuario=usuario,
+        medico_id=medico_id,
     )
 
     try:
-        cns, _nome = resolver_cns_profissional(db, medico_id)
+        cns, _nome = resolver_cns_profissional(db, medico_id, cfg=cfg)
         token = obter_token(cfg, client=client)
         headers = cabecalhos_fhir(token, cns)
+        log.cns_profissional = cns
+        log.medico_id = medico_id
+        conf = _config_banco(db)
+        cnes_autorizado = so_digitos(
+            str(getattr(conf, "rnds_cnes_autorizado", "") or "")
+        )
+        if cnes_autorizado:
+            # Pré-voo somente leitura: evita EHR-ERR906 antes de transmitir.
+            consultar_vinculo_profissional(
+                cfg, token, cns, cnes_autorizado, client=client
+            )
     except RndsErro as exc:
         log.status = STATUS_ERRO_VALIDACAO
         log.erro = exc.mensagem[:1000]
@@ -1141,6 +1412,11 @@ def enviar_bundle(
         if status == STATUS_ENVIADO:
             log.enviado_em = datetime.utcnow()
             log.erro = ""
+            id_rnds, location = _extrair_id_rnds(resposta, corpo)
+            if id_rnds:
+                log.rnds_id = id_rnds
+            if location:
+                log.rnds_location = location
         else:
             log.erro = (log.resposta_resumo or f"HTTP {http_status}")[:1000]
         db.add(log)
@@ -1214,6 +1490,7 @@ def processar_envios_pendentes(db: Session, limite: int = 20) -> int:
                 recurso_id=log.recurso_id,
                 paciente_id=log.paciente_id,
                 usuario=log.criado_por or "worker",
+                medico_id=log.medico_id,
                 log_existente=log,
             )
             # O log da fila é o mesmo registro do envio: reutilizado acima.
@@ -1275,6 +1552,7 @@ def montar_rel_para_solicitacao(
         )
     ).all()
     procs_por_id = {p.id: p for p in procs}
+    cfg = carregar_config(db)
     bundle = build_bundle_rel(
         paciente=paciente,
         solicitacao=solicitacao,
@@ -1283,7 +1561,7 @@ def montar_rel_para_solicitacao(
         laboratorio=laboratorio,
         medico=medico,
         unidade=unidade,
-        id_solicitante=(getattr(laboratorio, "cnes", "") or getattr(unidade, "cnes", "") or "0000000"),
+        id_solicitante=identificador_solicitante(cfg),
     )
     return bundle, solicitacao, paciente.id
 
@@ -1323,13 +1601,15 @@ def montar_solicitacao_para_regulacao(
             SigtapProcedimento.id.in_([i.sigtap_id for i in itens])
         )
     ).all()
+    cfg = carregar_config(db)
     bundle = build_bundle_rac(
         paciente=paciente,
+        solicitacao=solicitacao,
         itens=itens,
         procs_por_id={p.id: p for p in procs},
         medico=medico,
         unidade=unidade,
-        id_solicitante=(getattr(laboratorio, "cnes", "") or getattr(unidade, "cnes", "") or "0000000"),
+        id_solicitante=identificador_solicitante(cfg),
         tipo=tipo,
     )
     return bundle, solicitacao, paciente.id
@@ -1373,6 +1653,7 @@ def enfileirar_resultado_laboratorial(
             paciente_id=paciente_id,
             ambiente=carregar_config(db).ambiente,
             usuario=usuario,
+            medico_id=getattr(solicitacao, "medico_id", None),
         )
     except Exception as exc:
         logger.warning("Não foi possível enfileirar REL da solicitação %s: %s", solicitacao_id, exc)
@@ -1387,7 +1668,12 @@ def enfileirar_resultado_laboratorial(
 
 
 def prontidao(db: Session) -> dict[str, Any]:
-    """Checklist operacional de prontidão para a RNDS (sem chamada externa)."""
+    """Checklist operacional de prontidão para a RNDS (sem chamada externa).
+
+    Este checklist é local: certificado, chave, identificador do solicitante,
+    CNES autorizado e dados mínimos. A prova de conectividade real é feita por
+    ``testar_conexao`` (token + ``/fhir/r4/metadata``).
+    """
     from app.models.cadastros_saude import Medico, UnidadeSaude
 
     cfg = carregar_config(db)
@@ -1405,8 +1691,27 @@ def prontidao(db: Session) -> dict[str, Any]:
         cfg.ambiente in AMBIENTES,
         f"Ambiente atual: {cfg.ambiente}",
     )
-    item("client_id", "Client ID configurado", bool(cfg.client_id))
-    item("secret", "Secret configurado", bool(cfg.secret))
+    urls_ok = (
+        cfg.auth_url.startswith("https://")
+        and cfg.services_url.startswith("https://")
+        and "/fhir/r4" not in cfg.services_url
+    )
+    item(
+        "urls",
+        "URLs oficiais do ambiente (auth e FHIR)",
+        urls_ok,
+        f"Auth: {cfg.auth_url} · FHIR: {cfg.services_url}",
+    )
+    try:
+        identificador_ok = bool(identificador_solicitante(cfg))
+    except RndsErroConfiguracao:
+        identificador_ok = False
+    item(
+        "identificador_solicitante",
+        "Identificador do solicitante (DATASUS) configurado",
+        identificador_ok,
+        "Sufixo do Bundle.identifier (BRRNDS-<identificador>); não é o CNES",
+    )
     item(
         "certificado",
         "Certificado ICP-Brasil válido e no prazo",
@@ -1427,9 +1732,28 @@ def prontidao(db: Session) -> dict[str, Any]:
     unidades = db.exec(select(UnidadeSaude).where(UnidadeSaude.ativo == True)).all()  # noqa: E712
     cnes_ok = any(valida_cnes(so_digitos(u.cnes or ""))[0] for u in unidades)
     item("cnes", "CNES de estabelecimento válido (7 dígitos)", cnes_ok)
+    cnes_autorizado = so_digitos(
+        str(getattr(_config_banco(db), "rnds_cnes_autorizado", "") or "")
+    )
+    item(
+        "cnes_autorizado",
+        "CNES autorizado pela credencial DATASUS",
+        bool(cnes_autorizado) and valida_cnes(cnes_autorizado)[0],
+        (
+            f"CNES autorizado: {cnes_autorizado}"
+            if cnes_autorizado
+            else "Informe em Configurações → RNDS o CNES vinculado ao credenciamento"
+        ),
+    )
     medicos = db.exec(select(Medico).where(Medico.ativo == True)).all()  # noqa: E712
     cbo_ok = any(so_digitos(m.cbo_codigo or "") for m in medicos)
     item("cbo", "CBO preenchido nos profissionais requisitantes", cbo_ok)
+    item(
+        "vinculo_profissional",
+        "Profissional com CNS/CBO vinculado a uma unidade",
+        _vinculo_profissional_ok(db),
+        "O RNDS exige profissional lotado no estabelecimento autorizado (EHR-ERR906)",
+    )
     item(
         "anti_duplicidade",
         "Identificador único por Bundle (anti EHR-ERR866)",
@@ -1448,6 +1772,14 @@ def prontidao(db: Session) -> dict[str, Any]:
     }
 
 
+def _config_banco(db: Session) -> Any:
+    from app.models.integracoes import IntegrationSettings
+
+    return db.exec(
+        select(IntegrationSettings).where(IntegrationSettings.id == 1)
+    ).first()
+
+
 def _algum_cns_valido(db: Session) -> bool:
     from app.models.cadastros_saude import Medico
 
@@ -1457,51 +1789,105 @@ def _algum_cns_valido(db: Session) -> bool:
     return False
 
 
+def _vinculo_profissional_ok(db: Session) -> bool:
+    """Verifica ao menos um vínculo profissional ↔ unidade no cadastro local."""
+    from app.models.cadastros_saude import Medico, UnidadeMedico, UnidadeSaude
+
+    if db.exec(select(UnidadeMedico).where(UnidadeMedico.ativo == True)).first():  # noqa: E712
+        return True
+    if db.exec(
+        select(UnidadeSaude).where(
+            UnidadeSaude.ativo == True,  # noqa: E712
+            UnidadeSaude.medico_id.is_not(None),
+        )
+    ).first():
+        return True
+    for medico in db.exec(select(Medico).where(Medico.ativo == True)).all():  # noqa: E712
+        if so_digitos(medico.cns or "") and (medico.unidades_ids or "").strip():
+            return True
+    return False
+
+
 def testar_conexao(db: Session) -> dict[str, Any]:
-    """Executa o fluxo real de autenticação mTLS + token (sem enviar FHIR)."""
+    """Executa o fluxo real: mTLS + token + ``/fhir/r4/metadata`` (somente GET).
+
+    Não envia Bundle nem altera dados. O teste não é bloqueado por pendências
+    de cadastro (identificador, CNES autorizado): elas aparecem como avisos e
+    o envio continua bloqueado até serem resolvidas.
+    """
     cfg = carregar_config(db)
     check = prontidao(db)
     pendencias = list(check["pendencias"])
-    if pendencias:
+    cert = check["certificado"]
+
+    if not cfg.cert_pem or not cfg.key_pem or cert.get("expirado") or cert.get("ilegivel"):
         return {
             "ok": False,
             "ambiente": cfg.ambiente,
             "link": "pendente",
-            "detalhe": "Configuração incompleta: " + "; ".join(pendencias),
+            "detalhe": "Certificado e chave privada válidos são obrigatórios para o mTLS.",
             "pendencias": pendencias,
-            "certificado": check["certificado"],
+            "certificado": cert,
             "chave_configurada": check["chave_configurada"],
             "token_obtido": False,
+            "metadata_ok": False,
             "latencia_ms": None,
         }
+
     inicio = time.monotonic()
     try:
         token = obter_token(cfg, force=True)
-        ms = int((time.monotonic() - inicio) * 1000)
-        return {
-            "ok": True,
-            "ambiente": cfg.ambiente,
-            "link": "configurado",
-            "detalhe": (
-                "Handshake mTLS e autenticação no EHR Auth concluídos com sucesso "
-                f"({ms} ms). Token JWT obtido e pronto para uso."
-            ),
-            "pendencias": [],
-            "certificado": check["certificado"],
-            "chave_configurada": check["chave_configurada"],
-            "token_obtido": bool(token),
-            "latencia_ms": ms,
-        }
+        metadata = consultar_metadata(cfg, token, client=None)
     except Exception as exc:
         pendencias.append(str(exc)[:500])
         return {
             "ok": False,
             "ambiente": cfg.ambiente,
             "link": "pendente",
-            "detalhe": f"Falha ao autenticar na RNDS: {str(exc)[:400]}",
+            "detalhe": f"Falha ao autenticar/consultar a RNDS: {str(exc)[:400]}",
             "pendencias": pendencias,
-            "certificado": check["certificado"],
+            "certificado": cert,
             "chave_configurada": check["chave_configurada"],
             "token_obtido": False,
+            "metadata_ok": False,
             "latencia_ms": int((time.monotonic() - inicio) * 1000),
         }
+
+    servidor = (metadata.get("software") or {}).get("name") or ""
+    versao = (metadata.get("software") or {}).get("version") or ""
+    fhir_version = str(metadata.get("fhirVersion") or "")
+    profissional = ""
+    vinculo = ""
+    try:
+        cns, nome = resolver_cns_profissional(db, cfg=cfg)
+        consultar_profissional(cfg, token, cns, client=None)
+        profissional = f"{nome} (CNS {cns})"
+        conf = _config_banco(db)
+        cnes_autorizado = so_digitos(str(getattr(conf, "rnds_cnes_autorizado", "") or ""))
+        if cnes_autorizado:
+            consultar_vinculo_profissional(cfg, token, cns, cnes_autorizado, client=None)
+            vinculo = f"CNES {cnes_autorizado}"
+    except Exception as exc:
+        pendencias.append(f"Profissional: {str(exc)[:300]}")
+    ms = int((time.monotonic() - inicio) * 1000)
+    return {
+        "ok": True,
+        "ambiente": cfg.ambiente,
+        "link": "conectado",
+        "detalhe": (
+            "Handshake mTLS, token JWT e CapabilityStatement FHIR concluídos "
+            f"({ms} ms). Servidor: {servidor} {versao} (FHIR {fhir_version})."
+            + (f" Profissional verificado: {profissional}." if profissional else "")
+            + (f" Vínculo verificado: {vinculo}." if vinculo else "")
+        ),
+        "pendencias": pendencias,
+        "certificado": cert,
+        "chave_configurada": check["chave_configurada"],
+        "token_obtido": True,
+        "metadata_ok": True,
+        "servidor": f"{servidor} {versao}".strip(),
+        "fhir_version": fhir_version,
+        "profissional_verificado": bool(profissional),
+        "vinculo_verificado": bool(vinculo),
+        "latencia_ms": ms,
+    }

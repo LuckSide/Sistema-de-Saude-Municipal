@@ -553,10 +553,10 @@ export type Integracoes = {
   pec_sync_total_pacientes?: number;
   pec_sync_em_execucao?: boolean;
   rnds_ambiente: string;
-  rnds_client_id: string;
+  rnds_identificador_solicitante: string;
+  rnds_cnes_autorizado: string;
   rnds_auth_url?: string;
   rnds_services_url?: string;
-  rnds_secret_configurado: boolean;
   rnds_cert_configurado: boolean;
   rnds_cert_resumo: string;
   rnds_key_configurada: boolean;
@@ -3486,9 +3486,9 @@ export type LabTipoMarcacaoLaboratorio = {
   laboratorio_nome: string;
   permitido: boolean;
   limite_mensal_padrao: number | string | null;
-  /** Calculados para a competência consultada. */
+  /** Calculados para a competência consultada. ``null`` quando bloqueado e usuário não é admin. */
   limite_efetivo?: number | string | null;
-  valor_consumido?: number | string;
+  valor_consumido?: number | string | null;
   saldo_disponivel?: number | string | null;
   bloqueado?: boolean;
 };
@@ -3513,7 +3513,8 @@ export type LabTipoMarcacaoDireta = {
   ativo: boolean;
   competencia: string;
   limite_efetivo: number | string | null;
-  valor_consumido: number | string;
+  /** ``null`` quando bloqueado e usuário não é admin (valores ocultos). */
+  valor_consumido: number | string | null;
   saldo_disponivel: number | string | null;
   laboratorios_permitidos_ids: number[];
   laboratorios: LabTipoMarcacaoLaboratorio[];
@@ -7482,6 +7483,11 @@ export type RndsTesteConexao = {
   certificado: RndsCertificadoInfo;
   chave_configurada: boolean;
   token_obtido?: boolean;
+  metadata_ok?: boolean;
+  servidor?: string;
+  fhir_version?: string;
+  profissional_verificado?: boolean;
+  vinculo_verificado?: boolean;
   latencia_ms?: number | null;
 };
 
@@ -7499,10 +7505,14 @@ export type RndsEnvioLog = {
   tipo_recurso: "REL" | "RAC" | "RIRA" | string;
   recurso_id?: number | null;
   paciente_id?: number | null;
+  medico_id?: number | null;
+  cns_profissional?: string;
   bundle_identifier: string;
   ambiente: string;
   status: string;
   http_status?: number | null;
+  rnds_id?: string;
+  rnds_location?: string;
   operation_outcome?: RndsOperationOutcome | null;
   resposta_resumo: string;
   erro: string;

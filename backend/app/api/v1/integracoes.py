@@ -137,10 +137,10 @@ class IntegracoesOut(BaseModel):
     pec_sync_em_execucao: bool = False
 
     rnds_ambiente: str = "homologacao"
-    rnds_client_id: str = ""
+    rnds_identificador_solicitante: str = ""
+    rnds_cnes_autorizado: str = ""
     rnds_auth_url: str = ""
     rnds_services_url: str = ""
-    rnds_secret_configurado: bool = False
     rnds_cert_configurado: bool = False
     rnds_cert_resumo: str = ""
     rnds_key_configurada: bool = False
@@ -205,10 +205,10 @@ class RndsIn(BaseModel):
     model_config = {"extra": "forbid"}
 
     rnds_ambiente: str | None = Field(default=None, pattern="^(homologacao|producao)$")
-    rnds_client_id: str | None = Field(default=None, max_length=120)
+    rnds_identificador_solicitante: str | None = Field(default=None, max_length=60)
+    rnds_cnes_autorizado: str | None = Field(default=None, max_length=10)
     rnds_auth_url: str | None = Field(default=None, max_length=500)
     rnds_services_url: str | None = Field(default=None, max_length=500)
-    rnds_secret: str | None = Field(default=None, max_length=255)
     rnds_cert_pem: str | None = Field(default=None, max_length=8000)
     rnds_key_pem: str | None = Field(default=None, max_length=8000)
     rnds_enviar_resultados_automatico: bool | None = None
@@ -254,10 +254,10 @@ def _out(c: IntegrationSettings) -> IntegracoesOut:
         pec_sync_total_pacientes=c.pec_sync_total_pacientes or 0,
         pec_sync_em_execucao=is_sync_running(),
         rnds_ambiente=c.rnds_ambiente or "homologacao",
-        rnds_client_id=c.rnds_client_id or "",
+        rnds_identificador_solicitante=c.rnds_identificador_solicitante or "",
+        rnds_cnes_autorizado=c.rnds_cnes_autorizado or "",
         rnds_auth_url=c.rnds_auth_url or "",
         rnds_services_url=c.rnds_services_url or "",
-        rnds_secret_configurado=bool((c.rnds_secret or "").strip()),
         rnds_cert_configurado=bool((c.rnds_cert_pem or "").strip()),
         rnds_cert_resumo=resumo_cert(c.rnds_cert_pem or "") if (c.rnds_cert_pem or "").strip() else "",
         rnds_key_configurada=bool((c.rnds_key_pem or "").strip()),
@@ -355,8 +355,23 @@ def salvar_rnds(data: RndsIn, db: Session = Depends(get_db), user: User = Depend
     c = get_conf(db)
     if data.rnds_ambiente is not None:
         c.rnds_ambiente = data.rnds_ambiente
-    if data.rnds_client_id is not None:
-        c.rnds_client_id = data.rnds_client_id.strip()
+    if data.rnds_identificador_solicitante is not None:
+        import re as _re
+
+        identificador = _re.sub(
+            r"[^0-9A-Za-z._-]", "", data.rnds_identificador_solicitante.strip()
+        )
+        c.rnds_identificador_solicitante = identificador[:60]
+    if data.rnds_cnes_autorizado is not None:
+        from app.services.validacoes import so_digitos, valida_cnes
+
+        cnes = so_digitos(data.rnds_cnes_autorizado)
+        if cnes and not valida_cnes(cnes)[0]:
+            raise HTTPException(
+                status_code=400,
+                detail="CNES autorizado inválido (informe 7 dígitos)",
+            )
+        c.rnds_cnes_autorizado = cnes
     if data.rnds_auth_url is not None:
         url = data.rnds_auth_url.strip()
         if url:
@@ -375,8 +390,6 @@ def salvar_rnds(data: RndsIn, db: Session = Depends(get_db), user: User = Depend
             except ValueError as e:
                 raise HTTPException(status_code=400, detail=f"Services URL RNDS bloqueada: {e}")
         c.rnds_services_url = url
-    if data.rnds_secret is not None:
-        c.rnds_secret = data.rnds_secret
     if data.rnds_cert_pem is not None:
         pem = data.rnds_cert_pem.strip()
         if pem and "BEGIN CERTIFICATE" not in pem:
@@ -727,10 +740,18 @@ def validar_rnds(db: Session = Depends(get_db), user: User = Depends(need_perm("
     _ = user
     c = get_conf(db)
     pendencias: list[str] = []
-    if not (c.rnds_client_id or "").strip():
-        pendencias.append("Client ID não configurado")
-    if not (c.rnds_secret or "").strip():
-        pendencias.append("Secret não configurado")
+    identificador = (c.rnds_identificador_solicitante or "").strip()
+    if not identificador:
+        pendencias.append(
+            "Identificador do solicitante (DATASUS) não configurado — não use o CNES"
+        )
+    from app.services.validacoes import so_digitos, valida_cnes
+
+    cnes_autorizado = so_digitos(c.rnds_cnes_autorizado or "")
+    if not cnes_autorizado:
+        pendencias.append("CNES autorizado pela credencial DATASUS não informado")
+    elif not valida_cnes(cnes_autorizado)[0]:
+        pendencias.append("CNES autorizado inválido (7 dígitos)")
     cert_info: dict = {"configurado": False}
     pem = (c.rnds_cert_pem or "").strip()
     if not pem:

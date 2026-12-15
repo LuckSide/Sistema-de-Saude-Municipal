@@ -53,10 +53,14 @@ def _log_dict(log: RndsEnvioLog) -> dict:
         "tipo_recurso": log.tipo_recurso,
         "recurso_id": log.recurso_id,
         "paciente_id": log.paciente_id,
+        "medico_id": log.medico_id,
+        "cns_profissional": log.cns_profissional,
         "bundle_identifier": log.bundle_identifier,
         "ambiente": log.ambiente,
         "status": log.status,
         "http_status": log.http_status,
+        "rnds_id": log.rnds_id,
+        "rnds_location": log.rnds_location,
         "operation_outcome": outcome,
         "resposta_resumo": log.resposta_resumo,
         "erro": log.erro,
@@ -80,7 +84,7 @@ def testar_rnds(
     db: Session = Depends(get_db),
     user: User = Depends(need_perm("cfg_rnds", "editar")),
 ):
-    """Executa o fluxo real de handshake mTLS + obtenção de token no EHR Auth."""
+    """Executa o fluxo real: mTLS + token + ``/fhir/r4/metadata`` (somente GET)."""
     _ = user
     return rnds_service.testar_conexao(db)
 
@@ -185,6 +189,7 @@ def reprocessar_envio_rnds(
             recurso_id=log.recurso_id,
             paciente_id=log.paciente_id,
             usuario=ator,
+            medico_id=log.medico_id,
         )
     except rnds_service.RndsErro as exc:
         raise _erro_http(exc)

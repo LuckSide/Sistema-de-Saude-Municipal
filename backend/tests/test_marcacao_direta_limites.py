@@ -25,9 +25,11 @@ from app.models.user import User
 from app.schemas.cadastros_saude import UnidadeIn
 from app.services.lab_fase6 import criar_solicitacao_mestre, editar_pedido_exames
 from app.services.marcacao_direta_service import (
+    MENSAGEM_LIMITE_ATINGIDO,
     competencia_de,
     competencias_disponiveis,
     consumo_tipo,
+    contexto_usuario,
     criar_tipo,
     definir_limite_competencia,
     laboratorios_permitidos_ids,
@@ -166,6 +168,88 @@ def test_limite_por_laboratorio_bloqueia_e_gera_um_unico_ticket(db: Session):
     assert len(db.exec(select(SolicitacaoMestre)).all()) == 1
 
 
+def test_limite_atingido_oculta_valores_para_comum_e_mostra_para_admin(db: Session):
+    """Comum: só o aviso genérico. Admin: mensagem e contexto com valores."""
+    lab, _lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite=None)
+    _limite_lab(db, tipo.id, lab.id, "100.00")
+    dia = date.today() + timedelta(days=14)
+    _vaga(db, lab.id, dia)
+    comp = competencia_de(dia)
+
+    # Esgota o teto do laboratório (R$ 100 consumidos de R$ 100).
+    criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+    )
+
+    # Mensagem 409: comum não vê limite/consumido/valor do lançamento.
+    with pytest.raises(HTTPException) as exc_comum:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    assert exc_comum.value.status_code == 409
+    assert exc_comum.value.detail == MENSAGEM_LIMITE_ATINGIDO
+    assert "R$" not in exc_comum.value.detail
+
+    # Admin vê o detalhamento completo na mesma situação.
+    with pytest.raises(HTTPException) as exc_admin:
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+            usuario_admin=True,
+        )
+    assert "Limite: R$ 100.00" in exc_admin.value.detail
+    assert "Consumido: R$ 100.00" in exc_admin.value.detail
+    assert "Lançamento solicitado: R$ 100.00" in exc_admin.value.detail
+
+    # Contexto da marcação: comum recebe o bloqueio sem nenhum valor do teto.
+    comum = User(username="op_comum_limite", password_hash="x", is_superuser=False)
+    admin = User(username="admin_limite", password_hash="x", is_superuser=True)
+    db.add_all([comum, admin])
+    db.commit()
+
+    ctx_comum = contexto_usuario(db, comum, comp)
+    (tipo_comum,) = [t for t in ctx_comum["tipos"] if int(t["id"]) == int(tipo.id)]
+    assert tipo_comum["bloqueado"] is True
+    assert tipo_comum["limite_efetivo"] is None
+    assert tipo_comum["valor_consumido"] is None
+    assert tipo_comum["saldo_disponivel"] is None
+    assert tipo_comum["limites"] == []
+    (lab_comum,) = [
+        s for s in tipo_comum["laboratorios"] if int(s["laboratorio_id"]) == int(lab.id)
+    ]
+    assert lab_comum["bloqueado"] is True
+    assert lab_comum["limite_efetivo"] is None
+    assert lab_comum["valor_consumido"] is None
+    assert lab_comum["saldo_disponivel"] is None
+    assert lab_comum["limite_mensal_padrao"] is None
+
+    # Admin mantém limite/consumido/saldo no contexto.
+    ctx_admin = contexto_usuario(db, admin, comp)
+    (tipo_admin,) = [t for t in ctx_admin["tipos"] if int(t["id"]) == int(tipo.id)]
+    assert tipo_admin["bloqueado"] is True
+    assert Decimal(str(tipo_admin["limite_efetivo"])) == Decimal("100.00")
+    assert Decimal(str(tipo_admin["valor_consumido"])) == Decimal("100.00")
+    (lab_admin,) = [
+        s for s in tipo_admin["laboratorios"] if int(s["laboratorio_id"]) == int(lab.id)
+    ]
+    assert Decimal(str(lab_admin["limite_mensal_padrao"])) == Decimal("100.00")
+
+
 def test_lancamento_que_esgota_o_teto_do_lab_gera_ticket_na_hora(db: Session):
     lab, _lab2, proc, pac = _cenario(db)
     tipo = _tipo(db, limite=None)
@@ -221,7 +305,14 @@ def test_teto_do_tipo_nao_bloqueia_pois_o_controle_e_por_laboratorio(db: Session
             tipo_marcacao_direta_id=tipo.id,
         )
     assert exc.value.status_code == 409
-    assert "R$ 200.00" in exc.value.detail
+    # Usuário comum (sem flag admin): só o aviso genérico, sem nenhum valor.
+    assert "R$" not in exc.value.detail
+    assert "limite mensal foi atingido" in exc.value.detail.lower()
+    assert "secretaria de saúde" in exc.value.detail.lower()
+    # O detalhamento orçamentário fica no ticket interno (admin/secretaria).
+    assert any(
+        "R$ 200.00" in t.descricao for t in db.exec(select(TicketSuporte)).all()
+    )
 
 
 def test_limites_de_laboratorios_diferentes_sao_independentes(db: Session):

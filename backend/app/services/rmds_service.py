@@ -233,8 +233,6 @@ def _cliente_http(cfg: RmdsConfig):
     if cfg.cert_pem and cfg.key_pem:
         rnds_cfg = RndsConfig(
             ambiente=cfg.ambiente,
-            client_id=cfg.client_id,
-            secret=cfg.secret,
             cert_pem=cfg.cert_pem,
             key_pem=cfg.key_pem,
             auth_url=cfg.auth_url,

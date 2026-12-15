@@ -629,6 +629,17 @@ def registrar_alerta_limite(
         ).first()
 
 
+def eh_usuario_admin(user: User | None) -> bool:
+    """Admin (superuser): único perfil que enxerga valores/limites da marcação direta."""
+    return bool(user is not None and getattr(user, "is_superuser", False))
+
+
+MENSAGEM_LIMITE_ATINGIDO = (
+    "O limite mensal foi atingido. O lançamento está bloqueado — "
+    "entre em contato com a Secretaria de Saúde."
+)
+
+
 def _mensagem_bloqueio(
     tipo: LabTipoMarcacaoDireta,
     competencia: str,
@@ -636,7 +647,13 @@ def _mensagem_bloqueio(
     limite: Decimal,
     consumido: Decimal,
     valor_novo: Decimal,
+    *,
+    mostrar_valores: bool = False,
 ) -> str:
+    # Usuário comum (não admin): nenhuma mensagem com valores — apenas o aviso
+    # genérico de limite atingido. Admin mantém o detalhamento orçamentário.
+    if not mostrar_valores:
+        return MENSAGEM_LIMITE_ATINGIDO
     alvo = "deste tipo de marcação" if escopo == "tipo" else "deste prestador/laboratório"
     return (
         f"Teto mensal de {tipo.nome} {alvo} atingido na competência {competencia}. "
@@ -729,6 +746,7 @@ def validar_lancamento_direto(
     valor_novo: Decimal | float | str,
     usuario_nome: str = "",
     excluir_solicitacao_id: int | None = None,
+    usuario_admin: bool = False,
 ) -> dict[str, Any]:
     """Trava o tipo, valida restrição/laboratório e confere o teto do prestador.
 
@@ -781,6 +799,7 @@ def validar_lancamento_direto(
                 limite_lab,
                 consumido_lab,
                 valor,
+                mostrar_valores=usuario_admin,
             ),
         )
 
@@ -836,6 +855,7 @@ def _serializar_tipo(
     competencia: str,
     *,
     incluir_detalhes: bool = True,
+    ocultar_valores_bloqueados: bool = False,
 ) -> dict[str, Any]:
     from app.models.cadastros_saude import UnidadeSaude
 
@@ -914,19 +934,52 @@ def _serializar_tipo(
     )
     limites = limites_competencia(db, int(tipo.id), competencia)
 
+    # Usuário comum (não admin): quando o limite de um laboratório/tipo foi
+    # atingido, os valores (limite, consumido, saldo e ajustes) saem da
+    # resposta — resta apenas o sinalizador ``bloqueado`` para a tela mostrar
+    # o aviso genérico. Laboratórios não bloqueados mantêm seus valores.
+    limite_padrao_out: Any = tipo.limite_padrao_mensal
+    limite_efetivo_out: Any = limite_somado
+    valor_consumido_out: Any = consumido
+    saldo_out: Any = saldo_somado
+    if ocultar_valores_bloqueados:
+        labs_bloqueados = {
+            int(s["laboratorio_id"])
+            for s in labs_status
+            if s["bloqueado"] and s["permitido"]
+        }
+        for s in labs_status:
+            if s["bloqueado"]:
+                s["limite_mensal_padrao"] = None
+                s["limite_efetivo"] = None
+                s["valor_consumido"] = None
+                s["saldo_disponivel"] = None
+        if labs_bloqueados:
+            # Os agregados incorporariam o limite/consumo do laboratório
+            # bloqueado; com qualquer bloqueio, o tipo não expõe valores.
+            limite_efetivo_out = None
+            valor_consumido_out = None
+            saldo_out = None
+            limites = [
+                l for l in limites if int(l.laboratorio_id or 0) not in labs_bloqueados
+            ]
+        if bloqueado:
+            limite_padrao_out = None
+            limites = []
+
     return {
         "id": tipo.id,
         "nome": tipo.nome,
         "codigo": tipo.codigo,
         "unidade_saude_id": tipo.unidade_saude_id,
         "unidade_saude_nome": unidade.nome if unidade else "",
-        "limite_padrao_mensal": tipo.limite_padrao_mensal,
+        "limite_padrao_mensal": limite_padrao_out,
         "observacoes": tipo.observacoes,
         "ativo": tipo.ativo,
         "competencia": competencia,
-        "limite_efetivo": limite_somado,
-        "valor_consumido": consumido,
-        "saldo_disponivel": saldo_somado,
+        "limite_efetivo": limite_efetivo_out,
+        "valor_consumido": valor_consumido_out,
+        "saldo_disponivel": saldo_out,
         "bloqueado": bloqueado,
         "laboratorios_permitidos_ids": laboratorios_permitidos_ids(db, int(tipo.id)),
         "laboratorios": labs_status if incluir_detalhes else [],
@@ -1021,7 +1074,15 @@ def contexto_usuario(db: Session, user: User | None, competencia: str) -> dict[s
         # Com verbas configuradas, a unidade só enxerga as suas; se nenhuma
         # estiver vinculada, a tela orienta a Secretaria em vez de liberar tudo.
         tipos = vinculados
-    itens = [_serializar_tipo(db, t, competencia) for t in tipos]
+    itens = [
+        _serializar_tipo(
+            db,
+            t,
+            competencia,
+            ocultar_valores_bloqueados=not eh_usuario_admin(user),
+        )
+        for t in tipos
+    ]
     permitidos: set[int] = set()
     for item in itens:
         permitidos.update(int(x) for x in item["laboratorios_permitidos_ids"])

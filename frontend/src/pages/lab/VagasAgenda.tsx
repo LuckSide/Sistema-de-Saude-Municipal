@@ -51,12 +51,35 @@ import { Button, Card, Input, Label, Select } from "../../components/ui/primitiv
 import GradeDias from "../../components/GradeDias";
 import MonthPicker from "../../components/MonthPicker";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { useAuth } from "../../hooks/useAuth";
+
+function fmtMoedaBruto(valor: number | string | null | undefined): string | null {
+  if (valor === null || valor === undefined || valor === "") return null;
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return null;
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/** Valores do teto somente para admin; usuário comum vê só o aviso genérico. */
+function detalheLimiteAdmin(t: LabTipoMarcacaoDireta, ehAdmin: boolean): string {
+  if (!ehAdmin) return "";
+  const partes: string[] = [];
+  const limite = fmtMoedaBruto(t.limite_efetivo);
+  const consumido = fmtMoedaBruto(t.valor_consumido);
+  const saldo = fmtMoedaBruto(t.saldo_disponivel);
+  if (limite) partes.push(`Limite: ${limite}`);
+  if (consumido) partes.push(`Consumido: ${consumido}`);
+  if (saldo) partes.push(`Saldo: ${saldo}`);
+  return partes.length > 0 ? ` ${partes.join(" | ")}.` : "";
+}
 
 type ItemLote = { sigtap: SigtapProc; quantidade: number };
 type ModoDia = "agendar" | "vaga" | "agendados";
 
 export default function VagasAgenda() {
   const { confirmar } = useConfirm();
+  const { user } = useAuth();
+  const ehAdmin = !!user?.is_superuser;
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [labId, setLabId] = useState("");
@@ -451,8 +474,9 @@ export default function VagasAgenda() {
     }
     if (!origemFilaId && tipoSelecionado?.bloqueado) {
       setErro(
-        `O limite mensal de ${tipoSelecionado.nome} foi atingido na competência ${tipoSelecionado.competencia}. ` +
-          "O lançamento está bloqueado — entre em contato com a Secretaria de Saúde.",
+        "O limite mensal foi atingido. O lançamento está bloqueado — entre em contato com a " +
+          "Secretaria de Saúde." +
+          detalheLimiteAdmin(tipoSelecionado, ehAdmin),
       );
       return;
     }
@@ -1066,7 +1090,9 @@ export default function VagasAgenda() {
                     </Select>
                     {tipoSelecionado?.bloqueado && (
                       <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
-                        Limite mensal atingido: lançamento bloqueado. Contate a Secretaria de Saúde.
+                        O limite mensal foi atingido. O lançamento está bloqueado — entre em contato
+                        com a Secretaria de Saúde.
+                        {detalheLimiteAdmin(tipoSelecionado, ehAdmin)}
                       </p>
                     )}
                   </div>

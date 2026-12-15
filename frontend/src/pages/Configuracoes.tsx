@@ -2538,10 +2538,10 @@ function AbaRnds() {
   const [cfg, setCfg] = useState<Integracoes | null>(null);
   const [loading, setLoading] = useState(true);
   const [amb, setAmb] = useState("homologacao");
-  const [clientId, setClientId] = useState("");
+  const [identificadorSolicitante, setIdentificadorSolicitante] = useState("");
+  const [cnesAutorizado, setCnesAutorizado] = useState("");
   const [authUrl, setAuthUrl] = useState("");
   const [servicesUrl, setServicesUrl] = useState("");
-  const [secret, setSecret] = useState("");
   const [cert, setCert] = useState("");
   const [key, setKey] = useState("");
   const [pfxArquivo, setPfxArquivo] = useState<File | null>(null);
@@ -2581,7 +2581,8 @@ function AbaRnds() {
       .then((c) => {
         setCfg(c);
         setAmb(c.rnds_ambiente);
-        setClientId(c.rnds_client_id);
+        setIdentificadorSolicitante(c.rnds_identificador_solicitante || "");
+        setCnesAutorizado(c.rnds_cnes_autorizado || "");
         setAuthUrl(c.rnds_auth_url || "");
         setServicesUrl(c.rnds_services_url || "");
       })
@@ -2607,15 +2608,14 @@ function AbaRnds() {
     try {
       const payload: Record<string, unknown> = {
         rnds_ambiente: amb,
-        rnds_client_id: clientId.trim(),
+        rnds_identificador_solicitante: identificadorSolicitante.trim(),
+        rnds_cnes_autorizado: cnesAutorizado.trim(),
         rnds_auth_url: authUrl.trim(),
         rnds_services_url: servicesUrl.trim(),
       };
-      if (secret) payload.rnds_secret = secret;
       if (cert.trim()) payload.rnds_cert_pem = cert.trim();
       if (key.trim()) payload.rnds_key_pem = key.trim();
       setCfg(await saveRnds(payload));
-      setSecret("");
       setKey("");
       setOk("Credenciais RNDS salvas.");
     } catch (e: unknown) {
@@ -2713,12 +2713,12 @@ function AbaRnds() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <Label>Client ID</Label>
-            <Input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="client-id-rnds" autoComplete="off" />
+            <Label>Identificador do solicitante (DATASUS)</Label>
+            <Input value={identificadorSolicitante} onChange={(e) => setIdentificadorSolicitante(e.target.value)} placeholder="ID fornecido no credenciamento (não é o CNES)" autoComplete="off" />
           </div>
           <div>
-            <Label>Secret {cfg?.rnds_secret_configurado ? "(configurado — preencha p/ trocar)" : ""}</Label>
-            <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="••••••" autoComplete="new-password" />
+            <Label>CNES autorizado pela credencial</Label>
+            <Input value={cnesAutorizado} onChange={(e) => setCnesAutorizado(e.target.value)} placeholder="Ex.: 2147009" inputMode="numeric" maxLength={7} autoComplete="off" />
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -2728,7 +2728,7 @@ function AbaRnds() {
           </div>
           <div>
             <Label>Services URL (opcional)</Label>
-            <Input value={servicesUrl} onChange={(e) => setServicesUrl(e.target.value)} placeholder="https://ehr-services.hmg.saude.gov.br/api" />
+            <Input value={servicesUrl} onChange={(e) => setServicesUrl(e.target.value)} placeholder="https://ehr-services-hmg.saude.gov.br/api" />
           </div>
         </div>
         <div className="rounded-xl border border-sus-900/10 bg-sand/30 p-3">
@@ -2791,6 +2791,8 @@ function AbaRnds() {
           <div className={`rounded-xl px-3 py-2 text-sm font-medium ${teste.ok ? "bg-teal/10 text-teal" : "bg-red-50 text-red-700"}`}>
             {teste.detalhe}
             {teste.token_obtido && <Badge variant="success" className="ml-2">token JWT obtido</Badge>}
+            {teste.metadata_ok && <Badge variant="success" className="ml-2">FHIR metadata OK</Badge>}
+            {teste.vinculo_verificado && <Badge variant="success" className="ml-2">vínculo CNS/CNES OK</Badge>}
             {typeof teste.latencia_ms === "number" && <span className="ml-2 text-xs opacity-70">{teste.latencia_ms} ms</span>}
           </div>
         )}

@@ -74,9 +74,30 @@ function hojeISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function fmtMoedaBruto(valor: number | string | null | undefined): string | null {
+  if (valor === null || valor === undefined || valor === "") return null;
+  const n = Number(valor);
+  if (!Number.isFinite(n)) return null;
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/** Valores do teto somente para admin; usuário comum vê só o aviso genérico. */
+function detalheLimiteAdmin(t: LabTipoMarcacaoDireta, ehAdmin: boolean): string {
+  if (!ehAdmin) return "";
+  const partes: string[] = [];
+  const limite = fmtMoedaBruto(t.limite_efetivo);
+  const consumido = fmtMoedaBruto(t.valor_consumido);
+  const saldo = fmtMoedaBruto(t.saldo_disponivel);
+  if (limite) partes.push(`Limite: ${limite}`);
+  if (consumido) partes.push(`Consumido: ${consumido}`);
+  if (saldo) partes.push(`Saldo: ${saldo}`);
+  return partes.length > 0 ? ` ${partes.join(" | ")}.` : "";
+}
+
 export default function LabMarcacao() {
   const { notificarUndo } = useUndo();
   const { user, isBloqueadoPsfUnidadeMedico, unidadesPermitidasIds, isRestritoMedicosEspecificos } = useAuth();
+  const ehAdmin = !!user?.is_superuser;
   const [labs, setLabs] = useState<Laboratorio[]>([]);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [unidades, setUnidades] = useState<UnidadeSaude[]>([]);
@@ -620,8 +641,9 @@ export default function LabMarcacao() {
     }
     if (tipoSelecionado?.bloqueado) {
       setErro(
-        `Todos os laboratórios permitidos para ${tipoSelecionado.nome} estão sem saldo na competência ${tipoSelecionado.competencia}. ` +
-          "O lançamento está bloqueado. Entre em contato com a Secretaria de Saúde.",
+        "O limite mensal foi atingido. O lançamento está bloqueado — entre em contato com a " +
+          "Secretaria de Saúde." +
+          detalheLimiteAdmin(tipoSelecionado, ehAdmin),
       );
       return;
     }
@@ -1146,8 +1168,9 @@ export default function LabMarcacao() {
                         <div className="space-y-1.5">
                           {tipoSelecionado.bloqueado ? (
                             <p className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-semibold text-rose-800">
-                              Limite mensal atingido. O lançamento está bloqueado — entre em contato com a
-                              Secretaria de Saúde.
+                              O limite mensal foi atingido. O lançamento está bloqueado — entre em
+                              contato com a Secretaria de Saúde.
+                              {detalheLimiteAdmin(tipoSelecionado, ehAdmin)}
                             </p>
                           ) : (
                             <p className="text-[10px] text-ink/50">

@@ -40,8 +40,9 @@ class LabTipoMarcacaoLaboratorioOut(LabTipoMarcacaoLaboratorioIn):
     id: int
     laboratorio_nome: str = ""
     # Calculados para a competência consultada (controle por prestador).
+    # ``None`` quando o limite foi atingido e o usuário não é admin (valores ocultos).
     limite_efetivo: Decimal | None = None
-    valor_consumido: Decimal = Decimal("0.00")
+    valor_consumido: Decimal | None = Decimal("0.00")
     saldo_disponivel: Decimal | None = None
     bloqueado: bool = False
 
@@ -83,8 +84,9 @@ class LabTipoMarcacaoDiretaOut(LabTipoMarcacaoDiretaIn):
     # Calculados para a competência consultada.
     competencia: str = ""
     # Soma informativa dos limites por laboratório (não é um teto geral).
+    # ``None`` quando o limite foi atingido e o usuário não é admin (valores ocultos).
     limite_efetivo: Decimal | None = None
-    valor_consumido: Decimal = Decimal("0.00")
+    valor_consumido: Decimal | None = Decimal("0.00")
     saldo_disponivel: Decimal | None = None
     laboratorios_permitidos_ids: list[int] = Field(default_factory=list)
     bloqueado: bool = False

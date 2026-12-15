@@ -80,10 +80,10 @@ class IntegrationSettings(SQLModel, table=True):
 
     # --- RNDS ---
     rnds_ambiente: str = Field(default="homologacao", max_length=20)  # homologacao|producao
-    rnds_client_id: str = Field(default="", max_length=120)
+    rnds_identificador_solicitante: str = Field(default="", max_length=60)
+    rnds_cnes_autorizado: str = Field(default="", max_length=10)
     rnds_auth_url: str = Field(default="", max_length=500)
     rnds_services_url: str = Field(default="", max_length=500)
-    rnds_secret: str = Field(default="", max_length=255)
     rnds_cert_pem: str = Field(default="", max_length=8000)
     rnds_key_pem: str = Field(default="", max_length=8000)
     # Enfileira automaticamente resultados laboratoriais concluídos (REL) na RNDS.
@@ -243,6 +243,8 @@ class RndsEnvioLog(SQLModel, table=True):
     paciente_id: int | None = Field(
         default=None, foreign_key="tfd_pacientes.id", index=True
     )
+    medico_id: int | None = Field(default=None, index=True)
+    cns_profissional: str = Field(default="", max_length=15)
     bundle_identifier: str = Field(default="", max_length=500, index=True)
     bundle_id: str = Field(default="", max_length=100, index=True)
     ambiente: str = Field(default="homologacao", max_length=20, index=True)
@@ -250,6 +252,8 @@ class RndsEnvioLog(SQLModel, table=True):
         default="PENDENTE", max_length=30, index=True
     )  # PENDENTE|ENVIADO|ERRO_VALIDACAO|REJEITADO_RNDS|ERRO_TRANSPORTE
     http_status: int | None = Field(default=None)
+    rnds_id: str = Field(default="", max_length=200, index=True)
+    rnds_location: str = Field(default="", max_length=500)
     operation_outcome: str = Field(default="", sa_column=Column(Text))
     resposta_resumo: str = Field(default="", sa_column=Column(Text))
     erro: str = Field(default="", max_length=1000)

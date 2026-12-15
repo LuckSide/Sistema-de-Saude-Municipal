@@ -3098,6 +3098,7 @@ def criar_mestre(
         tipo_marcacao_direta_id=(
             data.tipo_marcacao_direta_id if not data.origem_fila_id else None
         ),
+        usuario_admin=bool(getattr(user, "is_superuser", False)),
     )
     return enriquecer_mestre(db, m)
 
@@ -3293,6 +3294,7 @@ def transferir_agendamento(
             valor_novo=valor_total_solicitacao(db, mid),
             usuario_nome=getattr(ator, "nome", "") or getattr(ator, "username", "") or "",
             excluir_solicitacao_id=mid,
+            usuario_admin=bool(getattr(ator, "is_superuser", False)),
         )
         competencia_transferencia = competencia_de(data.nova_data)
 
@@ -3404,6 +3406,7 @@ def alterar_status_agendamento(
             valor_novo=valor_total_solicitacao(db, mestre.id),
             usuario_nome=getattr(ator, "nome", "") or getattr(ator, "username", "") or "",
             excluir_solicitacao_id=mestre.id,
+            usuario_admin=bool(getattr(ator, "is_superuser", False)),
         )
 
     from sqlalchemy import text
@@ -3492,6 +3495,7 @@ def api_editar_pedido_exames(
         justificativa=data.justificativa,
         hora_agendada=data.hora_agendada,
         usuario_nome=usuario_nome,
+        usuario_admin=bool(getattr(ator, "is_superuser", False)),
     )
 
 
