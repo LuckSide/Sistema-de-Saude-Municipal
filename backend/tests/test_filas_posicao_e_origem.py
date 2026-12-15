@@ -181,7 +181,7 @@ def test_data_inclusao_importado_usa_data_pedido(session):
     assert _data_inclusao_iso(importado) == "29/06/2026 00:00"
 
     nativo = _exame(
-        session, pac, data_pedido=date(2025, 1, 1), criado_por="Maria",
+        session, pac, data_pedido=date(2025, 1, 1), criado_por="Operadora Exemplo",
         created_at=datetime(2026, 1, 2, 10, 30, 0),
     )
     assert _data_inclusao_iso(nativo) == "02/01/2026 10:30"
@@ -211,7 +211,7 @@ def test_reconciliar_filas_vivver(session):
     ))
     session.commit()
 
-    pac = _pac(session, nome="Wilza Antonia Alves de Oliveira", cpf="11122233396")
+    pac = _pac(session, nome="Paciente Exemplo da Silva", cpf="11122233396")
     pac2 = _pac(session, nome="Outra Pessoa", cpf="44455566677")
     pac_teste = _pac(session, nome="Testes", cpf="", eh_teste=True)
 
