@@ -772,8 +772,10 @@ export default function FilaExames() {
       qBuscaMontadaRef.current = false;
       return;
     }
+    // A seleção em lote é preservada entre buscas: o usuário pode buscar um
+    // paciente, selecionar, buscar outro e seguir marcando. Só é limpa ao
+    // aplicar o lote, pelo botão Limpar ou ao trocar de escopo (status/meus).
     setPage(1);
-    setSel([]);
     carregar(1).catch(() => setErro("Falha ao carregar fila."));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qDebounce]);
@@ -1621,7 +1623,8 @@ export default function FilaExames() {
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            {/* 3 por linha: campos largos p/ ler o texto completo (status/CBO/especialidade/procedimento) sem corte */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <div>
                 <Label>Status</Label>
                 <Select value={filtro} onChange={(e) => setFiltro(e.target.value)}>

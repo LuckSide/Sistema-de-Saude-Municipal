@@ -157,6 +157,7 @@ export function Combobox({
         autoComplete="off"
         disabled={disabled}
         value={textoInput}
+        title={selecionado ? selecionado.label : placeholder}
         placeholder={selecionado ? selecionado.label : placeholder}
         onClick={abrir}
         onFocus={abrir}
@@ -216,8 +217,9 @@ export function Combobox({
                     )}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate font-medium">{o.label}</span>
-                      {o.sub && <span className="block truncate text-xs text-ink/50">{o.sub}</span>}
+                      {/* Sem truncate: nome completo em até 2+ linhas (lista rola) + título no hover */}
+                      <span className="block whitespace-normal break-words font-medium" title={o.label}>{o.label}</span>
+                      {o.sub && <span className="block whitespace-normal break-words text-xs text-ink/50">{o.sub}</span>}
                     </span>
                     {o.value === value && <Check className="h-4 w-4 shrink-0 text-teal" />}
                   </button>
