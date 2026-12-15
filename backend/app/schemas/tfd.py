@@ -133,6 +133,7 @@ class DemandaItemOut(BaseModel):
     total_fila_especialidade: int | None = None
     posicao_fila_geral: int | None = None
     total_fila_geral: int | None = None
+    codigo_solicitacao_origem: str = ""
     status: str = ""
     status_rotulo: str = ""
     data_agendada: date | None = None
@@ -488,6 +489,7 @@ class ExameBase(BaseModel):
     criado_por: str = Field(default="", max_length=120)
     codigo_curto: str = Field(default="", max_length=30)  # espelho do numero_pedido (legado)
     numero_pedido: str = Field(default="", max_length=30)  # identificador canônico do pedido
+    codigo_solicitacao_origem: str = Field(default="", max_length=30)  # nº da solicitação no Vivver (importados)
 
 
 class ExameIn(ExameBase):

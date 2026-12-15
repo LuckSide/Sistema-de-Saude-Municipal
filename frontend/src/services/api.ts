@@ -1020,6 +1020,7 @@ export type DemandaItem = {
   total_fila_especialidade: number | null;
   posicao_fila_geral?: number | null;
   total_fila_geral?: number | null;
+  codigo_solicitacao_origem?: string;
   status: string;
   status_rotulo: string;
   data_agendada: string | null;
@@ -1359,6 +1360,7 @@ export type Exame = {
   paciente_nascimento?: string | null;
   codigo_curto?: string;
   numero_pedido?: string;
+  codigo_solicitacao_origem?: string;
   public_token?: string;
   posicao?: number | null;
   total_fila?: number | null;

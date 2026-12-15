@@ -329,7 +329,8 @@ def main() -> int:
                 db.add(ExameFila(
                     paciente_id=pac.id,
                     exame=exame,
-                    especialidade=tipo[:80],
+                    especialidade=(nome_esp or tipo)[:80],
+                    codigo_solicitacao_origem=(r.get("codigo_solicitacao") or "").strip()[:30],
                     tipo_fila=tipo[:80],
                     codigo_procedimento=cod[:20],
                     codigo_especialidade=cbo[:10],

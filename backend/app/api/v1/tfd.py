@@ -1186,9 +1186,9 @@ def perfil_paciente(
         except Exception:
             unidade_nome = ""
     # Mesmo critério da Fila de Exames: risco + data do pedido. A "fila geral"
-    # é a do tipo de fila (Tomografia, Ultrassonografia, Consultas
-    # Especializadas etc.) e a "especialidade" é o procedimento/especialidade
-    # específico — nunca o backlog inteiro do município misturado.
+    # é a do serviço: por especialidade para consultas especializadas
+    # (cardiologia ≠ neurologia) e por tipo de serviço para os demais
+    # (Tomografia, Ultrassonografia...); a específica é a do exame marcado.
     rank_tipo, rank_esp = _calcular_duplo_rank(db)
     ids_relacionados = list(_mapa_siblings_cpf_cns(db, [obj]).keys()) or [pid]
     itens = list(
@@ -1232,6 +1232,7 @@ def perfil_paciente(
                 total_fila_especialidade=total_esp,
                 posicao_fila_geral=pos_g,
                 total_fila_geral=total_g,
+                codigo_solicitacao_origem=getattr(e, "codigo_solicitacao_origem", "") or "",
                 status=e.status or "",
                 status_rotulo=_status_rotulo(e),
                 data_agendada=e.data_agendada,
@@ -2780,16 +2781,69 @@ def _iniciais(nome: str) -> str:
     return (partes[0][0] + partes[-1][0]).upper()
 
 
+def _num_origem(e: ExameFila) -> int:
+    """Nº da solicitação de origem (Vivver) como inteiro p/ desempate; vazio = fim."""
+    txt = "".join(c for c in (getattr(e, "codigo_solicitacao_origem", "") or "") if c.isdigit())
+    try:
+        return int(txt) if txt else 10**12
+    except (TypeError, ValueError):
+        return 10**12
+
+
 def _ordenar_fila(itens: list[ExameFila], ordem: str = "prioridade") -> list[ExameFila]:
     if ordem == "cronologica":
+        # Cronológica = data do pedido (não created_at: nos importados ele é a
+        # data da importação em lote, ex.: 19/11/2026, e não a do pedido).
         return sorted(
             itens,
-            key=lambda e: (str(getattr(e, "created_at", "") or ""), str(e.data_pedido), e.id or 0),
+            key=lambda e: (str(e.data_pedido or ""), _num_origem(e), e.id or 0),
         )
     return sorted(
         itens,
-        key=lambda e: (PRIO_PESO.get(e.prioridade, 9), str(e.data_pedido), e.id or 0),
+        key=lambda e: (
+            PRIO_PESO.get(e.prioridade, 9),
+            str(e.data_pedido or ""),
+            _num_origem(e),
+            e.id or 0,
+        ),
     )
+
+
+def _resolver_fila_id(
+    db: Session, fila_id: int | None, tipo_fila: str | None
+) -> tuple[int | None, str]:
+    """Resolve fila_id pelo catálogo quando ausente e canonicaliza tipo_fila.
+
+    Casamento por nome normalizado (sem acento/caixa/espaços) em
+    tfd_tipos_fila.nome — corrige grafias divergentes e o caminho de criação
+    (lote) que gravava fila_id nulo, sumindo dos filtros por fila.
+    Retorna (fila_id, nome_canônico_ou_original).
+    """
+    nome = (tipo_fila or "").strip()
+    tf = db.get(TipoFila, fila_id) if fila_id else None
+    if tf:
+        return tf.id, tf.nome or nome
+    if not nome:
+        return fila_id, nome
+    alvo = _remover_acentos(nome).upper()
+    for tf_cand in db.exec(select(TipoFila)).all():
+        if _remover_acentos(tf_cand.nome or "").strip().upper() == alvo:
+            return tf_cand.id, tf_cand.nome or nome
+    return None, nome
+
+
+def _exame_sem_prefixo_duplicado(exame: str | None, codigo_procedimento: str | None) -> str:
+    """Colapsa prefixo duplicado do código no texto do exame.
+
+    Ex.: "0205020046 · 0205020046 - ULTRASSONOGRAFIA..." ->
+    "0205020046 - ULTRASSONOGRAFIA..."."""
+    txt = (exame or "").strip()
+    cod = (codigo_procedimento or "").strip()
+    if txt and cod:
+        m = _re.match(rf"^{_re.escape(cod)}\s*[·\-\u2013]\s*{_re.escape(cod)}\s*[-\u2013·]\s*(.+)$", txt)
+        if m:
+            return f"{cod} - {m.group(1).strip()}"
+    return txt
 
 
 def _grupo_procedimento(e: ExameFila) -> str:
@@ -2955,20 +3009,44 @@ def _eh_consulta_especializada(e: ExameFila) -> bool:
     return False
 
 
+def _chave_procedimento_especifico(e: ExameFila) -> tuple[str, str]:
+    """Chave do exame/procedimento efetivamente marcado (código SIGTAP/local +
+    nome normalizado). O código é a chave primária: funde variantes de grafia
+    do mesmo procedimento (ex.: "0301010072 - ..." × "0301010072 · ...")."""
+    cod = (e.codigo_procedimento or "").strip()
+    chave_proc, nome_proc = _identificar_grupo_procedimento(e)
+    if cod:
+        return f"PROC:{cod}", nome_proc
+    return chave_proc, nome_proc
+
+
 def _identificar_grupo_fila_especifica(e: ExameFila) -> tuple[str, str]:
     """Define a fila específica de atendimento do paciente:
-    - Consultas/Retornos/Avaliações: agrupa por (Tipo de Fila de Consulta + Especialidade),
-      nunca misturando com exames diagnósticos (ex.: Endoscopia/Colonoscopia).
-    - Exames/Procedimentos/Cirurgias: agrupa estritamente pelo procedimento específico
-      (ex.: ENDOSCOPIA separada de COLONOSCOPIA).
+    - Consultas/Retornos/Avaliações: agrupa por (Tipo de Fila de Consulta +
+      Especialidade/CBO + procedimento marcado), nunca misturando com exames
+      diagnósticos (ex.: Endoscopia/Colonoscopia). Como o procedimento de
+      consulta especializada é único (0301010072), na prática a fila específica
+      coincide com a fila por especialidade, salvo procedimentos locais
+      distintos (ex.: retorno 9999990001).
+    - Exames/Procedimentos/Cirurgias: agrupa por (Tipo de Fila + procedimento
+      específico marcado), ex.: ENDOSCOPIA separada de COLONOSCOPIA e
+      ultrassonografia transvaginal separada de abdome total.
     """
     if _eh_consulta_especializada(e):
         chave_tipo, rot_tipo = _identificar_grupo_tipo(e)
         chave_esp, rot_esp = _identificar_grupo_especialidade(e)
-        if chave_tipo == "CONSULTAS ESPECIALIZADAS":
-            return f"CONS|{chave_tipo}|{chave_esp}", rot_esp
-        return f"CONS|{chave_tipo}|{chave_esp}", f"{rot_esp} · {rot_tipo}"
-    return _identificar_grupo_procedimento(e)
+        chave_proc, nome_proc = _chave_procedimento_especifico(e)
+        rotulo = rot_esp
+        # Rótulo do procedimento só quando ele difere do genérico de consulta.
+        if nome_proc and _remover_acentos(nome_proc).upper() not in (
+            "CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+            "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA",
+        ):
+            rotulo = f"{rot_esp} · {nome_proc}"
+        return f"CONS|{chave_tipo}|{chave_esp}|{chave_proc}", rotulo
+    chave_tipo, _rot_tipo = _identificar_grupo_tipo(e)
+    chave_proc, nome_proc = _chave_procedimento_especifico(e)
+    return f"EXAM|{chave_tipo}|{chave_proc}", nome_proc
 
 
 def _grupo_fila(e: ExameFila) -> tuple[str, str]:
@@ -3049,6 +3127,17 @@ def _status_rotulo(e: ExameFila) -> str:
 
 
 def _data_inclusao_iso(e: ExameFila) -> str:
+    """Data de inclusão exibida. Para registros importados (sem criado_por —
+    lote Vivver, cujo created_at é a data da importação, ex.: 19/11/2026),
+    vale a data do pedido original. Para lançamentos nativos, created_at."""
+    importado = not (getattr(e, "criado_por", "") or "").strip() or bool(
+        (getattr(e, "codigo_solicitacao_origem", "") or "").strip()
+    )
+    try:
+        if importado and e.data_pedido:
+            return e.data_pedido.strftime("%d/%m/%Y 00:00")
+    except Exception:
+        pass
     try:
         if getattr(e, "created_at", None):
             return e.created_at.strftime("%d/%m/%Y %H:%M")  # type: ignore[union-attr]
@@ -3062,14 +3151,30 @@ def _data_inclusao_iso(e: ExameFila) -> str:
 
 
 def _identificar_grupo_tipo(e: ExameFila) -> tuple[str, str]:
+    """Fila 'geral'/principal do serviço (posição geral exibida).
+
+    - Consultas especializadas/retornos/avaliações: a fila geral é POR
+      ESPECIALIDADE (CBO/nome), separando consulta × retorno × avaliação.
+      Misturar todas as especialidades num único contador (2.5 mil) não
+      representa a fila real de quem regula (ex.: cardiologia ≠ neurologia).
+    - Demais serviços: fila geral = tipo de serviço do Vivver/servico_tipo
+      (ULTRASSONOGRAFIA, MAMOGRAFIA, TOMOGRAFIA...), como no sistema anterior.
+    """
     tf = (e.tipo_fila or "").strip()
     tf_norm = _remover_acentos(tf).upper()
-    if tf_norm in ("CONSULTAS ESPECIALIZADAS", "CONSULTA ESPECIALIZADA"):
-        return "CONSULTAS ESPECIALIZADAS", "Consultas Especializadas"
+    if _eh_consulta_especializada(e):
+        chave_esp, rot_esp = _identificar_grupo_especialidade(e)
+        ex_norm = _remover_acentos(e.exame or "").upper()
+        if "RETORNO" in tf_norm or "RETORNO" in ex_norm:
+            bucket, rot_bucket = "RETORNO", "Retorno"
+        elif "AVALIACAO" in tf_norm:
+            bucket, rot_bucket = "AVALIACAO", "Avaliação"
+        else:
+            bucket, rot_bucket = "CONSULTA", ""
+        rotulo = f"{rot_esp} · {rot_bucket}" if rot_bucket else rot_esp
+        return f"GERALCONS:{bucket}|{chave_esp}", rotulo
     if tf_norm not in {"", "ELETIVO", "URGENTE", "PRIORITARIO", "PRIORIDADE", "ROTINA", "GERAL"}:
         return tf_norm, tf
-    if _eh_consulta_especializada(e):
-        return "CONSULTAS ESPECIALIZADAS", "Consultas Especializadas"
     return "PROCEDIMENTOS", "Procedimentos"
 
 
@@ -3077,10 +3182,13 @@ def _calcular_duplo_rank(
     db: Session,
     status_filtro: str | None = None,
 ) -> tuple[dict[int, tuple[int, int, str]], dict[int, tuple[int, int, str]]]:
-    """Calcula ordenações sequenciais independentes e estritas:
-    1. rank_tipo: ordenação sequencial estrita (1, 2, 3...) dentro do Tipo de Fila cadastrado.
-    2. rank_esp: ordenação sequencial estrita (1, 2, 3...) na fila específica (especialidade
-       para consultas; procedimento específico para exames/cirurgias).
+    """Calcula ordenações sequenciais independentes e estritas sobre TODA a
+    fila aguardando (nunca sobre a página/filtro exibido):
+    1. rank_tipo (posição geral): dentro da fila principal do serviço —
+       por especialidade p/ consultas especializadas/retornos/avaliações;
+       por tipo de serviço (Vivver) p/ os demais (US, mamografia, tomografia...).
+    2. rank_esp (posição específica): na fila do exame efetivamente marcado —
+       consultas: especialidade + procedimento; exames: tipo + procedimento.
     Retorna (rank_tipo, rank_esp) como dicionários {id: (posicao, total, rotulo)}.
     """
     filtro_st = [ExameFila.status == status_filtro] if status_filtro else [ExameFila.status == "aguardando"]
@@ -3143,7 +3251,17 @@ def _com_posicao(
     offset_base: int = 0,
     total_filtrado: int | None = None,
 ) -> list[ExameOut]:
-    """Posições segmentadas: tipo de fila, fila específica (especialidade/procedimento) e legado."""
+    """Posições segmentadas: geral (serviço/especialidade), específica
+    (exame marcado) e legado (= específica).
+
+    As posições são SEMPRE os ranks globais da fila inteira
+    (_calcular_duplo_rank sobre todos os aguardando+ativos), independentemente
+    de filtro, busca, ordenação escolhida ou página exibida. Nunca derivar
+    posição do índice na página (`offset+idx`): isso fazia a "posição geral"
+    mudar conforme o que estava sendo mostrado na tela do usuário.
+    Os parâmetros filtro_*/offset_base/total_filtrado são mantidos por
+    compatibilidade de assinatura e ignorados no cálculo.
+    """
     rank_tipo, rank_esp = _calcular_duplo_rank(db, status_filtro)
     total_geral = len(rank_tipo) or (
         db.exec(
@@ -3154,13 +3272,6 @@ def _com_posicao(
         ).one() or 1
     )
 
-    filtrando_proc = bool(filtro_proc and filtro_proc.strip())
-    filtrando_especialidade = bool(
-        filtro_esp
-        or (filtro_q and any(p in filtro_q.upper() for p, _, _ in MAPA_ESPECIALIDADES_CANONICAS))
-    )
-    filtrando_tipo = bool(filtro_tipo)
-
     # Otimização N+1: pré-carrega todos os pacientes da página em lote único
     pacs_map: dict[int, Paciente] = {}
     pac_ids = {e.paciente_id for e in itens if e.paciente_id}
@@ -3169,37 +3280,11 @@ def _com_posicao(
         pacs_map = {p.id: p for p in pacs}
 
     out: list[ExameOut] = []
-    for idx_item, e in enumerate(itens):
+    for e in itens:
         pac = pacs_map.get(e.paciente_id)
-        pos_t_global, tot_t_global, rot_t_global = rank_tipo.get(e.id, (None, None, ""))
-        pos_esp_global, tot_esp_global, rot_esp_global = rank_esp.get(e.id, (None, None, ""))
-
-        pos_seq = offset_base + idx_item + 1
-
-        if filtrando_proc or filtrando_especialidade:
-            pos_esp = pos_seq
-            tot_esp = total_filtrado if total_filtrado is not None else tot_esp_global
-            rot_esp = rot_esp_global or (filtro_proc.strip() if filtrando_proc else (e.nome_especialidade or e.especialidade or "Especialidade"))
-            pos_t = pos_t_global
-            tot_t = tot_t_global
-            rot_t = rot_t_global or (e.tipo_fila or "Tipo de Fila")
-            pos_leg, tot_leg, rot_leg = pos_esp, tot_esp, rot_esp
-        elif filtrando_tipo:
-            pos_t = pos_seq
-            tot_t = total_filtrado if total_filtrado is not None else tot_t_global
-            rot_t = rot_t_global or (e.tipo_fila or "Tipo de Fila")
-            pos_esp = pos_esp_global
-            tot_esp = tot_esp_global
-            rot_esp = rot_esp_global
-            pos_leg, tot_leg, rot_leg = pos_t, tot_t, rot_t
-        else:
-            pos_t = pos_t_global
-            tot_t = tot_t_global
-            rot_t = rot_t_global
-            pos_esp = pos_esp_global
-            tot_esp = tot_esp_global
-            rot_esp = rot_esp_global
-            pos_leg, tot_leg, rot_leg = pos_esp, tot_esp, rot_esp
+        pos_t, tot_t, rot_t = rank_tipo.get(e.id, (None, None, ""))
+        pos_esp, tot_esp, rot_esp = rank_esp.get(e.id, (None, None, ""))
+        pos_leg, tot_leg, rot_leg = pos_esp, tot_esp, rot_esp
 
         dump = e.model_dump()
         if not dump.get("numero_pedido"):
@@ -3652,6 +3737,7 @@ def _filtrar_exames_lista(
                 e.codigo_curto or "",
                 e.numero_pedido or "",
                 getattr(e, "codigo_legado", "") or "",
+                getattr(e, "codigo_solicitacao_origem", "") or "",
                 str(e.paciente_id),
                 pront,
                 pront_num,
@@ -3672,7 +3758,7 @@ def _filtrar_exames_lista(
 COLS_FILA = [
     {"chave": "codigo_curto", "rotulo": "Número do Pedido", "largura": 16},
     {"chave": "posicao", "rotulo": "Posição", "largura": 10},
-    {"chave": "posicao_tipo", "rotulo": "Posição Geral da Fila SUS", "largura": 24},
+    {"chave": "posicao_tipo", "rotulo": "Posição Geral (serviço/especialidade)", "largura": 24},
     {"chave": "posicao_especialidade", "rotulo": "Posição Especialidade", "largura": 22},
     {"chave": "risco", "rotulo": "Prioridade / Classificação de risco", "largura": 26},
     {"chave": "status", "rotulo": "Status", "largura": 20},
@@ -4474,6 +4560,12 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         fila_id=payload.get("fila_id"),
     )
 
+    _fid_res, _tf_canon = _resolver_fila_id(db, payload.get("fila_id"), payload.get("tipo_fila"))
+    payload["fila_id"] = _fid_res
+    if _tf_canon:
+        payload["tipo_fila"] = _tf_canon[:80]
+    payload["exame"] = _exame_sem_prefixo_duplicado(payload.get("exame"), payload.get("codigo_procedimento"))
+
     obj = ExameFila(**payload)
     if obj.data_agendada and obj.status in ("aguardando",):
         obj.status = "agendado"
@@ -4614,13 +4706,17 @@ def criar_exames_lote(
         # (inclusive payloads antigos) ou gera UMA vez, replicando nos dois campos.
         num_pedido = garantir_numero_pedido(item.numero_pedido, None, db=db, gerar=True)
 
+        _fid_item_raw = getattr(item, "fila_id", None) or getattr(data, "fila_id", None)
+        _fid_item, _tf_item_canon = _resolver_fila_id(db, _fid_item_raw, tipo_fila_item)
         payload_obj = {
             "paciente_id": pac.id,
             "paciente_nome": pac.nome,
-            "tipo_fila": tipo_fila_item,
-            "exame": exame_nome,
+            "tipo_fila": (_tf_item_canon or tipo_fila_item)[:80],
+            "fila_id": _fid_item,
+            "exame": _exame_sem_prefixo_duplicado(exame_nome, cod_proc),
             "codigo_procedimento": cod_proc or "",
             "especialidade": esp_nome or "",
+            "nome_especialidade": esp_nome or "",
             "codigo_especialidade": esp_cod or "",
             "prioridade": prio_item,
             "justificativa": just,

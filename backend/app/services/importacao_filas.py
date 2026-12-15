@@ -78,6 +78,12 @@ ALIASES = {
     "sigtap": "codigo_procedimento",
     "codigo": "codigo_pedido",
     "codigo_pedido": "codigo_pedido",
+    "codigo_solicitacao": "codigo_solicitacao_origem",
+    "codigo_solicitacao_origem": "codigo_solicitacao_origem",
+    "num_solicitacao": "codigo_solicitacao_origem",
+    "numero_solicitacao": "codigo_solicitacao_origem",
+    "servico_tipo_id": "servico_tipo_id",
+    "tipo_servico_id": "servico_tipo_id",
     "nome_procedimento": "nome_procedimento",
     "descricao_procedimento": "nome_procedimento",
     "procedimento": "nome_procedimento",
@@ -1386,7 +1392,10 @@ def processar_linhas(
         eh_lab_nome = any(term in tipo_u for term in ("LAB", "SANGUE", "BIOQUIM", "ROTINA", "HIPERDIA", "GINECO", "PEDIAT", "PRÉ-NATAL", "PRE-NATAL", "CAPS"))
         if not tf_obj and tipo:
             cat_tf = "EXAME_LABORATORIAL" if eh_lab_nome else "REGULACAO_GERAL"
-            tf_obj = TipoFila(codigo="", nome=tipo[:80].upper(), tipo_fila=cat_tf, ativo=True)
+            tf_obj = TipoFila(
+                codigo=((r.get("servico_tipo_id") or "").strip()[:10]),
+                nome=tipo[:80].upper(), tipo_fila=cat_tf, ativo=True,
+            )
             db.add(tf_obj)
             db.flush()
             filas_map[tipo_u] = tf_obj
@@ -1545,19 +1554,30 @@ def processar_linhas(
         # (evitando cruzamento indevido em tfd_exames_fila). Demais filas continuam em tfd_exames_fila.
         if not eh_lab:
             ja: ExameFila | None = None
-            chave_ef = (pac.id, exame_nome_ef, data_ped)
+            # Chave segura de dedup: inclui a especialidade — duas consultas de
+            # especialidades diferentes no mesmo dia têm o mesmo exame genérico
+            # (0301010072) e não podem colapsar numa só.
+            chave_esp_ef = (nome_esp or cbo_raw or "").strip().upper()
+            chave_ef = (pac.id, exame_nome_ef, chave_esp_ef, data_ped)
             if pac.id in ids_pacientes_iniciais:
                 if chave_ef in exames_fila_cache:
                     ja = exames_fila_cache[chave_ef]
                 else:
-                    ja = db.exec(
+                    candidatos_ef = db.exec(
                         select(ExameFila).where(
                             ExameFila.paciente_id == pac.id,
                             ExameFila.exame == exame_nome_ef,
                             ExameFila.data_pedido == data_ped,
                             ExameFila.ativo == True,  # noqa: E712
                         )
-                    ).first()
+                    ).all()
+                    for cand_ef in candidatos_ef:
+                        chave_cand = (
+                            (cand_ef.nome_especialidade or cand_ef.codigo_especialidade or "").strip().upper()
+                        )
+                        if chave_cand == chave_esp_ef or not chave_esp_ef:
+                            ja = cand_ef
+                            break
                     exames_fila_cache[chave_ef] = ja
             else:
                 ja = exames_fila_cache.get(chave_ef)
@@ -1572,6 +1592,10 @@ def processar_linhas(
                     houve_alt = True
                 if not ja.fila_id and fila_id:
                     ja.fila_id = fila_id
+                    houve_alt = True
+                origem_lin = (r.get("codigo_solicitacao_origem") or "").strip()[:30]
+                if origem_lin and not (getattr(ja, "codigo_solicitacao_origem", "") or "").strip():
+                    ja.codigo_solicitacao_origem = origem_lin
                     houve_alt = True
                 if not ja.unidade_saude_id and unidade_saude_id:
                     ja.unidade_saude_id = unidade_saude_id
@@ -1597,7 +1621,8 @@ def processar_linhas(
                 codigos_curtos_usados.add(num_pedido_importado)
                 novo_ef = ExameFila(
                     paciente_id=pac.id, exame=exame_nome_ef,
-                    especialidade=tipo[:80],
+                    especialidade=(nome_esp or tipo)[:80],
+                    codigo_solicitacao_origem=(r.get("codigo_solicitacao_origem") or "").strip()[:30],
                     tipo_fila=tipo[:80],
                     fila_id=fila_id,
                     codigo_procedimento=cod[:20],

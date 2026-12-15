@@ -384,7 +384,7 @@ def test_ordem_colunas_exportacao_fila():
     ordem_esperada = [
         ("codigo_curto", "Número do Pedido"),
         ("posicao", "Posição"),
-        ("posicao_tipo", "Posição Geral da Fila SUS"),
+        ("posicao_tipo", "Posição Geral (serviço/especialidade)"),
         ("posicao_especialidade", "Posição Especialidade"),
         ("risco", "Prioridade / Classificação de risco"),
         ("status", "Status"),

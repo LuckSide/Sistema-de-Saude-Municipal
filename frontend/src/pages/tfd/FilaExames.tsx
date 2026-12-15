@@ -391,7 +391,7 @@ export default function FilaExames() {
   const COLUNAS_EXPORTACAO = [
     { id: "codigo_curto", label: "Número do Pedido", padrao: true },
     { id: "posicao", label: "Posição", padrao: true },
-    { id: "posicao_tipo", label: "Posição Geral da Fila SUS", padrao: true },
+    { id: "posicao_tipo", label: "Posição Geral (serviço/especialidade)", padrao: true },
     { id: "posicao_especialidade", label: "Posição Especialidade", padrao: true },
     { id: "prioridade", label: "Prioridade / Classificação de risco", padrao: true },
     { id: "status", label: "Status", padrao: true },
@@ -1979,7 +1979,7 @@ export default function FilaExames() {
                   {modoVisualizacao === "ambas" && (
                     <div className="whitespace-nowrap">
                       <div className="flex items-center gap-1.5 text-xs font-bold whitespace-nowrap">
-                        <span className="inline-flex items-center rounded-md bg-teal/15 px-2 py-0.5 text-teal whitespace-nowrap" title="Posição no Tipo de Fila Geral (ex: Consultas Especializadas)">
+                        <span className="inline-flex items-center rounded-md bg-teal/15 px-2 py-0.5 text-teal whitespace-nowrap" title="Posição geral do serviço: por especialidade nas consultas especializadas; por tipo de serviço nos demais exames">
                           G: {(e.posicao_tipo ?? e.posicao) ? `${e.posicao_tipo ?? e.posicao}` : "—"}{e.total_tipo ? `/${e.total_tipo}` : ""}
                         </span>
                         <span className="inline-flex items-center rounded-md bg-sus-900/10 px-2 py-0.5 text-sus-900 whitespace-nowrap" title="Posição na fila específica (Especialidade ou Procedimento)">
@@ -2001,6 +2001,14 @@ export default function FilaExames() {
                     >
                       {e.numero_pedido || e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
                     </span>
+                    {e.codigo_solicitacao_origem ? (
+                      <span
+                        className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-mono font-bold text-amber-900 border border-amber-200"
+                        title="Número da solicitação no sistema anterior (Vivver) — buscável na fila"
+                      >
+                        Vivver {e.codigo_solicitacao_origem}
+                      </span>
+                    ) : null}
                     {e.paciente_obito_ou_mudanca && (
                       <span
                         className="inline-flex items-center gap-1 rounded bg-rose-100 text-rose-800 border border-rose-300 px-2 py-0.5 text-[11px] font-bold shadow-xs animate-pulse"
