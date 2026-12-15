@@ -538,7 +538,7 @@ export default function PerfilPaciente({
                                 <th className="px-3 py-2.5">Procedimento / Exame</th>
                                 <th className="px-3 py-2.5">Especialidade / Fila</th>
                                 <th className="px-3 py-2.5">Risco</th>
-                                <th className="px-3 py-2.5">Posição Fila Geral</th>
+                                <th className="px-3 py-2.5">Posição na Fila (Tipo)</th>
                                 <th className="px-3 py-2.5">Posição Especialidade</th>
                                 <th className="px-3 py-2.5">Status</th>
                                 <th className="px-3 py-2.5 text-right">Ação</th>
@@ -573,7 +573,7 @@ export default function PerfilPaciente({
                                   </td>
                                   <td className="px-3 py-2 font-semibold">
                                     {d.posicao_fila_geral ? (
-                                      <span className="text-teal font-extrabold">{d.posicao_fila_geral}º da Fila Geral</span>
+                                      <span className="text-teal font-extrabold">{d.posicao_fila_geral}º na fila</span>
                                     ) : (
                                       <span className="text-ink/40">—</span>
                                     )}
@@ -644,7 +644,7 @@ export default function PerfilPaciente({
                               <th className="px-3 py-2">Data do Pedido</th>
                               <th className="px-3 py-2">Especialidade</th>
                               <th className="px-3 py-2">Classificação de risco</th>
-                              <th className="px-3 py-2">Posição na Fila Geral</th>
+                              <th className="px-3 py-2">Posição na Fila (Tipo)</th>
                               <th className="px-3 py-2">Posição na Especialidade</th>
                               <th className="px-3 py-2">Status</th>
                               <th className="px-3 py-2 text-right">Ação</th>
@@ -671,7 +671,7 @@ export default function PerfilPaciente({
                                 </td>
                                 <td className="px-3 py-2 font-semibold">
                                   {d.posicao_fila_geral ? (
-                                    <span className="text-teal font-extrabold">{d.posicao_fila_geral}º Fila Geral</span>
+                                    <span className="text-teal font-extrabold">{d.posicao_fila_geral}º na fila</span>
                                   ) : "—"}
                                   {d.total_fila_geral ? <span className="block font-normal text-ink/45">de {d.total_fila_geral} total</span> : null}
                                 </td>

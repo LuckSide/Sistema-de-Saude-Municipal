@@ -363,7 +363,59 @@ def test_perfil_paciente_fila_geral_e_posicao(session, ator_admin):
     for d in perfil.demanda:
         assert d.posicao_fila_geral is not None
         assert d.total_fila_geral is not None
-        assert d.total_fila_geral >= 2
+        # Cada fila tem um único pedido: a posição geral é a do tipo de fila
+        # (não mistura Consultas Especializadas com Ultrassonografia).
+        assert d.posicao_fila_geral == 1
+        assert d.total_fila_geral == 1
+
+
+def test_perfil_paciente_posicao_por_data_do_pedido_e_nao_por_importacao(session, ator_admin):
+    from datetime import datetime
+
+    from app.models.tfd import Paciente, ExameFila
+    from app.api.v1.tfd import perfil_paciente
+
+    pac = Paciente(nome="Ana Lima", cpf="11122233396", ativo=True)
+    session.add(pac)
+    session.commit()
+    session.refresh(pac)
+
+    # O pedido mais antigo foi importado depois (created_at maior). A posição
+    # deve seguir a data do pedido, e não a ordem em que entrou no sistema.
+    antigo = ExameFila(
+        paciente_id=pac.id,
+        paciente_nome=pac.nome,
+        exame="Ultrassonografia Abdominal",
+        especialidade="Radiologia",
+        tipo_fila="ULTRASSONOGRAFIA",
+        prioridade="rotina",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2025, 1, 10),
+        created_at=datetime(2026, 12, 1, 10, 0, 0),
+    )
+    novo = ExameFila(
+        paciente_id=pac.id,
+        paciente_nome=pac.nome,
+        exame="Ultrassonografia Abdominal",
+        especialidade="Radiologia",
+        tipo_fila="ULTRASSONOGRAFIA",
+        prioridade="rotina",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2026, 6, 1),
+        created_at=datetime(2026, 11, 20, 10, 0, 0),
+    )
+    session.add_all([antigo, novo])
+    session.commit()
+
+    perfil = perfil_paciente(pid=pac.id, db=session, _=ator_admin)
+    por_id = {d.id: d for d in perfil.demanda}
+    assert por_id[antigo.id].posicao_fila_geral == 1
+    assert por_id[novo.id].posicao_fila_geral == 2
+    assert por_id[antigo.id].total_fila_geral == 2
+    assert por_id[antigo.id].posicao_especialidade == 1
+    assert por_id[novo.id].posicao_especialidade == 2
 
 
 def test_relatorio_agendados_filtro_procedimento(session, ator_admin):

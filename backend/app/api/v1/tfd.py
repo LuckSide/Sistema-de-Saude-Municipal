@@ -1169,8 +1169,9 @@ def perfil_paciente(
     """Perfil do paciente: dados pessoais + territorialização APS + demanda reprimida.
 
     Demanda: solicitações ativas (aguardando/agendado) em ordem cronológica
-    de inclusão, com posição dinâmica na fila global da especialidade
-    (mesmo critério do Complexo Regulador: risco + antiguidade).
+    de inclusão, com posição dinâmica na fila do tipo de fila e na fila
+    específica (especialidade/procedimento), no critério do Complexo
+    Regulador: risco + antiguidade do pedido.
     """
     obj = db.get(Paciente, pid)
     if not obj:
@@ -1184,8 +1185,11 @@ def perfil_paciente(
             unidade_nome = u.nome if u else ""
         except Exception:
             unidade_nome = ""
-    rank = _rank_por_especialidade(db)
-    rank_geral = _rank_fila_geral(db)
+    # Mesmo critério da Fila de Exames: risco + data do pedido. A "fila geral"
+    # é a do tipo de fila (Tomografia, Ultrassonografia, Consultas
+    # Especializadas etc.) e a "especialidade" é o procedimento/especialidade
+    # específico — nunca o backlog inteiro do município misturado.
+    rank_tipo, rank_esp = _calcular_duplo_rank(db)
     ids_relacionados = list(_mapa_siblings_cpf_cns(db, [obj]).keys()) or [pid]
     itens = list(
         db.exec(
@@ -1201,8 +1205,8 @@ def perfil_paciente(
     for e in itens:
         st = (e.status or "").lower()
         if st == "aguardando":
-            pos, total_esp = rank.get(e.id, (None, None))
-            pos_g, total_g = rank_geral.get(e.id, (None, None))
+            pos, total_esp, _ = rank_esp.get(e.id, (None, None, ""))
+            pos_g, total_g, _ = rank_tipo.get(e.id, (None, None, ""))
         else:
             pos, total_esp = None, None
             pos_g, total_g = None, None
@@ -1474,7 +1478,7 @@ def exportar_demanda(
             {"chave": "especialidade", "rotulo": "Especialidade", "largura": 30},
             {"chave": "procedimento", "rotulo": "Procedimento", "largura": 40},
             {"chave": "risco", "rotulo": "Classificação de risco", "largura": 18},
-            {"chave": "posicao_geral", "rotulo": "Posição na Fila Geral", "largura": 22},
+            {"chave": "posicao_geral", "rotulo": "Posição na Fila (Tipo)", "largura": 22},
             {"chave": "posicao_especialidade", "rotulo": "Posição na Especialidade", "largura": 22},
             {"chave": "status", "rotulo": "Status", "largura": 24},
         ],
@@ -2979,15 +2983,7 @@ def _grupo_especialidade(e: ExameFila) -> str:
 
 def _ordenar_regulacao(itens: list[ExameFila]) -> list[ExameFila]:
     """Critério do Complexo Regulador: classificação de risco + antiguidade."""
-    return sorted(
-        itens,
-        key=lambda e: (
-            PRIO_PESO.get(e.prioridade, 9),
-            str(getattr(e, "created_at", "") or ""),
-            str(e.data_pedido),
-            e.id or 0,
-        ),
-    )
+    return _ordenar_fila(itens)
 
 
 def _rank_por_especialidade(db: Session) -> dict[int, tuple[int, int]]:
