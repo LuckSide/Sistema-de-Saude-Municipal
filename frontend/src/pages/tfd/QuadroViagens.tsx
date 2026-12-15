@@ -530,6 +530,11 @@ export default function QuadroViagens() {
       setArrastando(null);
       return;
     }
+    if (viagemAlvo?.passageiros?.some((x) => x.paciente_id === f.paciente_id)) {
+      setErro(`${f.paciente_nome} já está nesta viagem.`);
+      setArrastando(null);
+      return;
+    }
     setErro("");
     try {
       const criado = await tfdAddPassageiro(vid, {
@@ -580,6 +585,10 @@ export default function QuadroViagens() {
       if (!p || !origem) return;
       if (!destinoCompativel(origem.destino, destDestino)) {
         setErro(msgDestino(origem.destino));
+        return;
+      }
+      if (destinoViagem?.passageiros?.some((x) => x.paciente_id === p.paciente_id)) {
+        setErro(`${p.paciente_nome} já está na viagem de destino.`);
         return;
       }
       const criado = await tfdAddPassageiro(vidDestino, {
@@ -3963,6 +3972,10 @@ export default function QuadroViagens() {
             return (a.hora_consulta || "99:99").localeCompare(b.hora_consulta || "99:99");
           });
         const lotado = Boolean(addPaxViagem.veiculo_id && addPaxViagem.vagas <= 0);
+        // Pacientes já alocados nesta viagem: avisar já na seleção (sem disparar o POST duplicado).
+        const pacientesJaNaViagem = new Set((addPaxViagem.passageiros ?? []).map((p) => p.paciente_id));
+        const avulsoJaNaViagem =
+          !!addPaxForm.paciente_id && pacientesJaNaViagem.has(Number(addPaxForm.paciente_id));
         return (
           <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={() => setAddPaxViagem(null)}>
             <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-card" onClick={(e) => e.stopPropagation()}>
@@ -3986,6 +3999,12 @@ export default function QuadroViagens() {
                 {lotado && (
                   <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 font-semibold text-amber-800">
                     Este veículo já atingiu a capacidade máxima ({addPaxViagem.ocupados}/{addPaxViagem.capacidade}). Troque o veículo se precisar embarcar mais passageiros.
+                  </p>
+                )}
+
+                {erro && (
+                  <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 font-semibold text-red-700">
+                    {erro}
                   </p>
                 )}
 
@@ -4016,11 +4035,17 @@ export default function QuadroViagens() {
                     <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                       {filaFiltradaModal.map((f) => {
                         const mesmoDia = (f.data_consulta || "").slice(0, 10) === addPaxViagem.data_viagem;
+                        const jaNaViagem = pacientesJaNaViagem.has(f.paciente_id);
                         return (
-                          <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sus-900/10 bg-sand/40 p-2.5">
+                          <div key={f.id} className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5 ${jaNaViagem ? "border-amber-300 bg-amber-50/70" : "border-sus-900/10 bg-sand/40"}`}>
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-bold text-sus-950">{f.paciente_nome}</span>
+                                {jaNaViagem && (
+                                  <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                                    Já nesta viagem
+                                  </span>
+                                )}
                                 {mesmoDia && (
                                   <span className="rounded bg-teal/15 px-1.5 py-0.5 text-[10px] font-bold text-teal">
                                     Mesmo dia
@@ -4041,11 +4066,12 @@ export default function QuadroViagens() {
                             </div>
                             <button
                               type="button"
-                              disabled={salvandoAddPax || lotado}
+                              disabled={salvandoAddPax || lotado || jaNaViagem}
                               onClick={() => alocarFilaNoModalAddPax(f)}
+                              title={jaNaViagem ? "Este paciente já está nesta viagem" : undefined}
                               className="inline-flex items-center gap-1 rounded-lg bg-teal px-3 py-1.5 text-xs font-bold text-white hover:brightness-110 disabled:opacity-50"
                             >
-                              <Plus className="h-3.5 w-3.5" /> Alocar
+                              <Plus className="h-3.5 w-3.5" /> {jaNaViagem ? "Já na viagem" : "Alocar"}
                             </button>
                           </div>
                         );
@@ -4071,6 +4097,11 @@ export default function QuadroViagens() {
                         obrigatorio
                         placeholder="Buscar paciente por nome, CPF ou CNS…"
                       />
+                      {avulsoJaNaViagem && (
+                        <p className="mt-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900">
+                          Este paciente já está nesta viagem — não é necessário adicioná-lo novamente.
+                        </p>
+                      )}
                     </div>
                     <div>
                       <Label>Tratamento / exame</Label>
@@ -4186,7 +4217,7 @@ export default function QuadroViagens() {
                 <Button
                   type="button"
                   onClick={confirmarAddPaxAvulso}
-                  disabled={salvandoAddPax || lotado || !addPaxForm.paciente_id}
+                  disabled={salvandoAddPax || lotado || !addPaxForm.paciente_id || avulsoJaNaViagem}
                   className="flex-1"
                 >
                   <UserPlus className="h-4 w-4" />

@@ -491,10 +491,13 @@ export default function TfdViagens() {
             </div>
             {pacientesPec.length > 0 && (
               <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-sus-900/10">
-                {pacientesPec.slice(0, 15).map((p) => (
+                {pacientesPec.slice(0, 15).map((p) => {
+                  const jaNaViagem = !!p.id && pass.some((x) => x.paciente_id === p.id);
+                  return (
                   <button
                     key={`${p.origem}-${p.id || p.cns || p.cpf || p.nome}`}
-                    disabled={adicionandoPassId !== null}
+                    disabled={adicionandoPassId !== null || jaNaViagem}
+                    title={jaNaViagem ? "Este paciente já está nesta viagem" : undefined}
                     onClick={async () => {
                       if (p.origem === "pec" && p.id === null) {
                         setErro("Paciente do PEC: cadastre localmente primeiro ou use busca local.");
@@ -512,10 +515,17 @@ export default function TfdViagens() {
                         setAdicionandoPassId(null);
                       }
                     }}
-                    className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-sand border-b border-sus-900/5 last:border-0 disabled:opacity-50"
+                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm border-b border-sus-900/5 last:border-0 disabled:opacity-50 ${jaNaViagem ? "bg-amber-50/70" : "hover:bg-sand"}`}
                   >
                     <div className="flex flex-col">
-                      <span className="font-medium">{p.nome}</span>
+                      <span className="font-medium">
+                        {p.nome}
+                        {jaNaViagem && (
+                          <span className="ml-2 rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            Já nesta viagem
+                          </span>
+                        )}
+                      </span>
                       <div className="text-xs text-ink/45 flex gap-2 flex-wrap">
                         {p.cpf && <span>{p.cpf}</span>}
                         {p.cns && <span>CNS {p.cns}</span>}
@@ -528,7 +538,8 @@ export default function TfdViagens() {
                     </div>
                     <UserPlus className="h-4 w-4 text-teal" />
                   </button>
-                ))}
+                  );
+                })}
               </div>
             )}
             {buscandoPac && (
