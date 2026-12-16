@@ -373,6 +373,7 @@ O arquivo `.env` na raiz controla as configurações centrais do sistema:
 - **Tabela SIGTAP DATASUS:** Catálogo oficial com hierarquia completa (Grupo, Subgrupo, Forma de Organização e Procedimentos), valores ambulatoriais e CBOs vinculados normalizados.
 - **Controle de Orçamento e Lotes:** Monitoramento financeiro dos contratos de laboratório e acompanhamento dos lotes mensais autorizados.
 - **Auditoria Física & Faturamento BPA:** Conferência dos laudos entregues contra os agendamentos realizados, identificação de glosas e exportação do Boletim de Produção Ambulatorial (BPA/SUS) consolidado em planilhas Excel (.xlsx) e CSV.
+- **Envio REL à RNDS (IG REL v1.0.0):** Bundle `Composition + Condition + Observation + Specimen` nos perfis oficiais, com referências lógicas por CNS/CNES/CNPJ. Exige mapeamento LOINC/GAL do procedimento, CID-10 de suspeita elegível na solicitação e resultado estruturado por item (ver `backend/migrations/009_rel_ig.sql`); sem esses dados o envio é bloqueado localmente (EHR-ERR906) sem transmitir nada.
 
 ### 4. 📋 APAC — Alta Complexidade Ambulatorial
 - **Laudos e Solicitações:** Emissão e gestão de Laudos de Solicitação de APAC (Nefrologia, Oncologia, Cirurgias Eletivas, etc.) com procedimentos principais e secundários, CID principal e justificativa clínica.

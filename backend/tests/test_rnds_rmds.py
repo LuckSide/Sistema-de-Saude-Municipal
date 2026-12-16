@@ -163,9 +163,26 @@ def session_fixture():
             id=1, nome="UBS CENTRAL", cnes="2146479", ativo=True
         )
         proc = SigtapProcedimento(
-            id=1, codigo="0202010120", descricao="HEMOGRAMA COMPLETO", ativo=True
+            id=1,
+            codigo="0202010120",
+            descricao="HEMOGRAMA COMPLETO",
+            subgrupo_codigo="0202",
+            loinc_codigo="80619-0",
+            gal_codigo="DENGM",
+            ativo=True,
         )
-        lab = Laboratorio(id=1, nome="LAB MUNICIPAL", cnes="2146479", ativo=True)
+        lab = Laboratorio(
+            id=1,
+            nome="LAB MUNICIPAL",
+            cnes="2146479",
+            cnpj="11222333000181",
+            responsavel_tecnico="BIOMEDICO RESPONSAVEL",
+            responsavel_tecnico_cns="700508575563459",
+            responsavel_tecnico_conselho_tipo="CRBM",
+            responsavel_tecnico_conselho_uf="MG",
+            responsavel_tecnico_conselho_numero="12345",
+            ativo=True,
+        )
         solicitacao = SolicitacaoMestre(
             id=1,
             codigo_solicitacao="SL-2601-000001",
@@ -175,6 +192,10 @@ def session_fixture():
             medico_id=1,
             unidade_saude_id=1,
             status="realizado",
+            cid_suspeita_codigo="A90",
+            cid_suspeita_descricao="Dengue [dengue clássico]",
+            coletado_em=datetime(2026, 1, 10, 7, 30),
+            resultado_em=datetime(2026, 1, 10, 15, 30),
         )
         item = ItemSolic(
             id=1,
@@ -182,6 +203,17 @@ def session_fixture():
             sigtap_id=1,
             quantidade=1,
             observacao="Hemoglobina 13,5 g/dL",
+            resultado_tipo="qualitativo",
+            resultado_qualitativo_sistema=(
+                "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoDTNT"
+            ),
+            resultado_qualitativo_codigo="2",
+            metodo_analise="Imunocromatografia",
+            faixa_referencia="Não detectável",
+            tipo_amostra_sistema=(
+                "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL"
+            ),
+            tipo_amostra_codigo="SGHEM",
         )
         db.add_all(
             [paciente, medico, unidade, proc, lab, solicitacao, item]
@@ -336,15 +368,124 @@ def test_rnds_bundle_fhir_r4_e_identifier_brrnds(session: Session):
     assert bundle["identifier"]["value"] == "REL-SL-2601-000001"
     # O identificador do solicitante não é o CNES.
     assert "2146479" not in bundle["identifier"]["system"]
+    # IG REL: apenas Composition, Condition, Observation e Specimen.
+    # Patient/Practitioner/Organization NÃO entram no documento.
     tipos = {e["resource"]["resourceType"] for e in bundle["entry"]}
-    assert {"Composition", "Patient", "Organization", "Practitioner", "Observation", "Specimen"} <= tipos
-    paciente = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Patient")
-    assert paciente["meta"]["profile"] == [rnds_service.PROFILE_INDIVIDUO]
-    assert any(i["value"] == "703403201915616" for i in paciente["identifier"])
-    org = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Organization")
-    assert org["identifier"][0]["value"] == "2146479"
-    prac = next(e["resource"] for e in bundle["entry"] if e["resource"]["resourceType"] == "Practitioner")
-    assert prac["qualification"][0]["code"]["coding"][0]["code"] == "225142"
+    assert tipos == {"Composition", "Condition", "Observation", "Specimen"}
+    por_tipo = {
+        e["resource"]["resourceType"]: e["resource"] for e in bundle["entry"]
+    }
+    por_full = {e["fullUrl"]: e["resource"] for e in bundle["entry"]}
+
+    comp = por_tipo["Composition"]
+    assert comp["meta"]["profile"] == [rnds_service.PROFILE_REL_COMPOSITION]
+    assert comp["type"]["coding"][0]["system"].endswith("/BRTipoDocumento")
+    assert comp["type"]["coding"][0]["code"] == "REL"
+    assert comp["subject"]["identifier"] == {
+        "system": rnds_service.PROFILE_INDIVIDUO,
+        "value": "703403201915616",
+    }
+    assert comp["author"][0]["identifier"]["value"] == "11222333000181"
+    assert comp["title"] == "Resultado de Exame Laboratorial"
+
+    cond = por_tipo["Condition"]
+    assert cond["meta"]["profile"] == [rnds_service.PROFILE_REL_CONDICAO]
+    assert cond["code"]["coding"][0]["system"].endswith("/BRCID10")
+    assert cond["code"]["coding"][0]["code"] == "A90"
+
+    obs = por_tipo["Observation"]
+    assert obs["meta"]["profile"] == [rnds_service.PROFILE_REL_OBSERVATION]
+    assert obs["category"][0]["coding"][0]["code"] == "0202"
+    assert obs["category"][0]["coding"][0]["system"].endswith("/BRSubgrupoTabelaSUS")
+    assert obs["code"]["coding"][0]["system"].endswith("/BRNomeExameLOINC")
+    assert obs["code"]["coding"][0]["code"] == "80619-0"
+    assert obs["subject"]["identifier"]["value"] == "703403201915616"
+    assert obs["effectiveDateTime"].startswith("2026-01-10T07:30")
+    assert obs["issued"].startswith("2026-01-10T15:30")
+    sistemas_performer = [p["identifier"]["system"] for p in obs["performer"]]
+    assert rnds_service.SISTEMA_ESTABELECIMENTO in sistemas_performer
+    assert rnds_service.SISTEMA_LOTACAO_PROFISSIONAL in sistemas_performer
+    lotacao = next(
+        p for p in obs["performer"]
+        if p["identifier"]["system"] == rnds_service.SISTEMA_LOTACAO_PROFISSIONAL
+    )
+    assert lotacao["identifier"]["value"] == "700508575563459-2146479"
+    assert obs["valueCodeableConcept"]["coding"][0]["code"] == "2"
+    assert "valueQuantity" not in obs and "valueString" not in obs
+    assert obs["method"]["text"] == "Imunocromatografia"
+    assert obs["referenceRange"][0]["text"] == "Não detectável"
+
+    specimen = por_full[obs["specimen"]["reference"]]
+    assert specimen["meta"]["profile"] == [rnds_service.PROFILE_REL_SPECIMEN]
+    assert specimen["type"]["coding"][0]["code"] == "SGHEM"
+    assert "status" not in specimen and "subject" not in specimen
+
+    # Seção da Composition referencia Condition + Observation.
+    refs_secao = [e["reference"] for e in comp["section"][0]["entry"]]
+    assert refs_secao[0] == cond["id"] or por_full[refs_secao[0]] is cond
+    assert por_full[refs_secao[1]] is obs
+    assert cond["stage"][0]["assessment"][0]["reference"] == refs_secao[1]
+
+
+def test_rnds_rel_recusa_cid_ausente_ou_inelegivel(session: Session):
+    sol = session.get(SolicitacaoMestre, 1)
+    sol.cid_suspeita_codigo = ""
+    session.add(sol)
+    session.commit()
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc:
+        rnds_service.montar_rel_para_solicitacao(session, 1)
+    assert exc.value.codigo == "EHR-ERR906"
+    assert "suspeita diagnóstica" in exc.value.mensagem
+
+    sol.cid_suspeita_codigo = "E11"
+    session.add(sol)
+    session.commit()
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc2:
+        rnds_service.montar_rel_para_solicitacao(session, 1)
+    assert "fora da VS BRTerminologiaSuspeitaDiagnostica" in exc2.value.mensagem
+
+
+def test_rnds_rel_recusa_resultado_nao_estruturado_e_sem_mapeamento(session: Session):
+    item = session.get(ItemSolic, 1)
+    item.resultado_tipo = ""
+    session.add(item)
+    session.commit()
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc:
+        rnds_service.montar_rel_para_solicitacao(session, 1)
+    assert "resultado estruturado" in exc.value.mensagem
+
+    item.resultado_tipo = "qualitativo"
+    proc = session.get(SigtapProcedimento, 1)
+    proc.loinc_codigo = ""
+    proc.gal_codigo = ""
+    session.add_all([item, proc])
+    session.commit()
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc2:
+        rnds_service.montar_rel_para_solicitacao(session, 1)
+    assert "LOINC/GAL" in exc2.value.mensagem
+
+
+def test_rnds_rel_quantitativo_exige_interpretacao_rn2(session: Session):
+    item = session.get(ItemSolic, 1)
+    item.resultado_tipo = "quantitativo"
+    item.resultado_quantidade = 13.5
+    item.resultado_unidade = "g/dL"
+    session.add(item)
+    session.commit()
+    with pytest.raises(rnds_service.RndsErroValidacao) as exc:
+        rnds_service.montar_rel_para_solicitacao(session, 1)
+    assert "interpretação (RN2" in exc.value.mensagem
+
+    item.interpretacao_codigo = "1"
+    session.add(item)
+    session.commit()
+    bundle = _bundle(session)
+    obs = next(
+        e["resource"] for e in bundle["entry"]
+        if e["resource"]["resourceType"] == "Observation"
+    )
+    assert obs["valueQuantity"] == {"value": 13.5, "unit": "g/dL"}
+    assert obs["interpretation"][0]["coding"][0]["code"] == "1"
 
 
 def test_rnds_validacao_cnes_cbo_ehr_err906(session: Session):

@@ -43,6 +43,11 @@ class SigtapProcedimento(SQLModel, table=True):
     exige_cbo: bool = Field(default=True)
     exige_servico: bool = Field(default=False)
     servicos_permitidos_json: str = Field(default="[]")
+    # --- REL/RNDS: nome do exame codificado (aditivo, IG REL v1.0.0) ---
+    # Observation.code exige LOINC (BRNomeExameLOINC) ou GAL (BRNomeExameGAL);
+    # o código SIGTAP não é aceito no REL.
+    loinc_codigo: str = Field(default="", max_length=20)
+    gal_codigo: str = Field(default="", max_length=40)
 
 
 class SigtapGrupo(SQLModel, table=True):

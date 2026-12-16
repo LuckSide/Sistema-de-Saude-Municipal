@@ -59,6 +59,53 @@ PROFILE_PROFISSIONAL = (
     "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRProfissional-1.0"
 )
 
+# --- REL (IG REL v1.0.0): perfis, CodeSystems e referências lógicas ----------
+# O Bundle oficial contém apenas Composition, Condition, Observation e
+# Specimen. Patient/Practitioner/Organization NÃO entram no documento:
+# sujeito/autor/executores são referências lógicas por identificador
+# (CNS, CNES, CNPJ), como no exemplo example-bundle-rel-loinc do IG.
+PROFILE_REL_COMPOSITION = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/"
+    "BRResultadoExameLaboratorial-3.2.1"
+)
+PROFILE_REL_CONDICAO = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRCondicaoSaude"
+)
+PROFILE_REL_OBSERVATION = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/"
+    "BRDiagnosticoLaboratorioClinico-3.2.1"
+)
+PROFILE_REL_SPECIMEN = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRAmostraBiologica-1.0"
+)
+CS_REL_TIPO_DOCUMENTO = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoDocumento"
+CS_REL_CID10 = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRCID10"
+CS_REL_CATEGORIA = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRSubgrupoTabelaSUS"
+CS_REL_LOINC = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRNomeExameLOINC"
+CS_REL_GAL = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRNomeExameGAL"
+CS_REL_PATOGENO = "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTerminologiaPatogeno"
+EXT_REL_PATOGENO = "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRPatogeno"
+SISTEMA_ESTABELECIMENTO = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BREstabelecimentoSaude-1.0"
+)
+SISTEMA_PESSOA_JURIDICA = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/"
+    "BRPessoaJuridicaProfissionalLiberal-1.0"
+)
+SISTEMA_LOTACAO_PROFISSIONAL = (
+    "http://www.saude.gov.br/fhir/r4/StructureDefinition/BRLotacaoProfissional-1.0"
+)
+
+# CIDs admitidos na VS BRTerminologiaSuspeitaDiagnostica (Condition.code do
+# REL): conjunto fechado de arboviroses e doenças investigáveis. Exames de
+# rotina sem CID elegível NÃO se enquadram no REL.
+CIDS_REL_ELEGIVEIS = {
+    "A00", "A009", "A37", "A369", "A379", "A90", "A920", "A923", "A928",
+    "A930", "A938", "A95", "A950", "A951", "A959", "B01", "B03", "B04",
+    "B05", "B059", "B06", "B15", "B16", "B171", "B172", "B19", "B20",
+    "B24", "B342", "B974", "J10", "J11", "P350", "Z114",
+}
+
 STATUS_PENDENTE = "PENDENTE"
 STATUS_ENVIADO = "ENVIADO"
 STATUS_ERRO_VALIDACAO = "ERRO_VALIDACAO"
@@ -879,80 +926,52 @@ def _practitioner_resource(medico: Any) -> dict[str, Any]:
     }
 
 
-def _specimen_resource(subject_ref: str) -> tuple[str, dict[str, Any]]:
-    full, _ = _full_url()
-    return full, {
+def _data_hora_iso(valor: Any) -> str | None:
+    """ISO 8601 completo para dateTime/instant FHIR (fuso -03:00 se naive)."""
+    from datetime import timedelta
+
+    fuso = timezone(timedelta(hours=-3))
+    if isinstance(valor, datetime):
+        dt = valor if valor.tzinfo else valor.replace(tzinfo=fuso)
+        return dt.isoformat()
+    if isinstance(valor, date):
+        return f"{valor.isoformat()}T07:00:00-03:00"
+    texto = str(valor or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", texto):
+        return texto.replace(" ", "T")
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", texto):
+        return f"{texto}T07:00:00-03:00"
+    return None
+
+
+def _ref_identificador(system: str, value: str) -> dict[str, Any]:
+    """Referência lógica (identifier) — formato dos perfis BR no REL."""
+    return {"identifier": {"system": system, "value": value}}
+
+
+def _categoria_rel(sigtap: Any) -> str:
+    """Subgrupo SIGTAP (4 dígitos) para Observation.category (BRCategoriaExame)."""
+    subgrupo = so_digitos(getattr(sigtap, "subgrupo_codigo", "") or "")
+    if len(subgrupo) == 4:
+        return subgrupo
+    codigo = so_digitos(getattr(sigtap, "codigo", "") or "")
+    return codigo[:4] if len(codigo) >= 4 else ""
+
+
+def _norm_cid(codigo: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (codigo or "").strip().upper())
+
+
+def _specimen_resource(
+    tipo_sistema: str, tipo_codigo: str
+) -> tuple[str, str, dict[str, Any]]:
+    full, uid = _full_url()
+    return full, uid, {
         "resourceType": "Specimen",
-        "status": "available",
-        "type": {"text": "Sangue"},
-        "subject": {"reference": subject_ref},
+        "id": uid,
+        "meta": {"profile": [PROFILE_REL_SPECIMEN]},
+        "type": {"coding": [{"system": tipo_sistema, "code": tipo_codigo}]},
     }
-
-
-def _observation_resource(
-    item: Any,
-    sigtap: Any,
-    subject_ref: str,
-    specimen_ref: str,
-    solicitacao: Any,
-) -> tuple[str, dict[str, Any]]:
-    full, _ = _full_url()
-    codigo = so_digitos(
-        getattr(sigtap, "codigo", "") or getattr(item, "codigo", "") or ""
-    )
-    descricao = (
-        getattr(sigtap, "descricao", "") or getattr(item, "descricao", "") or "Exame"
-    )
-    resultado = (
-        getattr(item, "resultado", "")
-        or getattr(item, "observacao", "")
-        or getattr(solicitacao, "observacao_laboratorio", "")
-    )
-    observacao: dict[str, Any] = {
-        "resourceType": "Observation",
-        "status": "final",
-        "category": [
-            {
-                "coding": [
-                    {
-                        "system": "http://terminology.hl7.org/CodeSystem/observation-category",
-                        "code": "laboratory",
-                        "display": "Laboratory",
-                    }
-                ]
-            }
-        ],
-        "code": {
-            "coding": [
-                {
-                    "system": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRProcedimento",
-                    "code": codigo,
-                    "display": descricao[:200],
-                }
-            ],
-            "text": descricao[:200],
-        },
-        "subject": {"reference": subject_ref},
-        "specimen": {"reference": specimen_ref},
-    }
-    data_ref = _data_iso(
-        getattr(solicitacao, "coletado_em", None)
-        or getattr(solicitacao, "data_agendada", None)
-    )
-    if data_ref:
-        observacao["effectiveDateTime"] = data_ref
-    if resultado:
-        observacao["valueString"] = str(resultado)[:2000]
-    else:
-        observacao["dataAbsentReason"] = {
-            "coding": [
-                {
-                    "system": "http://terminology.hl7.org/CodeSystem/data-absent-reason",
-                    "code": "unknown",
-                }
-            ]
-        }
-    return full, observacao
 
 
 def build_bundle_rel(
@@ -967,71 +986,295 @@ def build_bundle_rel(
     id_solicitante: str,
     tipo: str = "REL",
 ) -> dict[str, Any]:
-    """Monta Bundle FHIR R4 do Resultado de Exame Laboratorial (REL).
+    """Monta o Bundle REL conforme o IG REL v1.0.0 (pacote oficial).
 
-    ``Composition`` agrega ``Observation``/``Specimen``; ``Patient``,
-    ``Organization`` e ``Practitioner`` usam os perfis oficiais e os
-    cadastros unificados do PEC.
+    Estrutura (exemplo ``example-bundle-rel-loinc`` do IG):
+    ``Composition`` (BRResultadoExameLaboratorial-3.2.1) +
+    ``Condition`` (BRCondicaoSaude, suspeita CID-10) +
+    ``Observation``/``Specimen`` por item. Sujeito, autor e executores são
+    referências lógicas por identificador (CNS/CNES/CNPJ), sem recursos
+    Patient/Practitioner/Organization no documento.
+
+    Toda ausência de dado obrigatório do IG é coletada e levantada como
+    ``RndsErroValidacao`` (EHR-ERR906) ANTES de qualquer transmissão —
+    o envio nunca monta um Bundle inválido para a RNDS.
     """
     if not itens:
         raise RndsErroValidacao(
             "Solicitação sem itens de exame para envio à RNDS.", codigo="EHR-ERR906"
         )
-    cnes = so_digitos(getattr(unidade, "cnes", "") or getattr(laboratorio, "cnes", ""))
+    cnes_unidade = so_digitos(getattr(unidade, "cnes", "") or "")
     cbo = so_digitos(getattr(medico, "cbo_codigo", "") or "")
     validar_vinculo_cnes_cbo(
-        cnes=cnes,
+        cnes=cnes_unidade,
         cbo_codigo=cbo,
         profissional=getattr(medico, "nome", "") or "",
         estabelecimento=getattr(unidade, "nome", "") or "",
     )
 
-    patient_full, _ = _full_url()
-    patient = _patient_resource(paciente)
-    org_full, _ = _full_url()
-    organization = _organization_resource(unidade)
-    pract_full, _ = _full_url()
-    practitioner = _practitioner_resource(medico)
+    # --- estabelecimento executante (laboratório) -------------------------
+    cnes_exec = so_digitos(
+        getattr(laboratorio, "cnes", "")
+        or getattr(solicitacao, "laboratorio_cnes_snapshot", "")
+        or cnes_unidade
+    )
+    cnpj_exec = so_digitos(
+        getattr(laboratorio, "cnpj", "")
+        or getattr(solicitacao, "laboratorio_cnpj_snapshot", "")
+    )
+    rt_cns = so_digitos(getattr(laboratorio, "responsavel_tecnico_cns", "") or "")
 
-    entries: list[dict[str, Any]] = [
-        {"fullUrl": patient_full, "resource": patient},
-        {"fullUrl": org_full, "resource": organization},
-        {"fullUrl": pract_full, "resource": practitioner},
-    ]
-    observation_refs: list[str] = []
-    for item in itens:
-        sigtap = procs_por_id.get(getattr(item, "sigtap_id", 0)) or item
-        spec_full, specimen = _specimen_resource(patient_full)
-        entries.append({"fullUrl": spec_full, "resource": specimen})
-        obs_full, observation = _observation_resource(
-            item, sigtap, patient_full, spec_full, solicitacao
+    cns_paciente = so_digitos(getattr(paciente, "cns", "") or "")
+    cid = _norm_cid(getattr(solicitacao, "cid_suspeita_codigo", "") or "")
+
+    coleta_iso = _data_hora_iso(
+        getattr(solicitacao, "coletado_em", None)
+        or getattr(solicitacao, "data_agendada", None)
+    )
+    if not getattr(solicitacao, "coletado_em", None) and getattr(
+        solicitacao, "data_agendada", None
+    ):
+        hora = str(getattr(solicitacao, "hora_agendada", "") or "").strip()
+        if re.match(r"^\d{2}:\d{2}", hora):
+            coleta_iso = f"{coleta_iso[:10]}T{hora[:5]}:00-03:00"
+    resultado_ref = (
+        getattr(solicitacao, "resultado_em", None)
+        or getattr(solicitacao, "coletado_em", None)
+        or getattr(solicitacao, "data_agendada", None)
+    )
+    emitido_iso = _data_hora_iso(resultado_ref) or coleta_iso
+
+    problemas: list[str] = []
+    ok_cns, msg_cns = valida_cns(cns_paciente)
+    if not ok_cns:
+        problemas.append(f"CNS do paciente inválido: {msg_cns}")
+    if not cid:
+        problemas.append(
+            "suspeita diagnóstica (CID-10) ausente na solicitação — o REL "
+            "exige Condition com CID da VS BRTerminologiaSuspeitaDiagnostica"
         )
-        entries.append({"fullUrl": obs_full, "resource": observation})
-        observation_refs.append(obs_full)
+    elif cid not in CIDS_REL_ELEGIVEIS:
+        problemas.append(
+            f"CID {cid} fora da VS BRTerminologiaSuspeitaDiagnostica do REL "
+            "(exames de rotina sem suspeita elegível não se enquadram no REL)"
+        )
+    ok_cnes, msg_cnes = valida_cnes(cnes_exec)
+    if not ok_cnes:
+        problemas.append(f"CNES do laboratório executante inválido: {msg_cnes}")
+    if cnpj_exec and len(cnpj_exec) != 14:
+        problemas.append("CNPJ do laboratório executante inválido")
+    if rt_cns:
+        ok_rt, msg_rt = valida_cns(rt_cns)
+        if not ok_rt:
+            problemas.append(f"CNS do responsável técnico inválido: {msg_rt}")
+    if not coleta_iso:
+        problemas.append("data/hora da coleta ausente (Observation.effectiveDateTime)")
 
-    comp_full, comp_uid = _full_url()
-    composition = {
-        "resourceType": "Composition",
-        "meta": {"profile": ["http://www.saude.gov.br/fhir/r4/StructureDefinition/BRComposicao-1.0"]},
-        "status": "final",
-        "type": {
+    sujeito = _ref_identificador(PROFILE_INDIVIDUO, cns_paciente)
+    executores: list[dict[str, Any]] = [
+        _ref_identificador(SISTEMA_ESTABELECIMENTO, cnes_exec)
+    ]
+    if len(cnpj_exec) == 14:
+        executores.append(_ref_identificador(SISTEMA_PESSOA_JURIDICA, cnpj_exec))
+    if rt_cns:
+        executores.append(
+            _ref_identificador(
+                SISTEMA_LOTACAO_PROFISSIONAL, f"{rt_cns}-{cnes_exec}"
+            )
+        )
+
+    entries_obs: list[dict[str, Any]] = []
+    obs_refs: list[str] = []
+    for item in itens:
+        problemas_antes = len(problemas)
+        sigtap = procs_por_id.get(getattr(item, "sigtap_id", 0)) or item
+        rotulo = (
+            (getattr(sigtap, "descricao", "") or "exame")[:60]
+            or f"item {getattr(item, 'id', '?')}"
+        )
+        loinc = (getattr(sigtap, "loinc_codigo", "") or "").strip()
+        gal = (getattr(sigtap, "gal_codigo", "") or "").strip()
+        categoria = _categoria_rel(sigtap)
+        tipo_res = (getattr(item, "resultado_tipo", "") or "").strip().lower()
+
+        if not loinc and not gal:
+            problemas.append(
+                f"{rotulo}: sem mapeamento LOINC/GAL no procedimento SIGTAP"
+            )
+        if len(categoria) != 4:
+            problemas.append(f"{rotulo}: subgrupo SIGTAP inválido para a categoria")
+
+        quantidade = getattr(item, "resultado_quantidade", None)
+        unidade_medida = (getattr(item, "resultado_unidade", "") or "").strip()
+        qual_codigo = (
+            getattr(item, "resultado_qualitativo_codigo", "") or ""
+        ).strip()
+        qual_sistema = (
+            getattr(item, "resultado_qualitativo_sistema", "") or ""
+        ).strip()
+        int_codigo = (getattr(item, "interpretacao_codigo", "") or "").strip()
+        int_sistema = (getattr(item, "interpretacao_sistema", "") or "").strip()
+        metodo = (getattr(item, "metodo_analise", "") or "").strip()
+        faixa = (getattr(item, "faixa_referencia", "") or "").strip()
+        amostra_sistema = (
+            getattr(item, "tipo_amostra_sistema", "") or ""
+        ).strip()
+        amostra_codigo = (getattr(item, "tipo_amostra_codigo", "") or "").strip()
+
+        if tipo_res not in ("quantitativo", "qualitativo"):
+            problemas.append(
+                f"{rotulo}: resultado estruturado ausente "
+                "(defina resultado_tipo quantitativo/qualitativo; "
+                "texto livre não é aceito pelo REL)"
+            )
+        elif tipo_res == "quantitativo":
+            if quantidade is None:
+                problemas.append(f"{rotulo}: resultado quantitativo sem valor")
+            if not unidade_medida:
+                problemas.append(f"{rotulo}: resultado quantitativo sem unidade")
+            if not int_codigo:
+                problemas.append(
+                    f"{rotulo}: resultado quantitativo sem interpretação (RN2 do IG)"
+                )
+        else:
+            if not qual_codigo:
+                problemas.append(f"{rotulo}: resultado qualitativo sem código")
+        if not metodo:
+            problemas.append(f"{rotulo}: método de análise ausente")
+        if not faixa:
+            problemas.append(f"{rotulo}: faixa de referência ausente")
+        if not amostra_codigo:
+            problemas.append(f"{rotulo}: tipo de amostra ausente")
+
+        if len(problemas) > problemas_antes:
+            continue
+
+        spec_full, _spec_uid, specimen = _specimen_resource(
+            amostra_sistema, amostra_codigo
+        )
+        obs_full, obs_uid = _full_url()
+        if loinc:
+            exame_coding = {"system": CS_REL_LOINC, "code": loinc}
+        else:
+            exame_coding = {"system": CS_REL_GAL, "code": gal}
+        observacao: dict[str, Any] = {
+            "resourceType": "Observation",
+            "id": obs_uid,
+            "meta": {"profile": [PROFILE_REL_OBSERVATION]},
+            "status": "final",
+            "category": [{"coding": [{"system": CS_REL_CATEGORIA, "code": categoria}]}],
+            "code": {"coding": [exame_coding]},
+            "subject": dict(sujeito),
+            "effectiveDateTime": coleta_iso,
+            "issued": emitido_iso,
+            "performer": [dict(p) for p in executores],
+            "method": {"text": metodo[:500]},
+            "specimen": {"reference": spec_full},
+            "referenceRange": [{"text": faixa[:500]}],
+        }
+        patogeno = (getattr(item, "patogeno_codigo", "") or "").strip()
+        if patogeno:
+            observacao["extension"] = [
+                {
+                    "url": EXT_REL_PATOGENO,
+                    "valueCodeableConcept": {
+                        "coding": [{"system": CS_REL_PATOGENO, "code": patogeno}]
+                    },
+                }
+            ]
+        if tipo_res == "quantitativo":
+            valor_q: dict[str, Any] = {"value": float(quantidade)}
+            if unidade_medida:
+                valor_q["unit"] = unidade_medida[:50]
+            observacao["valueQuantity"] = valor_q
+            observacao["interpretation"] = [
+                {
+                    "coding": [
+                        {
+                            "system": int_sistema
+                            or "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+                            "code": int_codigo,
+                        }
+                    ]
+                }
+            ]
+        else:
+            observacao["valueCodeableConcept"] = {
+                "coding": [
+                    {
+                        "system": qual_sistema
+                        or "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+                        "code": qual_codigo,
+                    }
+                ]
+            }
+            if int_codigo:
+                observacao["interpretation"] = [
+                    {
+                        "coding": [
+                            {
+                                "system": int_sistema
+                                or "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+                                "code": int_codigo,
+                            }
+                        ]
+                    }
+                ]
+        nota = (getattr(item, "observacao", "") or "").strip()
+        if nota:
+            observacao["note"] = [{"text": nota[:2000]}]
+
+        entries_obs.append({"fullUrl": obs_full, "resource": observacao})
+        entries_obs.append({"fullUrl": spec_full, "resource": specimen})
+        obs_refs.append(obs_full)
+
+    if problemas:
+        raise RndsErroValidacao(
+            "REL não pode ser montado (EHR-ERR906): " + "; ".join(problemas),
+            codigo="EHR-ERR906",
+        )
+
+    cond_full, cond_uid = _full_url()
+    condition = {
+        "resourceType": "Condition",
+        "id": cond_uid,
+        "meta": {"profile": [PROFILE_REL_CONDICAO]},
+        "verificationStatus": {
             "coding": [
                 {
-                    "system": "http://loinc.org",
-                    "code": "11502-2",
-                    "display": "Laboratory report",
+                    "system": "http://terminology.hl7.org/CodeSystem/condition-ver-status",
+                    "code": "confirmed",
                 }
-            ],
-            "text": "Resultado de Exame Laboratorial",
+            ]
         },
-        "subject": {"reference": patient_full},
-        "date": datetime.now(timezone.utc).isoformat(),
-        "author": [{"reference": pract_full}],
+        "code": {"coding": [{"system": CS_REL_CID10, "code": cid}]},
+        "subject": dict(sujeito),
+        "stage": [{"assessment": [{"reference": ref} for ref in obs_refs]}],
+    }
+
+    comp_full, comp_uid = _full_url()
+    if len(cnpj_exec) == 14:
+        autor = _ref_identificador(SISTEMA_PESSOA_JURIDICA, cnpj_exec)
+    else:
+        autor = _ref_identificador(SISTEMA_ESTABELECIMENTO, cnes_exec)
+    composition = {
+        "resourceType": "Composition",
+        "id": comp_uid,
+        "meta": {"profile": [PROFILE_REL_COMPOSITION]},
+        "status": "final",
+        "type": {
+            "coding": [{"system": CS_REL_TIPO_DOCUMENTO, "code": "REL"}]
+        },
+        "subject": dict(sujeito),
+        "date": emitido_iso or datetime.now(timezone.utc).isoformat(),
+        "author": [autor],
         "title": "Resultado de Exame Laboratorial",
         "section": [
             {
-                "title": "Resultados laboratoriais",
-                "entry": [{"reference": ref} for ref in observation_refs],
+                "entry": [
+                    {"reference": cond_full},
+                    *[{"reference": ref} for ref in obs_refs],
+                ]
             }
         ],
     }
@@ -1044,17 +1287,19 @@ def build_bundle_rel(
     codigo_solicitacao = (
         getattr(solicitacao, "codigo_solicitacao", "") or comp_uid
     ).strip()
-    bundle_identifier = {
-        "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
-        "value": f"{tipo}-{codigo_solicitacao}",
-    }
     return {
         "resourceType": "Bundle",
-        "meta": {"profile": ["http://www.saude.gov.br/fhir/r4/StructureDefinition/BRBundle-1.0"]},
-        "identifier": bundle_identifier,
+        "identifier": {
+            "system": f"{NOMING_SYSTEM_BASE}/BRRNDS-{id_num}",
+            "value": f"{tipo}-{codigo_solicitacao}",
+        },
         "type": "document",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "entry": [{"fullUrl": comp_full, "resource": composition}, *entries],
+        "entry": [
+            {"fullUrl": comp_full, "resource": composition},
+            {"fullUrl": cond_full, "resource": condition},
+            *entries_obs,
+        ],
     }
 
 

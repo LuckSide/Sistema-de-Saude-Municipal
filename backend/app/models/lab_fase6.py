@@ -21,6 +21,13 @@ class Laboratorio(SQLModel, table=True):
     nome: str = Field(max_length=120, unique=True, index=True)
     ativo: bool = Field(default=True, index=True)
     responsavel_tecnico: str = Field(default="", max_length=120)
+    # RT para o REL/RNDS (aditivo): CNS alimenta o performer
+    # `lotacaoProfissional` (BRLotacaoProfissional-1.0); conselho segue o MI
+    # do REL (CRM/CRF/CRBM/CRBIO/CRQ + UF + número).
+    responsavel_tecnico_cns: str = Field(default="", max_length=15)
+    responsavel_tecnico_conselho_tipo: str = Field(default="", max_length=10)
+    responsavel_tecnico_conselho_uf: str = Field(default="", max_length=2)
+    responsavel_tecnico_conselho_numero: str = Field(default="", max_length=30)
     horario_funcionamento: str = Field(default="", max_length=120)
     # Dias da semana em que o laboratório atende, no formato "0,1,2,3,4"
     # (0=segunda ... 6=domingo). Aditivo: o padrão histórico é seg-sex.
@@ -176,6 +183,15 @@ class SolicitacaoMestre(SQLModel, table=True):
         default=None, sa_column=Column(DateTime(timezone=False))
     )
     coletado_por: str = Field(default="", max_length=120)
+    # --- REL/RNDS (aditivo, IG REL v1.0.0) ---
+    # Suspeita diagnóstica codificada (Condition.code, BRCID10): o REL só
+    # admite os CIDs da VS BRTerminologiaSuspeitaDiagnostica (arboviroses etc.).
+    cid_suspeita_codigo: str = Field(default="", max_length=10)
+    cid_suspeita_descricao: str = Field(default="", max_length=200)
+    # Data/hora de liberação do resultado -> Observation.issued.
+    resultado_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False))
+    )
     laudo_arquivo_id: int | None = Field(default=None, index=True)
     # Snapshot dos dados do laboratório no momento da emissão do pedido (imutável após edição do cadastro)
     laboratorio_nome_snapshot: str = Field(default="", max_length=120)
@@ -201,6 +217,32 @@ class ItemSolic(SQLModel, table=True):
         default="pendente_conferencia", max_length=40, index=True
     )
     observacao: str = Field(default="", max_length=500)
+    # --- REL/RNDS: resultado estruturado (aditivo, IG REL v1.0.0) ---
+    # tipo: "quantitativo" (valueQuantity) | "qualitativo" (valueCodeableConcept)
+    resultado_tipo: str = Field(default="", max_length=20)
+    resultado_quantidade: float | None = Field(default=None)
+    resultado_unidade: str = Field(default="", max_length=50)
+    resultado_qualitativo_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+        max_length=200,
+    )
+    resultado_qualitativo_codigo: str = Field(default="", max_length=20)
+    # Interpretação (obrigatória no REL quando o resultado é quantitativo — RN2)
+    interpretacao_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+        max_length=200,
+    )
+    interpretacao_codigo: str = Field(default="", max_length=20)
+    metodo_analise: str = Field(default="", max_length=500)
+    faixa_referencia: str = Field(default="", max_length=500)
+    # Amostra biológica (Specimen.type): sistema GAL ou HL7 v2-0487
+    tipo_amostra_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+        max_length=200,
+    )
+    tipo_amostra_codigo: str = Field(default="", max_length=40)
+    # Patógeno (extensão BRPatogeno, opcional)
+    patogeno_codigo: str = Field(default="", max_length=20)
 
 
 class LabPedidoAjuste(SQLModel, table=True):
