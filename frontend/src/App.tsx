@@ -110,9 +110,9 @@ const Indicadores = lazyWithRetry(() => import("./pages/Indicadores"));
 const ApsPainel = lazyWithRetry(() => import("./pages/aps/ApsPainel"));
 const Configuracoes = lazyWithRetry(() => import("./pages/Configuracoes"));
 const PainelMedico = lazyWithRetry(() => import("./pages/PainelMedico"));
-const ApacSolicitacao = lazyWithRetry(() => import("./pages/apac/ApacSolicitacao"));
-const ApacRegulacao = lazyWithRetry(() => import("./pages/apac/ApacRegulacao"));
-const ApacFaturamento = lazyWithRetry(() => import("./pages/apac/ApacFaturamento"));
+// APAC/APAC-Mag em tela única (/apac) com seletor superior por área;
+// as telas internas continuam em pages/apac/*.
+const ApacHub = lazyWithRetry(() => import("./pages/apac/ApacHub"));
 const FaturamentoBpa = lazyWithRetry(() => import("./pages/FaturamentoBpa"));
 const ProducaoProfissional = lazyWithRetry(() => import("./pages/ProducaoProfissional"));
 const AgendaProfissional = lazyWithRetry(() => import("./pages/AgendaProfissional"));
@@ -289,9 +289,10 @@ export default function App() {
                   <Route path="/documentos-pacientes" element={<Guard tela="documentos_pacientes"><DocumentosPacientes /></Guard>} />
                   <Route path="/sigtap" element={<Navigate to="/tfd/catalogo?aba=sigtap" replace />} />
                   <Route path="/aps" element={<Guard tela="aps"><ApsPainel /></Guard>} />
-                  <Route path="/apac/solicitacoes" element={<Guard tela="apac_solicitacao"><ApacSolicitacao /></Guard>} />
-                  <Route path="/apac/regulacao" element={<Guard tela="apac_regulacao"><ApacRegulacao /></Guard>} />
-                  <Route path="/apac/faturamento" element={<Guard tela="apac_faturamento"><ApacFaturamento /></Guard>} />
+                  <Route path="/apac" element={<GuardQualquer telas={["apac_solicitacao", "apac_regulacao", "apac_faturamento"]}><ApacHub /></GuardQualquer>} />
+                  <Route path="/apac/solicitacoes" element={<Navigate to="/apac?aba=solicitacoes" replace />} />
+                  <Route path="/apac/regulacao" element={<Navigate to="/apac?aba=regulacao" replace />} />
+                  <Route path="/apac/faturamento" element={<Navigate to="/apac?aba=faturamento" replace />} />
                   <Route path="/faturamento/bpa" element={<Guard tela="faturamento_bpa"><FaturamentoBpa /></Guard>} />
                   <Route path="/faturamento/prestadores" element={<Navigate to="/lab/faturamento" replace />} />
                   <Route path="/regulacao/bpa" element={<Navigate to="/faturamento/bpa" replace />} />
