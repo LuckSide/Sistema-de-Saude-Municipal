@@ -51,6 +51,7 @@ NOME_SMS_GUAPE = "SMS GUAPE"
 NOME_DESTINO_PADRAO = "SECRETARIA MUNICIPAL DE SAUDE"
 CNS_PROFISSIONAL_TFD_PADRAO = "703403201915616"
 CBO_PROFISSIONAL_TFD_PADRAO = "225142"  # Médico Clínico / Regulador TFD
+CNES_LAB_PADRAO = "2172909"  # Centro Diagnóstico Wellington Amaral Vilela (executante dos exames, como no arquivo do sistema anterior)
 CNS_PROFISSIONAL_LAB_PADRAO = "700508575563459"
 CBO_PROFISSIONAL_LAB_PADRAO = "223415"  # Farmacêutico-Bioquímico
 
@@ -61,6 +62,31 @@ MAPEAMENTO_PROCEDIMENTOS_LEGADOS: dict[str, str] = {
     "9999900217": "0202031411",  # TESTE FTA-ABS IGG -> TESTE FTA-ABS TOTAL PARA DIAGNOSTICO DA SIFILIS (02.02.03.141-1)
     "9999900216": "0202031411",  # TESTE FTA-ABS IGM -> TESTE FTA-ABS TOTAL PARA DIAGNOSTICO DA SIFILIS (02.02.03.141-1)
 }
+
+
+def _instrumentos_permitidos(proc: SigtapProcedimento | None) -> set[str]:
+    """Instrumentos de registro permitidos pelo SIGTAP (ex.: 'BPA-C,BPA-I,RAAS')."""
+    if proc is None:
+        return set()
+    raw = (getattr(proc, "instrumentos_permitidos", "") or "").upper()
+    return {p.strip() for p in raw.split(",") if p.strip()}
+
+
+def _instrumento_efetivo_lab(proc: SigtapProcedimento | None) -> str:
+    """Instrumento BPA do exame de laboratório.
+
+    Procedimentos com BPA-C E BPA-I permitidos são registrados como BPA-C
+    consolidado (Portaria SAS/MS 1.362/2013 permite as duas vias; o arquivo
+    do sistema anterior usava BPA-C para os exames de rotina). Somente
+    procedimentos sem BPA-C permitido (ex.: coleta) vão como BPA-I.
+    Sem metadado de permitidos, usa o campo instrumento principal.
+    """
+    permitidos = _instrumentos_permitidos(proc)
+    if "BPA-C" in permitidos:
+        return "BPA-C"
+    if "BPA-I" in permitidos:
+        return "BPA-I"
+    return "BPA-I" if (getattr(proc, "instrumento", "") or "").upper() == "BPA-I" else "BPA-C"
 
 
 def _resolver_codigo_sigtap_efetivo(codigo_raw: str, proc: SigtapProcedimento | None = None) -> str:
@@ -105,6 +131,7 @@ def _carregar_parametros_institucionais_bpa(db: Session) -> dict[str, str]:
             "cnes_tfd": CNES_TFD_PADRAO,
             "cns_tfd": CNS_PROFISSIONAL_TFD_PADRAO,
             "cbo_tfd": CBO_PROFISSIONAL_TFD_PADRAO,
+            "cnes_lab": CNES_LAB_PADRAO,
             "cns_lab": CNS_PROFISSIONAL_LAB_PADRAO,
             "cbo_lab": CBO_PROFISSIONAL_LAB_PADRAO,
         }
@@ -123,6 +150,7 @@ def _carregar_parametros_institucionais_bpa(db: Session) -> dict[str, str]:
         "cnes_tfd": limpar_numeros(getattr(s, "cnes_tfd_padrao", None)) or CNES_TFD_PADRAO,
         "cns_tfd": limpar_numeros(getattr(s, "cns_responsavel_tfd", None)) or CNS_PROFISSIONAL_TFD_PADRAO,
         "cbo_tfd": limpar_numeros(getattr(s, "cbo_responsavel_tfd", None)) or CBO_PROFISSIONAL_TFD_PADRAO,
+        "cnes_lab": limpar_numeros(getattr(s, "cnes_lab_padrao", None)) or CNES_LAB_PADRAO,
         "cns_lab": limpar_numeros(getattr(s, "cns_responsavel_lab", None)) or CNS_PROFISSIONAL_LAB_PADRAO,
         "cbo_lab": limpar_numeros(getattr(s, "cbo_responsavel_lab", None)) or CBO_PROFISSIONAL_LAB_PADRAO,
     }
@@ -807,6 +835,12 @@ def gerar_bpa_completo_municipio(
             })
         else:
             idade_bpac = int(getattr(p_amb, "idade_paciente_informada", None) or 0)
+            if not idade_bpac:
+                # Sem idade informada no lançamento, agrupa pela idade real
+                # do paciente no atendimento (consolidação por idade do BPA-C).
+                idade_bpac = calcular_idade_em_anos(
+                    getattr(pac, "nascimento", None), p_amb.data_atendimento
+                )
             chave = (cnes_exec, cbo_prof, cod_proc, idade_bpac)
             if chave not in raw_bpac:
                 raw_bpac[chave] = {
@@ -841,9 +875,14 @@ def gerar_bpa_completo_municipio(
         if eh_paciente_teste(pac):
             continue
 
+        # CNES do registro = estabelecimento EXECUTANTE (laboratório), não a
+        # PSF solicitante: padrão configurável 2172909 (Centro Diagnóstico),
+        # como no arquivo BPA do sistema anterior. Fallbacks só se o parâmetro
+        # estiver vazio (não ocorre com o padrão atual).
         u_solic = get_unidade(solic.unidade_saude_id) if solic.unidade_saude_id else None
         cnes_lab = (
-            limpar_numeros(getattr(u_solic, "cnes", ""))
+            limpar_numeros(cfg.get("cnes_lab", ""))
+            or limpar_numeros(getattr(u_solic, "cnes", ""))
             or cnes_filtro
             or cfg["cnes_sms"]
         )
@@ -855,7 +894,7 @@ def gerar_bpa_completo_municipio(
                 continue
 
             qtd = it.quantidade or 1
-            instrumento = (getattr(proc_orig, "instrumento", "") or "BPA-C").upper()
+            instrumento = _instrumento_efetivo_lab(proc_orig)
             codigo_proc = _resolver_codigo_sigtap_efetivo(proc_orig.codigo.strip(), proc_orig)
             if _eh_procedimento_extra_sus_sem_bpa(codigo_proc, proc_orig):
                 # Exame extra-tabela SUS (ex: CA 15-3, D-Dímero) sem código SIGTAP não vai ao BPA/SIA
@@ -891,7 +930,12 @@ def gerar_bpa_completo_municipio(
                 })
             else:
                 cbo = cfg["cbo_lab"]
-                chave = (cnes_lab, cbo, codigo_proc)
+                # BPA-C consolidado por CNES + CBO + procedimento + IDADE
+                # (Manual BPA/DATASUS; igual ao arquivo do sistema anterior).
+                idade_pac = calcular_idade_em_anos(
+                    getattr(pac, "nascimento", None), solic.data_agendada
+                )
+                chave = (cnes_lab, cbo, codigo_proc, idade_pac)
                 if chave not in raw_bpac:
                     raw_bpac[chave] = {
                         "origem_tipo": "Laboratório (BPA-C)",
@@ -900,7 +944,7 @@ def gerar_bpa_completo_municipio(
                         "procedimento": codigo_proc,
                         "descricao_procedimento": proc_orig.descricao,
                         "quantidade": 0,
-                        "idade": 0,
+                        "idade": idade_pac,
                         "valor_unitario": vl_unit,
                         "valor_total": 0.0,
                     }
@@ -1068,121 +1112,162 @@ def gerar_bpa_completo_municipio(
                     total_viagens_passageiros += 1
 
     # =========================================================================
-    # 4. PAGINAÇÃO E FORMATAÇÃO (Até 20 linhas por folha - DATASUS)
+    # 4. CONSISTÊNCIA DE INSTRUMENTO + PAGINAÇÃO E FORMATAÇÃO (20 por folha)
     # =========================================================================
+    # Portaria SAS/MS 1.362/2013: o mesmo procedimento, no mesmo CNES e na
+    # mesma competência, não pode aparecer em BPA-C e BPA-I. Se um
+    # procedimento com BPA-C permitido caiu nos dois instrumentos (ex.:
+    # lançado como BPA-I na produção ambulatorial e como BPA-C no lab),
+    # consolida tudo em BPA-C (agrupando por idade).
+    chaves_bpac = {(v["cnes"], v["procedimento"]) for v in raw_bpac.values()}
+    if chaves_bpac and raw_bpai:
+        restantes: list[dict] = []
+        for item in list(raw_bpai):
+            chave = (item["cnes"], item["procedimento"])
+            proc_ch = get_procedimento_por_codigo(item["procedimento"])
+            if chave in chaves_bpac and "BPA-C" in _instrumentos_permitidos(proc_ch):
+                idade_i = calcular_idade_em_anos(
+                    getattr(item["paciente"], "nascimento", None), item["data_atendimento"]
+                )
+                chave_c = (item["cnes"], item["cbo_profissional"], item["procedimento"], idade_i)
+                if chave_c not in raw_bpac:
+                    raw_bpac[chave_c] = {
+                        "origem_tipo": item["origem_tipo"],
+                        "cnes": item["cnes"],
+                        "cbo": item["cbo_profissional"],
+                        "procedimento": item["procedimento"],
+                        "descricao_procedimento": item["descricao_procedimento"],
+                        "quantidade": 0,
+                        "idade": idade_i,
+                        "valor_unitario": item["valor_unitario"],
+                        "valor_total": 0.0,
+                    }
+                raw_bpac[chave_c]["quantidade"] += item["quantidade"]
+                raw_bpac[chave_c]["valor_total"] = round(
+                    raw_bpac[chave_c]["quantidade"] * raw_bpac[chave_c]["valor_unitario"], 2
+                )
+            else:
+                restantes.append(item)
+        raw_bpai = restantes
+
+    # Ordem de emissão (como no arquivo do sistema anterior): blocos por CNES
+    # em ordem crescente; dentro de cada CNES, registros 02 (BPA-C) e depois
+    # 03 (BPA-I). Folha sequencial global contínua (20 linhas/folha), sem
+    # salto de folha entre tipos ou CNES.
     LINHAS_POR_FOLHA = 20
     folha_atual = 1
     linha_atual = 1
 
     registros_02_formatados: list[str] = []
-    lista_itens_bpac_resumo: list[dict] = []
-
-    itens_02_sorted = sorted(raw_bpac.values(), key=lambda x: (x["cnes"], x["procedimento"]))
-    for item in itens_02_sorted:
-        if linha_atual > LINHAS_POR_FOLHA:
-            folha_atual += 1
-            linha_atual = 1
-
-        reg_str = formatar_registro_02(
-            cnes=item["cnes"],
-            competencia_aaaamm=aaaamm,
-            cbo=item["cbo"],
-            folha=folha_atual,
-            linha_num=linha_atual,
-            procedimento=item["procedimento"],
-            quantidade=item["quantidade"],
-            idade=item.get("idade", 0),
-        )
-        registros_02_formatados.append(reg_str)
-
-        lista_itens_bpac_resumo.append({
-            "folha": folha_atual,
-            "linha": linha_atual,
-            "cnes": item["cnes"],
-            "cbo": item["cbo"],
-            "procedimento": item["procedimento"],
-            "descricao": item["descricao_procedimento"],
-            "quantidade": item["quantidade"],
-            "valor_unitario": item["valor_unitario"],
-            "valor_total": item["valor_total"],
-            "origem": item["origem_tipo"],
-        })
-        linha_atual += 1
-
-    if linha_atual > 1:
-        folha_atual += 1
-        linha_atual = 1
-
     registros_03_formatados: list[str] = []
+    lista_itens_bpac_resumo: list[dict] = []
     lista_itens_bpai_resumo: list[dict] = []
+    todas_as_linhas: list[str] = []
 
-    todos_bpai_sorted = sorted(
+    itens_02_sorted = sorted(
+        raw_bpac.values(),
+        key=lambda x: (x["cnes"], x["procedimento"], x["cbo"], x.get("idade", 0)),
+    )
+    itens_03_sorted = sorted(
         raw_bpai,
         key=lambda x: (x["cnes"], str(x["data_atendimento"]), x["procedimento"], getattr(x["paciente"], "nome", "")),
     )
+    cnes_em_ordem = sorted({i["cnes"] for i in itens_02_sorted} | {i["cnes"] for i in itens_03_sorted})
 
-    for item in todos_bpai_sorted:
+    def _proxima_linha() -> tuple[int, int]:
+        nonlocal folha_atual, linha_atual
         if linha_atual > LINHAS_POR_FOLHA:
             folha_atual += 1
             linha_atual = 1
-
-        p: Paciente = item["paciente"]
-        dt_atend = item["data_atendimento"]
-        idade = calcular_idade_em_anos(getattr(p, "nascimento", None), dt_atend)
-
-        cpf_eff = item.get("cpf_override") if "cpf_override" in item else getattr(p, "cpf", None)
-        reg_str = formatar_registro_03(
-            cnes=item["cnes"],
-            competencia_aaaamm=aaaamm,
-            cns_profissional=item["cns_profissional"],
-            cbo_profissional=item["cbo_profissional"],
-            data_atendimento=dt_atend,
-            folha=folha_atual,
-            linha_num=linha_atual,
-            procedimento=item["procedimento"],
-            cns_paciente=getattr(p, "cns", None),
-            sexo=getattr(p, "sexo", "M"),
-            codigo_ibge=getattr(p, "municipio", None) or cfg["ibge"],
-            cid=item.get("cid"),
-            idade=idade,
-            quantidade=item["quantidade"],
-            carater_atendimento=item.get("carater_atendimento", "01"),
-            numero_autorizacao=item.get("numero_autorizacao", ""),
-            nome_paciente=getattr(p, "nome", ""),
-            data_nascimento=getattr(p, "nascimento", None),
-            raca_cor=item.get("raca_cor", "01"),
-            etnia_indigena=item.get("etnia_indigena", ""),
-            nacionalidade=item.get("nacionalidade", "010"),
-            servico_classificacao=item.get("servico_classificacao", ""),
-            cep=item.get("cep") or getattr(p, "cep", None) or cfg["cep_padrao"],
-            logradouro=item.get("logradouro") or getattr(p, "endereco", ""),
-            complemento=item.get("complemento") or getattr(p, "complemento", ""),
-            numero=item.get("numero") or getattr(p, "endereco_numero", ""),
-            bairro=item.get("bairro") or getattr(p, "bairro", ""),
-            telefone=item.get("telefone") or getattr(p, "telefone", None),
-            cpf_paciente=cpf_eff,
-            ine=item.get("ine", ""),
-            sem_cpf=bool(item.get("sem_cpf", False)),
-        )
-        registros_03_formatados.append(reg_str)
-
-        lista_itens_bpai_resumo.append({
-            "folha": folha_atual,
-            "linha": linha_atual,
-            "cnes": item["cnes"],
-            "cbo": item["cbo_profissional"],
-            "data_atendimento": dt_atend.strftime("%Y-%m-%d") if isinstance(dt_atend, date) else str(dt_atend),
-            "procedimento": item["procedimento"],
-            "descricao": item["descricao_procedimento"],
-            "paciente_nome": getattr(p, "nome", ""),
-            "paciente_cpf": getattr(p, "cpf", ""),
-            "paciente_cns": getattr(p, "cns", ""),
-            "quantidade": item["quantidade"],
-            "valor_unitario": item["valor_unitario"],
-            "valor_total": item["valor_total"],
-            "origem": item["origem_tipo"],
-        })
+        folha_i, linha_i = folha_atual, linha_atual
         linha_atual += 1
+        return folha_i, linha_i
+
+    for cnes_bloco in cnes_em_ordem:
+        for item in [i for i in itens_02_sorted if i["cnes"] == cnes_bloco]:
+            folha_i, linha_i = _proxima_linha()
+            reg_str = formatar_registro_02(
+                cnes=item["cnes"],
+                competencia_aaaamm=aaaamm,
+                cbo=item["cbo"],
+                folha=folha_i,
+                linha_num=linha_i,
+                procedimento=item["procedimento"],
+                quantidade=item["quantidade"],
+                idade=item.get("idade", 0),
+            )
+            registros_02_formatados.append(reg_str)
+            todas_as_linhas.append(reg_str)
+            lista_itens_bpac_resumo.append({
+                "folha": folha_i,
+                "linha": linha_i,
+                "cnes": item["cnes"],
+                "cbo": item["cbo"],
+                "procedimento": item["procedimento"],
+                "descricao": item["descricao_procedimento"],
+                "quantidade": item["quantidade"],
+                "valor_unitario": item["valor_unitario"],
+                "valor_total": item["valor_total"],
+                "origem": item["origem_tipo"],
+            })
+
+        for item in [i for i in itens_03_sorted if i["cnes"] == cnes_bloco]:
+            folha_i, linha_i = _proxima_linha()
+            p: Paciente = item["paciente"]
+            dt_atend = item["data_atendimento"]
+            idade = calcular_idade_em_anos(getattr(p, "nascimento", None), dt_atend)
+            cpf_eff = item.get("cpf_override") if "cpf_override" in item else getattr(p, "cpf", None)
+            reg_str = formatar_registro_03(
+                cnes=item["cnes"],
+                competencia_aaaamm=aaaamm,
+                cns_profissional=item["cns_profissional"],
+                cbo_profissional=item["cbo_profissional"],
+                data_atendimento=dt_atend,
+                folha=folha_i,
+                linha_num=linha_i,
+                procedimento=item["procedimento"],
+                cns_paciente=getattr(p, "cns", None),
+                sexo=getattr(p, "sexo", "M"),
+                codigo_ibge=getattr(p, "municipio", None) or cfg["ibge"],
+                cid=item.get("cid"),
+                idade=idade,
+                quantidade=item["quantidade"],
+                carater_atendimento=item.get("carater_atendimento", "01"),
+                numero_autorizacao=item.get("numero_autorizacao", ""),
+                nome_paciente=getattr(p, "nome", ""),
+                data_nascimento=getattr(p, "nascimento", None),
+                raca_cor=item.get("raca_cor", "01"),
+                etnia_indigena=item.get("etnia_indigena", ""),
+                nacionalidade=item.get("nacionalidade", "010"),
+                servico_classificacao=item.get("servico_classificacao", ""),
+                cep=item.get("cep") or getattr(p, "cep", None) or cfg["cep_padrao"],
+                logradouro=item.get("logradouro") or getattr(p, "endereco", ""),
+                complemento=item.get("complemento") or getattr(p, "complemento", ""),
+                numero=item.get("numero") or getattr(p, "endereco_numero", ""),
+                bairro=item.get("bairro") or getattr(p, "bairro", ""),
+                telefone=item.get("telefone") or getattr(p, "telefone", None),
+                cpf_paciente=cpf_eff,
+                ine=item.get("ine", ""),
+                sem_cpf=bool(item.get("sem_cpf", False)),
+            )
+            registros_03_formatados.append(reg_str)
+            todas_as_linhas.append(reg_str)
+            lista_itens_bpai_resumo.append({
+                "folha": folha_i,
+                "linha": linha_i,
+                "cnes": item["cnes"],
+                "cbo": item["cbo_profissional"],
+                "data_atendimento": dt_atend.strftime("%Y-%m-%d") if isinstance(dt_atend, date) else str(dt_atend),
+                "procedimento": item["procedimento"],
+                "descricao": item["descricao_procedimento"],
+                "paciente_nome": getattr(p, "nome", ""),
+                "paciente_cpf": getattr(p, "cpf", ""),
+                "paciente_cns": getattr(p, "cns", ""),
+                "quantidade": item["quantidade"],
+                "valor_unitario": item["valor_unitario"],
+                "valor_total": item["valor_total"],
+                "origem": item["origem_tipo"],
+            })
 
     total_folhas_final = folha_atual
     total_linhas_arquivo = 1 + len(registros_02_formatados) + len(registros_03_formatados)
@@ -1211,7 +1296,7 @@ def gerar_bpa_completo_municipio(
         tipo_prestador=cfg["tipo_destino"],
     )
 
-    todas_linhas = [header_str] + registros_02_formatados + registros_03_formatados
+    todas_linhas = [header_str] + todas_as_linhas
     conteudo_out_str = "\r\n".join(todas_linhas) + "\r\n"
     conteudo_out_bytes = conteudo_out_str.encode("iso-8859-1")
 
@@ -1523,7 +1608,13 @@ def obter_demonstrativo_faturamento(
     solics_lab = list(db.exec(query_lab).all())
     for s in solics_lab:
         u = unidades_map.get(s.unidade_saude_id) if s.unidade_saude_id else None
-        cnes_u = limpar_numeros(getattr(u, "cnes", "")) or cnes_filtro or cfg["cnes_sms"]
+        # Coerente com a geração do .OUT: exame sai no CNES executante (lab).
+        cnes_u = (
+            limpar_numeros(cfg.get("cnes_lab", ""))
+            or limpar_numeros(getattr(u, "cnes", ""))
+            or cnes_filtro
+            or cfg["cnes_sms"]
+        )
 
         itens = list(db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == s.id)).all())
         for it in itens:
@@ -1551,7 +1642,7 @@ def obter_demonstrativo_faturamento(
                     "unidade_nome": get_nome_unidade(cnes_u),
                     "codigo": cod,
                     "descricao": proc_orig.descricao,
-                    "instrumento": (getattr(proc_orig, "instrumento", "") or "BPA-C").upper(),
+                    "instrumento": _instrumento_efetivo_lab(proc_orig),
                     "quantidade": 0,
                     "valor_ambulatorial": vl_sa,
                     "valor_hospitalar": vl_sh,

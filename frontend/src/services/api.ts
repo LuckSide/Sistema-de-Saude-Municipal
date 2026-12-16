@@ -463,6 +463,7 @@ export type SystemSettings = {
   cnes_tfd_padrao?: string;
   cns_responsavel_tfd?: string;
   cbo_responsavel_tfd?: string;
+  cnes_lab_padrao?: string;
   cns_responsavel_lab?: string;
   cbo_responsavel_lab?: string;
 };

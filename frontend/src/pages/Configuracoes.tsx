@@ -290,6 +290,7 @@ function AbaGeral() {
   const [cnesTfdPadrao, setCnesTfdPadrao] = useState("2147092");
   const [cnsResponsavelTfd, setCnsResponsavelTfd] = useState("703403201915616");
   const [cboResponsavelTfd, setCboResponsavelTfd] = useState("225142");
+  const [cnesLabPadrao, setCnesLabPadrao] = useState("2172909");
   const [cnsResponsavelLab, setCnsResponsavelLab] = useState("700508575563459");
   const [cboResponsavelLab, setCboResponsavelLab] = useState("223415");
 
@@ -350,6 +351,7 @@ function AbaGeral() {
         setCnesTfdPadrao((s.cnes_tfd_padrao || "").trim() || "2147092");
         setCnsResponsavelTfd((s.cns_responsavel_tfd || "").trim() || "703403201915616");
         setCboResponsavelTfd((s.cbo_responsavel_tfd || "").trim() || "225142");
+        setCnesLabPadrao((s.cnes_lab_padrao || "").trim() || "2172909");
         setCnsResponsavelLab((s.cns_responsavel_lab || "").trim() || "700508575563459");
         setCboResponsavelLab((s.cbo_responsavel_lab || "").trim() || "223415");
       })
@@ -390,6 +392,7 @@ function AbaGeral() {
         cnes_tfd_padrao: cnesTfdPadrao.replace(/\D/g, "").slice(0, 7) || "2147092",
         cns_responsavel_tfd: cnsResponsavelTfd.replace(/\D/g, "").slice(0, 15) || "703403201915616",
         cbo_responsavel_tfd: cboResponsavelTfd.replace(/\D/g, "").slice(0, 6) || "225142",
+        cnes_lab_padrao: cnesLabPadrao.replace(/\D/g, "").slice(0, 7) || "2172909",
         cns_responsavel_lab: cnsResponsavelLab.replace(/\D/g, "").slice(0, 15) || "700508575563459",
         cbo_responsavel_lab: cboResponsavelLab.replace(/\D/g, "").slice(0, 6) || "223415",
       });
@@ -411,6 +414,7 @@ function AbaGeral() {
       setCnesTfdPadrao(s.cnes_tfd_padrao || "2147092");
       setCnsResponsavelTfd(s.cns_responsavel_tfd || "703403201915616");
       setCboResponsavelTfd(s.cbo_responsavel_tfd || "225142");
+      setCnesLabPadrao(s.cnes_lab_padrao || "2172909");
       setCnsResponsavelLab(s.cns_responsavel_lab || "700508575563459");
       setCboResponsavelLab(s.cbo_responsavel_lab || "223415");
       setOk(`Configurações de ${s.cidade} (${s.uf}) e parâmetros BPA/SIA atualizados com sucesso.`);
@@ -798,6 +802,11 @@ function AbaGeral() {
                   <div>
                     <Label>CBO Responsável Lab</Label>
                     <Input value={cboResponsavelLab} onChange={(e) => setCboResponsavelLab(e.target.value.replace(/\D/g, ""))} maxLength={6} placeholder="223415" />
+                  </div>
+                  <div>
+                    <Label>CNES do Laboratório (Centro Diagnóstico)</Label>
+                    <Input value={cnesLabPadrao} onChange={(e) => setCnesLabPadrao(e.target.value.replace(/\D/g, ""))} maxLength={7} placeholder="2172909" />
+                    <p className="mt-1 text-[11px] text-ink/60">CNES executante de todos os exames de sangue no BPA.</p>
                   </div>
                 </div>
               </div>

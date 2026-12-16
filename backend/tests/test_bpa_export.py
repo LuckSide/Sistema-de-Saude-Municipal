@@ -282,17 +282,18 @@ def test_geracao_bpa_completo_integrando_lab_e_tfd(db_session: Session):
     assert len(header) == 130
     assert header.startswith("01#BPA#202610")
 
-    # Valida linha 02 (BPA-C)
-    linha_02 = linhas[1]
+    # Valida linha 02 (BPA-C): emissão por blocos de CNES (2147092/TFD vem
+    # antes do 2172909/lab), então a linha 02 não é necessariamente a primeira.
+    linha_02 = next(l for l in linhas[1:] if l.startswith("02"))
     assert len(linha_02) == 48
-    assert linha_02.startswith("02")
     assert "0202010473" in linha_02
     assert linha_02.endswith("000002BPA")
 
     # Valida linhas 03 (BPA-I)
-    for l03 in linhas[2:]:
+    for l03 in linhas[1:]:
+        if not l03.startswith("03"):
+            continue
         assert len(l03) == 351
-        assert l03.startswith("03")
         assert l03.endswith("NN")
 
     # Garante presença dos códigos de TFD

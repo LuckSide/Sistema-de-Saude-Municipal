@@ -283,6 +283,14 @@ def auditar_criticas_bpa_competencia(
             )
             continue
 
+        # Unidade inativa não é estabelecimento CNES (ex.: CENTRAL DE
+        # REGULAÇÃO, unidade organizacional sem CNES/Responsável Técnico):
+        # não exigir CNES, tipo de estabelecimento, IBGE nem RT. Vale também
+        # quando há produção na competência referenciando a unidade e quando
+        # ela é a selecionada no filtro — inativar encerra as críticas dela.
+        if getattr(u, "ativo", True) == False:  # noqa: E712
+            continue
+
         nome_uni = u.nome or f"Unidade #{u.id}"
         cnes_limpo = so_digitos(u.cnes)
 
@@ -371,9 +379,16 @@ def auditar_criticas_bpa_competencia(
         if p_amb.medico_id:
             profissionais_auditados_ids.add(p_amb.medico_id)
 
-    for s_lab in solicitacoes_lab:
-        if s_lab.medico_id:
-            profissionais_auditados_ids.add(s_lab.medico_id)
+    # IMPORTANTE: o medico_id da solicitação de laboratório é o médico
+    # SOLICITANTE (quem pediu o exame), não o executante. Ele não vai ao BPA:
+    # nos exames de lab o profissional executante enviado é o responsável
+    # técnico do laboratório (CNS/CBO de Configurações Gerais — ver
+    # ``_carregar_parametros_institucionais_bpa`` em bpa_export_service.py).
+    # Pedidos de médicos externos ao município são lançados com o placeholder
+    # "Médico da Unidade / Responsável Técnico" (sem CNS por design), então
+    # auditar o solicitante gerava BLOQUEANTE falso e impedia a exportação.
+    # Por isso solicitantes de lab NÃO entram na auditoria de profissionais;
+    # apenas o executante da ProducaoAmbulatorial é auditado.
 
     # Profissionais fixos de TFD e Laboratório se houver produção correspondente
     # Checagem dos profissionais cadastrados:
@@ -616,8 +631,11 @@ def auditar_criticas_bpa_competencia(
             classif_limpo = so_digitos(classif_exigida)
             chave_completa = f"{serv_cod_limpo}-{classif_limpo}" if classif_limpo else serv_cod_limpo
 
-            if serv_cod_limpo not in servs_da_unidade and chave_completa not in servs_da_unidade:
-                u_exec = get_unidade(p_amb.unidade_saude_id)
+            u_exec = get_unidade(p_amb.unidade_saude_id)
+            # Unidade inativa (ex.: CENTRAL DE REGULAÇÃO) não gera crítica de
+            # serviço especializado — coerente com a auditoria de unidades acima.
+            unidade_inativa = u_exec is not None and getattr(u_exec, "ativo", True) == False  # noqa: E712
+            if not unidade_inativa and serv_cod_limpo not in servs_da_unidade and chave_completa not in servs_da_unidade:
                 nome_u_exec = u_exec.nome if u_exec else f"Unidade #{p_amb.unidade_saude_id}"
                 add_critica(
                     tipo="AVISO",
@@ -656,7 +674,20 @@ def auditar_criticas_bpa_competencia(
                 # Exame extra-SUS sem código SIGTAP (pago via contrato local) não é exportado para o BPA
                 continue
             nome_proc = proc.descricao
-            instru = (getattr(proc, "instrumento", "") or "BPA-C").upper()
+            # Espelha a geração do BPA: exame de lab com BPA-C permitido sai
+            # como BPA-C (não identifica paciente), então a exigência de CNS
+            # do paciente só vale para os efetivamente BPA-I.
+            _permitidos = {
+                p.strip()
+                for p in (getattr(proc, "instrumentos_permitidos", "") or "").upper().split(",")
+                if p.strip()
+            }
+            if "BPA-C" in _permitidos:
+                instru = "BPA-C"
+            elif "BPA-I" in _permitidos:
+                instru = "BPA-I"
+            else:
+                instru = (getattr(proc, "instrumento", "") or "BPA-C").upper()
 
             # Checagem de código legado municipal 99999...
             if cod_proc.startswith("99999"):

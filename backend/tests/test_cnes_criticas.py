@@ -56,6 +56,305 @@ def test_criticas_unidade_saude(db: Session):
     assert resultado["bloqueia_exportacao"] is True
 
 
+def test_criticas_ignora_unidade_inativa(db: Session):
+    """Unidade inativa (ex.: CENTRAL DE REGULAÇÃO, sem CNES) não gera críticas
+    de unidade — nem selecionada explicitamente, nem referenciada por produção."""
+    uni_inativa = UnidadeSaude(
+        nome="CENTRAL DE REGULAÇÃO",
+        cnes="",
+        tipo_estabelecimento="",
+        codigo_ibge="",
+        responsavel_tecnico_cns="",
+        ativo=False,
+    )
+    db.add(uni_inativa)
+    db.commit()
+
+    # Selecionada explicitamente: nenhuma crítica de UNIDADE.
+    resultado = auditar_criticas_bpa_competencia(db, "2026-11", unidade_saude_id=uni_inativa.id)
+    assert [c for c in resultado["criticas"] if c["modulo"] == "UNIDADE"] == []
+
+    # Referenciada por produção da competência (auditoria geral): idem.
+    med = Medico(
+        nome="Profissional Valido",
+        cns="700508575563459",
+        cbo_codigo="225142",
+        chs_total=40,
+        unidades_ids=str(uni_inativa.id),
+        ativo=True,
+    )
+    proc = SigtapProcedimento(
+        codigo="0301010072",
+        descricao="CONSULTA MEDICA EM ATENCAO BASICA",
+        instrumento="BPA-C",
+        valor_sa=10.00,
+    )
+    db.add_all([med, proc])
+    db.commit()
+    db.add(ProducaoAmbulatorial(
+        unidade_saude_id=uni_inativa.id,
+        medico_id=med.id,
+        procedimento_id=proc.id,
+        procedimento_codigo=proc.codigo,
+        procedimento_nome=proc.descricao,
+        cbo_codigo=med.cbo_codigo,
+        competencia="202611",
+        data_atendimento=date(2026, 11, 10),
+        instrumento_registro="BPA-C",
+        quantidade=1,
+    ))
+    db.commit()
+
+    resultado = auditar_criticas_bpa_competencia(db, "2026-11")
+    mensagens = " ".join(c["mensagem"] for c in resultado["criticas"])
+    assert "CENTRAL DE REGULAÇÃO" not in mensagens
+    assert [c for c in resultado["criticas"] if c["modulo"] == "UNIDADE"] == []
+
+
+def test_criticas_ignora_medico_solicitante_exame_lab(db: Session):
+    """Médico SOLICITANTE de exame de lab não é o executante do BPA: pedidos de
+    médicos externos (sem cadastro/CNS), lançados com o placeholder "Médico da
+    Unidade / Responsável Técnico", não podem gerar crítica de PROFISSIONAL nem
+    bloquear a exportação. Quem vai ao BPA é o RT do laboratório configurado."""
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+
+    uni = UnidadeSaude(
+        nome="UBS Centro Guapé",
+        cnes="2146479",
+        tipo_estabelecimento="02",
+        codigo_ibge="312810",
+        responsavel_tecnico_cns="700508575563459",
+        ativo=True,
+    )
+    placeholder = Medico(
+        nome="Médico da Unidade / Responsável Técnico",
+        cns="",
+        cbo_codigo="225125",
+        chs_total=0,
+        unidades_ids="",
+        ativo=True,
+    )
+    solicitante_externo = Medico(
+        nome="Dr. Externo Sem Cadastro",
+        cns="",
+        cbo_codigo="",
+        chs_total=0,
+        unidades_ids="",
+        ativo=True,
+    )
+    lab = Laboratorio(nome="Laboratório Municipal", cnes="2146479", ativo=True)
+    pac = Paciente(
+        nome="Paciente BPA Lab",
+        cpf="52998224725",
+        cns="700508575563459",
+        nascimento=date(1990, 5, 10),
+    )
+    proc = SigtapProcedimento(
+        codigo="0202010473",
+        descricao="DOSAGEM DE GLICOSE",
+        instrumento="BPA-C",
+        valor_sa=10.00,
+    )
+    db.add_all([uni, placeholder, solicitante_externo, lab, pac, proc])
+    db.commit()
+    db.refresh(lab)
+    db.refresh(pac)
+    db.refresh(proc)
+
+    for i, med in enumerate([placeholder, solicitante_externo], start=1):
+        solic = SolicitacaoMestre(
+            codigo_solicitacao=f"SOL-LAB-{i}",
+            paciente_id=pac.id,
+            unidade_saude_id=uni.id,
+            medico_id=med.id,
+            medico_solicitante=med.nome,
+            laboratorio_id=lab.id,
+            data_agendada=date(2026, 11, 10),
+            status="realizado",
+        )
+        db.add(solic)
+        db.commit()
+        db.refresh(solic)
+        db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc.id, quantidade=1))
+        db.commit()
+
+    resultado = auditar_criticas_bpa_competencia(db, "2026-11")
+
+    assert [c for c in resultado["criticas"] if c["modulo"] == "PROFISSIONAL"] == []
+    assert resultado["bloqueia_exportacao"] is False
+
+    # E os exames continuam exportados ao BPA (com o RT do lab configurado,
+    # não com o solicitante) — não é preciso excluir a produção do arquivo.
+    bpa = gerar_bpa_completo_municipio(db, "2026-11", unidade_saude_id=uni.id)
+    assert "0202010473" in bpa["conteudo_out"]
+
+
+def test_bpa_exame_lab_usa_cnes_lab_configurado(db: Session):
+    """Exames de sangue saem no CNES do laboratório executante (padrão
+    2172909 = Centro Diagnóstico, como no arquivo do sistema anterior),
+    não no CNES da PSF solicitante."""
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+
+    uni_psf = UnidadeSaude(
+        nome="ESF Cidade Nova",
+        cnes="2147084",
+        tipo_estabelecimento="02",
+        codigo_ibge="312810",
+        responsavel_tecnico_cns="700508575563459",
+        ativo=True,
+    )
+    lab = Laboratorio(nome="Laboratório Credenciado", cnes="7644892", ativo=True)
+    pac = Paciente(
+        nome="Paciente BPA Lab",
+        cpf="52998224725",
+        cns="700508575563459",
+        nascimento=date(1990, 5, 10),
+    )
+    proc = SigtapProcedimento(
+        codigo="0202010473",
+        descricao="DOSAGEM DE GLICOSE",
+        instrumento="BPA-C",
+        valor_sa=10.00,
+    )
+    db.add_all([uni_psf, lab, pac, proc])
+    db.commit()
+    db.refresh(lab)
+    db.refresh(pac)
+    db.refresh(proc)
+
+    solic = SolicitacaoMestre(
+        codigo_solicitacao="SOL-CNes-LAB",
+        paciente_id=pac.id,
+        unidade_saude_id=uni_psf.id,
+        laboratorio_id=lab.id,
+        data_agendada=date(2026, 11, 10),
+        status="realizado",
+    )
+    db.add(solic)
+    db.commit()
+    db.refresh(solic)
+    db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc.id, quantidade=2))
+    db.commit()
+
+    bpa = gerar_bpa_completo_municipio(db, "2026-11")
+    linhas_proc = [
+        l for l in bpa["conteudo_out"].splitlines()
+        if ("0202010473" in l) and l[:2] in ("02", "03")
+    ]
+    assert linhas_proc, bpa["conteudo_out"][:500]
+    assert all(l[2:9] == "2172909" for l in linhas_proc), linhas_proc
+
+
+def test_bpa_exame_lab_prefere_bpac_e_agrupa_por_idade(db: Session):
+    """Exame de lab com BPA-C permitido (instrumentos_permitidos) vai como
+    BPA-C consolidado por idade (como no arquivo do sistema anterior),
+    mesmo com instrumento principal BPA-I — sem exigir CNS do paciente."""
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+    from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
+
+    uni = UnidadeSaude(
+        nome="ESF Cidade Nova", cnes="2147084", tipo_estabelecimento="02",
+        codigo_ibge="312810", responsavel_tecnico_cns="700508575563459", ativo=True,
+    )
+    lab = Laboratorio(nome="Laboratório Credenciado", cnes="7644892", ativo=True)
+    proc = SigtapProcedimento(
+        codigo="0202010473", descricao="DOSAGEM DE GLICOSE", instrumento="BPA-I",
+        instrumentos_permitidos="BPA-C,BPA-I,RAAS", valor_sa=10.00,
+    )
+    db.add_all([uni, lab, proc])
+    db.commit()
+    db.refresh(lab)
+    db.refresh(proc)
+
+    # Pacientes SEM CNS: em BPA-C o paciente não é identificado.
+    for i, nasc in enumerate([date(1996, 1, 1), date(1986, 1, 1)], start=1):  # 30 e 40 anos em 2026-11
+        pac = Paciente(nome=f"Paciente Lab {i}", cpf=f"5299822472{i}", cns="", nascimento=nasc)
+        db.add(pac)
+        db.commit()
+        db.refresh(pac)
+        solic = SolicitacaoMestre(
+            codigo_solicitacao=f"SOL-BPAC-{i}", paciente_id=pac.id,
+            unidade_saude_id=uni.id, laboratorio_id=lab.id,
+            data_agendada=date(2026, 11, 10), status="realizado",
+        )
+        db.add(solic)
+        db.commit()
+        db.refresh(solic)
+        db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc.id, quantidade=1))
+        db.commit()
+
+    auditoria = auditar_criticas_bpa_competencia(db, "2026-11")
+    assert "sem Cartão" not in " ".join(c["mensagem"] for c in auditoria["criticas"])
+
+    bpa = gerar_bpa_completo_municipio(db, "2026-11")
+    linhas = [l for l in bpa["conteudo_out"].splitlines() if "0202010473" in l and l[:2] in ("02", "03")]
+    assert len(linhas) == 2, linhas
+    assert all(l[:2] == "02" and l[2:9] == "2172909" for l in linhas)
+    assert sorted(l[36:39] for l in linhas) == ["030", "040"]
+
+
+def test_bpa_lab_somente_bpai_permanecem_bpai_e_folha_continua(db: Session):
+    """Procedimento de lab só com BPA-I permitido (coleta) segue BPA-I; folhas
+    são sequenciais globais por bloco de CNES (02+03 do CNES, sem salto)."""
+    from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+
+    uni = UnidadeSaude(
+        nome="ESF Cidade Nova", cnes="2147084", tipo_estabelecimento="02",
+        codigo_ibge="312810", responsavel_tecnico_cns="700508575563459", ativo=True,
+    )
+    med = Medico(
+        nome="Dra. Valida", cns="700508575563459", cbo_codigo="225142",
+        chs_total=40, unidades_ids=str(uni.id), ativo=True,
+    )
+    lab = Laboratorio(nome="Laboratório Credenciado", cnes="7644892", ativo=True)
+    proc_coleta = SigtapProcedimento(
+        codigo="0202031209", descricao="COLETA DE SANGUE", instrumento="BPA-I",
+        instrumentos_permitidos="BPA-I,AIH", valor_sa=10.00,
+    )
+    proc_cons = SigtapProcedimento(
+        codigo="0301010072", descricao="CONSULTA MEDICA", instrumento="BPA-I",
+        instrumentos_permitidos="BPA-I", valor_sa=10.00,
+    )
+    pac = Paciente(
+        nome="Paciente Folha", cpf="52998224725", cns="700508575563459",
+        nascimento=date(1996, 1, 1), sexo="F",
+    )
+    db.add_all([uni, med, lab, proc_coleta, proc_cons, pac])
+    db.commit()
+    for obj in (med, lab, proc_coleta, proc_cons, pac):
+        db.refresh(obj)
+
+    solic = SolicitacaoMestre(
+        codigo_solicitacao="SOL-COLETA", paciente_id=pac.id, unidade_saude_id=uni.id,
+        laboratorio_id=lab.id, data_agendada=date(2026, 11, 10), status="realizado",
+    )
+    db.add(solic)
+    db.commit()
+    db.refresh(solic)
+    db.add(ItemSolic(solicitacao_id=solic.id, sigtap_id=proc_coleta.id, quantidade=1))
+    db.add(ProducaoAmbulatorial(
+        unidade_saude_id=uni.id, medico_id=med.id, procedimento_id=proc_cons.id,
+        procedimento_codigo=proc_cons.codigo, procedimento_nome=proc_cons.descricao,
+        cbo_codigo=med.cbo_codigo, competencia="202611",
+        data_atendimento=date(2026, 11, 10), instrumento_registro="BPA-I",
+        quantidade=1, paciente_id=pac.id, paciente_nome=pac.nome,
+        paciente_cns=pac.cns, paciente_data_nascimento=pac.nascimento,
+    ))
+    db.commit()
+
+    bpa = gerar_bpa_completo_municipio(db, "2026-11")
+    linhas = bpa["conteudo_out"].splitlines()[1:]
+    l_coleta = [l for l in linhas if "0202031209" in l]
+    l_consulta = [l for l in linhas if "0301010072" in l]
+    assert len(l_coleta) == 1 and l_coleta[0][:2] == "03" and l_coleta[0][2:9] == "2172909"
+    assert len(l_consulta) == 1 and l_consulta[0][:2] == "03" and l_consulta[0][2:9] == "2147084"
+    # Bloco CNES 2147084 (consulta) vem antes do bloco 2172909 (coleta);
+    # folha contínua: consulta é folha 001 linha 01, coleta logo em seguida.
+    assert linhas.index(l_consulta[0]) < linhas.index(l_coleta[0])
+    assert l_consulta[0][44:47] == "001" and l_consulta[0][47:49] == "01"
+    assert l_coleta[0][44:47] == "001" and l_coleta[0][47:49] == "02"
+
+
 def test_criticas_profissional_cns_cbo_chs(db: Session):
     """Testa profissional sem CNS, com CNS inválido no módulo 11, sem CBO e com CHS zerada."""
     uni = UnidadeSaude(

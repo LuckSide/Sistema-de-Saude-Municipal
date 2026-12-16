@@ -70,6 +70,7 @@ class SettingsOut(BaseModel):
     cnes_tfd_padrao: str = "2147092"
     cns_responsavel_tfd: str = "703403201915616"
     cbo_responsavel_tfd: str = "225142"
+    cnes_lab_padrao: str = "2172909"
     cns_responsavel_lab: str = "700508575563459"
     cbo_responsavel_lab: str = "223415"
 
@@ -91,6 +92,7 @@ class SettingsIn(BaseModel):
     cnes_tfd_padrao: str = Field(default="2147092", max_length=7)
     cns_responsavel_tfd: str = Field(default="703403201915616", max_length=15)
     cbo_responsavel_tfd: str = Field(default="225142", max_length=6)
+    cnes_lab_padrao: str = Field(default="2172909", max_length=7)
     cns_responsavel_lab: str = Field(default="700508575563459", max_length=15)
     cbo_responsavel_lab: str = Field(default="223415", max_length=6)
 
@@ -123,6 +125,7 @@ def to_out(s: SystemSettings) -> SettingsOut:
         cnes_tfd_padrao=getattr(s, "cnes_tfd_padrao", None) or "2147092",
         cns_responsavel_tfd=getattr(s, "cns_responsavel_tfd", None) or "703403201915616",
         cbo_responsavel_tfd=getattr(s, "cbo_responsavel_tfd", None) or "225142",
+        cnes_lab_padrao=getattr(s, "cnes_lab_padrao", None) or "2172909",
         cns_responsavel_lab=getattr(s, "cns_responsavel_lab", None) or "700508575563459",
         cbo_responsavel_lab=getattr(s, "cbo_responsavel_lab", None) or "223415",
     )
@@ -180,6 +183,7 @@ def salvar_settings(
         s.cnes_tfd_padrao = so_nums(data.cnes_tfd_padrao)[:7] or "2147092"
         s.cns_responsavel_tfd = so_nums(data.cns_responsavel_tfd)[:15] or "703403201915616"
         s.cbo_responsavel_tfd = so_nums(data.cbo_responsavel_tfd)[:6] or "225142"
+        s.cnes_lab_padrao = so_nums(data.cnes_lab_padrao)[:7] or "2172909"
         s.cns_responsavel_lab = so_nums(data.cns_responsavel_lab)[:15] or "700508575563459"
         s.cbo_responsavel_lab = so_nums(data.cbo_responsavel_lab)[:6] or "223415"
 

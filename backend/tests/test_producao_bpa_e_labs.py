@@ -487,9 +487,14 @@ def test_producao_validacoes_bpa_e_exportacao_out(ctx):
     linhas = bpa["conteudo_out"].splitlines()
     regs_02 = [ln for ln in linhas if ln.startswith("02")]
     regs_03 = [ln for ln in linhas if ln.startswith("03")]
-    assert len(regs_02) == 1
-    assert regs_02[0][36:39] == "055"  # idade BPA-C exportada corretamente
-    assert len(regs_03) >= 2
+    # O mesmo procedimento foi lançado em BPA-I (passo 2) e BPA-C (passo 6):
+    # pela Portaria 1.362/2013 a geração consolida tudo em BPA-C, agrupado
+    # por idade (36 = idade calculada do paciente do BPA-I; 55 = informada).
+    assert len(regs_02) == 2
+    assert sorted(r[36:39] for r in regs_02) == ["036", "055"]
+    # Só resta em BPA-I a consulta do passo 6 (o BPA-I do procedimento
+    # misto foi consolidado em BPA-C acima).
+    assert len(regs_03) == 1
     assert all(len(r) == 351 for r in regs_03)
 
 
