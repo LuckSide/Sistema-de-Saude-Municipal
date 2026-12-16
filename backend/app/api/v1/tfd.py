@@ -3419,7 +3419,7 @@ def listar_exames(
     meus: bool = Query(default=False),
     ordenacao: str = Query(default="prioridade", pattern="^(prioridade|cronologica)$"),
     page: int = Query(default=1, ge=1),
-    limit: int = Query(default=100, ge=1, le=1000),
+    limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
     ator: User = Depends(need_any_perm("tfd_exames", "tfd_medico", "tfd_fila_lancamento", "tfd_agenda", "tfd")),
 ):
