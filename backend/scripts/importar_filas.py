@@ -27,6 +27,7 @@ from sqlmodel import Session, select  # noqa: E402
 
 from app.db.session import engine, init_db  # noqa: E402
 from app.models.tfd import Especialidade, ExameFila, Paciente, ProcedimentoCatalogo, TipoFila  # noqa: E402
+from app.services.importacao_filas import pode_aplicar_status_tfd  # noqa: E402
 
 
 def so_digitos(s: str) -> str:
@@ -291,7 +292,9 @@ def main() -> int:
 
                 if ja:
                     mudou = False
-                    if ja.status != status:
+                    # Nunca regride o andamento: o CSV é uma foto antiga do
+                    # Vivver e não conhece agendamentos/atendimentos feitos aqui.
+                    if pode_aplicar_status_tfd(ja, status):
                         ja.status = status
                         mudou = True
                     # Atualiza prioridade P1 / Médico ESF se o registro existente for rotina

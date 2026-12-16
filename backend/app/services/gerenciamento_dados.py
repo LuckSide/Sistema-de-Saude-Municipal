@@ -41,6 +41,7 @@ from app.models.lab_fase6 import (
     LabFPOItem,
     LabLoteItem,
     LabLoteLiberacao,
+    LabVagaFila,
     Laboratorio,
     LabOrcamentoMensal,
     LabResultadoArquivo,
@@ -763,15 +764,32 @@ def diagnosticar_laboratorio(db: Session) -> Tuple[List[Dict[str, Any]], List[Di
                     "descricao": f"Fila PSF ID {f.id} está marcada como 'agendado', mas não possui solicitação mestre ativa vinculada.",
                 })
 
-    # 5. Divergência na Contagem de Vagas Ocupadas (lab_vagas)
+    # 5. Divergência na Contagem de Vagas Ocupadas (lab_vagas / lab_vagas_fila)
+    #
+    # Só "cancelado" e "desativado" liberam a vaga; os demais status
+    # (agendado, coletado, realizado, aguardando_conferencia,
+    # em_revisao_secretaria) continuam ocupando. Contar "tudo que não é
+    # cancelado" acusava erro falso em solicitações desativadas.
+    #
+    # Quando o dia tem cota por fila (lab_vagas_fila), ela é a fonte de
+    # verdade da ocupação: o agregado legado de VagaLab não é mantido nesses
+    # dias (a tela usa o maior valor entre banco e real), então comparar o
+    # agregado acusava divergência em todos os dias liberados por fila.
     if "lab_vagas" in tabs and "lab_solic_mestre" in tabs:
-        vagas = list(db.exec(select(VagaLab)).all())
-        for v in vagas:
+        cond_ocupa = ~SolicitacaoMestre.status.in_(("cancelado", "desativado"))
+        cotas_fila: dict[tuple[int, object], list] = {}
+        if "lab_vagas_fila" in tabs:
+            for vf in db.exec(select(LabVagaFila)).all():
+                cotas_fila.setdefault((vf.laboratorio_id, vf.data), []).append(vf)
+
+        for v in db.exec(select(VagaLab)).all():
+            if (v.laboratorio_id, v.data) in cotas_fila:
+                continue
             real_count = db.execute(
                 select(func.count(SolicitacaoMestre.id))
                 .where(SolicitacaoMestre.laboratorio_id == v.laboratorio_id)
                 .where(SolicitacaoMestre.data_agendada == v.data)
-                .where(SolicitacaoMestre.status != "cancelado")
+                .where(cond_ocupa)
             ).scalar() or 0
 
             if v.vagas_ocupadas != real_count:
@@ -787,6 +805,38 @@ def diagnosticar_laboratorio(db: Session) -> Tuple[List[Dict[str, Any]], List[Di
                     "diferenca": v.vagas_ocupadas - real_count,
                     "descricao": f"Vaga ID {v.id} (Data {v.data}): contagem de ocupadas no banco ({v.vagas_ocupadas}) diverge do total real de agendamentos ativos ({real_count}).",
                 })
+
+        # Confere a ocupação de cada cota por fila (fonte de verdade do dia).
+        for (lab_id, dia), rows in cotas_fila.items():
+            for vf in rows:
+                real_tipo = db.execute(
+                    select(func.count(SolicitacaoMestre.id))
+                    .join(FilaPsf, FilaPsf.id == SolicitacaoMestre.origem_fila_id)
+                    .where(SolicitacaoMestre.laboratorio_id == lab_id)
+                    .where(SolicitacaoMestre.data_agendada == dia)
+                    .where(cond_ocupa)
+                    .where(FilaPsf.fila_id == vf.tipo_fila_id)
+                ).scalar() or 0
+                if vf.vagas_ocupadas != real_tipo:
+                    nome_tipo = vf.tipo_fila_nome or f"Tipo {vf.tipo_fila_id}"
+                    inconsistencias.append({
+                        "tipo": "divergencia_contagem_vagas_fila",
+                        "dominio": "laboratorio",
+                        "vaga_fila_id": vf.id,
+                        "laboratorio_id": lab_id,
+                        "data": str(dia),
+                        "tipo_fila_id": vf.tipo_fila_id,
+                        "tipo_fila_nome": vf.tipo_fila_nome,
+                        "vagas_totais": vf.vagas_totais,
+                        "vagas_ocupadas_banco": vf.vagas_ocupadas,
+                        "vagas_ocupadas_real": real_tipo,
+                        "diferenca": vf.vagas_ocupadas - real_tipo,
+                        "descricao": (
+                            f"Cota da fila '{nome_tipo}' (Lab {lab_id}, {dia}): "
+                            f"ocupadas no banco ({vf.vagas_ocupadas}) diverge do "
+                            f"total real de agendamentos ativos ({real_tipo})."
+                        ),
+                    })
 
     return duplicidades, inconsistencias
 
@@ -1228,6 +1278,11 @@ _METADADOS_CORRECAO: Dict[str, Tuple[str, str, Optional[str]]] = {
         "Atualiza vagas_ocupadas no banco com o número real de agendamentos ativos naquela data.",
         None,
     ),
+    "divergencia_contagem_vagas_fila": (
+        "Sincronizar contagem da fila",
+        "Atualiza vagas_ocupadas da cota da fila com o número real de agendamentos ativos naquela data.",
+        None,
+    ),
     # Viagens
     "paciente_duplicado_mesma_viagem": (
         "Remover alocação duplicada",
@@ -1336,6 +1391,7 @@ def _gerar_chave_unica_item(item: Dict[str, Any]) -> str:
         "sigtap_id",
         "fila_id",
         "vaga_id",
+        "vaga_fila_id",
         "viagem_id",
         "viagem_paciente_id",
         "viagem_fila_id",
@@ -4393,13 +4449,37 @@ def _resolver_item_interno(
             select(func.count(SolicitacaoMestre.id))
             .where(SolicitacaoMestre.laboratorio_id == vaga.laboratorio_id)
             .where(SolicitacaoMestre.data_agendada == vaga.data)
-            .where(SolicitacaoMestre.status != "cancelado")
+            .where(~SolicitacaoMestre.status.in_(("cancelado", "desativado")))
         ).scalar() or 0
         vaga.vagas_ocupadas = int(real_count)
         db.add(vaga)
         db.flush()
         return _ok(
             f"Vaga #{vaga.id} ({vaga.data}) sincronizada: {anterior} → {real_count} ocupada(s).",
+            1,
+        )
+
+    if tipo == "divergencia_contagem_vagas_fila":
+        vaga_fila_id = dados.get("vaga_fila_id") or dados.get("id")
+        if not vaga_fila_id:
+            return _erro("vaga_fila_id não informado.")
+        vf = db.get(LabVagaFila, int(vaga_fila_id))
+        if not vf:
+            return _ok(f"Cota de fila #{vaga_fila_id} não encontrada.", 0)
+        anterior = vf.vagas_ocupadas
+        real_tipo = db.execute(
+            select(func.count(SolicitacaoMestre.id))
+            .join(FilaPsf, FilaPsf.id == SolicitacaoMestre.origem_fila_id)
+            .where(SolicitacaoMestre.laboratorio_id == vf.laboratorio_id)
+            .where(SolicitacaoMestre.data_agendada == vf.data)
+            .where(~SolicitacaoMestre.status.in_(("cancelado", "desativado")))
+            .where(FilaPsf.fila_id == vf.tipo_fila_id)
+        ).scalar() or 0
+        vf.vagas_ocupadas = int(real_tipo)
+        db.add(vf)
+        db.flush()
+        return _ok(
+            f"Cota da fila #{vf.id} ({vf.data}): {anterior} → {real_tipo} ocupada(s).",
             1,
         )
 

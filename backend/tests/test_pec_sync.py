@@ -351,6 +351,9 @@ def test_sincronizacao_nao_importa_obito_mudanca_inativo_e_outra_cidade(sqlite_s
     assert classificar_situacao_pec({"st_mudanca": 1}, "Guapé")[0] == "mudanca_municipio"
     assert classificar_situacao_pec({"st_fora_area": 1}, "Guapé")[0] == "mudanca_municipio"
     assert classificar_situacao_pec({"no_municipio_raw": "Boa Esperança"}, "Guapé")[0] == "mudanca_municipio"
+    # PEC 5+: vínculo encerrado por mudança de território e nenhum vínculo novo.
+    assert classificar_situacao_pec({"st_saida_territorio_pec": "1"}, "Guapé")[0] == "mudanca_municipio"
+    assert classificar_situacao_pec({"st_saida_territorio_pec": ""}, "Guapé")[0] == "ativo"
     # Registro unificado no PEC é duplicata secundária: o master define a situação.
     assert classificar_situacao_pec(
         {"st_fora_area": 1, "st_unificado_pec": 1}, "Guapé"

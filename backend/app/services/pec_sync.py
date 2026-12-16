@@ -387,6 +387,7 @@ def classificar_situacao_pec(row_map: dict, municipio_sede: str = "Guapé") -> t
             "st_mudanca_municipio",
             "st_mudanca",
             "st_mudanca_fci",
+            "st_saida_territorio_pec",
             "st_fora_area_pec",
             "st_fora_area",
         )
@@ -1118,6 +1119,25 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
     if "nu_micro_area" in c_cols:
         micro_exprs.append("c.nu_micro_area")
     sel_micro_area = f"COALESCE({', '.join(micro_exprs)}, '')" if micro_exprs else "''"
+    # Saída do cadastro por mudança de território (PEC 5+): o vínculo vigente
+    # é encerrado com st_saida_cadastro_territorio = 1 e nenhum vínculo novo
+    # (saída = 0) é criado. É o "Mudança de território" mostrado no PEC e não
+    # pode continuar passando como ativo.
+    if "st_saida_cadastro_territorio" in vinc_cols:
+        sel_saida_territorio = (
+            "CASE WHEN EXISTS ("
+            "SELECT 1 FROM tb_cidadao_vinculacao_equipe ve_s "
+            "WHERE ve_s.co_cidadao = c.co_seq_cidadao "
+            "AND COALESCE(ve_s.st_saida_cadastro_territorio, 0) = 1"
+            ") AND NOT EXISTS ("
+            "SELECT 1 FROM tb_cidadao_vinculacao_equipe ve_a "
+            "WHERE ve_a.co_cidadao = c.co_seq_cidadao "
+            "AND COALESCE(ve_a.st_saida_cadastro_territorio, 0) = 0"
+            ") THEN '1' ELSE '' END AS st_saida_territorio_pec"
+        )
+    else:
+        sel_saida_territorio = "'' AS st_saida_territorio_pec"
+
     sel_tem_vinculo = "CASE WHEN v.co_cidadao IS NOT NULL THEN 1 ELSE 0 END AS tem_vinculo_v" if tabela_v else "0 AS tem_vinculo_v"
 
     # Unidade/equipe: cadastro individual vigente -> cadastro domiciliar
@@ -1183,6 +1203,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
                 {sel_st_vivo},
                 {sel_dt_obito},
                 {sel_mudanca},
+                {sel_saida_territorio},
                 {sel_fora_area},
                 {sel_ficha_inativa},
                 {sel_co_saida},

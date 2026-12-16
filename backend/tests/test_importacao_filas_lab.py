@@ -325,6 +325,55 @@ def test_fila_nao_lab_continua_em_tfd_exames_fila(db_session: Session):
     assert len(db_session.exec(select(SolicitacaoMestre)).all()) == 0
 
 
+def test_reimportacao_nao_devolve_pedido_tfd_agendado_para_fila(db_session: Session):
+    """Reimportar a fila não pode devolver para 'aguardando' um pedido já
+    agendado no sistema (o arquivo de origem é uma foto antiga do Vivver).
+
+    Regressão real: pedidos agendados na agenda voltavam à fila de espera
+    mantendo data/hora, porque o importador sobrescrevia o status pelo do
+    arquivo de origem.
+    """
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <exames>
+      <exame>
+        <nome>MARILENE ROCHA FORNERO SOARES</nome>
+        <tipo_fila>ULTRASSONOGRAFIA</tipo_fila>
+        <data_pedido>20/08/2026</data_pedido>
+        <codigo_procedimento>0205020054</codigo_procedimento>
+        <nome_procedimento>ULTRASSONOGRAFIA DE APARELHO URINARIO</nome_procedimento>
+      </exame>
+    </exames>
+    """.encode("utf-8")
+
+    linhas = ler_xml(xml)
+    assert processar_linhas(linhas, db_session)["exames_novos"] == 1
+    ex = db_session.exec(select(ExameFila)).first()
+    assert ex is not None
+    assert ex.status == "aguardando"
+
+    # Agendado no sistema novo (data/hora definidas pela agenda)
+    ex.status = "agendado"
+    ex.data_agendada = FUTURO_DATE
+    ex.hora_agendada = "08:00"
+    db_session.add(ex)
+    db_session.commit()
+
+    res = processar_linhas(linhas, db_session)
+    db_session.refresh(ex)
+    assert res["status_preservados"] == 1
+    assert ex.status == "agendado"
+    assert ex.data_agendada == FUTURO_DATE
+    assert ex.hora_agendada == "08:00"
+
+    # Desfecho já registrado também não é desfeito pela reimportação
+    ex.status = "realizado"
+    db_session.add(ex)
+    db_session.commit()
+    processar_linhas(linhas, db_session)
+    db_session.refresh(ex)
+    assert ex.status == "realizado"
+
+
 def test_vinculo_pec_prioritario_sem_duplicar_e_aviso_novos_pacientes(db_session: Session):
     # 1. Seed de pacientes vindos do PEC + stub legado com mesmo nome + colisão de prontuário
     pec_maria = Paciente(

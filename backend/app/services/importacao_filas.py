@@ -517,6 +517,47 @@ def prioridade_de(raw: str) -> str:
     return "rotina"
 
 
+# Ordem de andamento de um pedido da fila TFD. O arquivo de origem (Vivver /
+# e-SUS) é uma foto antiga e não conhece o que já foi feito no sistema novo
+# (agendamento, recepção, desfecho). Reimportar a fila não pode, portanto,
+# devolver o pedido para "aguardando" — era isso que fazia pedidos já
+# agendados reaparecerem na fila de espera, com data/hora preservadas.
+TFD_STATUS_RANK = {
+    "": 0,
+    "aguardando": 0,
+    "na_fila": 0,
+    "pendente": 0,
+    "agendado": 1,
+    "recepcionado": 2,
+    "realizado": 3,
+    "faltou": 3,
+    "desistiu": 3,
+    "cancelado": 3,
+}
+
+
+def pode_aplicar_status_tfd(existente, novo_status: str) -> bool:
+    """Diz se o status vindo do arquivo pode substituir o do pedido existente.
+
+    Só avança o andamento: nunca regride e nunca reabre pedido com desfecho
+    (realizado/faltou/desistiu/cancelado) nem pedido que já tem data ou hora
+    de agendamento registrada no sistema.
+    """
+    atual = (getattr(existente, "status", "") or "").strip().lower()
+    novo = (novo_status or "").strip().lower()
+    if atual == novo:
+        return False
+    rank_atual = TFD_STATUS_RANK.get(atual, 0)
+    if rank_atual >= 3:
+        return False
+    if novo in ("aguardando", "na_fila", "pendente") and (
+        getattr(existente, "data_agendada", None)
+        or (getattr(existente, "hora_agendada", "") or "").strip()
+    ):
+        return False
+    return TFD_STATUS_RANK.get(novo, 0) >= rank_atual
+
+
 def _prioridade_paciente_import(p: Paciente, limpar_cpf_fn, limpar_cns_fn) -> tuple:
     sit = (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower()
     return (
@@ -667,6 +708,7 @@ def processar_linhas(
     pacientes_novos = exames_novos = atualizados = duplicados = ignoradas = 0
     itens_lab_novos = sigtap_criados = 0
     pedidos_fila_ativa = pedidos_historico_prontuario = pedidos_historico_cancelados = 0
+    status_preservados = 0
     pacientes_sincronizados_pec = pacientes_criados_sem_pec = pacientes_nao_encontrados_ignorados = 0
     ids_vinculados_pec: set[int] = set()
     ids_vinculados_locais: set[int] = set()
@@ -1584,9 +1626,11 @@ def processar_linhas(
 
             if ja:
                 houve_alt = False
-                if ja.status != status:
+                if pode_aplicar_status_tfd(ja, status):
                     ja.status = status
                     houve_alt = True
+                elif (ja.status or "").strip().lower() != (status or "").strip().lower():
+                    status_preservados += 1
                 if dt_agend_lin and not ja.data_agendada:
                     ja.data_agendada = dt_agend_lin
                     houve_alt = True
@@ -2032,6 +2076,7 @@ def processar_linhas(
         "pedidos_fila_ativa": pedidos_fila_ativa,
         "pedidos_historico_prontuario": pedidos_historico_prontuario,
         "pedidos_historico_cancelados": pedidos_historico_cancelados,
+        "status_preservados": status_preservados,
         "catalogo": {"tipos_novos": n_tipos, "especialidades_novas": n_esps, "procedimentos_novos": n_procs},
         "erros": erros,
     }

@@ -655,6 +655,23 @@ def test_construir_query_pec_inclui_no_acs_pec():
     assert "tb_fat_cidadao_territorio" in sql2
     assert "tb_fat_visita_domiciliar" in sql2
 
+    # Mudança de território (PEC 5+): vínculo encerrado sem vínculo novo.
+    cols_pec_terr = dict(cols_pec)
+    cols_pec_terr["tb_cidadao_vinculacao_equipe"] = {
+        "co_seq_cidadao_vinculacao_eqp",
+        "co_cidadao",
+        "nu_ine",
+        "nu_cnes",
+        "st_saida_cadastro_territorio",
+        "dt_atualizacao_cadastro",
+    }
+    sql_terr = _construir_query_pec(cols_pec_terr)
+    assert "st_saida_territorio_pec" in sql_terr
+    assert "st_saida_cadastro_territorio" in sql_terr
+    assert "NOT EXISTS" in sql_terr
+    # Sem a coluna no PEC, a expressão vira vazio (não quebra a query).
+    assert "'' AS st_saida_territorio_pec" in _construir_query_pec(cols_pec)
+
     cols_pec_cnf = {
         "tb_cidadao": cols_pec["tb_cidadao"],
         "tb_cidadao_nucleo_familiar": {"co_seq_cidadao_nucleo_familiar", "co_cidadao", "co_familia", "nu_cns_profissional", "nu_cbo2002", "st_responsavel"},

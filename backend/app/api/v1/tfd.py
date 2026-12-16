@@ -4982,6 +4982,15 @@ def atualizar_exames_lote(
             obj.destino = data.destino
         if data.data_agendada is not None and data.status == "" and obj.status in ("aguardando",):
             obj.status = "agendado"
+        elif (obj.status or "").strip().lower() in ("aguardando", "na_fila", "pendente") and obj.data_agendada:
+            # Pedido devolvido à fila (status de espera) não mantém data/hora
+            # de agendamento: seria um agendamento fantasma — o pedido
+            # apareceria na fila e na agenda ao mesmo tempo.
+            obj.data_agendada = None
+            obj.hora_agendada = ""
+            obj.recepcionado_em = None
+            obj.recepcionado_por = ""
+            obj.status_anterior = ""
         if data.prioridade:
             obj.prioridade = data.prioridade
             obj.justificativa_prioridade = justificativa

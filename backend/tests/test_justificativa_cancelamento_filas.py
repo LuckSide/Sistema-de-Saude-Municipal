@@ -324,6 +324,39 @@ def test_cancelamento_status_agendamento_exige_e_persiste_motivo(session: Sessio
     assert _audit(session, "EXAM_CANCEL", 102)
 
 
+def test_lote_status_aguardando_devolve_a_fila_sem_data_fantasma(session: Session):
+    """Voltar pedidos agendados para "aguardando" em lote limpa data/hora.
+
+    Sem isso o pedido ficava em "aguardando" mantendo o agendamento, aparecendo
+    ao mesmo tempo na fila de espera e na agenda.
+    """
+    client = _client(session)
+    session.add(
+        ExameFila(
+            id=120,
+            paciente_id=1,
+            exame="ULTRASSONOGRAFIA DE APARELHO URINARIO",
+            status="agendado",
+            data_pedido=date(2026, 8, 20),
+            data_agendada=date(2026, 12, 2),
+            hora_agendada="08:00",
+            ativo=True,
+        )
+    )
+    session.commit()
+
+    r = client.put(
+        "/api/tfd/exames/lote",
+        json={"ids": [120], "status": "aguardando"},
+    )
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    salvo = session.get(ExameFila, 120)
+    assert salvo.status == "aguardando"
+    assert salvo.data_agendada is None
+    assert salvo.hora_agendada == ""
+
+
 def test_atualizacao_em_lote_pela_fila_exige_e_persiste_motivo(session: Session):
     """O "Alterar status em lote" da fila usa PUT /exames/lote.
 

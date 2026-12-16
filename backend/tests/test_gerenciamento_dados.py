@@ -51,6 +51,7 @@ from app.models.lab_fase6 import (
     LabFPOItem,
     LabLoteItem,
     LabLoteLiberacao,
+    LabVagaFila,
     Laboratorio,
     LabResultadoArquivo,
     SolicitacaoMestre,
@@ -88,6 +89,7 @@ from app.schemas.gerenciamento_dados import (
     LimpezaMassaExecutarResponse,
     LimpezaMassaPreviewRequest,
     LimpezaMassaPreviewResponse,
+    ResolverInconsistenciaItem,
     ResumoDiagnostico,
     UnificarRegistrosRequest,
     UnificarRegistrosResponse,
@@ -95,6 +97,7 @@ from app.schemas.gerenciamento_dados import (
 
 # Serviços
 from app.services.gerenciamento_dados import (
+    _resolver_item_interno,
     diagnosticar_cadastros,
     diagnosticar_dados,
     diagnosticar_filas,
@@ -405,6 +408,90 @@ def test_t1_8_laboratorio_pedidos_orfaos_sem_itens(db: Session):
 
     assert len(incs_sem_itens) == 1
     assert incs_sem_itens[0]["id"] == m_orfao.id
+
+
+def test_divergencia_contagem_vagas_ignora_desativado_e_respeita_cota_fila(db: Session):
+    """Contagem de vagas não pode acusar erro falso.
+
+    - Solicitação "desativado" não ocupa vaga (só cancelado/desativado liberam).
+    - Dia com cota por fila (lab_vagas_fila) é validado pela cota da fila;
+      o agregado legado de VagaLab não é mantido nesses dias.
+    """
+    lab = Laboratorio(nome="LAB CONTAGEM VAGAS", ativo=True)
+    pac = Paciente(nome="PACIENTE CONTAGEM VAGAS", cpf="11111111117")
+    tipo = TipoFila(nome="EX. LAB. CONTAGEM", tipo_fila="EXAME_LABORATORIAL", ativo=True)
+    db.add_all([lab, pac, tipo])
+    db.commit()
+
+    # Dia sem cota por fila: 10 ativos + 1 desativado + 1 cancelado.
+    dia = date(2026, 12, 17)
+    db.add(VagaLab(laboratorio_id=lab.id, data=dia, vagas_totais=10, vagas_ocupadas=10))
+    for _ in range(10):
+        db.add(SolicitacaoMestre(
+            paciente_id=pac.id, laboratorio_id=lab.id, data_agendada=dia, status="agendado"
+        ))
+    db.add(SolicitacaoMestre(
+        paciente_id=pac.id, laboratorio_id=lab.id, data_agendada=dia, status="desativado"
+    ))
+    db.add(SolicitacaoMestre(
+        paciente_id=pac.id, laboratorio_id=lab.id, data_agendada=dia, status="cancelado"
+    ))
+    db.commit()
+
+    _, incs = diagnosticar_laboratorio(db)
+    assert [i for i in incs if i["tipo"] == "divergencia_contagem_vagas"] == []
+
+    # Dia com cota por fila: agregado legado 0, cota da fila correta (3).
+    dia2 = date(2026, 12, 18)
+    db.add(VagaLab(
+        laboratorio_id=lab.id, data=dia2, vagas_totais=10, vagas_ocupadas=0,
+        vagas_diretas_totais=10, vagas_fila_totais=0,
+    ))
+    vf = LabVagaFila(
+        laboratorio_id=lab.id, tipo_fila_id=tipo.id, tipo_fila_nome=tipo.nome,
+        data=dia2, vagas_totais=5, vagas_ocupadas=3,
+    )
+    db.add(vf)
+    for _ in range(3):
+        fila = FilaPsf(
+            paciente_id=pac.id, data_solicitacao=dia2, status="agendado", fila_id=tipo.id
+        )
+        db.add(fila)
+        db.flush()
+        db.add(SolicitacaoMestre(
+            paciente_id=pac.id, laboratorio_id=lab.id, data_agendada=dia2,
+            status="agendado", origem_fila_id=fila.id,
+        ))
+    db.commit()
+
+    _, incs2 = diagnosticar_laboratorio(db)
+    assert [i for i in incs2 if i["tipo"] == "divergencia_contagem_vagas"] == []
+    assert [i for i in incs2 if i["tipo"] == "divergencia_contagem_vagas_fila"] == []
+
+    # Cota da fila errada: acusa e a correção sincroniza com o real.
+    vf.vagas_ocupadas = 5
+    db.add(vf)
+    db.commit()
+    _, incs3 = diagnosticar_laboratorio(db)
+    erros = [i for i in incs3 if i["tipo"] == "divergencia_contagem_vagas_fila"]
+    assert len(erros) == 1
+    assert erros[0]["vaga_fila_id"] == vf.id
+    assert erros[0]["vagas_ocupadas_real"] == 3
+
+    res = _resolver_item_interno(
+        db,
+        ResolverInconsistenciaItem(
+            tipo="divergencia_contagem_vagas_fila",
+            dominio="laboratorio",
+            dados=erros[0],
+        ),
+        user=None,
+        client_ip="",
+        user_agent="",
+    )
+    assert res.sucesso is True
+    db.refresh(vf)
+    assert vf.vagas_ocupadas == 3
 
 
 def test_t1_9_viagens_inconsistencias_alocacoes_e_fila(db: Session):
