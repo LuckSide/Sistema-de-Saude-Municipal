@@ -1863,7 +1863,14 @@ export type ProcedimentoCat = {
   codigo_faturamento_sigtap?: string;
   ativo: boolean;
 };
-export type EspecialidadeCat = { id: number; codigo_cbo: string; nome: string; ativo: boolean };
+export type EspecialidadeCat = {
+  id: number;
+  codigo_cbo: string;
+  nome: string;
+  ativo: boolean;
+  /** Profissional com fila própria mesmo compartilhando o CBO (ex.: Neuropediatra x Pediatra). */
+  tipo_profissional_distinto?: boolean;
+};
 
 export const tfdTipos = (params?: { q?: string; tipo_fila?: string; ativos?: boolean; page?: number; limit?: number }) =>
   api.get<Pagina<TipoFila> | TipoFila[]>("/api/tfd/tipos", { params }).then((r) => r.data);
@@ -2341,7 +2348,16 @@ export interface ItemAgendadoRelatorio {
   hora_agendada: string;
   exame: string;
   tipo_fila: string;
+  fila_id?: number | null;
+  codigo_procedimento?: string;
+  codigo_especialidade?: string;
+  nome_especialidade?: string;
   especialidade: string;
+  justificativa?: string;
+  destino?: string;
+  observacoes?: string;
+  cid_codigo?: string;
+  cid_descricao?: string;
   unidade_saude_id?: number | null;
   unidade_nome: string;
   medico_id?: number | null;

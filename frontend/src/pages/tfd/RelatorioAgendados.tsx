@@ -1,19 +1,23 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Calendar,
   CheckCircle2,
   Clock,
+  Pencil,
   Printer,
   RefreshCw,
   UserCheck,
   UserX,
+  X,
   XCircle,
 } from "lucide-react";
 import {
   fetchMedicos,
   fetchUnidadesSaude,
+  tfdAtualizarExame,
   tfdCatalogoExames,
+  tfdExameDetalhe,
   tfdMarcarPedidoFisicoRecebido,
   tfdRelatorioAgendados,
   tfdTipos,
@@ -29,6 +33,8 @@ import { useAuth } from "../../hooks/useAuth";
 import { Button, Card, Input, Label } from "../../components/ui/primitives";
 import { Combobox } from "../../components/ui/combobox";
 import ExportarExcel from "../../components/ExportarExcel";
+import { printDocumentIsolated } from "../../utils/printDocument";
+import { acoesEfetivas, concedida, type Acao } from "../../permissoes";
 
 function hojeISO(): string {
   return new Date().toISOString().slice(0, 10);
@@ -76,6 +82,167 @@ export default function RelatorioAgendados() {
   const ehTfd =
     !!user?.is_superuser ||
     (user?.telas ?? []).some((t) => t === "tfd" || t.startsWith("tfd_"));
+
+  // Editar pedido lançado (corrigir lançamento do PSF): apenas profissional
+  // TFD, espelhando _exigir_perm_editar_exame_tfd do backend
+  // (PUT /api/tfd/exames/{id}): superuser, ou tfd_exames+editar, ou
+  // gerenciar lançamentos de terceiros com tfd_exames/tfd_fila_lancamento.
+  const podeEditarPedido = !!user && (
+    !!user.is_superuser ||
+    (concedida(user.telas ?? [], "tfd_exames") &&
+      acoesEfetivas((user.acoes ?? {}) as Record<string, Acao[]>, "tfd_exames").includes("editar")) ||
+    (!!user.gerenciar_lancamentos_terceiros &&
+      (concedida(user.telas ?? [], "tfd_exames") || concedida(user.telas ?? [], "tfd_fila_lancamento")))
+  );
+
+  const printRef = useRef<HTMLDivElement>(null);
+  const [okMsg, setOkMsg] = useState("");
+  const [editando, setEditando] = useState<ItemAgendadoRelatorio | null>(null);
+  const [editForm, setEditForm] = useState<Record<string, string>>({});
+  const [editErro, setEditErro] = useState("");
+  const [salvandoEdicao, setSalvandoEdicao] = useState(false);
+
+  async function abrirEdicao(it: ItemAgendadoRelatorio) {
+    setEditErro("");
+    setOkMsg("");
+    setEditando(it);
+    // Pré-preenche com o item da listagem e completa com o detalhe do pedido.
+    setEditForm({
+      paciente_id: String(it.paciente_id),
+      exame: it.exame || "",
+      codigo_procedimento: it.codigo_procedimento || "",
+      tipo_fila: it.tipo_fila || "",
+      especialidade: it.especialidade || "",
+      nome_especialidade: it.nome_especialidade || it.especialidade || "",
+      codigo_especialidade: it.codigo_especialidade || "",
+      justificativa: it.justificativa || "",
+      data_pedido: (it.data_pedido || "").slice(0, 10),
+      data_agendada: (it.data_agendada || "").slice(0, 10),
+      hora_agendada: it.hora_agendada || "",
+      medico_id: it.medico_id ? String(it.medico_id) : "",
+      medico_nome: it.medico_id ? "" : it.medico_nome || "",
+      unidade_saude_id: it.unidade_saude_id ? String(it.unidade_saude_id) : "",
+      destino: it.destino || "",
+      observacoes: it.observacoes || "",
+      prioridade: it.prioridade || "rotina",
+      status: it.status || "aguardando",
+    });
+    try {
+      const d = await tfdExameDetalhe(it.id);
+      setEditForm({
+        paciente_id: String(d.paciente_id),
+        exame: d.exame || "",
+        codigo_procedimento: (d as { codigo_procedimento?: string }).codigo_procedimento || "",
+        tipo_fila: d.tipo_fila || "",
+        especialidade: d.especialidade || "",
+        nome_especialidade: (d as { nome_especialidade?: string }).nome_especialidade || d.especialidade || "",
+        codigo_especialidade: (d as { codigo_especialidade?: string }).codigo_especialidade || "",
+        justificativa: d.justificativa || "",
+        data_pedido: (d.data_pedido || "").slice(0, 10),
+        data_agendada: (d.data_agendada || "").slice(0, 10),
+        hora_agendada: d.hora_agendada || "",
+        medico_id: d.medico_id ? String(d.medico_id) : "",
+        medico_nome: d.medico_id ? "" : d.medico_nome || "",
+        unidade_saude_id: d.unidade_saude_id ? String(d.unidade_saude_id) : "",
+        destino: d.destino || "",
+        observacoes: d.observacoes || "",
+        prioridade: d.prioridade || "rotina",
+        status: d.status || "aguardando",
+      });
+    } catch {
+      // Mantém os dados da listagem; o salvamento valida no servidor.
+    }
+  }
+
+  async function salvarEdicao() {
+    if (!editando) return;
+    setEditErro("");
+    if (!editForm.exame?.trim() || !editForm.data_pedido) {
+      setEditErro("Procedimento e data do pedido são obrigatórios.");
+      return;
+    }
+    if (!editForm.justificativa || editForm.justificativa.trim().length < 12) {
+      setEditErro("A justificativa é obrigatória e deve ter pelo menos 12 caracteres.");
+      return;
+    }
+    if (editForm.data_agendada && (!editForm.unidade_saude_id || (!editForm.medico_id && !editForm.medico_nome?.trim()))) {
+      setEditErro("Com data agendada, informe também a unidade e o profissional executante.");
+      return;
+    }
+    setSalvandoEdicao(true);
+    try {
+      const medicoNomeLivre = (editForm.medico_nome || "").trim();
+      await tfdAtualizarExame(editando.id, {
+        paciente_id: Number(editForm.paciente_id || editando.paciente_id),
+        exame: editForm.exame.trim(),
+        codigo_procedimento: (editForm.codigo_procedimento || "").trim(),
+        tipo_fila: (editForm.tipo_fila || "").trim(),
+        fila_id: editando.fila_id ?? undefined,
+        especialidade: (editForm.nome_especialidade || editForm.especialidade || "").trim(),
+        nome_especialidade: (editForm.nome_especialidade || editForm.especialidade || "").trim(),
+        codigo_especialidade: (editForm.codigo_especialidade || "").replace(/\D/g, "").slice(0, 6),
+        justificativa: editForm.justificativa.trim(),
+        data_pedido: editForm.data_pedido,
+        data_agendada: editForm.data_agendada || null,
+        hora_agendada: editForm.hora_agendada || "",
+        medico_id: medicoNomeLivre ? null : editForm.medico_id ? Number(editForm.medico_id) : null,
+        medico_nome: medicoNomeLivre,
+        unidade_saude_id: editForm.unidade_saude_id ? Number(editForm.unidade_saude_id) : null,
+        destino: (editForm.destino || "").trim(),
+        observacoes: (editForm.observacoes || "").trim(),
+        prioridade: editForm.prioridade || editando.prioridade || "rotina",
+        status: editForm.status || editando.status,
+      });
+      setEditando(null);
+      setOkMsg("Pedido atualizado com sucesso.");
+      await carregarRelatorio(page);
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao salvar a correção.";
+      setEditErro(String(msg));
+    } finally {
+      setSalvandoEdicao(false);
+    }
+  }
+
+  async function imprimirRelatorio() {
+    // Imprime TODOS os registros dos filtros (não só a página atual de 100).
+    try {
+      const res = await tfdRelatorioAgendados({
+        data_de: dataDe || undefined,
+        data_ate: dataAte || undefined,
+        unidade_id: unidadeId ? Number(unidadeId) : undefined,
+        medico_id: medicoId ? Number(medicoId) : undefined,
+        status: statusFiltro || undefined,
+        tipo_fila: tipoFila || undefined,
+        procedimento: procedimentoFiltro || undefined,
+        segmentacao: segmentacao || undefined,
+        escopo: escopo || undefined,
+        pedido_fisico: pedidoFisicoFiltro || undefined,
+        page: 1,
+        limit: 10000,
+      });
+      setItensPrint(res.itens);
+    } catch {
+      setItensPrint(null);
+    }
+    window.setTimeout(() => {
+      const ok = printDocumentIsolated(printRef.current, {
+      title: `Relatorio_Solicitacoes_TFD_${dataDe || "geral"}_${dataAte || "geral"}`,
+      extraCss: `
+        @page { size: A4 portrait; margin: 10mm; }
+        #relatorio-tfd-print { display: block !important; width: 100% !important; }
+        #relatorio-tfd-print table { table-layout: fixed !important; width: 100% !important; }
+        #relatorio-tfd-print th, #relatorio-tfd-print td {
+          white-space: normal !important; overflow-wrap: anywhere !important;
+          word-break: break-word !important; vertical-align: top !important;
+        }
+        #relatorio-tfd-print thead { display: table-header-group !important; }
+        #relatorio-tfd-print tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+      `,
+      });
+      if (!ok) window.print();
+    }, 80);
+  }
 
   // Filtros de período (padrão: mês corrente)
   const [dataDe, setDataDe] = useState<string>(getPrimeiroDiaMes(hoje));
@@ -174,6 +341,8 @@ export default function RelatorioAgendados() {
     taxa_absenteismo: 0,
   });
   const [itens, setItens] = useState<ItemAgendadoRelatorio[]>([]);
+  const [itensPrint, setItensPrint] = useState<ItemAgendadoRelatorio[] | null>(null);
+  const printItens = itensPrint ?? itens;
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -315,8 +484,9 @@ export default function RelatorioAgendados() {
 
           <Button
             variant="outline"
-            onClick={() => window.print()}
+            onClick={imprimirRelatorio}
             className="text-xs flex items-center gap-1.5 shadow-xs"
+            title="Imprime somente o relatório formal em A4 vertical (retrato), sem cortar os dados"
           >
             <Printer className="h-4 w-4" /> Imprimir Relatório
           </Button>
@@ -333,23 +503,15 @@ export default function RelatorioAgendados() {
         </div>
       </div>
 
-      {/* Cabeçalho exclusivo para impressão */}
-      <div className="hidden print:block border-b-2 border-sus-900 pb-3 mb-4">
-        <h2 className="font-display text-xl font-bold text-sus-950 uppercase">
-          Prefeitura Municipal de Guapé · Secretaria Municipal de Saúde
-        </h2>
-        <p className="text-sm font-semibold text-ink/80">
-          Relatório Gerencial de Solicitações e Fila por Período
-        </p>
-        <p className="text-xs text-ink/60 mt-1">
-          Período: <strong>{dataDe ? dataDe.split("-").reverse().join("/") : "Início"}</strong> até{" "}
-          <strong>{dataAte ? dataAte.split("-").reverse().join("/") : "Fim"}</strong> · Emissão:{" "}
-          {new Date().toLocaleDateString("pt-BR")} às {new Date().toLocaleTimeString("pt-BR")}
-        </p>
-      </div>
+      {okMsg && (
+        <p className="mb-1 rounded-xl bg-teal/10 px-3 py-2 text-sm text-teal print:hidden">{okMsg}</p>
+      )}
+      {erro && (
+        <p className="mb-1 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 print:hidden">{erro}</p>
+      )}
 
       {/* Cards de Métricas e Indicadores de Atendimento */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 print:hidden">
         <Card className="p-3.5 shadow-xs border-sus-900/10">
           <p className="text-[11px] font-bold uppercase tracking-wider text-ink/60">Total Agendados</p>
           <p className="font-display text-2xl font-black text-sus-950 mt-1">{metricas.total}</p>
@@ -645,7 +807,7 @@ export default function RelatorioAgendados() {
       </Card>
 
       {/* Tabela de Resultados do Relatório */}
-      <Card className="overflow-hidden shadow-xs">
+      <Card className="overflow-hidden shadow-xs print:hidden">
         <div className="border-b border-sus-900/10 bg-sand/30 px-4 py-3 flex items-center justify-between">
           <span className="font-display text-xs font-bold text-sus-950">
             Registros Encontrados: {total} registro(s) no período
@@ -669,6 +831,7 @@ export default function RelatorioAgendados() {
                 <th className="px-3 py-2.5">ID Pedido</th>
                 <th className="px-3 py-2.5">Paciente</th>
                 <th className="px-3 py-2.5">Procedimento / Serviço</th>
+                <th className="px-3 py-2.5">Especialidade / CBO</th>
                 <th className="px-3 py-2.5">Unidade (PSF)</th>
                 <th className="px-3 py-2.5">Profissional</th>
                 <th className="px-3 py-2.5">Usuário que Marcou</th>
@@ -676,6 +839,7 @@ export default function RelatorioAgendados() {
                 <th className="px-3 py-2.5">Resultado / Desfecho</th>
                 <th className="px-3 py-2.5">Recepção / Check-in</th>
                 <th className="px-3 py-2.5">Pedido Físico (TFD)</th>
+                {podeEditarPedido && <th className="px-3 py-2.5 text-center print:hidden">Ações</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-sus-900/5">
@@ -710,7 +874,22 @@ export default function RelatorioAgendados() {
                     </td>
                     <td className="px-3 py-2.5">
                       <p className="font-semibold text-sus-950">{it.exame}</p>
-                      <p className="text-[10px] text-ink/60">{it.tipo_fila || it.especialidade || "—"}</p>
+                      <p className="text-[10px] text-ink/60">{it.tipo_fila || "—"}</p>
+                      {it.codigo_procedimento && (
+                        <p className="text-[10px] text-ink/50 font-mono">SIGTAP {it.codigo_procedimento}</p>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-semibold text-sus-950">
+                        {it.nome_especialidade || it.especialidade || "—"}
+                      </p>
+                      {it.codigo_especialidade ? (
+                        <p className="mt-0.5 inline-block rounded bg-sus-900/10 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sus-900">
+                          CBO {it.codigo_especialidade}
+                        </p>
+                      ) : (
+                        <p className="mt-0.5 text-[10px] font-semibold text-amber-700">CBO não informado</p>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-ink/80">{it.unidade_nome || "—"}</td>
                     <td className="px-3 py-2.5 text-ink/80">{it.medico_nome || "—"}</td>
@@ -730,7 +909,7 @@ export default function RelatorioAgendados() {
                         {sConf.label}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-ink/80 max-w-xs truncate" title={it.resultado}>
+                    <td className="px-3 py-2.5 text-ink/80 max-w-xs whitespace-normal break-words" title={it.resultado}>
                       {it.resultado ? (
                         <span className="font-medium text-emerald-950">{it.resultado}</span>
                       ) : (
@@ -786,13 +965,25 @@ export default function RelatorioAgendados() {
                         <span className="text-ink/40 italic">Ainda no PSF</span>
                       )}
                     </td>
+                    {podeEditarPedido && (
+                      <td className="px-3 py-2.5 text-center whitespace-nowrap print:hidden">
+                        <button
+                          type="button"
+                          onClick={() => abrirEdicao(it)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-sus-900/20 bg-white px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sand transition"
+                          title="Corrigir este lançamento (somente profissional TFD)"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Editar
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
 
               {itens.length === 0 && !carregando && (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-xs text-ink/60">
+                  <td colSpan={podeEditarPedido ? 13 : 12} className="py-12 text-center text-xs text-ink/60">
                     Nenhum registro encontrado para os filtros selecionados.
                   </td>
                 </tr>
@@ -826,6 +1017,369 @@ export default function RelatorioAgendados() {
           </div>
         )}
       </Card>
+
+      {/* Documento formal para impressão em A4 vertical (retrato).
+          Textos quebram em vez de truncar; cabeçalho se repete a cada página. */}
+      <div
+        ref={printRef}
+        id="relatorio-tfd-print"
+        className="hidden print:block"
+        style={{ fontFamily: "Georgia, 'Times New Roman', serif", color: "#111", background: "#fff" }}
+      >
+        <div style={{ textAlign: "center", borderBottom: "2px solid #111", paddingBottom: 8, marginBottom: 10 }}>
+          <p style={{ fontSize: 9, letterSpacing: 1, margin: 0 }}>REPÚBLICA FEDERATIVA DO BRASIL · SISTEMA ÚNICO DE SAÚDE</p>
+          <h1 style={{ fontSize: 17, margin: "4px 0 2px", textTransform: "uppercase" }}>
+            Prefeitura Municipal de Guapé — Secretaria Municipal de Saúde
+          </h1>
+          <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
+            Relatório de Solicitações Lançadas no TFD — Fila de Espera e Agendados
+          </p>
+          <p style={{ fontSize: 10, margin: "6px 0 0" }}>
+            Período: <strong>{dataDe ? dataDe.split("-").reverse().join("/") : "—"}</strong> a{" "}
+            <strong>{dataAte ? dataAte.split("-").reverse().join("/") : "—"}</strong>
+            {" · "}Escopo: <strong>{escopo === "fila" ? "Fila de espera" : escopo === "agendados" ? "Agendados" : "Fila + Agendados"}</strong>
+            {segmentacao ? <> · Segmentação: <strong>{segmentacao === "consultas" ? "Consultas especializadas" : "Exames especializados"}</strong></> : null}
+            {tipoFila ? <> · Serviço: <strong>{tipoFila}</strong></> : null}
+            {" · "}Emissão: {new Date().toLocaleDateString("pt-BR")} às {new Date().toLocaleTimeString("pt-BR")}
+            {" · "}{total} registro(s) no período
+          </p>
+        </div>
+
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 }}>
+          <tbody>
+            <tr>
+              {[
+                ["Total no período", metricas.total],
+                ["Aguardando agendamento", metricas.agendados],
+                ["Recepcionados", metricas.recepcionados],
+                ["Realizados", metricas.realizados],
+                ["Faltaram", metricas.faltaram],
+                ["Cancelados", metricas.cancelados],
+              ].map(([rotulo, valor]) => (
+                <td key={String(rotulo)} style={{ border: "1px solid #444", padding: "4px 6px", textAlign: "center" }}>
+                  <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>{rotulo}</div>
+                  <div style={{ fontSize: 14, fontWeight: 700 }}>{valor}</div>
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+        <p style={{ fontSize: 9.5, margin: "0 0 10px" }}>
+          Comparecimento: <strong>{metricas.taxa_comparecimento}%</strong> · Absenteísmo:{" "}
+          <strong>{metricas.taxa_absenteismo}%</strong>
+          {" · "}Pedido físico já no TFD: <strong>{metricas.pedido_fisico_recebidos ?? 0}</strong>
+          {" · "}Ainda no PSF: <strong>{metricas.pedido_fisico_pendentes ?? 0}</strong>
+        </p>
+
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 9.5, lineHeight: 1.25 }}>
+          <thead>
+            <tr>
+              <th style={PRINT_TH}>Nº</th>
+              <th style={PRINT_TH}>Paciente</th>
+              <th style={PRINT_TH}>Procedimento / Especialidade · CBO</th>
+              <th style={PRINT_TH}>Unidade solicitante · Profissional</th>
+              <th style={PRINT_TH}>Pedido / Agendamento</th>
+              <th style={PRINT_TH}>Situação · Lançado por</th>
+            </tr>
+          </thead>
+          <tbody>
+            {printItens.map((it, idx) => (
+              <tr key={it.id}>
+                <td style={PRINT_TD}>{idx + 1}</td>
+                <td style={PRINT_TD}>
+                  <strong>{it.paciente_nome}</strong>
+                  {it.paciente_cpf ? <div style={{ fontSize: 8.5 }}>CPF: {it.paciente_cpf}</div> : null}
+                  {it.paciente_cns ? <div style={{ fontSize: 8.5 }}>CNS: {it.paciente_cns}</div> : null}
+                  {it.codigo_curto ? <div style={{ fontSize: 8.5 }}>Pedido: {it.codigo_curto}</div> : null}
+                </td>
+                <td style={PRINT_TD}>
+                  <div>{it.exame || "—"}</div>
+                  <div style={{ fontSize: 8.5 }}>
+                    {it.tipo_fila ? `Serviço: ${it.tipo_fila}` : ""}
+                    {it.codigo_procedimento ? ` · SIGTAP ${it.codigo_procedimento}` : ""}
+                  </div>
+                  <div>
+                    <strong>{it.nome_especialidade || it.especialidade || "—"}</strong>
+                    {" · CBO "}
+                    <strong>{it.codigo_especialidade || "não informado"}</strong>
+                  </div>
+                </td>
+                <td style={PRINT_TD}>
+                  <div>{it.unidade_nome || "—"}</div>
+                  <div style={{ fontSize: 8.5 }}>{it.medico_nome || "—"}</div>
+                </td>
+                <td style={PRINT_TD}>
+                  <div>Pedido: {it.data_pedido ? it.data_pedido.split("-").reverse().join("/") : "—"}</div>
+                  <div>
+                    Agenda: {it.data_agendada ? it.data_agendada.split("-").reverse().join("/") : "—"}
+                    {it.hora_agendada ? ` · ${it.hora_agendada}` : ""}
+                  </div>
+                </td>
+                <td style={PRINT_TD}>
+                  <div><strong>{(STATUS_ROTULOS[it.status]?.label || it.status || "—")}</strong></div>
+                  <div style={{ fontSize: 8.5 }}>{it.criado_por || "Importação / Sistema"}</div>
+                  {it.resultado ? <div style={{ fontSize: 8.5 }}>Desfecho: {it.resultado}</div> : null}
+                </td>
+              </tr>
+            ))}
+            {printItens.length === 0 && (
+              <tr>
+                <td colSpan={6} style={{ ...PRINT_TD, textAlign: "center", padding: 14 }}>
+                  Nenhum registro encontrado para os filtros selecionados.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+
+        <p style={{ fontSize: 8.5, marginTop: 12, borderTop: "1px solid #444", paddingTop: 6 }}>
+          Documento gerado pelo Sistema Municipal de Regulação de Saúde de Guapé em{" "}
+          {new Date().toLocaleDateString("pt-BR")} às {new Date().toLocaleTimeString("pt-BR")}. Conferir a
+          especialidade e o CBO de cada lançamento antes do agendamento; correções devem ser feitas pelo
+          profissional TFD na tela do relatório.
+        </p>
+      </div>
+
+      {/* Modal de correção do lançamento — somente profissional TFD (podeEditarPedido). */}
+      {editando && podeEditarPedido && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-sus-950/50 p-4 print:hidden"
+          onClick={() => !salvandoEdicao && setEditando(null)}
+        >
+          <div
+            className="max-h-[90vh] w-full max-w-full sm:max-w-2xl overflow-auto rounded-2xl bg-white p-6 shadow-card md:p-8 transition-all duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-5 flex items-start justify-between gap-3 border-b border-sus-900/10 pb-4">
+              <div className="flex items-start gap-3">
+                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-teal/10 text-teal">
+                  <Pencil className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wide text-ink/50">
+                    Correção de lançamento · TFD
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-sus-950">Corrigir pedido lançado</h3>
+                  <p className="mt-1 text-xs text-ink/60">
+                    {editando.paciente_nome} · Pedido {editando.codigo_curto} · Lançado por{" "}
+                    {editando.criado_por || "Importação / Sistema"} em{" "}
+                    {editando.data_pedido ? editando.data_pedido.split("-").reverse().join("/") : "—"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !salvandoEdicao && setEditando(null)}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {editErro && (
+              <p className="mb-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{editErro}</p>
+            )}
+
+            <div className="space-y-5">
+              <section className="rounded-2xl border border-sus-900/10 p-4">
+                <h4 className="border-b border-sus-900/10 pb-2.5 font-display text-sm font-bold text-sus-950">
+                  1. Procedimento, tipo de serviço e especialidade/CBO
+                </h4>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <Label>Procedimento / Exame *</Label>
+                    <Input
+                      value={editForm.exame || ""}
+                      onChange={(e) => setEditForm({ ...editForm, exame: e.target.value })}
+                      placeholder="Ex.: 0301010072 - CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA"
+                    />
+                  </div>
+                  <div>
+                    <Label>Código SIGTAP / Local</Label>
+                    <Input
+                      value={editForm.codigo_procedimento || ""}
+                      onChange={(e) => setEditForm({ ...editForm, codigo_procedimento: e.target.value })}
+                      placeholder="Ex.: 0301010072"
+                    />
+                  </div>
+                  <div>
+                    <Label>Tipo de Serviço</Label>
+                    <Combobox
+                      value={editForm.tipo_fila || ""}
+                      onChange={(v) => setEditForm({ ...editForm, tipo_fila: v })}
+                      options={opcoesTipos}
+                      placeholder="Selecione o tipo de serviço"
+                      searchPlaceholder="Digitar tipo de serviço…"
+                    />
+                  </div>
+                  <div>
+                    <Label>Nome da Especialidade</Label>
+                    <Input
+                      value={editForm.nome_especialidade || ""}
+                      onChange={(e) => setEditForm({ ...editForm, nome_especialidade: e.target.value })}
+                      placeholder="Ex.: Médico Cardiologista"
+                    />
+                  </div>
+                  <div>
+                    <Label>CBO da Especialidade</Label>
+                    <Input
+                      value={editForm.codigo_especialidade || ""}
+                      onChange={(e) => setEditForm({ ...editForm, codigo_especialidade: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                      placeholder="Ex.: 225120"
+                      inputMode="numeric"
+                    />
+                    <p className="mt-1 text-[11px] text-ink/50">
+                      Confira se o CBO corresponde à especialidade do período agendado.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-sus-900/10 p-4">
+                <h4 className="border-b border-sus-900/10 pb-2.5 font-display text-sm font-bold text-sus-950">
+                  2. Datas, unidade solicitante e profissional
+                </h4>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label>Data do Pedido *</Label>
+                    <Input
+                      type="date"
+                      value={editForm.data_pedido || ""}
+                      onChange={(e) => setEditForm({ ...editForm, data_pedido: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Situação</Label>
+                    <Combobox
+                      value={editForm.status || ""}
+                      onChange={(v) => setEditForm({ ...editForm, status: v })}
+                      options={opcoesStatus.filter((o) => o.value !== "cancelado")}
+                      placeholder="Selecione a situação"
+                      searchPlaceholder="Digitar situação…"
+                    />
+                  </div>
+                  <div>
+                    <Label>Data Agendada</Label>
+                    <Input
+                      type="date"
+                      value={editForm.data_agendada || ""}
+                      onChange={(e) => setEditForm({ ...editForm, data_agendada: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Horário Agendado</Label>
+                    <Input
+                      type="time"
+                      value={editForm.hora_agendada || ""}
+                      onChange={(e) => setEditForm({ ...editForm, hora_agendada: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label>Unidade Solicitante / PSF</Label>
+                    <Combobox
+                      value={editForm.unidade_saude_id || ""}
+                      onChange={(v) => setEditForm({ ...editForm, unidade_saude_id: v })}
+                      options={opcoesUnidades}
+                      placeholder="Selecione a unidade"
+                      searchPlaceholder="Digitar unidade…"
+                    />
+                  </div>
+                  <div>
+                    <Label>Profissional Executante</Label>
+                    <Combobox
+                      value={editForm.medico_id || ""}
+                      onChange={(v) => setEditForm({ ...editForm, medico_id: v, medico_nome: "" })}
+                      options={opcoesMedicos}
+                      placeholder="Selecione o profissional"
+                      searchPlaceholder="Digitar profissional ou CRM…"
+                    />
+                    <Input
+                      className="mt-2"
+                      value={editForm.medico_nome || ""}
+                      onChange={(e) => setEditForm({ ...editForm, medico_nome: e.target.value })}
+                      placeholder="Ou nome livre do profissional (sem cadastro)"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-sus-900/10 p-4">
+                <h4 className="border-b border-sus-900/10 pb-2.5 font-display text-sm font-bold text-sus-950">
+                  3. Justificativa e observações
+                </h4>
+                <div className="mt-4 grid gap-4">
+                  <div>
+                    <Label>Justificativa clínica *</Label>
+                    <textarea
+                      value={editForm.justificativa || ""}
+                      onChange={(e) => setEditForm({ ...editForm, justificativa: e.target.value })}
+                      rows={3}
+                      className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-sm text-sus-950 shadow-xs outline-none focus:border-teal focus:ring-2 focus:ring-teal/30"
+                      placeholder="Mínimo de 12 caracteres — registre também o motivo da correção, se houver."
+                    />
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <Label>Destino / Encaminhamento</Label>
+                      <Input
+                        value={editForm.destino || ""}
+                        onChange={(e) => setEditForm({ ...editForm, destino: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label>Observações</Label>
+                      <Input
+                        value={editForm.observacoes || ""}
+                        onChange={(e) => setEditForm({ ...editForm, observacoes: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-ink/50">
+                    Prioridade atual: <strong>{editForm.prioridade || "rotina"}</strong> (alteração de
+                    prioridade segue pelo fluxo da Fila de Exames, com justificativa do médico regulador).
+                  </p>
+                </div>
+              </section>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-sus-900/10 pt-4">
+              <Button
+                variant="outline"
+                onClick={() => !salvandoEdicao && setEditando(null)}
+                disabled={salvandoEdicao}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                onClick={salvarEdicao}
+                disabled={salvandoEdicao}
+                className="text-xs"
+              >
+                {salvandoEdicao ? "Salvando…" : "Salvar correção"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
+const PRINT_TH: React.CSSProperties = {
+  border: "1px solid #444",
+  background: "#e8e8e8",
+  padding: "5px 6px",
+  textAlign: "left",
+  fontSize: 9,
+  textTransform: "uppercase",
+  letterSpacing: 0.4,
+};
+
+const PRINT_TD: React.CSSProperties = {
+  border: "1px solid #888",
+  padding: "4px 6px",
+  verticalAlign: "top",
+  overflowWrap: "anywhere",
+};

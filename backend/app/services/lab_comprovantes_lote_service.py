@@ -67,6 +67,52 @@ def _iso(valor: date | None) -> str:
     return valor.isoformat() if valor else ""
 
 
+def endereco_completo_paciente(paciente: Paciente | None) -> str:
+    """Endereço completo (logradouro, nº, complemento, bairro, município, CEP)
+    para localizar/entregar o comprovante. Vazio quando o cadastro não tem endereço."""
+    if paciente is None:
+        return ""
+    partes = []
+    logradouro = (getattr(paciente, "endereco", "") or "").strip()
+    numero = (getattr(paciente, "endereco_numero", "") or "").strip()
+    if logradouro:
+        partes.append(f"{logradouro}, {numero}" if numero else logradouro)
+    elif numero:
+        partes.append(f"Nº {numero}")
+    complemento = (getattr(paciente, "complemento", "") or "").strip()
+    if complemento:
+        partes.append(complemento)
+    bairro = (getattr(paciente, "bairro", "") or "").strip()
+    if bairro:
+        partes.append(bairro)
+    municipio = (getattr(paciente, "municipio", "") or "").strip()
+    cep = (getattr(paciente, "cep", "") or "").strip()
+    cidade = f"{municipio} - CEP {cep}" if cep else municipio
+    if cidade:
+        partes.append(cidade)
+    return " - ".join(partes)
+
+
+def _quebrar_linha(texto: str, limite: int = _LARGURA_MAX_LINHA) -> list[str]:
+    """Quebra texto longo em linhas de até ``limite`` caracteres (sem cortar)."""
+    limpo = " ".join((texto or "").split())
+    if not limpo:
+        return []
+    linhas: list[str] = []
+    atual = ""
+    for palavra in limpo.split(" "):
+        tentativa = f"{atual} {palavra}".strip()
+        if len(tentativa) <= limite:
+            atual = tentativa
+        else:
+            if atual:
+                linhas.append(atual)
+            atual = palavra
+    if atual:
+        linhas.append(atual)
+    return linhas
+
+
 def _normalizar_texto(texto: str) -> str:
     """Remove acentos e caracteres de controle para nomes de arquivo."""
     base = unicodedata.normalize("NFKD", texto or "")
@@ -511,6 +557,7 @@ def montar_comprovantes_lote(
             "paciente_nome": paciente_nome,
             "paciente_cpf": paciente_cpf,
             "paciente_cns": paciente_cns,
+            "paciente_endereco": endereco_completo_paciente(paciente),
             "paciente_data_nascimento": paciente_nascimento,
             "paciente_prontuario": paciente_prontuario,
             "unidade_id": unidade_id_pac if unidade_id_pac is not None else 0,
@@ -761,6 +808,12 @@ def _linhas_comprovante(paciente: dict, lote_codigo: str = "") -> list[tuple[int
             f"Prontuário: {paciente['paciente_prontuario'] or '—'}",
         ),
         (9, f"Unidade/PSF: {paciente['unidade_nome']}   ACS: {paciente['acs_nome'] or '—'}"),
+        *[
+            (9, linha)
+            for linha in _quebrar_linha(
+                f"Endereço: {paciente.get('paciente_endereco') or 'não informado no cadastro'}"
+            )
+        ],
         (9, f"Laboratório: {paciente['laboratorio_nome'] or '—'}   Fila: {paciente['tipo_fila'] or '—'}"),
         (9, f"Coleta: {paciente['data_agendada'] or '—'} às {paciente['hora_agendada'] or '—'}"),
         (9, "-" * 100),
@@ -815,12 +868,17 @@ def _linhas_resumo_psf(psf: dict, lotes_codigos: list[str]) -> list[tuple[int, s
     for paciente in psf["pacientes"]:
         linhas.append(
             (
-                8,
+                9,
                 f"{paciente['pedido'] or '—'}  {paciente['paciente_nome']}  "
                 f"({paciente['data_agendada'] or '—'} {paciente['hora_agendada'] or ''})  "
                 f"{paciente['qtd_exames']} ex.  R$ {paciente['valor_total']}",
             )
         )
+        for linha_end in _quebrar_linha(
+            f"Endereço: {paciente.get('paciente_endereco') or 'não informado no cadastro'}",
+            limite=_LARGURA_MAX_LINHA - 3,
+        ):
+            linhas.append((8, f"   {linha_end}"))
     linhas.extend([(9, "-" * 100), (10, "TOTAIS POR CÓDIGO SIGTAP")])
     for total in psf["totais_por_codigo"]:
         linhas.append(

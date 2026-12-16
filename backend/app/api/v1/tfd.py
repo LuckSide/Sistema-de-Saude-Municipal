@@ -2944,30 +2944,65 @@ def _identificar_grupo_procedimento(e: ExameFila) -> tuple[str, str]:
     return f"PROC:{_remover_acentos(nome_proc).upper()}", nome_proc
 
 
+def _nome_esp_equivale_ao_canonico(nome: str | None, canonico: str | None) -> bool:
+    """True quando o nome cadastrado no pedido é só variante do nome canônico
+    do CBO (ex.: "Pediatra" x "Médico Pediatra"). Nomes claramente distintos
+    (ex.: "Médico Neuropediatra" x "Médico Pediatra") NÃO equivalem — são tipos
+    de profissional diferentes com fila própria, mesmo compartilhando o CBO."""
+    n = (nome or "").strip()
+    c = (canonico or "").strip()
+    if not n or not c:
+        return False
+    try:
+        from app.services.cbo_normalizacao import nomes_textualmente_equivalentes
+
+        return nomes_textualmente_equivalentes(n, c)
+    except Exception:
+        return _remover_acentos(n).upper() == _remover_acentos(c).upper()
+
+
 def _identificar_grupo_especialidade(e: ExameFila) -> tuple[str, str]:
     """Retorna (chave_unica, rotulo_amigavel) da especialidade/CBO do pedido.
 
     Respeita prioritariamente um `codigo_especialidade` (CBO) já preenchido no registro
     antes de recorrer a heurísticas textuais por palavra-chave no campo `especialidade`.
+
+    Tipo de profissional DISTINTO com o mesmo CBO (ex.: Neuropediatra usando
+    o CBO 225124 de Pediatra, nome_especialidade "Médico Neuropediatra") tem
+    chave própria ``ESP:<nome>|CBO:<cbo>`` — fila separada da especialidade
+    principal do CBO. O CBO continua o mesmo para conferência/faturamento.
     """
     cbo = (e.codigo_especialidade or "").strip()
     if cbo:
+        nome_esp_reg = (e.nome_especialidade or "").strip()
+        canonico = CBO_PARA_NOME_CANONICO.get(cbo, "")
+        if not canonico:
+            from app.services.cbo_normalizacao import _CBO_DESC_CANONICA
+
+            canonico = _CBO_DESC_CANONICA.get(cbo, "")
+        if nome_esp_reg and canonico and not _nome_esp_equivale_ao_canonico(nome_esp_reg, canonico):
+            return (
+                f"ESP:{_remover_acentos(nome_esp_reg).upper()}|CBO:{cbo}",
+                nome_esp_reg,
+            )
         if cbo in CBO_PARA_NOME_CANONICO:
             return f"CBO:{cbo}", CBO_PARA_NOME_CANONICO[cbo]
-        nome_esp_reg = (e.nome_especialidade or "").strip()
         if nome_esp_reg:
             return f"CBO:{cbo}", nome_esp_reg
-        from app.services.cbo_normalizacao import _CBO_DESC_CANONICA
-
-        nome_canon_extra = _CBO_DESC_CANONICA.get(cbo)
-        return f"CBO:{cbo}", (nome_canon_extra or f"Especialidade CBO {cbo}")
+        return f"CBO:{cbo}", (canonico or f"Especialidade CBO {cbo}")
 
     haystack = _remover_acentos(
         f"{e.nome_especialidade or ''} {e.especialidade or ''} {e.exame or ''}"
     ).upper()
 
+    nome_esp_reg = (e.nome_especialidade or "").strip()
     for padrao, cbo_padrao, rotulo_padrao in MAPA_ESPECIALIDADES_CANONICAS:
         if padrao in haystack:
+            if nome_esp_reg and not _nome_esp_equivale_ao_canonico(nome_esp_reg, rotulo_padrao):
+                return (
+                    f"ESP:{_remover_acentos(nome_esp_reg).upper()}|CBO:{cbo_padrao}",
+                    nome_esp_reg,
+                )
             return f"CBO:{cbo_padrao}", rotulo_padrao
 
     nome_esp = (e.nome_especialidade or "").strip()
@@ -6310,11 +6345,15 @@ def obter_relatorio_agendados(
     # Segmentação: Consultas Especializadas vs. Exames Especializados (Item 6)
     seg = (segmentacao or "").lower() if isinstance(segmentacao, str) else ""
     if seg in ("consultas", "consulta"):
+        # Consulta especializada/retorno/avaliação: tipo, procedimento genérico
+        # de consulta (030101%) ou texto do exame. NÃO usar especialidade
+        # preenchida — exames também a têm e entravam como consulta.
         filtros.append(
             or_(
                 ExameFila.tipo_fila.ilike("%CONSULTA%"),
+                ExameFila.tipo_fila.ilike("%AVALIACAO%"),
+                ExameFila.codigo_procedimento.like("030101%"),
                 ExameFila.exame.ilike("%CONSULTA%"),
-                ExameFila.especialidade != "",
             )
         )
     elif seg in ("exames", "exame"):
@@ -6378,7 +6417,16 @@ def obter_relatorio_agendados(
             "hora_agendada": e.hora_agendada or "",
             "exame": e.exame or "",
             "tipo_fila": e.tipo_fila or "",
+            "fila_id": e.fila_id,
+            "codigo_procedimento": e.codigo_procedimento or "",
+            "codigo_especialidade": e.codigo_especialidade or "",
+            "nome_especialidade": e.nome_especialidade or "",
             "especialidade": e.especialidade or e.nome_especialidade or "",
+            "justificativa": e.justificativa or "",
+            "destino": e.destino or "",
+            "observacoes": e.observacoes or "",
+            "cid_codigo": e.cid_codigo or "",
+            "cid_descricao": e.cid_descricao or "",
             "unidade_saude_id": e.unidade_saude_id,
             "unidade_nome": e.unidade_nome or "",
             "medico_id": e.medico_id,
@@ -6461,6 +6509,9 @@ def exportar_relatorio_agendados(
         {"chave": "exame", "rotulo": "Procedimento / Exame", "largura": 30},
         {"chave": "tipo_fila", "rotulo": "Tipo de Serviço", "largura": 22},
         {"chave": "especialidade", "rotulo": "Especialidade", "largura": 22},
+        {"chave": "nome_especialidade", "rotulo": "Nome da Especialidade", "largura": 30},
+        {"chave": "codigo_especialidade", "rotulo": "CBO", "largura": 12},
+        {"chave": "codigo_procedimento", "rotulo": "Código do Procedimento", "largura": 18},
         {"chave": "unidade_nome", "rotulo": "Unidade / PSF", "largura": 24},
         {"chave": "medico_nome", "rotulo": "Médico(a)", "largura": 24},
         {"chave": "criado_por", "rotulo": "Usuário que Marcou", "largura": 26},
@@ -8315,10 +8366,16 @@ def criar_especialidade(data: EspecialidadeIn, db: Session = Depends(get_db), _=
 
     cbo = limpar_codigo_cbo(data.codigo_cbo)
     nome = " ".join((data.nome or "").strip().split())
-    dup, motivo = encontrar_especialidade_equivalente(db, nome, cbo)
+    distinto = bool(getattr(data, "tipo_profissional_distinto", False))
+    dup, motivo = encontrar_especialidade_equivalente(
+        db, nome, cbo, tipo_profissional_distinto=distinto
+    )
     if dup:
         raise HTTPException(400, motivo or "CBO já cadastrado")
-    obj = Especialidade(codigo_cbo=cbo, nome=nome, ativo=data.ativo)
+    obj = Especialidade(
+        codigo_cbo=cbo, nome=nome, ativo=data.ativo,
+        tipo_profissional_distinto=distinto,
+    )
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -8334,12 +8391,16 @@ def atualizar_especialidade(eid: int, data: EspecialidadeIn, db: Session = Depen
         raise HTTPException(404, "Especialidade não encontrada")
     cbo = limpar_codigo_cbo(data.codigo_cbo)
     nome = " ".join((data.nome or "").strip().split())
-    dup, motivo = encontrar_especialidade_equivalente(db, nome, cbo, exclude_id=eid)
+    distinto = bool(getattr(data, "tipo_profissional_distinto", False))
+    dup, motivo = encontrar_especialidade_equivalente(
+        db, nome, cbo, exclude_id=eid, tipo_profissional_distinto=distinto
+    )
     if dup:
         raise HTTPException(400, motivo or "CBO já cadastrado")
     obj.codigo_cbo = cbo
     obj.nome = nome
     obj.ativo = data.ativo
+    obj.tipo_profissional_distinto = distinto
     db.add(obj)
     db.commit()
     db.refresh(obj)

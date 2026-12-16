@@ -422,14 +422,43 @@ def profissional_atende_cbo(
     return False
 
 
+def nomes_textualmente_equivalentes(nome_a: str, nome_b: str) -> bool:
+    """Equivalência apenas textual (sem sinônimos semânticos por CBO).
+
+    Usada para tipos de profissional DISTINTOS com o mesmo CBO: “Neuropediatra”
+    e “Pediatra” compartilham a chave semântica (score 1,0 em
+    ``comparar_nomes_cbo``), mas textualmente são nomes diferentes — e é isso
+    que os mantém em filas separadas. Variantes (“Pediatra” x “Médico Pediatra”,
+    “Pediatria” x “Pediatra”) continuam equivalentes.
+    """
+    def _tokens(txt: str) -> str:
+        return " ".join(
+            t for t in sanitizar_texto_cbo(txt).split() if t and t not in _STOPWORDS_CBO
+        ) or sanitizar_texto_cbo(txt)
+
+    ta, tb = _tokens(nome_a or ""), _tokens(nome_b or "")
+    if not ta or not tb:
+        return False
+    if ta == tb:
+        return True
+    return SequenceMatcher(None, ta, tb).ratio() >= 0.88
+
+
 def encontrar_especialidade_equivalente(
     db: Session,
     nome: str,
     codigo_cbo: str = "",
     exclude_id: Optional[int] = None,
+    tipo_profissional_distinto: bool = False,
 ) -> tuple[Optional[Especialidade], str]:
-    """Procura especialidade/CBO já existente por código normalizado ou equivalência semântica/digitação."""
+    """Procura especialidade/CBO já existente por código normalizado ou equivalência semântica/digitação.
+
+    ``tipo_profissional_distinto=True``: profissional com fila própria mesmo
+    compartilhando o CBO (ex.: Neuropediatra x Pediatra, ambos 225124).
+    Nesse caso o mesmo CBO NÃO bloqueia — só bloqueia nome equivalente.
+    """
     cbo_limpo = limpar_codigo_cbo(codigo_cbo)
+    nome_san = sanitizar_texto_cbo(nome)
     todas = list(db.exec(select(Especialidade)).all())
 
     if cbo_limpo:
@@ -437,6 +466,10 @@ def encontrar_especialidade_equivalente(
             if exclude_id is not None and e.id == exclude_id:
                 continue
             if limpar_codigo_cbo(e.codigo_cbo) == cbo_limpo:
+                if tipo_profissional_distinto:
+                    if nomes_textualmente_equivalentes(nome, e.nome):
+                        return e, f"Tipo de profissional já cadastrado como '{e.nome}' (CBO {cbo_limpo})."
+                    continue
                 return e, f"CBO {cbo_limpo} já cadastrado ({e.nome})."
 
     chave_nova, cbo_sugerido = chave_semantica_cbo(nome)
@@ -449,6 +482,10 @@ def encontrar_especialidade_equivalente(
             continue
 
         score = comparar_nomes_cbo(nome, e.nome)
+        if tipo_profissional_distinto:
+            if nomes_textualmente_equivalentes(nome, e.nome):
+                return e, f"Tipo de profissional já cadastrado como '{e.nome}'{f' (CBO {cbo_existente})' if cbo_existente else ''}."
+            continue
         chave_ex, _ = chave_semantica_cbo(e.nome)
         mesmo_cbo_canonico = bool(cbo_sugerido and cbo_existente and cbo_sugerido == cbo_existente)
         if score >= 0.86 or (chave_nova and chave_nova == chave_ex) or mesmo_cbo_canonico:
@@ -483,6 +520,10 @@ def unificar_cbos_duplicados(db: Session) -> dict:
         if cbo_norm != (e.codigo_cbo or "").strip():
             e.codigo_cbo = cbo_norm
             db.add(e)
+        # Tipos de profissional distintos têm fila própria mesmo com o mesmo
+        # CBO (ex.: Neuropediatra x Pediatra): nunca unificar/remover.
+        if getattr(e, "tipo_profissional_distinto", False):
+            continue
         chave_sem, cbo_sug = chave_semantica_cbo(e.nome)
         # Se o registro tem CBO explícito diferente de outros, mantém agrupado pelo CBO;
         # se não tem CBO mas casa semanticamente com um grupo que tem, agrupa junto para unificar.

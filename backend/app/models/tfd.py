@@ -400,6 +400,9 @@ class Especialidade(SQLModel, table=True):
     codigo_cbo: str = Field(default="", max_length=10, index=True)  # ex: 225320
     nome: str = Field(max_length=120, index=True)  # ex: Médico em radiologia e diagnóstico por imagem
     ativo: bool = Field(default=True, index=True)
+    # Tipo de profissional distinto que compartilha o CBO de outra especialidade
+    # mas tem fila própria (ex.: Neuropediatra com CBO 225124 de Pediatria).
+    tipo_profissional_distinto: bool = Field(default=False, index=True)
 
 
 class Faturamento(SQLModel, table=True):

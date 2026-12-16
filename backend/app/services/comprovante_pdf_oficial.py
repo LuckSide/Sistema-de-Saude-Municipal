@@ -330,13 +330,15 @@ class _Pdf:
         self.y = y0 - 10
 
     def bloco_paciente(self, dados: dict) -> None:
-        altura = 78
+        endereco = str(dados.get("paciente_endereco") or "").strip()
+        x = MARGEM + 10
+        largura = A4_LARGURA - 2 * MARGEM - 20
+        linhas_endereco = self.wrap(f"Endereço: {endereco}", largura, 7) if endereco else []
+        altura = 78 + len(linhas_endereco) * 11
         self.quebra(altura + 8)
         y0 = self.y - altura
         self.retangulo(MARGEM, y0, A4_LARGURA - 2 * MARGEM, altura, None, _BORDER)
         self.texto(MARGEM + 10, y0 + altura - 14, "IDENTIFICAÇÃO DO PACIENTE", 7.4, True, _TEAL)
-        x = MARGEM + 10
-        largura = A4_LARGURA - 2 * MARGEM - 20
         self.texto(x, y0 + altura - 30, "Nome Completo", 6.4, False, _MUTED)
         self.texto(x, y0 + altura - 42, dados.get("paciente_nome") or "—", 9.5, True, _INK)
         col = largura / 4
@@ -346,10 +348,13 @@ class _Pdf:
             ("Prontuário", dados.get("paciente_prontuario") or "—"),
             ("Data de Nascimento", _fmt_data(dados.get("paciente_nascimento") or dados.get("paciente_data_nascimento"))),
         ]
+        desloc_end = len(linhas_endereco) * 11
         for i, (rotulo, valor) in enumerate(campos):
             cx = x + i * col
-            self.texto(cx, y0 + 27, rotulo, 6.2, False, _MUTED)
-            self.texto(cx, y0 + 15, str(valor), 8, False, _INK)
+            self.texto(cx, y0 + 27 + desloc_end, rotulo, 6.2, False, _MUTED)
+            self.texto(cx, y0 + 15 + desloc_end, str(valor), 8, False, _INK)
+        for j, linha_end in enumerate(linhas_endereco):
+            self.texto(x, y0 + 16 + desloc_end - 11 - j * 11, linha_end, 7, False, _INK)
         unidade = dados.get("unidade_psf") or dados.get("unidade_nome") or "Secretaria de Saúde"
         medico = (dados.get("medico_solicitante") or "").strip()
         self.texto(x, y0 + 5, f"Unidade Solicitante / Profissional: {unidade}" + (f" · Dr(a). {medico}" if medico else ""), 7, False, _INK)

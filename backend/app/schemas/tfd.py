@@ -754,6 +754,9 @@ class EspecialidadeIn(BaseModel):
     codigo_cbo: str = Field(default="", max_length=10)
     nome: str = Field(min_length=2, max_length=120)
     ativo: bool = True
+    # True: profissional com fila própria mesmo compartilhando o CBO
+    # (ex.: Neuropediatra, CBO 225124, separado de Pediatra).
+    tipo_profissional_distinto: bool = False
 
 
 class EspecialidadeOut(EspecialidadeIn):

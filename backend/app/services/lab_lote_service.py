@@ -1200,6 +1200,7 @@ def gerar_excel_lote_bytes(codigo_lote: str, usuario_nome: str, linhas_excel: li
         {"chave": "prontuario", "rotulo": "Prontuário", "largura": 16},
         {"chave": "paciente_nome", "rotulo": "Nome do Paciente", "largura": 32},
         {"chave": "paciente_cpf", "rotulo": "CPF", "largura": 16},
+        {"chave": "paciente_endereco", "rotulo": "Endereço do Paciente", "largura": 42},
         {"chave": "data_solicitacao", "rotulo": "Data Solicitação", "largura": 16, "formato": "data"},
         {"chave": "data_agendada", "rotulo": "Data Agendamento", "largura": 18, "formato": "data"},
         {"chave": "laboratorio", "rotulo": "Laboratório", "largura": 22},
@@ -1867,6 +1868,9 @@ def consolidar_lote_atomico(
 
                 nomes_procs = [p.descricao for p in procs]
                 _, prep_inst, _ = determinar_preparo(nomes_procs)
+                from app.services.lab_comprovantes_lote_service import endereco_completo_paciente
+
+                endereco_pac = endereco_completo_paciente(pac)
                 comprovantes_dados.append(
                     {
                         "protocolo": mestre.codigo_solicitacao,
@@ -1876,6 +1880,7 @@ def consolidar_lote_atomico(
                         "paciente_nome": pac.nome if pac else "?",
                         "paciente_cpf": getattr(pac, "cpf", "") or "",
                         "paciente_cns": getattr(pac, "cns", "") or "",
+                        "paciente_endereco": endereco_pac,
                         "paciente_prontuario": pront,
                         "paciente_nascimento": getattr(pac, "nascimento", None),
                         "data_pedido": f.data_pedido or f.data_solicitacao,
@@ -1906,6 +1911,7 @@ def consolidar_lote_atomico(
                         "prontuario": pront,
                         "paciente_nome": pac.nome if pac else "?",
                         "paciente_cpf": getattr(pac, "cpf", "") or "",
+                        "paciente_endereco": endereco_pac,
                         "data_solicitacao": f.data_solicitacao,
                         "data_agendada": dt_agenda,
                         "laboratorio": labs_map[lab_id].nome,

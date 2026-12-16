@@ -29,6 +29,7 @@ import {
   tfdExcluirTipo,
   tfdRedefinirRegrasPadrao,
   tfdEspecialidades,
+  tfdCriarEspecialidade,
   sigtapCbos,
   labSigtap,
   labSigtapCriar,
@@ -224,6 +225,16 @@ export default function GestaoFilas() {
   const [buscaMedicoRegra, setBuscaMedicoRegra] = useState("");
   const [buscaUnidadeRegra, setBuscaUnidadeRegra] = useState("");
 
+  // Modal Novo Tipo de Profissional (especialidade com fila própria por CBO)
+  const [profissionalModalAberto, setProfissionalModalAberto] = useState(false);
+  const [salvandoProfissional, setSalvandoProfissional] = useState(false);
+  const [erroProfissional, setErroProfissional] = useState("");
+  const [formProfissional, setFormProfissional] = useState({
+    nome: "",
+    codigo_cbo: "",
+    tipo_profissional_distinto: true,
+  });
+
   // Modal Novo / Edição
   const [modalAberto, setModalAberto] = useState(false);
   const [filaEdicao, setFilaEdicao] = useState<TipoFila | null>(null);
@@ -394,6 +405,59 @@ export default function GestaoFilas() {
   useEffect(() => {
     carregarFilas(1);
   }, [busca, filtroTipo, filtroRestricao, filtroStatus]);
+
+  async function recarregarEspecialidades() {
+    try {
+      const res = await tfdEspecialidades({ limit: 1000 });
+      setEspecialidadesSistema(pagData<EspecialidadeCat>(res));
+    } catch {
+      // mantém a lista atual
+    }
+  }
+
+  function abrirModalProfissional() {
+    setFormProfissional({ nome: "", codigo_cbo: "", tipo_profissional_distinto: true });
+    setErroProfissional("");
+    setProfissionalModalAberto(true);
+  }
+
+  async function handleSalvarProfissional(e: React.FormEvent) {
+    e.preventDefault();
+    const nome = formProfissional.nome.trim();
+    const cbo = formProfissional.codigo_cbo.trim().toUpperCase();
+    if (nome.length < 2) {
+      setErroProfissional("Informe o nome do tipo de profissional (ex.: Neuropediatra).");
+      return;
+    }
+    if (!/^[0-9A-Z]{4,10}$/.test(cbo)) {
+      setErroProfissional("Informe um CBO válido (ex.: 225124).");
+      return;
+    }
+    setSalvandoProfissional(true);
+    setErroProfissional("");
+    try {
+      await tfdCriarEspecialidade({
+        nome,
+        codigo_cbo: cbo,
+        ativo: true,
+        tipo_profissional_distinto: formProfissional.tipo_profissional_distinto,
+      });
+      setProfissionalModalAberto(false);
+      setSucesso(
+        formProfissional.tipo_profissional_distinto
+          ? `Tipo de profissional "${nome}" (CBO ${cbo}) criado com fila própria, separada da especialidade principal deste CBO.`
+          : `Especialidade "${nome}" (CBO ${cbo}) cadastrada com sucesso!`,
+      );
+      await recarregarEspecialidades();
+    } catch (err: any) {
+      setErroProfissional(
+        err?.response?.data?.detail ||
+          "Erro ao criar o tipo de profissional. Se o CBO já pertence a outra especialidade, marque “Fila própria” para cadastrar um profissional distinto.",
+      );
+    } finally {
+      setSalvandoProfissional(false);
+    }
+  }
 
   function abrirModalCriacao() {
     setFilaEdicao(null);
@@ -830,6 +894,190 @@ export default function GestaoFilas() {
           </div>
         </Card>
       </div>
+
+      {/* Tipos de Profissional: especialidades por CBO, inclusive com fila própria */}
+      <Card className="p-4 bg-white border border-sus-900/10">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-sus-950 flex items-center gap-2">
+              <Stethoscope className="h-4 w-4 text-teal" /> Tipos de Profissional / Especialidades por CBO
+            </h3>
+            <p className="mt-1 max-w-2xl text-xs text-ink/60">
+              Cadastre um profissional com <strong>fila própria</strong> mesmo usando o CBO de outra
+              especialidade — ex.: <strong>Neuropediatra</strong> com o CBO 225124 de Pediatra, mas em fila
+              separada dos demais pediatras. Ao lançar, selecione esse nome de especialidade no pedido:
+              a posição na fila passa a ser calculada para esse profissional, mantendo o mesmo CBO para
+              conferência e faturamento.
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={abrirModalProfissional}
+            className="gap-2 bg-teal hover:bg-teal-700 text-white shadow-sm text-xs"
+          >
+            <Plus className="h-4 w-4" /> Novo Tipo de Profissional
+          </Button>
+        </div>
+
+        <div className="mt-3 max-h-56 overflow-y-auto rounded-xl border border-sus-900/10">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-sand/60 font-bold text-sus-950">
+              <tr>
+                <th className="p-2.5">Tipo de Profissional / Especialidade</th>
+                <th className="p-2.5 w-32">CBO</th>
+                <th className="p-2.5 w-48">Fila</th>
+                <th className="p-2.5 w-24 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-sus-900/5">
+              {[...especialidadesSistema]
+                .sort((a, b) => Number(b.tipo_profissional_distinto ?? false) - Number(a.tipo_profissional_distinto ?? false) || a.nome.localeCompare(b.nome, "pt-BR"))
+                .map((esp) => (
+                  <tr key={esp.id} className="hover:bg-sand/30">
+                    <td className="p-2.5 font-semibold text-sus-950">{esp.nome}</td>
+                    <td className="p-2.5 font-mono">{esp.codigo_cbo || "—"}</td>
+                    <td className="p-2.5">
+                      {esp.tipo_profissional_distinto ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          Fila própria · mesmo CBO
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-ink/50">Principal deste CBO</span>
+                      )}
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <span
+                        className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          esp.ativo
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : "bg-red-50 text-red-800 border-red-200"
+                        }`}
+                      >
+                        {esp.ativo ? "Ativo" : "Inativo"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              {especialidadesSistema.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="p-4 text-center text-ink/50">
+                    Nenhuma especialidade carregada.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Modal Novo Tipo de Profissional */}
+      {profissionalModalAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs overflow-y-auto">
+          <Card className="w-full max-w-lg p-6 space-y-5 shadow-2xl my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-sus-900/10 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-sus-950 flex items-center gap-2">
+                  <Stethoscope className="h-5 w-5 text-teal" /> Novo Tipo de Profissional
+                </h3>
+                <p className="text-xs text-ink/60 mt-0.5">
+                  Ex.: Neuropediatra usando o CBO 225124 (Pediatria), mas com fila separada.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !salvandoProfissional && setProfissionalModalAberto(false)}
+                className="text-ink/40 hover:text-ink/80 text-xl font-bold p-1 rounded-lg"
+                aria-label="Fechar"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {erroProfissional && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{erroProfissional}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSalvarProfissional} className="space-y-4">
+              <div>
+                <Label className="text-xs font-semibold">Nome do Tipo de Profissional *</Label>
+                <Input
+                  value={formProfissional.nome}
+                  onChange={(e) => setFormProfissional({ ...formProfissional, nome: e.target.value })}
+                  placeholder="Ex.: Neuropediatra"
+                  className="mt-1 text-xs"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <Label className="text-xs font-semibold">CBO *</Label>
+                <Input
+                  value={formProfissional.codigo_cbo}
+                  onChange={(e) =>
+                    setFormProfissional({
+                      ...formProfissional,
+                      codigo_cbo: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 10),
+                    })
+                  }
+                  placeholder="Ex.: 225124 (Pediatra)"
+                  className="mt-1 font-mono uppercase text-xs"
+                  required
+                />
+                <p className="mt-1 text-[11px] text-ink/60">
+                  {formProfissional.codigo_cbo.trim()
+                    ? `Especialidade principal deste CBO: ${
+                        mapaCbosDisponiveis.get(formProfissional.codigo_cbo.trim().toUpperCase()) ||
+                        especialidadesSistema.find(
+                          (e) => (e.codigo_cbo || "").toUpperCase() === formProfissional.codigo_cbo.trim().toUpperCase(),
+                        )?.nome ||
+                        "—"
+                      }`
+                    : "Pode ser o mesmo CBO de outra especialidade quando o profissional tiver fila própria."}
+                </p>
+              </div>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formProfissional.tipo_profissional_distinto}
+                  onChange={(e) =>
+                    setFormProfissional({ ...formProfissional, tipo_profissional_distinto: e.target.checked })
+                  }
+                  className="mt-0.5 rounded border-sus-900/20 text-teal focus:ring-teal"
+                />
+                <span>
+                  <span className="block text-xs font-bold text-amber-950">
+                    Fila própria com este CBO (não misturar com a especialidade principal)
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-amber-900/80">
+                    Mantém o mesmo CBO para conferência/faturamento, mas a posição na fila e os filtros
+                    por especialidade passam a ser deste profissional.
+                  </span>
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2 border-t border-sus-900/10 pt-4">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => !salvandoProfissional && setProfissionalModalAberto(false)}
+                  disabled={salvandoProfissional}
+                  className="text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" disabled={salvandoProfissional} className="gap-2 bg-teal hover:bg-teal-700 text-white text-xs">
+                  {salvandoProfissional ? "Criando..." : "Criar Tipo de Profissional"}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </div>
+      )}
 
       {/* Barra de Filtros */}
       <Card className="p-4 bg-white border border-sus-900/10">
