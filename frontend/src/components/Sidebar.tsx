@@ -231,6 +231,9 @@ export function SidebarConteudo({
   const loc = useLocation();
 
   const emColapso = colapsado && !forcarExpandido;
+  // Fade curto do conteúdo ao alternar o menu; a largura troca de uma vez
+  // (ver index.css — animar a largura reflowava a página inteira).
+  const classeAnim = colapsado ? "sidebar-conteudo-recolhido" : "sidebar-conteudo-expandido";
 
   // Filtragem dos módulos de acordo com as permissões do usuário
   const modulosVisiveis = MODULOS_NAV.map((m) => ({
@@ -294,7 +297,7 @@ export function SidebarConteudo({
 
   return (
     <>
-      <div className="flex flex-col">
+      <div className={cn("flex flex-col", classeAnim)}>
         {/* Cabeçalho */}
         <div
           className={cn(
@@ -488,6 +491,7 @@ export function SidebarConteudo({
       <div
         className={cn(
           "mt-auto border-t border-white/10 pt-3",
+          classeAnim,
           emColapso ? "flex flex-col items-center gap-2" : "rounded-2xl bg-white/5 p-3.5"
         )}
       >
@@ -571,7 +575,7 @@ export default function Sidebar() {
   return (
     <aside
       className={cn(
-        "sticky top-0 flex h-screen shrink-0 flex-col justify-between overflow-y-auto bg-sus-950 text-white transition-all duration-200 select-none",
+        "sticky top-0 flex h-screen shrink-0 flex-col justify-between overflow-y-auto bg-sus-950 text-white select-none",
         colapsado ? "w-16 p-2" : "w-[270px] p-3.5"
       )}
     >
