@@ -113,7 +113,10 @@ def carregar_mapa_acs_cnes(db: Session) -> MapaAcsCnes:
         eq = equipes.get(int(ep.equipe_id))
         if not med or not eq:
             continue
-        if not bool(getattr(med, "ativo", True)) or not bool(getattr(eq, "ativo", True)):
+        # O flag ``medicos.ativo`` vem do CNES e pode estar defasado (ex.: ACS
+        # ativo no PEC marcado como inativo localmente). O vínculo com a equipe
+        # continua válido para resolver o ACS; só a equipe inativa é ignorada.
+        if not bool(getattr(eq, "ativo", True)):
             continue
         if not _eh_acs(med, ep.funcao or ""):
             continue
@@ -127,7 +130,7 @@ def carregar_mapa_acs_cnes(db: Session) -> MapaAcsCnes:
 
     # Fallback para ACS sem vínculo de equipe importado, mas lotado em unidades.
     for med in medicos.values():
-        if not bool(getattr(med, "ativo", True)) or not _eh_acs(med):
+        if not _eh_acs(med):
             continue
         for uid in _parse_ids_csv(getattr(med, "unidades_ids", "")):
             _adicionar(mapa.por_unidade, uid, med.nome)
@@ -147,8 +150,10 @@ def resolver_acs_cnes(
 ) -> str | None:
     """Escolhe o ACS válido para a equipe/unidade do paciente.
 
-    Retorna ``None`` quando o CNES não tem ACS para a equipe/unidade, para que o
-    chamador preserve o ACS vindo do PEC.
+    Retorna ``None`` quando o CNES não tem ACS para a equipe/unidade (para que o
+    chamador use a cadeia do PEC) e ``""`` quando tem ACS, mas nenhum ACS vindo
+    do PEC pertence a ela (para que o chamador preserve o ACS atual em vez de
+    sortear um responsável).
     """
     if mapa is None or mapa.vazio:
         return None
@@ -185,9 +190,13 @@ def resolver_acs_cnes(
             if normalizar_nome_acs(nome) == alvo_micro:
                 return nome
 
-    # Havia ACS no PEC, mas ele não pertence à equipe/unidade do CNES:
-    # devolve um ACS realmente vinculado ao território.
-    return candidatos[0]
+    # Havia ACS no PEC, mas ele não pertence à equipe/unidade do CNES.
+    # Com um único ACS na equipe/unidade não há ambiguidade: assume ele.
+    # Com vários, devolve "" para o chamador preservar o ACS atual em vez de
+    # sortear o primeiro da lista (origem de agentes errados em massa).
+    if len(candidatos) == 1:
+        return candidatos[0]
+    return ""
 
 
 def reconciliar_acs_pacientes_cnes(db: Session) -> int:

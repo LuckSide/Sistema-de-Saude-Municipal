@@ -320,3 +320,139 @@ def test_sincronizacao_cnes_reconcilia_acs_do_paciente():
 
         assert resumo["acs_reconciliados"] == 1
         assert paciente.acs_nome == "ANA COSTA"
+
+
+def test_sem_candidato_unico_nao_sorteia_o_primeiro_acs():
+    """Unidade com vários ACS e nenhum do PEC válido: preserva (devolve "").
+
+    Antes, o resolver devolvia o primeiro ACS em ordem alfabética, o que
+    colocava o mesmo agente em milhares de pacientes.
+    """
+    with _db() as db:
+        unidade = UnidadeSaude(nome="ESF Vários ACS", cnes="3333333", ativo=True)
+        db.add(unidade)
+        db.flush()
+        equipe = EquipeSaude(
+            unidade_saude_id=unidade.id,
+            ine="0003333333",
+            nome_equipe="ESF Vários ACS",
+            ativo=True,
+        )
+        db.add(equipe)
+        db.flush()
+        for nome in ("ANA COSTA", "BRUNA LIMA", "CARLA DIAS"):
+            med = Medico(
+                nome=nome,
+                cbo_codigo="515105",
+                cbo_descricao="Agente Comunitário de Saúde",
+                unidades_ids=str(unidade.id),
+                ativo=True,
+            )
+            db.add(med)
+            db.flush()
+            db.add(
+                EquipeProfissional(
+                    equipe_id=equipe.id,
+                    medico_id=med.id,
+                    funcao="AGENTE COMUNITARIO DE SAUDE",
+                )
+            )
+        db.commit()
+
+        mapa = carregar_mapa_acs_cnes(db)
+        assert len(mapa.por_unidade[unidade.id]) == 3
+
+        # ACS de outra equipe/unidade e sem microárea: não há como escolher.
+        assert (
+            resolver_acs_cnes(
+                mapa,
+                ine="0003333333",
+                unidade_id=unidade.id,
+                acs_atual="LUCIENE DA SILVA",
+            )
+            == ""
+        )
+
+        # O ACS informado e válido continua preservado.
+        assert (
+            resolver_acs_cnes(
+                mapa,
+                ine="0003333333",
+                unidade_id=unidade.id,
+                acs_atual="BRUNA LIMA",
+            )
+            == "BRUNA LIMA"
+        )
+
+
+def test_mapa_acs_inclui_profissional_inativo_do_cnes():
+    """``medicos.ativo`` pode estar defasado; o vínculo com a equipe ainda vale."""
+    with _db() as db:
+        dados = _seed(db)
+        dados["ana"].ativo = False
+        db.add(dados["ana"])
+        db.commit()
+
+        mapa = carregar_mapa_acs_cnes(db)
+        assert "ANA COSTA" in mapa.por_ine["0001111111"]
+        assert "ANA COSTA" in mapa.por_unidade[dados["cidade_nova"].id]
+
+
+def test_resolver_acs_linha_usa_microarea_mesmo_fora_do_cnes():
+    """O mapa da microárea vem das visitas da equipe e não depende do CNES.
+
+    Caso real: ACS ativa no PEC (milhares de visitas) mas sem vínculo no CNES
+    local. O CNES não pode rejeitar a microárea e deixar o paciente com o ACS
+    errado.
+    """
+    from app.services.acs_cnes_service import MapaAcsCnes
+    from app.services.pec_sync import _resolver_acs_linha
+
+    mapa_cnes = MapaAcsCnes(
+        por_ine={"0000245410": ["ANA COSTA", "BRUNA LIMA"]},
+        por_unidade={106: ["ANA COSTA", "BRUNA LIMA"]},
+    )
+    mapa_micro = {("0000245410", "25"): "JEICE SOARES SILVEIRA"}
+
+    nome = _resolver_acs_linha(
+        {},
+        "0000245410",
+        "25",
+        mapa_micro,
+        mapa_acs_cnes=mapa_cnes,
+        unidade_id=106,
+    )
+    assert nome == "JEICE SOARES SILVEIRA"
+
+
+def test_resolver_acs_linha_usa_ine_e_microarea_gravados_no_paciente():
+    """PEC sem INE/microárea não pode perder o vínculo já gravado no paciente."""
+    from app.services.pec_sync import _resolver_acs_linha
+
+    mapa = {("0000245453", "15"): "Suellen Aparecida Dutra Florencio"}
+
+    # PEC veio vazio; usa o INE/microárea já gravados.
+    assert (
+        _resolver_acs_linha(
+            {},
+            "",
+            "",
+            mapa,
+            ine_atual="0000245453",
+            micro_atual="15",
+        )
+        == "Suellen Aparecida Dutra Florencio"
+    )
+
+    # Sem INE nenhum, mas com unidade + microárea.
+    assert (
+        _resolver_acs_linha(
+            {},
+            "",
+            "15",
+            {},
+            unidade_id=102,
+            mapa_acs_unidade_micro={(102, "15"): "Suellen Aparecida Dutra Florencio"},
+        )
+        == "Suellen Aparecida Dutra Florencio"
+    )

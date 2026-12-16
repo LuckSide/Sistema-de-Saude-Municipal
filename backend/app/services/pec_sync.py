@@ -880,11 +880,13 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         ]
         if cnf_cbo_col:
             # 515105 = ACS; 322255 = Técnico em Agente Comunitário de Saúde
-            # (codificação usada por parte dos municípios no PEC 5). Filtrar
-            # apenas por '515105%' descartava o ACS correto da família.
+            # (codificação usada por parte dos municípios no PEC 5). CBO vazio
+            # não pode descartar o vínculo: muitas bases gravam o ACS da
+            # família sem CBO. O nome é validado contra a lista de ACS do CNES
+            # em _resolver_acs_linha.
             cnf_wh.append(
-                f"NULLIF(TRIM(cnf_sub.{cnf_cbo_col}::text), '') IS NOT NULL"
-                f" AND (TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '5151%'"
+                f"(NULLIF(TRIM(cnf_sub.{cnf_cbo_col}::text), '') IS NULL"
+                f" OR TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '5151%'"
                 f" OR TRIM(cnf_sub.{cnf_cbo_col}::text) = '322255')"
             )
         cnf_ord = []
@@ -892,6 +894,18 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         if "nu_ine" in cnf_cols and partes_equipe_ine:
             cnf_ord.append(
                 f"CASE WHEN NULLIF(TRIM(cnf_sub.nu_ine::text), '') = {equipe_atual} THEN 0 ELSE 1 END"
+            )
+        if cnf_cbo_col:
+            # 0 = CBO de ACS, 1 = CBO vazio, 2 = outro profissional.
+            cnf_ord.append(
+                f"CASE WHEN TRIM(cnf_sub.{cnf_cbo_col}::text) LIKE '5151%'"
+                f" OR TRIM(cnf_sub.{cnf_cbo_col}::text) = '322255' THEN 0"
+                f" WHEN NULLIF(TRIM(cnf_sub.{cnf_cbo_col}::text), '') IS NULL THEN 1"
+                f" ELSE 2 END"
+            )
+        if "st_mudou_se" in cnf_cols:
+            cnf_ord.append(
+                "CASE WHEN COALESCE(cnf_sub.st_mudou_se::text, '0') IN ('0', 'false', 'f', 'FALSE') THEN 0 ELSE 1 END"
             )
         if "st_ativo" in cnf_cols:
             cnf_ord.append("CASE WHEN COALESCE(cnf_sub.st_ativo::text, '1') IN ('1', 'true', 't', 'TRUE') THEN 0 ELSE 1 END")
@@ -1273,9 +1287,9 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
     cbo_cod = next((c for c in ("co_cbo", "nu_cbo") if c in cbo_cols), None)
     if lot_cbo_fk and cbo_pk and cbo_cod:
         cbo_join = f"LEFT JOIN tb_cbo cb ON cb.{cbo_pk} = l.{lot_cbo_fk}"
-        cbo_filter = f"AND cb.{cbo_cod}::text LIKE '515105%'"
+        cbo_filter = f"AND (cb.{cbo_cod}::text LIKE '5151%' OR cb.{cbo_cod}::text = '322255')"
     elif "co_cbo" in lot_cols:
-        cbo_filter = "AND l.co_cbo::text LIKE '515105%'"
+        cbo_filter = "AND (l.co_cbo::text LIKE '5151%' OR l.co_cbo::text = '322255')"
 
     ativo_filter = "AND COALESCE(l.st_ativo::text, '1') IN ('1', 'true', 't', 'TRUE')" if "st_ativo" in lot_cols else ""
     sql = f"""
@@ -1288,7 +1302,9 @@ def _carregar_mapa_acs_lotacao_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
         JOIN {prof_tbl} p ON p.{prof_pk} = l.{lot_prof_fk}
         {cbo_join}
         WHERE NULLIF(TRIM(l.{micro_col}::text), '') IS NOT NULL
+          AND TRIM(l.{micro_col}::text) NOT IN ('-', '--')
           AND NULLIF(TRIM(e.nu_ine::text), '') IS NOT NULL
+          AND TRIM(e.nu_ine::text) <> '-'
           AND NULLIF(TRIM(p.{prof_nome}::text), '') IS NOT NULL
           {cbo_filter}
           {ativo_filter}
@@ -1316,9 +1332,10 @@ def _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
 
     Bases do e-SUS PEC 5+/DW normalmente não expõem ``tb_lotacao`` ao usuário
     de leitura, mas ``tb_fat_visita_domiciliar`` guarda a microárea e o ACS de
-    cada visita. Usamos a visita mais recente por (equipe, microárea), sem
+    cada visita. Usamos o ACS com mais visitas por (equipe, microárea), sem
     cruzar microáreas de equipes diferentes (números como 01/02/03 se repetem
-    entre PSFs).
+    entre PSFs). A última visita não serve: uma visita isolada de outro ACS
+    trocaria o responsável de toda a microárea.
     """
     vd_cols = cols_pec.get("tb_fat_visita_domiciliar", set())
     eq_cols = cols_pec.get("tb_dim_equipe", set())
@@ -1337,25 +1354,27 @@ def _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
         return {}
 
     mapa: dict[tuple[str, str], str] = {}
+    contagem: dict[tuple[str, str], dict[str, int]] = {}
 
-    def _coletar(desde: str = "") -> None:
+    def _coletar(desde: str = "", somente_lacunas: bool = False) -> None:
         filtro_data = f"AND v.co_dim_tempo >= {desde}" if (desde and "co_dim_tempo" in vd_cols) else ""
-        ordem_data = "v.co_dim_tempo DESC NULLS LAST," if "co_dim_tempo" in vd_cols else ""
         sql = f"""
-            SELECT DISTINCT ON (TRIM(e.nu_ine::text), TRIM(v.nu_micro_area::text))
-                TRIM(e.nu_ine::text) AS nu_ine,
-                TRIM(v.nu_micro_area::text) AS microarea,
-                TRIM(p.{dp_nome}::text) AS no_acs
+            SELECT TRIM(e.nu_ine::text) AS nu_ine,
+                   TRIM(v.nu_micro_area::text) AS microarea,
+                   TRIM(p.{dp_nome}::text) AS no_acs,
+                   COUNT(*) AS visitas
             FROM tb_fat_visita_domiciliar v
             JOIN tb_dim_equipe e ON e.{eq_pk} = v.co_dim_equipe
             JOIN tb_dim_profissional p ON p.{dp_pk} = v.co_dim_profissional
             LEFT JOIN tb_dim_cbo c ON c.{cbo_pk} = v.co_dim_cbo
             WHERE NULLIF(TRIM(v.nu_micro_area::text), '') IS NOT NULL
+              AND TRIM(v.nu_micro_area::text) NOT IN ('-', '--')
               AND NULLIF(TRIM(e.nu_ine::text), '') IS NOT NULL
+              AND TRIM(e.nu_ine::text) <> '-'
               AND NULLIF(TRIM(p.{dp_nome}::text), '') IS NOT NULL
               AND (c.{cbo_num}::text LIKE '5151%' OR c.{cbo_num}::text = '322255')
               {filtro_data}
-            ORDER BY TRIM(e.nu_ine::text), TRIM(v.nu_micro_area::text), {ordem_data} v.co_seq_fat_visita_domiciliar DESC
+            GROUP BY 1, 2, 3
         """
         try:
             for r in pec_conn.execute(text(sql)).mappings():
@@ -1364,17 +1383,29 @@ def _carregar_mapa_acs_visitas_pec(pec_conn, cols_pec: dict[str, set[str]]) -> d
                 acs = str(r.get("no_acs") or "").strip()
                 if not (ine and ma and acs):
                     continue
-                mapa.setdefault((ine, ma), acs)
-                if ma.isdigit():
-                    mapa.setdefault((ine, ma.zfill(2)), acs)
-                    mapa.setdefault((ine, str(int(ma))), acs)
+                chave = (ine, ma)
+                if somente_lacunas and chave in contagem:
+                    continue
+                atual = contagem.setdefault(chave, {})
+                atual[acs] = atual.get(acs, 0) + int(r.get("visitas") or 0)
         except Exception:
             pass
 
-    # 1) equipe/microárea mais recentes (24 meses); 2) histórico completo
-    # apenas para as lacunas (setdefault não sobrescreve o vínculo recente).
+    # 1) equipe/microárea dos últimos 24 meses; 2) histórico completo apenas
+    # para as lacunas.
     _coletar("20240101")
-    _coletar("")
+    _coletar("", somente_lacunas=True)
+
+    # Usa o ACS com MAIS visitas na microárea, não a última visita: uma visita
+    # isolada de outro ACS não pode trocar o responsável de toda a microárea.
+    for (ine, ma), cont in contagem.items():
+        if not cont:
+            continue
+        acs = max(sorted(cont), key=lambda nome: cont[nome])
+        mapa[(ine, ma)] = acs
+        if ma.isdigit():
+            mapa[(ine, ma.zfill(2))] = acs
+            mapa[(ine, str(int(ma)))] = acs
     return mapa
 
 
@@ -2127,6 +2158,9 @@ def _resolver_acs_linha(
     *,
     mapa_acs_cnes=None,
     unidade_id: int | None = None,
+    ine_atual: str = "",
+    micro_atual: str = "",
+    mapa_acs_unidade_micro: dict[tuple[int, str], str] | None = None,
 ) -> str:
     """Resolve o ACS responsável combinando cadastro domiciliar x mapa equipe/microárea.
 
@@ -2135,22 +2169,44 @@ def _resolver_acs_linha(
     (família desatualizada após mudança de território), vale o ACS da microárea
     da equipe vigente. Sem ACS no núcleo, usa o mapa (lotação ou visitas).
 
-    Quando o CNES tem ACS vinculado à equipe/unidade do paciente, ele é a
-    validação final: se o nome vindo do PEC não pertence àquela equipe, é
-    substituído por um ACS da própria equipe.
+    ``ine_atual``/``micro_atual`` são o vínculo já gravado no paciente. O PEC
+    pode vir sem INE/microárea (cadastro individual sem vínculo); nesse caso o
+    vínculo atual é usado para consultar o mapa da microárea, em vez de cair no
+    fallback da unidade. ``mapa_acs_unidade_micro`` cobre o caso em que só a
+    unidade é conhecida.
+
+    O CNES valida o ACS do núcleo familiar (que pode estar desatualizado após
+    mudança de território). Se ele não pertence à equipe/unidade, vale o ACS da
+    microárea, que já vem das visitas da própria equipe. Sem núcleo, microárea
+    nem CNES, o ACS atual é preservado (nunca sorteia o primeiro da lista).
     """
     acs = str(row_map.get("no_acs_pec") or "").strip()
     ine_acs = str(row_map.get("nu_ine_acs") or "").strip()
-    ine = (ine or "").strip()
-    micro = (micro or "").strip()
+    ine = (ine or "").strip() or (ine_atual or "").strip()
+    micro = (micro or "").strip() or (micro_atual or "").strip()
 
     acs_mapa = ""
-    if ine and micro:
-        acs_mapa = (
-            mapa_acs.get((ine, micro))
-            or (mapa_acs.get((ine, micro.zfill(2))) if micro.isdigit() else "")
-            or ""
-        )
+    if micro:
+        if ine:
+            acs_mapa = (
+                mapa_acs.get((ine, micro))
+                or (mapa_acs.get((ine, micro.zfill(2))) if micro.isdigit() else "")
+                or ""
+            )
+        if not acs_mapa and unidade_id and mapa_acs_unidade_micro:
+            acs_mapa = (
+                mapa_acs_unidade_micro.get((int(unidade_id), micro))
+                or (
+                    mapa_acs_unidade_micro.get((int(unidade_id), micro.zfill(2)))
+                    if micro.isdigit()
+                    else ""
+                )
+                or ""
+            )
+
+    # Núcleo familiar de outra equipe: não vale como ACS do território atual.
+    if acs and ine_acs and ine and ine_acs != ine:
+        acs = ""
 
     if mapa_acs_cnes is not None:
         from app.services.acs_cnes_service import resolver_acs_cnes
@@ -2160,10 +2216,19 @@ def _resolver_acs_linha(
             ine=ine,
             unidade_id=unidade_id,
             acs_atual=acs,
-            acs_microarea=acs_mapa,
         )
         if acs_cnes:
             return acs_cnes
+        # Núcleo ausente ou inválido: o mapa da microárea (visitas da própria
+        # equipe) é a melhor fonte e não depende de o CNES local estar completo.
+        if acs_mapa:
+            return acs_mapa
+        if acs_cnes is None:
+            # O CNES não conhece a equipe/unidade: mantém a cadeia do PEC.
+            return acs or ""
+        # O CNES conhece a equipe, mas nenhum ACS do PEC pertence a ela:
+        # preserva o ACS atual em vez de sortear.
+        return ""
 
     if acs_mapa and (not acs or (ine_acs and ine_acs != ine)):
         return acs_mapa
@@ -2363,6 +2428,29 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
             from app.services.acs_cnes_service import carregar_mapa_acs_cnes
 
             mapa_acs_cnes = carregar_mapa_acs_cnes(db)
+
+            # ACS por (unidade, microárea): o PEC pode vir sem INE, mas com a
+            # unidade preenchida. Aproveita o mapa por INE para resolver a
+            # microárea nesses casos.
+            mapa_acs_unidade_micro: dict[tuple[int, str], str] = {}
+            if mapa_acs_lotacao:
+                try:
+                    ine2unit = {
+                        str(ine_eq or "").strip(): int(uid_eq)
+                        for ine_eq, uid_eq in db.execute(
+                            text("SELECT ine, unidade_saude_id FROM equipes_saude WHERE ativo")
+                        ).all()
+                        if ine_eq and uid_eq
+                    }
+                    for (ine_mapa, ma_mapa), nome_mapa in mapa_acs_lotacao.items():
+                        uid_mapa = ine2unit.get(ine_mapa)
+                        if uid_mapa and nome_mapa:
+                            mapa_acs_unidade_micro.setdefault((uid_mapa, ma_mapa), nome_mapa)
+                except Exception:
+                    logger.warning(
+                        "PEC Sync: não foi possível montar o mapa de ACS por unidade/microárea",
+                        exc_info=True,
+                    )
             result = pec_conn.execute(query_pec)
             batch_count = 0
 
@@ -2523,6 +2611,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 mapa_acs_lotacao,
                                 mapa_acs_cnes=mapa_acs_cnes,
                                 unidade_id=uid,
+                                mapa_acs_unidade_micro=mapa_acs_unidade_micro,
                             )
                             agora = datetime.utcnow()
 
@@ -2695,6 +2784,9 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                 mapa_acs_lotacao,
                                 mapa_acs_cnes=mapa_acs_cnes,
                                 unidade_id=uid or p.unidade_saude_id,
+                                ine_atual=p.equipe_ine or "",
+                                micro_atual=p.microarea or "",
+                                mapa_acs_unidade_micro=mapa_acs_unidade_micro,
                             )
                             if acs_upd:
                                 p.acs_nome = acs_upd[:150]

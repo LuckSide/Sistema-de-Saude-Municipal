@@ -74,6 +74,7 @@ COLS_NUCLEO_FAMILIAR = {
     "nu_cbo2002",
     "dt_ultima_atualizacao",
     "st_ativo",
+    "st_mudou_se",
 }
 
 COLS_FAMILIA = {"co_seq_familia", "nu_ine", "nu_cnes", "dt_atualizacao_fcd", "st_domicilio_ativo"}
@@ -399,6 +400,73 @@ def test_visita_domiciliar_nao_herda_acs_de_outra_equipe():
     sql = _construir_query_pec(_cols_com_vinculo_vigente())
     assert "JOIN tb_dim_equipe fat_vd_eq ON fat_vd_eq.co_seq_dim_equipe = fat_vd_sub.co_dim_equipe" in sql
     assert "NULLIF(TRIM(fat_vd_eq.nu_ine::text), '') = COALESCE(NULLIF(TRIM(ve.nu_ine), ''), NULLIF(TRIM(fam.nu_ine), ''))" in sql
+
+
+def test_acs_do_nucleo_familiar_aceita_cbo_vazio_e_prefere_acs():
+    """CBO vazio não pode descartar o ACS da família.
+
+    Muitas bases gravam o vínculo do ACS no núcleo familiar sem o CBO. A query
+    aceita a linha e ordena: CBO de ACS (0) > CBO vazio (1) > outro (2).
+    """
+    sql = _construir_query_pec(_cols_com_vinculo_vigente())
+
+    assert "(NULLIF(TRIM(cnf_sub.nu_cbo2002::text), '') IS NULL" in sql
+    assert "WHEN NULLIF(TRIM(cnf_sub.nu_cbo2002::text), '') IS NULL THEN 1" in sql
+    assert "cnf_sub.st_mudou_se" in sql
+
+
+def test_mapa_acs_por_visitas_usa_o_acs_dominante_da_microarea():
+    """O mapa não pode trocar a microárea inteira pela última visita."""
+    from app.services.pec_sync import _carregar_mapa_acs_visitas_pec
+
+    class _Result:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def mappings(self):
+            return self._rows
+
+    class _Conn:
+        def __init__(self, rows):
+            self.rows = rows
+            self.sqls = []
+
+        def execute(self, stmt):
+            self.sqls.append(str(stmt))
+            return _Result(self.rows)
+
+    cols = {
+        "tb_fat_visita_domiciliar": {
+            "co_dim_equipe",
+            "co_dim_profissional",
+            "co_dim_cbo",
+            "nu_micro_area",
+            "co_dim_tempo",
+            "co_seq_fat_visita_domiciliar",
+        },
+        "tb_dim_equipe": {"co_seq_dim_equipe", "nu_ine"},
+        "tb_dim_profissional": {"co_seq_dim_profissional", "no_profissional"},
+        "tb_dim_cbo": {"co_seq_dim_cbo", "nu_cbo"},
+    }
+    rows = [
+        {
+            "nu_ine": "0000245410",
+            "microarea": "25",
+            "no_acs": "Jeice Soares Silveira",
+            "visitas": 12904,
+        },
+        {
+            "nu_ine": "0000245410",
+            "microarea": "25",
+            "no_acs": "Karine Daniane Antunes Silva",
+            "visitas": 3734,
+        },
+    ]
+    conn = _Conn(rows)
+    mapa = _carregar_mapa_acs_visitas_pec(conn, cols)
+
+    assert mapa[("0000245410", "25")] == "Jeice Soares Silveira"
+    assert "NOT IN ('-', '--')" in conn.sqls[0]
 
 
 def test_query_pec_prefere_municipio_do_cadastro_individual_sobre_domicilio():
