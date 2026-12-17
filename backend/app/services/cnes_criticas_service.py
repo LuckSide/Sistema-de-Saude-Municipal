@@ -30,6 +30,7 @@ from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import ItemSolic, SolicitacaoMestre
 from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.tfd import Paciente, Viagem, ViagemPaciente
+from app.services.sigtap_faixa_etaria import faixa_etaria_sigtap_anos
 from app.services.tfd_deslocamento import (
     COD_DESLOC_ACOMPANHANTE,
     COD_DESLOC_PACIENTE,
@@ -572,29 +573,34 @@ def auditar_criticas_bpa_competencia(
                     )
 
         # 4.2 Faixa Etária Mínima/Máxima do SIGTAP (Bloqueante)
+        # Sem data de nascimento (ex.: BPA-C consolidado sem paciente) não há
+        # idade a validar; o SIGTAP usa 999 quando não há restrição de idade.
         dt_nasc = p_amb.paciente_data_nascimento or (pac.nascimento if pac else None)
-        idade = calcular_idade_em_anos(dt_nasc, p_amb.data_atendimento)
-        if proc:
-            if proc.idade_min and proc.idade_min > 0 and idade < proc.idade_min:
+        if proc and dt_nasc:
+            idade = calcular_idade_em_anos(dt_nasc, p_amb.data_atendimento)
+            idade_min_proc, idade_max_proc = faixa_etaria_sigtap_anos(
+                proc.idade_min, proc.idade_max
+            )
+            if idade_min_proc and idade < idade_min_proc:
                 add_critica(
                     tipo="BLOQUEANTE",
                     modulo="PROCEDIMENTO",
                     mensagem=(
                         f"Paciente '{nome_pac}' possui {idade} ano(s), abaixo da idade mínima permitida "
-                        f"({proc.idade_min} anos) para o procedimento '{cod_proc} - {nome_proc}'."
+                        f"({idade_min_proc} anos) para o procedimento '{cod_proc} - {nome_proc}'."
                     ),
                     registro_id=p_amb.id,
                     registro_identificador=f"Produção #{p_amb.id} - Proc: {cod_proc}",
                     sugestao_correcao="Verifique a data de nascimento do paciente ou utilize o procedimento pediátrico adequado.",
                     link_correcao="/producao-ambulatorial",
                 )
-            if proc.idade_max and proc.idade_max > 0 and idade > proc.idade_max:
+            if idade_max_proc and idade > idade_max_proc:
                 add_critica(
                     tipo="BLOQUEANTE",
                     modulo="PROCEDIMENTO",
                     mensagem=(
                         f"Paciente '{nome_pac}' possui {idade} ano(s), acima da idade máxima permitida "
-                        f"({proc.idade_max} anos) para o procedimento '{cod_proc} - {nome_proc}'."
+                        f"({idade_max_proc} anos) para o procedimento '{cod_proc} - {nome_proc}'."
                     ),
                     registro_id=p_amb.id,
                     registro_identificador=f"Produção #{p_amb.id} - Proc: {cod_proc}",
@@ -737,33 +743,38 @@ def auditar_criticas_bpa_competencia(
                         )
 
             # Faixa Etária Exame
-            idade = calcular_idade_em_anos(pac.nascimento if pac else None, s_lab.data_agendada)
-            if proc.idade_min and proc.idade_min > 0 and idade < proc.idade_min:
-                add_critica(
-                    tipo="BLOQUEANTE",
-                    modulo="PROCEDIMENTO",
-                    mensagem=(
-                        f"Paciente '{nome_pac}' possui {idade} ano(s), abaixo da idade mínima permitida "
-                        f"({proc.idade_min} anos) para o exame '{cod_proc} - {nome_proc}'."
-                    ),
-                    registro_id=s_lab.id,
-                    registro_identificador=f"Exame Solicitação #{s_lab.codigo_solicitacao or s_lab.id}",
-                    sugestao_correcao="Verifique a data de nascimento do paciente ou selecione o exame apropriado.",
-                    link_correcao="/lab/orcamento",
+            dt_nasc_ex = pac.nascimento if pac else None
+            if dt_nasc_ex:
+                idade = calcular_idade_em_anos(dt_nasc_ex, s_lab.data_agendada)
+                idade_min_ex, idade_max_ex = faixa_etaria_sigtap_anos(
+                    proc.idade_min, proc.idade_max
                 )
-            if proc.idade_max and proc.idade_max > 0 and idade > proc.idade_max:
-                add_critica(
-                    tipo="BLOQUEANTE",
-                    modulo="PROCEDIMENTO",
-                    mensagem=(
-                        f"Paciente '{nome_pac}' possui {idade} ano(s), acima da idade máxima permitida "
-                        f"({proc.idade_max} anos) para o exame '{cod_proc} - {nome_proc}'."
-                    ),
-                    registro_id=s_lab.id,
-                    registro_identificador=f"Exame Solicitação #{s_lab.codigo_solicitacao or s_lab.id}",
-                    sugestao_correcao="Verifique a data de nascimento do paciente.",
-                    link_correcao="/lab/orcamento",
-                )
+                if idade_min_ex and idade < idade_min_ex:
+                    add_critica(
+                        tipo="BLOQUEANTE",
+                        modulo="PROCEDIMENTO",
+                        mensagem=(
+                            f"Paciente '{nome_pac}' possui {idade} ano(s), abaixo da idade mínima permitida "
+                            f"({idade_min_ex} anos) para o exame '{cod_proc} - {nome_proc}'."
+                        ),
+                        registro_id=s_lab.id,
+                        registro_identificador=f"Exame Solicitação #{s_lab.codigo_solicitacao or s_lab.id}",
+                        sugestao_correcao="Verifique a data de nascimento do paciente ou selecione o exame apropriado.",
+                        link_correcao="/lab/orcamento",
+                    )
+                if idade_max_ex and idade > idade_max_ex:
+                    add_critica(
+                        tipo="BLOQUEANTE",
+                        modulo="PROCEDIMENTO",
+                        mensagem=(
+                            f"Paciente '{nome_pac}' possui {idade} ano(s), acima da idade máxima permitida "
+                            f"({idade_max_ex} anos) para o exame '{cod_proc} - {nome_proc}'."
+                        ),
+                        registro_id=s_lab.id,
+                        registro_identificador=f"Exame Solicitação #{s_lab.codigo_solicitacao or s_lab.id}",
+                        sugestao_correcao="Verifique a data de nascimento do paciente.",
+                        link_correcao="/lab/orcamento",
+                    )
 
             # Sexo Exame
             sexo_pac = (pac.sexo if pac else "")[:1].upper()

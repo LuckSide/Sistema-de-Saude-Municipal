@@ -95,6 +95,26 @@ function calcularIdadeAnos(nasc: string | null | undefined, ref: string): number
   return Math.max(0, anos);
 }
 
+const IDADE_SIGTAP_NAO_SE_APLICA = 999;
+
+/** Faixa etária do SIGTAP em anos; 0 = sem restrição (999 = não se aplica). */
+function faixaEtariaSigtap(idadeMin: number, idadeMax: number): [number, number] {
+  const normalizar = (valor: number) => {
+    const n = Number(valor || 0);
+    if (!Number.isFinite(n) || n <= 0 || n === IDADE_SIGTAP_NAO_SE_APLICA) return 0;
+    return n;
+  };
+  let min = normalizar(idadeMin);
+  let max = normalizar(idadeMax);
+  if (max > 150) {
+    max = Math.floor(max / 12);
+    min = Math.floor(min / 12);
+  } else if (min > 150) {
+    min = Math.floor(min / 12);
+  }
+  return [min, max];
+}
+
 function getCompetenciaAtual(): string {
   const h = new Date();
   const ano = h.getFullYear();
@@ -1081,12 +1101,10 @@ export default function ProducaoProfissional() {
 
       const problemas: string[] = [];
       const sexoProc = (procSelecionado.sexo || "").toUpperCase();
-      const idadeMin = procSelecionado.idade_max > 150
-        ? Math.floor(procSelecionado.idade_min / 12)
-        : procSelecionado.idade_min;
-      const idadeMax = procSelecionado.idade_max > 150
-        ? Math.floor(procSelecionado.idade_max / 12)
-        : procSelecionado.idade_max;
+      const [idadeMin, idadeMax] = faixaEtariaSigtap(
+        procSelecionado.idade_min,
+        procSelecionado.idade_max,
+      );
       for (const p of lotePacientes) {
         const nome = (p.nome || "").trim();
         const cpf = (p.cpf || "").replace(/\D/g, "");
@@ -1125,7 +1143,10 @@ export default function ProducaoProfissional() {
           continue;
         }
         const idade = calcularIdadeAnos(p.nascimento, formDataAtendimento);
-        if (procSelecionado.idade_max > 0 && (idade < idadeMin || idade > idadeMax)) {
+        if (
+          (idadeMin > 0 || idadeMax > 0) &&
+          ((idadeMin > 0 && idade < idadeMin) || (idadeMax > 0 && idade > idadeMax))
+        ) {
           problemas.push(
             `${nome}: idade ${idade} anos fora da faixa permitida (${idadeMin} a ${idadeMax} anos).`,
           );
@@ -1409,16 +1430,22 @@ export default function ProducaoProfissional() {
       }
     }
 
-    if (pacienteNasc && procSelecionado.idade_max > 0) {
+    const [minA, maxA] = faixaEtariaSigtap(
+      procSelecionado.idade_min,
+      procSelecionado.idade_max,
+    );
+    if (pacienteNasc && (minA > 0 || maxA > 0)) {
       const idade = calcularIdadeAnos(pacienteNasc, formDataAtendimento);
-      const minA = procSelecionado.idade_max > 150 ? Math.floor(procSelecionado.idade_min / 12) : procSelecionado.idade_min;
-      const maxA = procSelecionado.idade_max > 150 ? Math.floor(procSelecionado.idade_max / 12) : procSelecionado.idade_max;
-      if (idade < minA || idade > maxA) {
+      if ((minA > 0 && idade < minA) || (maxA > 0 && idade > maxA)) {
         avisos.push(`Idade do paciente (${idade} anos) fora da faixa permitida (${minA} a ${maxA} anos).`);
       }
     }
     return avisos.length > 0 ? avisos : null;
   }, [procSelecionado, pacienteSexo, pacienteNasc, formDataAtendimento]);
+
+  const [faixaIdadeMin, faixaIdadeMax] = procSelecionado
+    ? faixaEtariaSigtap(procSelecionado.idade_min, procSelecionado.idade_max)
+    : [0, 0];
 
   return (
     <div className="space-y-6 p-4 md:p-6 max-w-7xl mx-auto">
@@ -2451,13 +2478,15 @@ export default function ProducaoProfissional() {
                         <span>
                           Sexo: <strong>{procSelecionado.sexo === "I" ? "Ambos" : procSelecionado.sexo}</strong>
                         </span>
-                        {procSelecionado.idade_max > 0 && (
+                        {(faixaIdadeMin > 0 || faixaIdadeMax > 0) && (
                           <span>
                             Faixa etária:{" "}
                             <strong>
-                              {procSelecionado.idade_max > 150
-                                ? `${Math.floor(procSelecionado.idade_min / 12)} a ${Math.floor(procSelecionado.idade_max / 12)} anos`
-                                : `${procSelecionado.idade_min} a ${procSelecionado.idade_max} anos`}
+                              {faixaIdadeMin > 0 && faixaIdadeMax > 0
+                                ? `${faixaIdadeMin} a ${faixaIdadeMax} anos`
+                                : faixaIdadeMin > 0
+                                  ? `a partir de ${faixaIdadeMin} anos`
+                                  : `até ${faixaIdadeMax} anos`}
                             </strong>
                           </span>
                         )}

@@ -18,6 +18,7 @@ from app.schemas.producao_ambulatorial import (
     ResumoTopProcedimento,
 )
 from app.services.permissoes import telas_list
+from app.services.sigtap_faixa_etaria import faixa_etaria_sigtap_anos
 from app.services.validacoes import so_digitos, valida_cns, valida_cpf
 
 
@@ -271,14 +272,17 @@ def validar_e_preparar_dados_producao(
                 status_code=422,
                 detail=f"O procedimento '{proc_codigo_10} - {proc_nome}' exige o preenchimento da idade do paciente mesmo no registro consolidado (BPA-C).",
             )
-        if proc.idade_max and proc.idade_max > 0:
-            idade_min_a = proc.idade_min // 12 if proc.idade_max > 150 else proc.idade_min
-            idade_max_a = proc.idade_max // 12 if proc.idade_max > 150 else proc.idade_max
-            if idade_informada < idade_min_a or idade_informada > idade_max_a:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"Idade informada ({idade_informada} anos) fora da faixa permitida ({idade_min_a} a {idade_max_a} anos) para este procedimento.",
-                )
+        idade_min_a, idade_max_a = faixa_etaria_sigtap_anos(
+            proc.idade_min, proc.idade_max
+        )
+        if (idade_min_a or idade_max_a) and (
+            idade_informada < idade_min_a
+            or (bool(idade_max_a) and idade_informada > idade_max_a)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Idade informada ({idade_informada} anos) fora da faixa permitida ({idade_min_a} a {idade_max_a} anos) para este procedimento.",
+            )
 
     # Campos de Paciente (BPA-I)
     paciente_id = d.get("paciente_id") if "paciente_id" in d else (producao_existente.paciente_id if producao_existente else None)
@@ -503,24 +507,21 @@ def validar_e_preparar_dados_producao(
 
         # Regra de compatibilidade de Idade com SIGTAP
         idade_anos = calcular_idade_em_anos(paciente_nasc, data_atend)
-        if proc.idade_max and proc.idade_max > 0:
-            if proc.idade_max > 150:
-                # SIGTAP em meses
-                idade_min_anos = proc.idade_min // 12
-                idade_max_anos = proc.idade_max // 12
-            else:
-                idade_min_anos = proc.idade_min
-                idade_max_anos = proc.idade_max
-
-            if idade_anos < idade_min_anos or idade_anos > idade_max_anos:
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Idade do paciente ({idade_anos} anos) é incompatível com o procedimento "
-                        f"'{proc_codigo_10} - {proc_nome}' (Faixa etária permitida pelo SIGTAP: "
-                        f"{idade_min_anos} a {idade_max_anos} anos)."
-                    ),
-                )
+        idade_min_anos, idade_max_anos = faixa_etaria_sigtap_anos(
+            proc.idade_min, proc.idade_max
+        )
+        if (idade_min_anos or idade_max_anos) and (
+            idade_anos < idade_min_anos
+            or (bool(idade_max_anos) and idade_anos > idade_max_anos)
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Idade do paciente ({idade_anos} anos) é incompatível com o procedimento "
+                    f"'{proc_codigo_10} - {proc_nome}' (Faixa etária permitida pelo SIGTAP: "
+                    f"{idade_min_anos} a {idade_max_anos} anos)."
+                ),
+            )
 
     # 9. Cálculo Financeiro
     vl_sa = float(proc.valor_sa or 0.0)

@@ -580,3 +580,199 @@ def test_demonstrativo_faturamento_por_cnes_e_geral(db: Session):
     dem_uni1 = obter_demonstrativo_faturamento(db, "2026-11", unidade_saude_id=uni1.id)
     assert dem_uni1["quantidade_total_geral"] == 10
     assert dem_uni1["valor_total_ambulatorial"] == 100.00
+
+
+def test_faixa_etaria_sigtap_normaliza_sentinela_999():
+    """999 no SIGTAP significa 'não se aplica', não uma idade de 999 anos."""
+    from app.services.sigtap_faixa_etaria import faixa_etaria_sigtap_anos
+
+    assert faixa_etaria_sigtap_anos(999, 999) == (0, 0)
+    assert faixa_etaria_sigtap_anos(40, 69) == (40, 69)
+    assert faixa_etaria_sigtap_anos(0, 131) == (0, 131)
+    assert faixa_etaria_sigtap_anos(0, 2400) == (0, 200)
+
+
+def test_criticas_bpac_sem_paciente_e_procedimento_999_nao_bloqueiam(db: Session):
+    """Lançamento consolidado (BPA-C) sem paciente não tem idade a validar.
+
+    Caso real: INSPEÇÃO SANITÁRIA EM SAÚDE DO TRABALHADOR (0102020035) tem
+    idade_min/idade_max = 999 (não se aplica no SIGTAP). O BPA-C não identifica
+    paciente, então a auditoria não pode acusar "Paciente Não Identificado com
+    0 ano(s), abaixo da idade mínima de 999 anos".
+    """
+    unidade = UnidadeSaude(
+        nome="Secretaria Municipal de Saude",
+        cnes="6487882",
+        tipo_estabelecimento="01",
+        codigo_ibge="312810",
+        responsavel_tecnico_cns="700508575563459",
+        ativo=True,
+    )
+    medico = Medico(
+        nome="Biomédico Vigilância",
+        cns="700508575563459",
+        cbo_codigo="221205",
+        chs_total=40,
+        ativo=True,
+    )
+    db.add_all([unidade, medico])
+    db.flush()
+    medico.unidades_ids = str(unidade.id)
+
+    proc_sem_idade = SigtapProcedimento(
+        codigo="0102020035",
+        descricao="INSPEÇÃO SANITÁRIA EM SAÚDE DO TRABALHADOR",
+        instrumento="BPA-C",
+        instrumentos_permitidos="BPA-C",
+        idade_min=999,
+        idade_max=999,
+        valor_sa=1.00,
+    )
+    proc_com_idade = SigtapProcedimento(
+        codigo="0204030030",
+        descricao="MAMOGRAFIA",
+        instrumento="BPA-C",
+        instrumentos_permitidos="BPA-C",
+        idade_min=40,
+        idade_max=69,
+        valor_sa=45.00,
+    )
+    db.add_all([proc_sem_idade, proc_com_idade])
+    db.commit()
+
+    for proc, qtd in ((proc_sem_idade, 3), (proc_com_idade, 1)):
+        db.add(
+            ProducaoAmbulatorial(
+                unidade_saude_id=unidade.id,
+                medico_id=medico.id,
+                procedimento_id=proc.id,
+                procedimento_codigo=proc.codigo,
+                procedimento_nome=proc.descricao,
+                cbo_codigo=medico.cbo_codigo,
+                competencia="202612",
+                data_atendimento=date(2026, 12, 10),
+                instrumento_registro="BPA-C",
+                quantidade=qtd,
+            )
+        )
+    db.commit()
+
+    resultado = auditar_criticas_bpa_competencia(
+        db, "2026-12", unidade_saude_id=unidade.id
+    )
+    mensagens = " ".join(c["mensagem"] for c in resultado["criticas"])
+    assert "idade mínima" not in mensagens
+    assert "idade máxima" not in mensagens
+    assert "Paciente Não Identificado" not in mensagens
+
+
+def test_criticas_bpac_com_nascimento_mantem_validacao_de_idade(db: Session):
+    """Com data de nascimento conhecida, a faixa etária do SIGTAP continua valendo."""
+    unidade = UnidadeSaude(
+        nome="Centro de Especialidades",
+        cnes="2146479",
+        tipo_estabelecimento="04",
+        codigo_ibge="312810",
+        responsavel_tecnico_cns="700508575563459",
+        ativo=True,
+    )
+    medico = Medico(
+        nome="Dra. Valida",
+        cns="700508575563459",
+        cbo_codigo="225142",
+        chs_total=40,
+        ativo=True,
+    )
+    db.add_all([unidade, medico])
+    db.flush()
+    medico.unidades_ids = str(unidade.id)
+
+    proc = SigtapProcedimento(
+        codigo="0204030030",
+        descricao="MAMOGRAFIA",
+        instrumento="BPA-C",
+        instrumentos_permitidos="BPA-C",
+        idade_min=40,
+        idade_max=69,
+        valor_sa=45.00,
+    )
+    db.add(proc)
+    db.commit()
+    db.add(
+        ProducaoAmbulatorial(
+            unidade_saude_id=unidade.id,
+            medico_id=medico.id,
+            procedimento_id=proc.id,
+            procedimento_codigo=proc.codigo,
+            procedimento_nome=proc.descricao,
+            cbo_codigo=medico.cbo_codigo,
+            competencia="202612",
+            data_atendimento=date(2026, 12, 10),
+            instrumento_registro="BPA-C",
+            quantidade=1,
+            paciente_nome="Maria da Silva",
+            paciente_data_nascimento=date(2020, 1, 1),
+        )
+    )
+    db.commit()
+
+    resultado = auditar_criticas_bpa_competencia(
+        db, "2026-12", unidade_saude_id=unidade.id
+    )
+    mensagens = " ".join(c["mensagem"] for c in resultado["criticas"])
+    assert "abaixo da idade mínima permitida (40 anos)" in mensagens
+
+
+def test_producao_procedimento_999_aceita_bpa_c_sem_faixa_etaria(db: Session):
+    """O lançamento de procedimento com 999 (não se aplica) não pode ser recusado."""
+    from app.services.producao_service import validar_e_preparar_dados_producao
+
+    unidade = UnidadeSaude(
+        nome="Secretaria Municipal de Saude",
+        cnes="6487882",
+        tipo_estabelecimento="01",
+        codigo_ibge="312810",
+        responsavel_tecnico_cns="700508575563459",
+        ativo=True,
+    )
+    medico = Medico(
+        nome="Biomédico Vigilância",
+        cns="700508575563459",
+        cbo_codigo="221205",
+        chs_total=40,
+        ativo=True,
+    )
+    db.add_all([unidade, medico])
+    db.flush()
+    medico.unidades_ids = str(unidade.id)
+
+    proc = SigtapProcedimento(
+        codigo="0102020035",
+        descricao="INSPEÇÃO SANITÁRIA EM SAÚDE DO TRABALHADOR",
+        instrumento="BPA-C",
+        instrumentos_permitidos="BPA-C",
+        idade_min=999,
+        idade_max=999,
+        exige_idade_bpa=True,
+        valor_sa=1.00,
+    )
+    db.add(proc)
+    db.commit()
+
+    preparado = validar_e_preparar_dados_producao(
+        db,
+        {
+            "medico_id": medico.id,
+            "unidade_saude_id": unidade.id,
+            "procedimento_id": proc.id,
+            "procedimento_codigo": proc.codigo,
+            "cbo_codigo": medico.cbo_codigo,
+            "data_atendimento": date(2026, 12, 10),
+            "competencia": "202612",
+            "instrumento_registro": "BPA-C",
+            "quantidade": 3,
+            "idade_paciente_informada": 35,
+        },
+    )
+    assert preparado["instrumento_registro"] == "BPA-C"
+    assert preparado["quantidade"] == 3
