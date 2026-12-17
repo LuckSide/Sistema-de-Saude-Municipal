@@ -7710,6 +7710,7 @@ def listar_tipos(
 ):
     from app.services.users import (
         tipos_fila_lab_autorizados_usuario,
+        tipos_fila_tfd_autorizados_usuario,
     )
 
     p_page = page if isinstance(page, int) and page > 0 else 1
@@ -7726,16 +7727,27 @@ def listar_tipos(
     if isinstance(ativos, bool):
         filtros.append(TipoFila.ativo == ativos)
     if not getattr(ator, "is_superuser", False) and not tem_tela(ator, "usuarios") and not tem_tela(ator, "cfg_filas"):
-        # Tipos TFD são listados integralmente (a trava de tipos vale só para
-        # lançamento); a allowlist de laboratório continua restringindo a lista.
+        # A allowlist de filas vale também para a listagem de tipos: um tipo
+        # não liberado não deve aparecer na busca/lançamento do usuário.
+        aut_tfd = tipos_fila_tfd_autorizados_usuario(db, ator)
         aut_lab = tipos_fila_lab_autorizados_usuario(db, ator)
+        conds_allow = []
+        if aut_tfd is not None:
+            conds_allow.append(
+                or_(
+                    TipoFila.tipo_fila == "EXAME_LABORATORIAL",
+                    TipoFila.id.in_(aut_tfd) if aut_tfd else False,
+                )
+            )
         if aut_lab is not None:
-            filtros.append(
+            conds_allow.append(
                 or_(
                     TipoFila.tipo_fila != "EXAME_LABORATORIAL",
                     TipoFila.id.in_(aut_lab) if aut_lab else False,
                 )
             )
+        if conds_allow:
+            filtros.append(and_(*conds_allow))
     if filtros:
         base = select(TipoFila).where(*filtros).order_by(TipoFila.nome)
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0

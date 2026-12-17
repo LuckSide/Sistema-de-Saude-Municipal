@@ -43,7 +43,7 @@ import {
   type UnidadeSaude,
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
-import { podeCancelarPedido, tipoFilaBloqueadoParaLancamento } from "../../permissoes";
+import { podeAcessarTipoFila, podeCancelarPedido, tipoFilaBloqueadoParaLancamento } from "../../permissoes";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
@@ -948,10 +948,21 @@ export default function FilaExames() {
       const k = removerAcentos((o.value || "").trim().toUpperCase());
       if (k) contagensPorNome.set(k, o);
     }
+    // Tipos permitidos ao usuário: os bloqueados pela allowlist de filas
+    // (restringir_tipos_fila_tfd) não devem nem aparecer na busca/lançamento.
+    const permitidoPorNome = new Map<string, boolean>();
+    for (const tf of tiposCadastrados) {
+      const nome = (tf.nome || "").trim();
+      if (!nome) continue;
+      const k = removerAcentos(nome.toUpperCase());
+      permitidoPorNome.set(k, podeAcessarTipoFila(user, tf.id, "tfd"));
+    }
+    const restrito = Boolean(user && !user.is_superuser && user.restringir_tipos_fila_tfd);
     for (const tf of tiposCadastrados) {
       if (!tf.ativo) continue;
       const nome = (tf.nome || "").trim();
       if (!nome) continue;
+      if (!podeAcessarTipoFila(user, tf.id, "tfd")) continue;
       const k = removerAcentos(nome.toUpperCase());
       const contagem = contagensPorNome.get(k);
       mapa.set(k, {
@@ -962,16 +973,19 @@ export default function FilaExames() {
     }
     for (const o of opTipos) {
       const k = removerAcentos((o.value || "").trim().toUpperCase());
-      if (k && !mapa.has(k)) {
-        mapa.set(k, {
-          value: o.value,
-          label: o.label,
-          keywords: `${o.value} ${o.label}`,
-        });
-      }
+      if (!k || mapa.has(k)) continue;
+      // Contagens antigas podem não estar em tiposCadastrados (fila legada).
+      // Com restrição ativa, só exibe o que estiver explicitamente liberado.
+      if (permitidoPorNome.get(k) === false) continue;
+      if (restrito && !permitidoPorNome.has(k)) continue;
+      mapa.set(k, {
+        value: o.value,
+        label: o.label,
+        keywords: `${o.value} ${o.label}`,
+      });
     }
     return Array.from(mapa.values());
-  }, [opTipos, tiposCadastrados]);
+  }, [opTipos, tiposCadastrados, user]);
 
   // O Combobox de Tipo de Serviço precisa exibir também tipos legados que não
   // estão na lista de contagens (ex.: pedido antigo com fila desativada).

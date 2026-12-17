@@ -227,11 +227,12 @@ def test_restricao_fila_tfd_listagem_e_bloqueio_403(session: Session):
         # Detalhe do pedido acessível mesmo fora da allowlist legada.
         assert client.get("/api/tfd/exames/101").status_code == 200
 
-        # GET /api/tfd/tipos lista todos os tipos TFD (sem filtro de visualização)
+        # GET /api/tfd/tipos respeita a allowlist: o tipo não liberado não
+        # aparece no campo de busca/lançamento (a visualização da fila continua livre).
         res_tipos = client.get("/api/tfd/tipos")
         assert res_tipos.status_code == 200
         nomes_tfd = {t["nome"] for t in res_tipos.json()["data"] if t["tipo_fila"] != "EXAME_LABORATORIAL"}
-        assert nomes_tfd == {"MAMOGRAFIA", "ULTRASSONOGRAFIA"}
+        assert nomes_tfd == {"MAMOGRAFIA"}
 
         # 3. Bloqueio 403 ao tentar criar na fila ULTRASSONOGRAFIA
         res_create_403 = client.post(
