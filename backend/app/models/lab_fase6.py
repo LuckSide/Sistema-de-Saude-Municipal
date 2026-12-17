@@ -528,8 +528,11 @@ class LabContrato(SQLModel, table=True):
     data_fim: date = Field(sa_column=Column(Date, index=True))
 
     # Tetos Financeiros e Físicos
-    valor_total_contrato: float = Field(default=0.0)      # Valor global total pactuado
-    valor_mensal_teto: float = Field(default=0.0)         # Teto mensal fixado
+    valor_total_contrato: float = Field(default=0.0)      # Verba anual pactuada (base do limite mensal)
+    valor_mensal_teto: float = Field(default=0.0)         # Teto mensal (automático = verba anual / 12)
+    # Como o limite mensal foi definido: "anual" (divide a verba anual por 12)
+    # ou "mensal" (valor informado diretamente para cada laboratório).
+    base_limite_mensal: str = Field(default="mensal", max_length=10)
     valor_total_gasto: float = Field(default=0.0)         # Acumulado global histórico consumido
     cota_exames_mensal: int = Field(default=0)            # Cota física de exames (0 = sem limite físico)
 

@@ -1100,9 +1100,10 @@ def calcular_previa_lote(db: Session, dados: LabLotePreviaIn) -> LabLotePreviaOu
                 if money_fila(gasto_mes) + money_fila(subtotal) > money_fila(contrato_teto):
                     bloqueado = True
                     motivos_bloqueio.append(
-                        f"O valor deste lote em {lab.nome} (R$ {subtotal:,.2f}) somado ao gasto "
-                        f"do mês (R$ {gasto_mes:,.2f}) ultrapassa o teto mensal do contrato "
-                        f"{contrato.numero_contrato} (R$ {contrato_teto:,.2f})."
+                        f"Limite mensal do laboratório {lab.nome} atingido: o valor deste lote "
+                        f"(R$ {subtotal:,.2f}) somado ao já lançado no mês "
+                        f"(R$ {gasto_mes:,.2f}) ultrapassa o teto mensal de "
+                        f"R$ {contrato_teto:,.2f} do contrato {contrato.numero_contrato}."
                     )
         resumo_labs.append(
             LabLoteLaboratorioResumoOut(
@@ -1627,9 +1628,11 @@ def consolidar_lote_atomico(
                 if money_fila(gasto_mes) + money_fila(subtotal) > money_fila(contrato.valor_mensal_teto):
                     raise HTTPException(
                         400,
-                        f"O valor deste lote (R$ {subtotal:,.2f}) somado aos gastos do mês "
-                        f"(R$ {gasto_mes:,.2f}) ultrapassa o teto mensal pactuado no contrato "
-                        f"{contrato.numero_contrato} (Teto Mensal: R$ {contrato.valor_mensal_teto:,.2f}).",
+                        f"Limite mensal do laboratório atingido: o valor deste lote "
+                        f"(R$ {subtotal:,.2f}) somado ao já lançado no mês "
+                        f"(R$ {gasto_mes:,.2f}) ultrapassa o teto mensal de "
+                        f"R$ {contrato.valor_mensal_teto:,.2f} do contrato "
+                        f"{contrato.numero_contrato}. Ajuste o lote ou revise a verba do contrato.",
                     )
 
         # 6. Cria um lote por laboratório, todos na mesma transação.

@@ -135,11 +135,37 @@ def resolver_preco_procedimento(
 # 2. CRUD E MÉTRICAS FINANCEIRAS DE CONTRATOS
 # ==============================================================================
 
+def _normalizar_base_limite(valor: str | None) -> str:
+    """Normaliza a base escolhida para o teto mensal do contrato."""
+    return "anual" if str(valor or "").strip().lower().startswith("anu") else "mensal"
+
+
+def _resolver_teto_mensal(base: str, anual: float, mensal: float) -> tuple[str, float]:
+    """Calcula o teto mensal a partir da verba anual ou do valor mensal informado.
+
+    Regra: quando a base é ``anual``, o teto mensal é sempre a verba anual
+    dividida por 12. Quando o valor mensal não foi informado, a divisão também
+    é aplicada como padrão automático. Sem valores, o contrato fica sem teto.
+    """
+    anual_dec = money(anual)
+    mensal_dec = money(mensal)
+    if base == "anual" or mensal_dec <= ZERO:
+        if anual_dec > ZERO:
+            return "anual", float(money(anual_dec / Decimal(12)))
+        # Sem verba anual não há como dividir: mantém o valor mensal informado.
+        return ("mensal" if mensal_dec > ZERO else base), float(mensal_dec)
+    return base, float(mensal_dec)
+
+
 def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContratoOut:
     """Calcula saldo total, gasto do mês corrente e percentuais de consumo em tempo real."""
     hoje = date.today()
-    comp_atual = hoje.strftime("%Y-%m")
     inicio_mes = date(hoje.year, hoje.month, 1)
+    proximo_mes = (
+        date(hoje.year + 1, 1, 1) if hoje.month == 12 else date(hoje.year, hoje.month + 1, 1)
+    )
+    inicio_ano = date(hoje.year, 1, 1)
+    proximo_ano = date(hoje.year + 1, 1, 1)
 
     # Consumo no mês corrente: soma dos itens executados/agendados neste laboratório/contrato (exclui paciente padrão de testes)
     gasto_mes = db.exec(
@@ -154,6 +180,7 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         .where(
             SolicitacaoMestre.laboratorio_id == contrato.laboratorio_id,
             SolicitacaoMestre.data_agendada >= inicio_mes,
+            SolicitacaoMestre.data_agendada < proximo_mes,
             SolicitacaoMestre.status != "cancelado",
             or_(
                 ItemSolic.status_auditoria != "removido_laboratorio",
@@ -163,6 +190,30 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         )
     ).one()
     valor_gasto_mes = float(money(gasto_mes or 0.0))
+
+    # Consumo no ano corrente: base para analisar a verba anual do contrato.
+    gasto_ano = db.exec(
+        select(
+            func.coalesce(
+                func.sum(ItemSolic.quantidade * ItemSolic.valor_unitario_aplicado),
+                0.0,
+            )
+        )
+        .join(SolicitacaoMestre, SolicitacaoMestre.id == ItemSolic.solicitacao_id)
+        .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
+        .where(
+            SolicitacaoMestre.laboratorio_id == contrato.laboratorio_id,
+            SolicitacaoMestre.data_agendada >= inicio_ano,
+            SolicitacaoMestre.data_agendada < proximo_ano,
+            SolicitacaoMestre.status != "cancelado",
+            or_(
+                ItemSolic.status_auditoria != "removido_laboratorio",
+                ItemSolic.status_auditoria.is_(None),
+            ),
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
+        )
+    ).one()
+    valor_gasto_ano = float(money(gasto_ano or 0.0))
 
     # Total histórico gasto pelo contrato (exclui paciente padrão de testes)
     total_gasto = db.exec(
@@ -205,6 +256,11 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         if contrato.valor_mensal_teto > 0
         else 0.0
     )
+    saldo_ano = (
+        float(max(ZERO, money(money(contrato.valor_total_contrato) - money(valor_gasto_ano))))
+        if contrato.valor_total_contrato > 0
+        else 0.0
+    )
 
     pct_total = (
         round((valor_total_gasto / contrato.valor_total_contrato) * 100, 1)
@@ -215,6 +271,20 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         round((valor_gasto_mes / contrato.valor_mensal_teto) * 100, 1)
         if contrato.valor_mensal_teto > 0
         else 0.0
+    )
+    pct_ano = (
+        round((valor_gasto_ano / contrato.valor_total_contrato) * 100, 1)
+        if contrato.valor_total_contrato > 0
+        else 0.0
+    )
+    limite_mensal = money(contrato.valor_mensal_teto)
+    limite_mensal_atingido = bool(
+        limite_mensal > ZERO and money(valor_gasto_mes) >= limite_mensal
+    )
+    limite_mensal_alerta = bool(
+        limite_mensal > ZERO
+        and not limite_mensal_atingido
+        and money(valor_gasto_mes) >= money(limite_mensal * Decimal("0.9"))
     )
 
     qtd_precos = db.exec(
@@ -235,6 +305,7 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         data_fim=contrato.data_fim,
         valor_total_contrato=float(contrato.valor_total_contrato),
         valor_mensal_teto=float(contrato.valor_mensal_teto),
+        base_limite_mensal=contrato.base_limite_mensal or "mensal",
         valor_total_gasto=float(valor_total_gasto),
         cota_exames_mensal=contrato.cota_exames_mensal,
         status=contrato.status,
@@ -247,6 +318,11 @@ def calcular_metricas_contrato(db: Session, contrato: LabContrato) -> LabContrat
         saldo_mes_atual=saldo_mes,
         percentual_consumido_total=pct_total,
         percentual_consumido_mes=pct_mes,
+        valor_gasto_ano_atual=valor_gasto_ano,
+        saldo_ano_atual=saldo_ano,
+        percentual_consumido_ano=pct_ano,
+        limite_mensal_atingido=limite_mensal_atingido,
+        limite_mensal_alerta=limite_mensal_alerta,
         precos_customizados_count=qtd_precos,
     )
 
@@ -291,6 +367,11 @@ def criar_contrato(db: Session, dados: LabContratoIn) -> LabContratoOut:
     if existente:
         raise HTTPException(409, f"Já existe um contrato cadastrado com o número '{dados.numero_contrato}'.")
 
+    base_limite, teto_mensal = _resolver_teto_mensal(
+        _normalizar_base_limite(dados.base_limite_mensal),
+        dados.valor_total_contrato,
+        dados.valor_mensal_teto,
+    )
     novo = LabContrato(
         laboratorio_id=dados.laboratorio_id,
         numero_contrato=dados.numero_contrato.strip(),
@@ -299,7 +380,8 @@ def criar_contrato(db: Session, dados: LabContratoIn) -> LabContratoOut:
         data_inicio=dados.data_inicio,
         data_fim=dados.data_fim,
         valor_total_contrato=float(money(dados.valor_total_contrato)),
-        valor_mensal_teto=float(money(dados.valor_mensal_teto)),
+        valor_mensal_teto=float(money(teto_mensal)),
+        base_limite_mensal=base_limite,
         valor_total_gasto=0.0,
         cota_exames_mensal=dados.cota_exames_mensal,
         status=dados.status,
@@ -335,10 +417,30 @@ def atualizar_contrato(db: Session, contrato_id: int, dados: LabContratoUpdateIn
         contrato.data_inicio = dados.data_inicio
     if dados.data_fim is not None:
         contrato.data_fim = dados.data_fim
-    if dados.valor_total_contrato is not None:
-        contrato.valor_total_contrato = float(money(dados.valor_total_contrato))
-    if dados.valor_mensal_teto is not None:
-        contrato.valor_mensal_teto = float(money(dados.valor_mensal_teto))
+    if (
+        dados.valor_total_contrato is not None
+        or dados.valor_mensal_teto is not None
+        or dados.base_limite_mensal is not None
+    ):
+        anual = (
+            dados.valor_total_contrato
+            if dados.valor_total_contrato is not None
+            else contrato.valor_total_contrato
+        )
+        mensal = (
+            dados.valor_mensal_teto
+            if dados.valor_mensal_teto is not None
+            else contrato.valor_mensal_teto
+        )
+        base = _normalizar_base_limite(
+            dados.base_limite_mensal
+            if dados.base_limite_mensal is not None
+            else contrato.base_limite_mensal
+        )
+        base, teto_mensal = _resolver_teto_mensal(base, anual, mensal)
+        contrato.valor_total_contrato = float(money(anual))
+        contrato.valor_mensal_teto = float(money(teto_mensal))
+        contrato.base_limite_mensal = base
     if dados.cota_exames_mensal is not None:
         contrato.cota_exames_mensal = dados.cota_exames_mensal
     if dados.status is not None:

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   Building2,
   Calendar,
   Check,
@@ -24,6 +25,7 @@ import {
   TrendingUp,
   UserCheck,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -96,6 +98,7 @@ export default function LabFaturamento() {
     data_fim: new Date().getFullYear() + "-12-31",
     valor_total_contrato: "100000",
     valor_mensal_teto: "8000",
+    base_limite_mensal: "anual" as "anual" | "mensal",
     cota_exames_mensal: "1200",
     gestor_contrato: "Secretaria Municipal de Saúde",
     observacoes: "",
@@ -166,6 +169,8 @@ export default function LabFaturamento() {
     if (aba === "contratos") {
       carregarPainelContratos();
     } else if (aba === "espelho") {
+      // O alerta de limite mensal do prestador depende das métricas do contrato.
+      carregarPainelContratos();
       carregarEspelhoPrestador();
     } else if (aba === "fpo") {
       carregarFpos();
@@ -298,6 +303,13 @@ export default function LabFaturamento() {
     }
     setBusy(true);
     try {
+      const valorAnual = Number(formContrato.valor_total_contrato) || 0;
+      const valorMensalInformado = Number(formContrato.valor_mensal_teto) || 0;
+      // Base anual: o limite mensal é sempre a verba anual dividida em 12.
+      const valorMensal =
+        formContrato.base_limite_mensal === "anual"
+          ? Math.round((valorAnual / 12) * 100) / 100
+          : valorMensalInformado;
       const payload = {
         laboratorio_id: Number(formContrato.laboratorio_id),
         numero_contrato: formContrato.numero_contrato.trim(),
@@ -305,8 +317,9 @@ export default function LabFaturamento() {
         objeto: formContrato.objeto.trim(),
         data_inicio: formContrato.data_inicio,
         data_fim: formContrato.data_fim,
-        valor_total_contrato: Number(formContrato.valor_total_contrato) || 0,
-        valor_mensal_teto: Number(formContrato.valor_mensal_teto) || 0,
+        valor_total_contrato: valorAnual,
+        valor_mensal_teto: valorMensal,
+        base_limite_mensal: formContrato.base_limite_mensal,
         cota_exames_mensal: Number(formContrato.cota_exames_mensal) || 0,
         gestor_contrato: formContrato.gestor_contrato.trim(),
         observacoes: formContrato.observacoes.trim(),
@@ -672,14 +685,14 @@ export default function LabFaturamento() {
 
             <Card className="p-4 border-sus-900/10 shadow-xs flex items-center justify-between">
               <div>
-                <p className="text-[11px] font-bold uppercase text-ink/50">Valor Global Contratado</p>
+                <p className="text-[11px] font-bold uppercase text-ink/50">Valor Anual Contratado</p>
                 <p className="text-xl font-display font-bold text-teal mt-1">
                   {(painelContratos?.valor_total_todos_contratos ?? 0).toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}
                 </p>
-                <p className="text-[11px] text-ink/50 mt-0.5">Soma de todos os contratos</p>
+                <p className="text-[11px] text-ink/50 mt-0.5">Verba anual dos contratos</p>
               </div>
               <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl">
                 <DollarSign className="h-5 w-5" />
@@ -711,7 +724,13 @@ export default function LabFaturamento() {
                     currency: "BRL",
                   })}
                 </p>
-                <p className="text-[11px] text-ink/50 mt-0.5">Competência atual</p>
+                <p className="text-[11px] text-ink/50 mt-0.5">
+                  de{" "}
+                  {(painelContratos?.contratos ?? [])
+                    .reduce((soma, c) => soma + (c.valor_mensal_teto || 0), 0)
+                    .toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}{" "}
+                  em limites mensais
+                </p>
               </div>
               <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl">
                 <Calendar className="h-5 w-5" />
@@ -735,6 +754,7 @@ export default function LabFaturamento() {
                     data_fim: new Date().getFullYear() + "-12-31",
                     valor_total_contrato: "100000",
                     valor_mensal_teto: "8000",
+                    base_limite_mensal: "anual",
                     cota_exames_mensal: "1200",
                     gestor_contrato: "Secretaria Municipal de Saúde",
                     observacoes: "",
@@ -748,6 +768,51 @@ export default function LabFaturamento() {
             </div>
           )}
 
+          {/* ALERTAS DE LIMITE MENSAL */}
+          {(() => {
+            const lista = painelContratos?.contratos ?? [];
+            const atingidos = lista.filter((c) => c.limite_mensal_atingido);
+            const proximos = lista.filter((c) => c.limite_mensal_alerta);
+            if (atingidos.length === 0 && proximos.length === 0) return null;
+            return (
+              <div className="space-y-2">
+                {atingidos.length > 0 && (
+                  <div className="flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Limite mensal atingido</p>
+                      <p className="mt-0.5">
+                        {atingidos
+                          .map(
+                            (c) =>
+                              `${c.laboratorio_nome}: ${c.valor_gasto_mes_atual.toLocaleString("pt-BR", {
+                                style: "currency",
+                                currency: "BRL",
+                              })} de ${c.valor_mensal_teto.toLocaleString("pt-BR", {
+                                style: "currency",
+                                currency: "BRL",
+                              })}`
+                          )
+                          .join(" · ")}
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {proximos.length > 0 && (
+                  <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Limite mensal próximo de ser atingido (90%)</p>
+                      <p className="mt-0.5">
+                        {proximos.map((c) => c.laboratorio_nome).join(" · ")}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* TABELA DE CONTRATOS */}
           <Card className="overflow-hidden border-sus-900/10 shadow-xs">
             <div className="overflow-x-auto">
@@ -757,17 +822,28 @@ export default function LabFaturamento() {
                     <th className="px-4 py-3 font-semibold">Nº Contrato</th>
                     <th className="px-4 py-3 font-semibold">Prestador</th>
                     <th className="px-4 py-3 font-semibold">Vigência</th>
-                    <th className="px-4 py-3 font-semibold text-right">Valor Total</th>
-                    <th className="px-4 py-3 font-semibold text-right">Gasto Mês</th>
-                    <th className="px-4 py-3 font-semibold text-right">Saldo Contrato</th>
-                    <th className="px-4 py-3 font-semibold text-center">Consumo</th>
+                    <th className="px-4 py-3 font-semibold text-right">Valor Anual</th>
+                    <th className="px-4 py-3 font-semibold text-right">Gasto no Ano</th>
+                    <th className="px-4 py-3 font-semibold text-right">Limite Mensal</th>
                     <th className="px-4 py-3 font-semibold text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody>
                   {painelContratos?.contratos.map((c) => {
-                    const pct = Math.min(100, Math.round(c.percentual_total_consumido));
-                    const corBarra = pct > 90 ? "bg-red-500" : pct > 70 ? "bg-amber-500" : "bg-teal";
+                    const pctAno = Math.min(100, Math.round(c.percentual_consumido_ano));
+                    const pctMes = Math.min(100, Math.round(c.percentual_consumido_mes));
+                    const corAno = pctAno > 90 ? "bg-red-500" : pctAno > 70 ? "bg-amber-500" : "bg-teal";
+                    const corMes = c.limite_mensal_atingido
+                      ? "bg-red-500"
+                      : c.limite_mensal_alerta
+                        ? "bg-amber-500"
+                        : "bg-emerald-500";
+                    const diasRestantes = Math.max(
+                      0,
+                      Math.ceil(
+                        (new Date(`${c.data_fim}T00:00:00`).getTime() - Date.now()) / 86400000
+                      )
+                    );
                     return (
                       <tr key={c.id} className="border-b border-sus-900/5 last:border-0 hover:bg-sand/30">
                         <td className="px-4 py-3">
@@ -779,28 +855,51 @@ export default function LabFaturamento() {
                         <td className="px-4 py-3 font-semibold text-sus-950">
                           {c.laboratorio_nome}
                           <p className="text-[11px] font-normal text-ink/50">{c.gestor_contrato}</p>
+                          {c.limite_mensal_atingido ? (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800">
+                              <AlertTriangle className="h-3 w-3" /> Limite mensal atingido
+                            </span>
+                          ) : c.limite_mensal_alerta ? (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              <AlertCircle className="h-3 w-3" /> 90% do limite mensal
+                            </span>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 text-xs text-ink/75">
                           {c.data_inicio} até {c.data_fim}
-                          <p className="text-[11px] text-ink/50">{c.dias_restantes_vigencia} dias restantes</p>
+                          <p className="text-[11px] text-ink/50">{diasRestantes} dias restantes</p>
                         </td>
                         <td className="px-4 py-3 text-right font-mono font-bold text-sus-950">
                           {c.valor_total_contrato.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-amber-700">
-                          {c.valor_gasto_mes_atual.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                          <p className="text-[10px] text-ink/50 font-sans">
-                            Teto: {c.valor_mensal_teto.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                          <p className="text-[10px] font-sans font-normal text-ink/50">
+                            Saldo anual: {c.saldo_ano_atual.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
                           </p>
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-teal">
-                          {c.saldo_total_disponivel.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <div className="w-24 mx-auto bg-sus-900/10 rounded-full h-2 overflow-hidden">
-                            <div className={`h-full ${corBarra}`} style={{ width: `${pct}%` }} />
+                        <td className="px-4 py-3 text-right">
+                          <span className="font-mono text-sus-950">
+                            {c.valor_gasto_ano_atual.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                          </span>
+                          <div className="mt-1 flex items-center justify-end gap-1.5">
+                            <div className="w-20 bg-sus-900/10 rounded-full h-1.5 overflow-hidden">
+                              <div className={`h-full ${corAno}`} style={{ width: `${pctAno}%` }} />
+                            </div>
+                            <span className="text-[10px] font-bold text-ink/60">{pctAno}%</span>
                           </div>
-                          <span className="text-[10px] font-bold text-ink/60 mt-1 block">{pct}%</span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="font-mono text-sus-950">
+                            {c.valor_gasto_mes_atual.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                          </span>
+                          <p className="text-[10px] text-ink/50">
+                            de {c.valor_mensal_teto.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                            {c.base_limite_mensal === "anual" ? " (anual ÷ 12)" : ""}
+                          </p>
+                          <div className="mt-1 flex items-center justify-end gap-1.5">
+                            <div className="w-20 bg-sus-900/10 rounded-full h-1.5 overflow-hidden">
+                              <div className={`h-full ${corMes}`} style={{ width: `${pctMes}%` }} />
+                            </div>
+                            <span className="text-[10px] font-bold text-ink/60">{pctMes}%</span>
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                           <Button
@@ -808,7 +907,7 @@ export default function LabFaturamento() {
                             onClick={() => abrirPrecosContrato(c)}
                             className="!h-7 text-[11px] bg-white border border-sus-900/15 hover:bg-sand text-sus-950"
                           >
-                            <Tag className="h-3 w-3 mr-1 text-teal" /> Preços Customizados
+                            <Tag className="h-3 w-3 mr-1 text-teal" /> Preços
                           </Button>
                           {!ehPerfilLaboratorio && (
                             <Button
@@ -824,6 +923,7 @@ export default function LabFaturamento() {
                                   data_fim: c.data_fim,
                                   valor_total_contrato: String(c.valor_total_contrato),
                                   valor_mensal_teto: String(c.valor_mensal_teto),
+                                  base_limite_mensal: c.base_limite_mensal || "mensal",
                                   cota_exames_mensal: String(c.cota_exames_mensal),
                                   gestor_contrato: c.gestor_contrato,
                                   observacoes: c.observacoes,
@@ -841,7 +941,7 @@ export default function LabFaturamento() {
                   })}
                   {(!painelContratos || painelContratos.contratos.length === 0) && (
                     <tr>
-                      <td colSpan={8} className="px-4 py-8 text-center text-ink/45 text-xs">
+                      <td colSpan={7} className="px-4 py-8 text-center text-ink/45 text-xs">
                         Nenhum contrato cadastrado até o momento.
                       </td>
                     </tr>
@@ -858,6 +958,76 @@ export default function LabFaturamento() {
       {/* ========================================================================= */}
       {aba === "espelho" && (
         <div className="space-y-4">
+          {/* Limite mensal do prestador selecionado (verba do contrato) */}
+          {(() => {
+            const contrato = painelContratos?.contratos.find(
+              (c) => c.laboratorio_id === Number(labSelecionadoId) && c.status === "ativo"
+            );
+            if (!contrato || contrato.valor_mensal_teto <= 0) return null;
+            const pct = Math.min(100, Math.max(0, Math.round(contrato.percentual_consumido_mes)));
+            const atingido = contrato.limite_mensal_atingido;
+            const alerta = contrato.limite_mensal_alerta;
+            return (
+              <div
+                className={`rounded-xl border p-3 print:hidden ${
+                  atingido
+                    ? "border-red-300 bg-red-50"
+                    : alerta
+                      ? "border-amber-300 bg-amber-50"
+                      : "border-sus-900/15 bg-white"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    {atingido || alerta ? (
+                      <AlertTriangle
+                        className={`h-4 w-4 ${atingido ? "text-red-600" : "text-amber-600"}`}
+                      />
+                    ) : (
+                      <Wallet className="h-4 w-4 text-teal" />
+                    )}
+                    <span className="font-bold text-sus-950">
+                      {atingido
+                        ? "Limite mensal do laboratório atingido"
+                        : alerta
+                          ? "Limite mensal próximo de ser atingido"
+                          : "Limite mensal do laboratório"}
+                    </span>
+                    <span className="text-ink/60">· contrato {contrato.numero_contrato}</span>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-sus-950">
+                    {contrato.valor_gasto_mes_atual.toLocaleString("pt-BR", {
+                      style: "currency",
+                      currency: "BRL",
+                    })}{" "}
+                    <span className="font-normal text-ink/50">
+                      de{" "}
+                      {contrato.valor_mensal_teto.toLocaleString("pt-BR", {
+                        style: "currency",
+                        currency: "BRL",
+                      })}{" "}
+                      ({pct}%)
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 w-full rounded-full bg-sus-900/10 overflow-hidden">
+                  <div
+                    className={`h-full ${
+                      atingido ? "bg-red-500" : alerta ? "bg-amber-500" : "bg-teal"
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                {atingido && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-red-700">
+                    Novos lançamentos que ultrapassarem este limite serão bloqueados até a
+                    suplementação da verba ou a virada da competência.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Seletor de Visão de Faturamento (Concluídos vs Projetado) */}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 rounded-xl border border-sus-900/15 shadow-2xs print:hidden">
             <div className="flex flex-wrap items-center gap-2">
@@ -1555,7 +1725,7 @@ export default function LabFaturamento() {
               </div>
 
               <div>
-                <Label>Valor Total do Contrato (R$) *</Label>
+                <Label>Valor Anual do Contrato (R$) *</Label>
                 <Input
                   type="number"
                   value={formContrato.valor_total_contrato}
@@ -1564,12 +1734,51 @@ export default function LabFaturamento() {
               </div>
 
               <div>
-                <Label>Teto Mensal Estimado (R$)</Label>
+                <Label>Base do Limite Mensal</Label>
+                <div className="mt-1 inline-flex w-full rounded-lg border border-sus-900/15 bg-sand/50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setFormContrato({ ...formContrato, base_limite_mensal: "anual" })}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-bold transition ${
+                      formContrato.base_limite_mensal === "anual"
+                        ? "bg-teal text-white shadow-2xs"
+                        : "text-ink/65 hover:text-sus-950"
+                    }`}
+                  >
+                    Anual ÷ 12
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormContrato({ ...formContrato, base_limite_mensal: "mensal" })}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-bold transition ${
+                      formContrato.base_limite_mensal === "mensal"
+                        ? "bg-teal text-white shadow-2xs"
+                        : "text-ink/65 hover:text-sus-950"
+                    }`}
+                  >
+                    Mensal
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <Label>Teto Mensal (R$)</Label>
                 <Input
                   type="number"
-                  value={formContrato.valor_mensal_teto}
+                  value={
+                    formContrato.base_limite_mensal === "anual"
+                      ? String(Math.round(((Number(formContrato.valor_total_contrato) || 0) / 12) * 100) / 100)
+                      : formContrato.valor_mensal_teto
+                  }
+                  readOnly={formContrato.base_limite_mensal === "anual"}
                   onChange={(e) => setFormContrato({ ...formContrato, valor_mensal_teto: e.target.value })}
+                  className={formContrato.base_limite_mensal === "anual" ? "bg-sand/60 font-mono" : "font-mono"}
                 />
+                <p className="mt-1 text-[10px] text-ink/55">
+                  {formContrato.base_limite_mensal === "anual"
+                    ? "Calculado automaticamente: valor anual ÷ 12."
+                    : "Valor mensal individual deste laboratório."}
+                </p>
               </div>
 
               <div>
@@ -1596,6 +1805,14 @@ export default function LabFaturamento() {
                   onChange={(e) => setFormContrato({ ...formContrato, objeto: e.target.value })}
                 />
               </div>
+            </div>
+
+            <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/75">
+              <strong className="text-sus-950">Como funciona:</strong> com a base{" "}
+              <strong>Anual ÷ 12</strong>, o sistema divide a verba anual em 12 meses e usa esse valor como
+              limite mensal do laboratório. Na base <strong>Mensal</strong>, você informa o limite de cada
+              laboratório. Ao lançar exames, o sistema bloqueia o lote que ultrapassar o limite mensal e
+              exibe o alerta na tela de faturamento.
             </div>
 
             <div className="flex justify-end gap-2 pt-2 border-t border-sus-900/10">

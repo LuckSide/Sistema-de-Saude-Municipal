@@ -32,12 +32,10 @@ import {
   labBaixarArtefato,
   labCalcularPreviaLote,
   labConsolidarLote,
-  labDefinirOrcamento,
   labDefinirOrcamentoFila,
   labListarLotes,
   labListarFilasLiberacao,
   labObterLote,
-  labObterOrcamento,
   labObterOrcamentoFila,
   labCalendarioFila,
   labLiberarVagasFila,
@@ -48,7 +46,6 @@ import {
   type LabFilaLiberacao,
   type LabLote,
   type LabLotePrevia,
-  type LabOrcamento,
   type LabOrcamentoFila,
   type LabCalendarioFila,
   type LabCalendarioDia,
@@ -92,7 +89,6 @@ function clampPercentual(valor: number | undefined | null): number {
 
 export default function LabOrcamentoLotes() {
   const [competencia, setCompetencia] = useState<string>(getMesAtualIso());
-  const [orcamento, setOrcamento] = useState<LabOrcamento | null>(null);
   const [orcamentoFila, setOrcamentoFila] = useState<LabOrcamentoFila | null>(null);
   const [carregandoOrcamentoFila, setCarregandoOrcamentoFila] = useState<boolean>(false);
   const [lotes, setLotes] = useState<LabLote[]>([]);
@@ -105,7 +101,6 @@ export default function LabOrcamentoLotes() {
   // Modal Definir Orçamento
   const [modalOrcamentoAberto, setModalOrcamentoAberto] = useState<boolean>(false);
   const modalOrcamentoRef = useRef<ModalHandle>(null);
-  const [modalOrcamentoModo, setModalOrcamentoModo] = useState<"fila" | "legado">("fila");
   const [valorTetoInput, setValorTetoInput] = useState<string>("");
   const [obsOrcamentoInput, setObsOrcamentoInput] = useState<string>("");
   const [erroOrcamento, setErroOrcamento] = useState<string>("");
@@ -175,14 +170,6 @@ export default function LabOrcamentoLotes() {
       setLotes(lotesRes);
       setMedicos(medsRes);
       setFilasLiberacao(filasRes);
-
-      try {
-        const orcRes = await labObterOrcamento(comp);
-        setOrcamento(orcRes);
-      } catch (err: any) {
-        // Se 404, não há orçamento ainda
-        setOrcamento(null);
-      }
     } catch (e: any) {
       setErroMsg("Falha ao carregar informações de orçamento e lotes.");
     } finally {
@@ -206,7 +193,7 @@ export default function LabOrcamentoLotes() {
     }
   }, [filasLiberacao, formFilaId]);
 
-  // Verba da fila selecionada (independe da verba compartilhada legada).
+  // Verba da fila selecionada (teto mensal próprio da fila).
   useEffect(() => {
     if (typeof formFilaId !== "number") {
       setOrcamentoFila(null);
@@ -230,19 +217,13 @@ export default function LabOrcamentoLotes() {
     };
   }, [competencia, formFilaId]);
 
-  // Salvar Orçamento Mensal (verba da fila selecionada ou verba legada).
-  const abrirModalOrcamento = (modo: "fila" | "legado") => {
-    setModalOrcamentoModo(modo);
+  // Salvar Orçamento Mensal (verba exclusiva da fila selecionada).
+  const abrirModalOrcamento = () => {
     setErroOrcamento("");
-    if (modo === "fila") {
-      setValorTetoInput(
-        orcamentoFila && orcamentoFila.teto_mensal > 0 ? String(orcamentoFila.teto_mensal) : ""
-      );
-      setObsOrcamentoInput(orcamentoFila?.observacoes || "");
-    } else {
-      setValorTetoInput(orcamento?.teto_mensal ? String(orcamento.teto_mensal) : "");
-      setObsOrcamentoInput(orcamento?.observacoes || "");
-    }
+    setValorTetoInput(
+      orcamentoFila && orcamentoFila.teto_mensal > 0 ? String(orcamentoFila.teto_mensal) : ""
+    );
+    setObsOrcamentoInput(orcamentoFila?.observacoes || "");
     setModalOrcamentoAberto(true);
   };
 
@@ -256,28 +237,19 @@ export default function LabOrcamentoLotes() {
     }
     // Centavos exatos: o backend grava Decimal(12,2); evitamos dízimas.
     const valorCentavos = Math.round(num * 100) / 100;
-    if (modalOrcamentoModo === "fila" && typeof formFilaId !== "number") {
+    if (typeof formFilaId !== "number") {
       setErroOrcamento("Selecione um tipo de fila antes de definir a verba.");
       return;
     }
     setSalvandoOrcamento(true);
     try {
-      if (modalOrcamentoModo === "fila" && typeof formFilaId === "number") {
-        const salvo = await labDefinirOrcamentoFila({
-          competencia,
-          tipo_fila_id: formFilaId,
-          teto_mensal: valorCentavos,
-          observacoes: obsOrcamentoInput,
-        });
-        setOrcamentoFila(salvo);
-      } else {
-        const salvo = await labDefinirOrcamento({
-          competencia,
-          teto_mensal: valorCentavos,
-          observacoes: obsOrcamentoInput,
-        });
-        setOrcamento(salvo);
-      }
+      const salvo = await labDefinirOrcamentoFila({
+        competencia,
+        tipo_fila_id: formFilaId,
+        teto_mensal: valorCentavos,
+        observacoes: obsOrcamentoInput,
+      });
+      setOrcamentoFila(salvo);
       setModalOrcamentoAberto(false);
       setValorTetoInput("");
       setObsOrcamentoInput("");
@@ -318,18 +290,11 @@ export default function LabOrcamentoLotes() {
     return laboratorios.filter((l) => l.ativo && permitidos.has(l.id));
   }, [laboratorios, filaSelecionada]);
 
-  // Verba efetiva exibida (própria da fila ou a compartilhada legada).
+  // Verba efetiva exibida: sempre a verba própria da fila selecionada.
   const verbaExibicao = orcamentoFila?.configurado ? orcamentoFila : null;
-  // Sem teto próprio, o percentual continua sendo o da fila selecionada sobre o
-  // teto compartilhado legado (nunca o consumo global de todas as filas).
-  const percentualExibicao = clampPercentual(
-    verbaExibicao?.percentual_consumido ??
-      (orcamento && orcamento.teto_mensal > 0
-        ? ((orcamentoFila?.valor_consumido ?? 0) / orcamento.teto_mensal) * 100
-        : 0)
-  );
-  const saldoExibicao = verbaExibicao?.saldo_disponivel ?? orcamento?.saldo_disponivel ?? null;
-  const temVerbaExibicao = Boolean(verbaExibicao || orcamento);
+  const percentualExibicao = clampPercentual(verbaExibicao?.percentual_consumido ?? 0);
+  const saldoExibicao = verbaExibicao?.saldo_disponivel ?? null;
+  const temVerbaExibicao = Boolean(verbaExibicao);
 
   const selecionarFila = (filaId: number) => {
     setFormFilaId(filaId);
@@ -776,11 +741,11 @@ export default function LabOrcamentoLotes() {
 
   // Render do Card de Saldo
   const saldoCor = useMemo(() => {
-    if (!orcamentoFila?.configurado && !orcamento) return "text-slate-600";
+    if (!orcamentoFila?.configurado) return "text-slate-600";
     if ((saldoExibicao ?? 0) <= 0) return "text-rose-600";
     if (percentualExibicao > 80) return "text-amber-600";
     return "text-emerald-700";
-  }, [orcamentoFila, orcamento, saldoExibicao, percentualExibicao]);
+  }, [orcamentoFila, saldoExibicao, percentualExibicao]);
 
   const lotesDoResultado = loteSucesso
     ? loteSucesso.lotes && loteSucesso.lotes.length > 0
@@ -865,7 +830,7 @@ export default function LabOrcamentoLotes() {
 
           <Button
             variant="outline"
-            onClick={() => abrirModalOrcamento("fila")}
+            onClick={() => abrirModalOrcamento()}
             disabled={typeof formFilaId !== "number"}
             title={
               typeof formFilaId === "number"
@@ -913,7 +878,7 @@ export default function LabOrcamentoLotes() {
           {orcamentoFila && !orcamentoFila.configurado && (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
               <AlertTriangle className="h-3 w-3" />
-              Sem teto próprio · usando verba compartilhada legada
+              Sem teto próprio
             </span>
           )}
         </div>
@@ -945,8 +910,8 @@ export default function LabOrcamentoLotes() {
                 <span>Atualizado por: {orcamentoFila.atualizado_por || "Secretaria de Saúde"}</span>
               ) : orcamentoFila ? (
                 <span className="text-amber-700 font-medium">
-                  Nenhum limite próprio definido para esta fila. A verba compartilhada legada
-                  ({fmtMoeda(orcamento?.teto_mensal || 0)}) está sendo usada. Você pode definir um limite próprio.
+                  Nenhum limite próprio definido para esta fila. Defina um teto mensal para
+                  acompanhar o consumo e controlar a liberação.
                 </span>
               ) : (
                 <span className="text-amber-700 font-medium">Defina a verba da fila para controlar a liberação.</span>
@@ -980,6 +945,7 @@ export default function LabOrcamentoLotes() {
               </div>
               <p className="mt-2 text-[11px] text-ink/60">
                 Inclui as liberações em lote e os agendamentos individuais feitos pela fila.
+                {orcamentoFila ? "" : " Selecione uma fila para acompanhar."}
               </p>
             </div>
           </Card>
@@ -988,7 +954,7 @@ export default function LabOrcamentoLotes() {
           <Card className="p-5 border-sus-900/10 shadow-xs relative overflow-hidden">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-ink/60 uppercase tracking-wider">
-                {verbaExibicao ? "Saldo da Verba da Fila" : "Saldo da Verba Compartilhada"}
+                Saldo da Verba da Fila
               </span>
               <div className={`grid h-8 w-8 place-items-center rounded-lg ${
                 (saldoExibicao ?? 0) > 0 ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
@@ -1007,45 +973,10 @@ export default function LabOrcamentoLotes() {
               ) : (
                 <span>Disponível para novos lançamentos</span>
               )}
-              {!verbaExibicao && orcamento && (
-                <p className="mt-1 text-[11px] text-amber-800/90">
-                  Saldo da verba compartilhada legada. Defina um teto próprio para isolar esta fila.
-                </p>
-              )}
             </div>
           </Card>
         </div>
       </div>
-
-      {/* Verba compartilhada legada (mantida para gestão administrativa) */}
-      <Card className="border-amber-200/70 bg-amber-50/40 p-4 shadow-xs">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-amber-100 text-amber-800">
-              <Wallet className="h-4 w-4" />
-            </div>
-            <div>
-              <p className="font-display text-sm font-bold text-sus-950">Verba compartilhada legada</p>
-              <p className="mt-0.5 text-xs text-ink/70">
-                {orcamento
-                  ? `Teto ${fmtMoeda(orcamento.teto_mensal)} · Consumido ${fmtMoeda(orcamento.valor_consumido)} · Saldo ${fmtMoeda(orcamento.saldo_disponivel)}`
-                  : "Nenhuma verba compartilhada definida nesta competência."}
-              </p>
-              <p className="mt-0.5 text-[11px] text-amber-800/90">
-                Usada apenas quando a fila não possui teto próprio. Não substitui a verba por fila.
-              </p>
-            </div>
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => abrirModalOrcamento("legado")}
-            className="shrink-0 border-amber-300 text-amber-900 hover:bg-amber-100"
-          >
-            Gerenciar verba legada
-          </Button>
-        </div>
-      </Card>
 
       {/* ================================================================ */}
       {/* DATAS DE COLETA E AGENDAMENTO — calendário e liberação de vagas */}
@@ -1565,7 +1496,7 @@ export default function LabOrcamentoLotes() {
       </Card>
 
       {/* ==================================================================== */}
-      {/* MODAL DEFINIR ORÇAMENTO (FILA SELECIONADA OU LEGADO) */}
+      {/* MODAL DEFINIR VERBA DA FILA                                          */}
       {/* ==================================================================== */}
       <Modal
         ref={modalOrcamentoRef}
@@ -1574,16 +1505,10 @@ export default function LabOrcamentoLotes() {
         titulo={
           <span className="flex items-center gap-2">
             <Coins className="h-5 w-5 text-teal" />
-            {modalOrcamentoModo === "fila"
-              ? "Definir Verba Mensal da Fila"
-              : "Definir Verba Compartilhada Legada"}
+            Definir Verba Mensal da Fila
           </span>
         }
-        descricao={
-          modalOrcamentoModo === "fila"
-            ? "A verba é exclusiva da fila selecionada e controla a liberação dos exames de sangue."
-            : "Verba compartilhada usada apenas por filas que ainda não possuem teto próprio."
-        }
+        descricao="A verba é exclusiva da fila selecionada e controla a liberação dos exames de sangue."
         tamanho="md"
       >
         <form onSubmit={handleSalvarOrcamento} className="space-y-4">
@@ -1599,21 +1524,14 @@ export default function LabOrcamentoLotes() {
             <Input value={competencia} disabled className="bg-slate-100 font-mono font-bold" />
           </div>
 
-          {modalOrcamentoModo === "fila" ? (
-            <div>
-              <Label>Tipo de Fila</Label>
-              <Input
-                value={filaSelecionada?.nome || "Nenhuma fila selecionada"}
-                disabled
-                className="bg-slate-100 font-semibold"
-              />
-            </div>
-          ) : (
-            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-              Esta verba compartilhada é o teto legado do módulo laboratorial. Sempre que
-              possível, defina um teto específico por fila para um controle mais preciso.
-            </div>
-          )}
+          <div>
+            <Label>Tipo de Fila</Label>
+            <Input
+              value={filaSelecionada?.nome || "Nenhuma fila selecionada"}
+              disabled
+              className="bg-slate-100 font-semibold"
+            />
+          </div>
 
           <div>
             <Label htmlFor="tetoInput">Verba Mensal Máxima (R$) *</Label>
@@ -1632,9 +1550,7 @@ export default function LabOrcamentoLotes() {
               />
             </div>
             <p className="mt-1 text-xs text-ink/60">
-              {modalOrcamentoModo === "fila"
-                ? "Valor que a Secretaria autoriza gastar nesta fila de exames de sangue no mês."
-                : "Valor compartilhado usado por filas sem teto próprio no mês."}
+              Valor que a Secretaria autoriza gastar nesta fila de exames de sangue no mês.
             </p>
           </div>
 
@@ -1908,7 +1824,7 @@ export default function LabOrcamentoLotes() {
                       </div>
                       {temVerbaExibicao && (
                         <p className="mt-1 text-xs text-ink/60">
-                          Saldo {verbaExibicao ? "da fila" : "compartilhado legado"} disponível:{" "}
+                          Saldo da fila disponível:{" "}
                           <strong>{fmtMoeda(saldoExibicao ?? 0)}</strong>
                         </p>
                       )}

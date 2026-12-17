@@ -954,6 +954,8 @@ class LabContratoIn(BaseModel):
     data_fim: date
     valor_total_contrato: float = Field(ge=0.0)
     valor_mensal_teto: float = Field(ge=0.0)
+    # "anual": divide valor_total_contrato por 12; "mensal": usa o valor informado.
+    base_limite_mensal: str = Field(default="mensal", max_length=10)
     cota_exames_mensal: int = Field(default=0, ge=0)
     status: str = Field(default="ativo", max_length=20)
     gestor_contrato: str = Field(default="", max_length=120)
@@ -968,6 +970,7 @@ class LabContratoUpdateIn(BaseModel):
     data_fim: date | None = None
     valor_total_contrato: float | None = None
     valor_mensal_teto: float | None = None
+    base_limite_mensal: str | None = None
     cota_exames_mensal: int | None = None
     status: str | None = None
     gestor_contrato: str | None = None
@@ -985,6 +988,7 @@ class LabContratoOut(BaseModel):
     data_fim: date
     valor_total_contrato: float
     valor_mensal_teto: float
+    base_limite_mensal: str = "mensal"
     valor_total_gasto: float
     cota_exames_mensal: int
     status: str
@@ -998,6 +1002,12 @@ class LabContratoOut(BaseModel):
     saldo_mes_atual: float = 0.0
     percentual_consumido_total: float = 0.0
     percentual_consumido_mes: float = 0.0
+    # Execução da verba anual (ano corrente) e alertas do teto mensal.
+    valor_gasto_ano_atual: float = 0.0
+    saldo_ano_atual: float = 0.0
+    percentual_consumido_ano: float = 0.0
+    limite_mensal_atingido: bool = False
+    limite_mensal_alerta: bool = False
     precos_customizados_count: int = 0
 
 

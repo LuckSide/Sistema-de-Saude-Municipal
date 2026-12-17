@@ -146,8 +146,6 @@ export type Usuario = {
   restringir_tipos_fila_lab?: boolean;
   tipos_fila_lab_ids?: number[];
   tipos_fila_lab_nomes?: string[];
-  tipos_fila_lancamento_bloqueados_ids?: number[];
-  tipos_fila_lancamento_bloqueados_nomes?: string[];
   laboratorio_id?: number | null;
   laboratorio_nome?: string | null;
   paciente_id?: number | null;
@@ -5938,17 +5936,23 @@ export type LabContrato = {
   data_fim: string;
   valor_total_contrato: number;
   valor_mensal_teto: number;
+  base_limite_mensal: "anual" | "mensal";
   cota_exames_mensal: number;
   valor_total_gasto: number;
-  saldo_total_disponivel: number;
-  percentual_total_consumido: number;
+  saldo_total_contrato: number;
+  percentual_consumido_total: number;
   valor_gasto_mes_atual: number;
   saldo_mes_atual: number;
-  percentual_mes_consumido: number;
+  percentual_consumido_mes: number;
+  valor_gasto_ano_atual: number;
+  saldo_ano_atual: number;
+  percentual_consumido_ano: number;
+  limite_mensal_atingido: boolean;
+  limite_mensal_alerta: boolean;
   status: string;
   gestor_contrato: string;
   observacoes: string;
-  dias_restantes_vigencia: number;
+  dias_restantes_vigencia?: number;
 };
 
 export type LabContratosPainel = {
