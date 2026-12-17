@@ -548,3 +548,51 @@ def test_isolamento_acesso_entre_profissionais(ctx):
     assert client.get("/api/v1/producoes-ambulatoriais/agendas").json() == []
     assert client.get("/api/v1/producoes-ambulatoriais/agendamentos-profissionais").json() == []
     assert client.get("/api/v1/producoes-ambulatoriais").json()["itens"] == []
+
+
+def test_busca_sigtap_encontra_codigo_sem_zero_a_esquerda_e_procedimento_sem_cbo(ctx):
+    """Regressão VISA: código de 9 dígitos da planilha e procedimentos 'não exige CBO'.
+
+    A planilha de produção da Vigilância Sanitária perde o zero à esquerda dos
+    códigos SIGTAP (102010170 em vez de 0102010170) e os procedimentos de
+    vigilância sanitária não possuem vínculo em sigtap_cbos (não exigem CBO).
+    """
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+
+    visa = SigtapProcedimento(
+        codigo="0102010170",
+        descricao="INSPECAO DOS ESTABELECIMENTOS SUJEITOS A VIGILANCIA SANITARIA",
+        complexidade="NA",
+        instrumento="BPA-C",
+        instrumentos_permitidos="BPA-C",
+    )
+    session.add(visa)
+    session.commit()
+
+    ctx["current_user"] = ctx["user_enf_b"]
+
+    # 1) Código exatamente como aparece na planilha (9 dígitos, sem o zero à esquerda)
+    r_nine = client.get(
+        "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+        params={"termo": "102010170"},
+    )
+    assert r_nine.status_code == 200, r_nine.text
+    assert "0102010170" in [item["codigo"] for item in r_nine.json()]
+
+    # 2) Código oficial de 10 dígitos continua funcionando
+    r_ten = client.get(
+        "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+        params={"termo": "0102010170"},
+    )
+    assert r_ten.status_code == 200, r_ten.text
+    assert "0102010170" in [item["codigo"] for item in r_ten.json()]
+
+    # 3) A trava por CBO continua valendo para procedimentos com restrição
+    r_consulta = client.get(
+        "/api/v1/producoes-ambulatoriais/procedimentos-sigtap",
+        params={"termo": "CONSULTA"},
+    )
+    codigos = [item["codigo"] for item in r_consulta.json()]
+    assert "0301010048" in codigos
+    assert "0301010072" not in codigos

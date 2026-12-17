@@ -40,6 +40,7 @@ from app.services.producao_service import (
     excluir_producao,
     extrair_competencia,
     normalizar_cbo,
+    variantes_codigo_sigtap,
     obter_resumo_competencia,
     resolver_unidade_padrao_medico,
     validar_compatibilidade_cbo_procedimento,
@@ -623,7 +624,7 @@ def buscar_procedimentos_sigtap(
 ):
     """Busca rápida de procedimentos do SIGTAP com filtro estrito por CBO do profissional."""
     termo_limpo = termo.strip()
-    termo_num = normalizar_cbo(termo_limpo)
+    prefixos_codigo = variantes_codigo_sigtap(termo_limpo)
     pode_ver_valores = _eh_admin_producao(ator)
 
     mid_vinc = _medico_id_vinculado(ator)
@@ -652,10 +653,13 @@ def buscar_procedimentos_sigtap(
         return []
 
     stmt = select(SigtapProcedimento)
-    if termo_num and len(termo_num) >= 2:
+    if prefixos_codigo and max(len(p) for p in prefixos_codigo) >= 2:
+        condicoes_codigo = [
+            SigtapProcedimento.codigo.like(f"{p}%") for p in prefixos_codigo
+        ]
         stmt = stmt.where(
             or_(
-                SigtapProcedimento.codigo.like(f"{termo_limpo}%"),
+                *condicoes_codigo,
                 SigtapProcedimento.descricao.ilike(f"%{termo_limpo}%"),
             )
         )
@@ -669,15 +673,30 @@ def buscar_procedimentos_sigtap(
         tem_tabela_cbo = db.exec(select(SigtapCbo.id).limit(1)).first() is not None
         if tem_tabela_cbo:
             todas_relacoes = list(db.exec(select(SigtapCbo.procedimento_codigo, SigtapCbo.cbo)).all())
-            procs_cbo = [
-                proc_cod
-                for proc_cod, cbo_rel in todas_relacoes
-                if normalizar_cbo(cbo_rel) == cbo_efetivo
-            ]
-            if not procs_cbo:
-                return []
-            codigos_permitidos = list({c for c in procs_cbo} | {c[:10] for c in procs_cbo})
-            stmt = stmt.where(SigtapProcedimento.codigo.in_(codigos_permitidos))
+            codigos_permitidos = sorted(
+                {
+                    str(proc_cod)[:10]
+                    for proc_cod, cbo_rel in todas_relacoes
+                    if proc_cod and normalizar_cbo(cbo_rel) == cbo_efetivo
+                }
+            )
+            # Procedimentos que NÃO exigem CBO (ex.: toda a forma de
+            # organização 01.02.01 - Vigilância Sanitária) não possuem
+            # vínculo em sigtap_cbos. Eles podem ser executados por
+            # qualquer profissional e não podem ser excluídos pela trava;
+            # esta é a mesma regra usada em
+            # validar_compatibilidade_cbo_procedimento.
+            sem_restricao_cbo = ~SigtapProcedimento.codigo.in_(
+                select(SigtapCbo.procedimento_codigo)
+                .where(SigtapCbo.procedimento_codigo.is_not(None))
+                .distinct()
+            )
+            stmt = stmt.where(
+                or_(
+                    SigtapProcedimento.codigo.in_(codigos_permitidos),
+                    sem_restricao_cbo,
+                )
+            )
 
     stmt = stmt.order_by(SigtapProcedimento.codigo).limit(limit)
     procs = list(db.exec(stmt).all())
@@ -1493,10 +1512,12 @@ def marcar_agendamento_profissional(
     if proc_id:
         proc = db.get(SigtapProcedimento, proc_id)
     elif dados.procedimento_codigo:
-        cod_dig = "".join(ch for ch in dados.procedimento_codigo if ch.isdigit())
-        if cod_dig:
+        prefixos = variantes_codigo_sigtap(dados.procedimento_codigo)
+        if prefixos:
             proc = db.exec(
-                select(SigtapProcedimento).where(SigtapProcedimento.codigo.like(f"{cod_dig}%"))
+                select(SigtapProcedimento).where(
+                    or_(*(SigtapProcedimento.codigo.like(f"{p}%") for p in prefixos))
+                )
             ).first()
     if not proc and not proc_id and not dados.procedimento_codigo:
         raise HTTPException(400, "Selecione o procedimento SIGTAP da consulta.")
@@ -1582,10 +1603,12 @@ def _recepcionar_agendamento_atomico(
     if procedimento_id:
         proc = db.get(SigtapProcedimento, procedimento_id)
     elif procedimento_codigo:
-        cod_dig = "".join(ch for ch in procedimento_codigo if ch.isdigit())
-        if cod_dig:
+        prefixos = variantes_codigo_sigtap(procedimento_codigo)
+        if prefixos:
             proc = db.exec(
-                select(SigtapProcedimento).where(SigtapProcedimento.codigo.like(f"{cod_dig}%"))
+                select(SigtapProcedimento).where(
+                    or_(*(SigtapProcedimento.codigo.like(f"{p}%") for p in prefixos))
+                )
             ).first()
     else:
         proc = db.get(SigtapProcedimento, obj.procedimento_id)

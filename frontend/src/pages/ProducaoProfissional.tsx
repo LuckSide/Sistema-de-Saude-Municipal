@@ -2343,7 +2343,7 @@ export default function ProducaoProfissional() {
                     onFocus={() => {
                       if (sugestoesProc.length > 0) setDropdownProcAberto(true);
                     }}
-                    placeholder="Digite o código (10 dígitos) ou nome do procedimento…"
+                    placeholder="Digite o código (com ou sem o zero inicial) ou nome do procedimento…"
                     className="w-full text-xs rounded-xl border border-sus-900/20 bg-white pl-9 pr-8 py-2.5 text-sus-950 focus:outline-none focus:ring-2 focus:ring-teal/30"
                     required
                   />

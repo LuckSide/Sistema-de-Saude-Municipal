@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlmodel import Session, col, func, select
+from sqlmodel import Session, col, func, or_, select
 
 from app.models.cadastros_saude import EquipeSaude, Medico, UnidadeMedico, UnidadeSaude
 from app.models.lab_exames import SigtapCbo, SigtapCid, SigtapProcedimento
@@ -45,6 +45,22 @@ def normalizar_cbo(cbo: str | None) -> str:
     if not cbo:
         return ""
     return limpar_numeros(cbo)[:6]
+
+
+def variantes_codigo_sigtap(codigo: str | None) -> list[str]:
+    """Prefixos que devem ser testados para localizar um código SIGTAP.
+
+    Além do código digitado, testa a versão com o zero à esquerda
+    restaurado. Assim funcionam tanto ``102010170`` (planilha) quanto
+    ``010201017`` (primeiros 9 dígitos do código oficial).
+    """
+    digitos = limpar_numeros(codigo)
+    if not digitos:
+        return []
+    variantes = {digitos}
+    if len(digitos) == 9:
+        variantes.add(digitos.zfill(10))
+    return sorted(variantes)
 
 
 def extrair_competencia(dt: date | None, comp_informada: str | None) -> str:
@@ -210,14 +226,22 @@ def validar_e_preparar_dados_producao(
 
     # 6. Procedimento SIGTAP
     proc_id = d.get("procedimento_id") or (producao_existente.procedimento_id if producao_existente else None)
-    proc_cod = limpar_numeros(d.get("procedimento_codigo") or (producao_existente.procedimento_codigo if producao_existente else ""))
+    proc_cod = limpar_numeros(
+        d.get("procedimento_codigo")
+        or (producao_existente.procedimento_codigo if producao_existente else "")
+    )
 
     proc: SigtapProcedimento | None = None
     if proc_id:
         proc = db.get(SigtapProcedimento, proc_id)
     if not proc and proc_cod:
-        # Busca exata ou pelos 10 dígitos
-        proc = db.exec(select(SigtapProcedimento).where(SigtapProcedimento.codigo.like(f"{proc_cod}%"))).first()
+        # Busca exata ou pelos 10 dígitos (com ou sem o zero à esquerda)
+        prefixos = variantes_codigo_sigtap(proc_cod)
+        proc = db.exec(
+            select(SigtapProcedimento).where(
+                or_(*(SigtapProcedimento.codigo.like(f"{p}%") for p in prefixos))
+            )
+        ).first()
 
     if not proc:
         identificador = proc_cod or str(proc_id)
