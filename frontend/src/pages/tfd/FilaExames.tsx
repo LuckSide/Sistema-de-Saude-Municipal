@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { gerarQrDataUri } from "../../utils/qrSvg";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Building2, Bus, Calendar, CheckCircle2, ClipboardList, Copy, Download, Eye, Layers, MapPin, MessageSquare, Pencil, Plus, Printer, QrCode, RefreshCw, Search, Stethoscope, Trash2, User, UserX, X } from "lucide-react";
+import { AlertTriangle, Building2, Bus, Calendar, CheckCircle2, ClipboardList, Copy, Download, Eye, Layers, MapPin, MessageSquare, Pencil, Plus, Printer, QrCode, RefreshCw, RotateCcw, Search, Stethoscope, Trash2, User, UserX, X } from "lucide-react";
 import {
   tfdAtualizarExame,
   tfdAtualizarExamesLote,
@@ -16,6 +16,7 @@ import {
   tfdExameDetalhe,
   tfdExames,
   tfdExcluirExame,
+  tfdReativarExame,
   tfdFiltrosOpcoes,
   tfdPacientes,
   tfdRegenerarTokenExame,
@@ -1463,6 +1464,19 @@ export default function FilaExames() {
     }
   }
 
+  async function reativar(id: number) {
+    if (!window.confirm("Reativar este pedido cancelado e devolvê-lo à fila de espera?")) return;
+    try {
+      await tfdReativarExame(id);
+      setOk("Pedido reativado e devolvido à fila de espera.");
+      await carregar();
+      carregarOpcoes().catch(() => {});
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao reativar.";
+      setErro(msg);
+    }
+  }
+
   async function regenerar(id: number) {
     try {
       const e = await tfdRegenerarTokenExame(id);
@@ -2063,14 +2077,25 @@ export default function FilaExames() {
                     <p className="text-xs text-ink/50">{e.nome_especialidade || e.especialidade || "—"}</p>
                   </td>
                 )}
-                <td className="px-4 py-3 text-xs">{e.status}{e.data_agendada ? ` · ${fmtData(e.data_agendada)}` : ""}</td>
+                <td className="px-4 py-3 text-xs">
+                  {e.status}{e.data_agendada ? ` · ${fmtData(e.data_agendada)}` : ""}
+                  {e.status === "cancelado" && e.motivo_cancelamento ? (
+                    <p className="mt-0.5 max-w-[260px] truncate text-[11px] font-semibold text-red-700" title={e.motivo_cancelamento}>
+                      Motivo: {e.motivo_cancelamento}
+                    </p>
+                  ) : null}
+                </td>
                 <td className="px-4 py-3"><div className="flex items-center justify-end gap-1">
                   <BotaoWhatsApp exameId={e.id} exame={e} variante="compacto" />
                   <button onClick={() => setDetalhe(e)} className="rounded-lg p-2 text-sus-900 hover:bg-sand" title="Detalhes"><Eye className="h-4 w-4" /></button>
                   {e.public_token && (
                     <button onClick={() => setComprovante(e)} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Comprovante / QR"><QrCode className="h-4 w-4" /></button>
                   )}
-                  <button onClick={() => abrirModal(e.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
+                  {e.status === "cancelado" ? (
+                    <button onClick={() => reativar(e.id)} className="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50" title="Reativar na fila"><RotateCcw className="h-4 w-4" /></button>
+                  ) : (
+                    <button onClick={() => abrirModal(e.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
+                  )}
                   {podeCancelarPedido(user, e, ["tfd_exames", "tfd_agenda"], ["tfd_fila_lancamento"], ["aguardando", "pendente", "na_fila", ""]) && (
                     <button onClick={() => { setRemoverAlvo(e); setErro(""); }} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Remover da fila"><Trash2 className="h-4 w-4" /></button>
                   )}
@@ -3335,6 +3360,19 @@ export default function FilaExames() {
                     </dd>
                   </div>
                   <div><dt className="text-ink/45">Status</dt><dd className="font-semibold">{detalhe.status}</dd></div>
+                  {detalhe.status === "cancelado" && detalhe.motivo_cancelamento ? (
+                    <div className="md:col-span-2">
+                      <dt className="text-ink/45">Motivo do cancelamento</dt>
+                      <dd className="mt-0.5 font-semibold text-red-700">
+                        {detalhe.motivo_cancelamento}
+                        {detalhe.cancelado_em ? (
+                          <span className="ml-1 font-normal text-ink/55">
+                            · {fmtData(detalhe.cancelado_em)}{detalhe.cancelado_por ? ` por ${detalhe.cancelado_por}` : ""}
+                          </span>
+                        ) : null}
+                      </dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt className="text-ink/45">Data do pedido (fila)</dt>
                     <dd className="mt-0.5 inline-flex items-center gap-1 font-bold text-amber-950 bg-amber-500/15 border border-amber-600/30 px-2 py-0.5 rounded text-xs">

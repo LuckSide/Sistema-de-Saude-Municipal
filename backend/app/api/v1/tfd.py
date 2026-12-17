@@ -1196,7 +1196,12 @@ def perfil_paciente(
             select(ExameFila)
             .where(
                 ExameFila.paciente_id.in_(ids_relacionados),
-                ExameFila.ativo == True,  # noqa: E712
+                # Mantém a demanda ativa e também os cancelados (soft delete),
+                # para que o perfil mostre o motivo do cancelamento.
+                or_(
+                    ExameFila.ativo == True,  # noqa: E712
+                    ExameFila.status == "cancelado",
+                ),
             )
             .order_by(ExameFila.created_at.desc(), ExameFila.data_pedido.desc(), ExameFila.id.desc())
         ).all()
@@ -1241,6 +1246,9 @@ def perfil_paciente(
                 unidade_nome=e.unidade_nome or "",
                 resultado=e.resultado or "",
                 realizado_em=realizado_em,
+                motivo_cancelamento=e.motivo_remocao or "",
+                cancelado_em=e.removido_em,
+                cancelado_por=e.removido_por or "",
             )
         )
 
@@ -1300,6 +1308,7 @@ def perfil_paciente(
                     unidade_nome=fp.unidade_psf or "Laboratório Municipal",
                     resultado="",
                     realizado_em=None,
+                    motivo_cancelamento=(fp.motivo_cancelamento or fp.observacoes or "") if st == "cancelado" else "",
                 )
             )
     except Exception:
@@ -1374,6 +1383,7 @@ def perfil_paciente(
                     unidade_nome=getattr(sm, "laboratorio_nome_snapshot", "") or sm.unidade_psf or "Laboratório",
                     resultado="Laudo Validado (PDF Oficial Anexo)" if (st == "realizado" or sm.laudo_arquivo_id) else "",
                     realizado_em=realizado_d,
+                    motivo_cancelamento=(sm.observacao_laboratorio or "") if st == "cancelado" else "",
                 )
             )
     except Exception:
@@ -1470,6 +1480,7 @@ def exportar_demanda(
         "posicao_geral": f"{d.posicao_fila_geral}º de {d.total_fila_geral}" if d.posicao_fila_geral else "",
         "posicao_especialidade": f"{d.posicao_especialidade}º de {d.total_fila_especialidade}" if d.posicao_especialidade else "",
         "status": d.status_rotulo,
+        "motivo_cancelamento": d.motivo_cancelamento if (d.status or "").lower() == "cancelado" else "",
     } for d in demandas_ordenadas]
     return resposta_xlsx(
         f"Demanda reprimida — {perfil.paciente.nome}",
@@ -1482,6 +1493,7 @@ def exportar_demanda(
             {"chave": "posicao_geral", "rotulo": "Posição na Fila (Tipo)", "largura": 22},
             {"chave": "posicao_especialidade", "rotulo": "Posição na Especialidade", "largura": 22},
             {"chave": "status", "rotulo": "Status", "largura": 24},
+            {"chave": "motivo_cancelamento", "rotulo": "Motivo do cancelamento", "largura": 40},
         ],
         linhas,
         "demanda_reprimida",
@@ -3365,6 +3377,9 @@ def _com_posicao(
                 paciente_motivo_situacao=mot_cad,
                 paciente_obito_ou_mudanca=eh_obito_ou_mudanca,
                 alerta_situacao=alerta_sit,
+                motivo_cancelamento=e.motivo_remocao or "",
+                cancelado_em=e.removido_em,
+                cancelado_por=e.removido_por or "",
                 posicao=pos_leg,
                 total_fila=tot_leg if tot_leg is not None else total_geral,
                 grupo_fila=rot_leg or "",
@@ -3514,7 +3529,19 @@ def _filtrar_exames_lista(
         tipos_fila_lab_autorizados_usuario,
     )
 
-    filtros = [ExameFila.ativo == True]  # noqa: E712
+    # Cancelados usam soft delete (ativo=False). Para que continuem
+    # consultáveis/auditáveis, a listagem inclui inativos quando o filtro é
+    # explicitamente de cancelados ou "fora da fila".
+    incluir_cancelados = (status_ or "").strip().lower() in ("cancelado", "fora_da_fila")
+    if incluir_cancelados:
+        filtros = [
+            or_(
+                ExameFila.ativo == True,  # noqa: E712
+                ExameFila.status == "cancelado",
+            )
+        ]
+    else:
+        filtros = [ExameFila.ativo == True]  # noqa: E712
 
     # A fila TFD é de consulta livre: a allowlist de tipos vale apenas para
     # lançamento (validada em criar_exame/criar_exames_lote). A fila de
@@ -5688,7 +5715,11 @@ def obter_exame(
     if not (bool(getattr(ator, "is_superuser", False)) or tem_tela(ator, "tfd_exames") or tem_tela(ator, "tfd") or tem_tela(ator, "tfd_medico") or tem_tela(ator, "lab_recepcao")):
         raise HTTPException(403, "Sem acesso à fila de solicitações")
     obj = db.get(ExameFila, eid)
-    if not obj or not obj.ativo:
+    if not obj:
+        raise HTTPException(404, "Exame não encontrado")
+    # Cancelados são soft delete (ativo=False), mas precisam continuar
+    # consultáveis para auditoria e reativação.
+    if not obj.ativo and (obj.status or "").strip().lower() != "cancelado":
         raise HTTPException(404, "Exame não encontrado")
     return _com_posicao(db, [obj])[0]
 
@@ -5878,6 +5909,9 @@ def atualizar_exame(
         paciente_cns=pac.cns if pac else "",
         paciente_acs=pac.acs_nome if pac else "",
         paciente_nascimento=pac.nascimento if pac else None,
+        motivo_cancelamento=obj.motivo_remocao or "",
+        cancelado_em=obj.removido_em,
+        cancelado_por=obj.removido_por or "",
         posicao=pos,
         grupo_fila=rotulo or "",
     )
@@ -6624,6 +6658,64 @@ def excluir_exame(
         timestamp=agora,
     ))
     db.commit()
+
+
+@router.post("/exames/{eid}/reativar", response_model=ExameOut)
+def reativar_exame(
+    eid: int,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Devolve à fila um pedido cancelado (soft delete), preservando a auditoria.
+
+    O cancelamento mantém o registro com ``ativo=False`` para histórico. Este
+    endpoint desfaz o soft delete e recoloca o pedido como ``aguardando``,
+    sem apagar o motivo anterior do AuditLog.
+    """
+    _exigir_perm_editar_exame_tfd(ator)
+    obj = db.get(ExameFila, eid)
+    if not obj:
+        raise HTTPException(404, "Exame não encontrado")
+    if obj.ativo and (obj.status or "").strip().lower() != "cancelado":
+        raise HTTPException(400, "Este pedido não está cancelado.")
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(
+        db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila
+    )
+
+    import json as _json
+    from app.models.audit import AuditLog
+
+    agora = datetime.now()
+    usuario_nome = (ator.nome or ator.username or "Operador")[:120]
+    motivo_anterior = (obj.motivo_remocao or "").strip()
+    status_anterior = obj.status or ""
+    obj.ativo = True
+    obj.status = "aguardando"
+    obj.status_anterior = ""
+    obj.motivo_remocao = ""
+    obj.removido_em = None
+    obj.removido_por = ""
+    db.add(obj)
+    db.add(AuditLog(
+        user_id=ator.id,
+        user_name=usuario_nome,
+        action="EXAM_REACTIVATE",
+        entity="EXAM",
+        entity_id=obj.id,
+        details=_json.dumps({
+            "evento": "reativacao_fila",
+            "exame": (obj.exame or "")[:80],
+            "status_anterior": status_anterior,
+            "motivo_cancelamento_anterior": motivo_anterior[:500],
+            "reativado_em": agora.strftime("%d/%m/%Y %H:%M:%S"),
+        }, ensure_ascii=False)[:2000],
+        timestamp=agora,
+    ))
+    db.commit()
+    db.refresh(obj)
+    return _com_posicao(db, [obj])[0]
 
 
 @router.post("/exames/{eid}/regenerar-token", response_model=ExameOut)
@@ -8389,7 +8481,15 @@ def criar_especialidade(data: EspecialidadeIn, db: Session = Depends(get_db), _=
         tipo_profissional_distinto=distinto,
     )
     db.add(obj)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            400,
+            f"CBO {cbo or '(vazio)'} já cadastrado. Marque 'tipo de profissional distinto' "
+            "para permitir outro profissional com o mesmo CBO.",
+        )
     db.refresh(obj)
     return obj
 
@@ -8414,7 +8514,15 @@ def atualizar_especialidade(eid: int, data: EspecialidadeIn, db: Session = Depen
     obj.ativo = data.ativo
     obj.tipo_profissional_distinto = distinto
     db.add(obj)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            400,
+            f"CBO {cbo or '(vazio)'} já cadastrado. Marque 'tipo de profissional distinto' "
+            "para permitir outro profissional com o mesmo CBO.",
+        )
     db.refresh(obj)
     return obj
 

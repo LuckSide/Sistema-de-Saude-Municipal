@@ -333,3 +333,63 @@ def test_usuario_com_permissao_explicita_cancela_no_escopo_e_bloqueia_outra_unid
     # Fora do escopo (unidade 2) -> 403 Forbidden
     assert client.delete("/api/tfd/exames/104", params={"motivo": "Tentativa"}).status_code == 403
     assert client.delete("/api/exames/fila-psf/204", params={"motivo": "Tentativa"}).status_code == 403
+
+
+def test_pedido_cancelado_continua_consultavel_e_pode_ser_reativado(session: Session):
+    """Cancelado (soft delete) deve aparecer na busca/perfil e poder voltar à fila."""
+    admin = _user(1, "admin", "Admin", "tfd,tfd_pacientes,tfd_exames", "{}", unidade_saude_id=None, is_superuser=True)
+    session.add(admin)
+    ex = ExameFila(
+        id=103,
+        paciente_id=1,
+        exame="ULTRASSONOGRAFIA ABDOMINAL",
+        status="aguardando",
+        data_pedido=date(2026, 12, 1),
+        unidade_saude_id=1,
+        criado_por="Admin",
+        ativo=True,
+    )
+    session.add(ex)
+    session.commit()
+
+    client = _make_client(session, admin)
+    cancelado = client.delete(
+        "/api/tfd/exames/103", params={"motivo": "Desistência — paciente desistiu"}
+    )
+    assert cancelado.status_code == 204, cancelado.text
+    session.refresh(ex)
+    assert ex.ativo is False
+    assert ex.status == "cancelado"
+
+    # 1) A busca "fora da fila" inclui o cancelado, com o motivo.
+    busca = client.get("/api/tfd/exames", params={"status": "fora_da_fila"})
+    assert busca.status_code == 200, busca.text
+    item = next(i for i in busca.json()["data"] if i["id"] == 103)
+    assert item["status"] == "cancelado"
+    assert item["motivo_cancelamento"] == "Desistência — paciente desistiu"
+    assert item["ativo"] is False
+
+    # 2) O detalhe continua acessível (antes retornava 404).
+    detalhe = client.get("/api/tfd/exames/103")
+    assert detalhe.status_code == 200, detalhe.text
+    assert detalhe.json()["motivo_cancelamento"] == "Desistência — paciente desistiu"
+
+    # 3) O perfil do paciente mostra o pedido cancelado na demanda reprimida.
+    perfil = client.get("/api/tfd/pacientes/1/perfil")
+    assert perfil.status_code == 200, perfil.text
+    demanda = next(d for d in perfil.json()["demanda"] if d["id"] == 103)
+    assert demanda["status"] == "cancelado"
+    assert demanda["motivo_cancelamento"] == "Desistência — paciente desistiu"
+
+    # 4) Reativação devolve o pedido à fila de espera.
+    reativado = client.post("/api/tfd/exames/103/reativar")
+    assert reativado.status_code == 200, reativado.text
+    body = reativado.json()
+    assert body["status"] == "aguardando"
+    assert body["ativo"] is True
+    assert body["motivo_cancelamento"] == ""
+
+    # 5) Volta a aparecer na listagem padrão (fila ativa).
+    fila = client.get("/api/tfd/exames")
+    assert fila.status_code == 200, fila.text
+    assert any(i["id"] == 103 for i in fila.json()["data"])

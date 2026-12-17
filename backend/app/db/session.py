@@ -1663,15 +1663,37 @@ def _init_db_impl() -> None:
         except Exception:
             pass
         # Item 4: Especialidades CBO condicional: remove constraint unique estrita e cria índice condicional
+        # Garante a coluna em bancos antigos ANTES de criar o índice parcial.
+        try:
+            cols_esp = [c["name"] for c in inspect(conn).get_columns("tfd_especialidades")]
+        except Exception:
+            cols_esp = []
+        if "tipo_profissional_distinto" not in cols_esp:
+            try:
+                conn.execute(text(
+                    "ALTER TABLE tfd_especialidades ADD COLUMN tipo_profissional_distinto "
+                    "BOOLEAN DEFAULT FALSE NOT NULL"
+                ))
+            except Exception:
+                pass
         try:
             conn.execute(text("ALTER TABLE tfd_especialidades DROP CONSTRAINT IF EXISTS tfd_especialidades_codigo_cbo_key"))
+        except Exception:
+            pass
+        try:
+            # O índice antigo era único para qualquer CBO e impedia o cadastro
+            # de um tipo de profissional distinto com o mesmo CBO (ex.:
+            # Neuropediatra x Neurologista). Recria como único apenas para os
+            # registros que NÃO são "tipo_profissional_distinto".
+            conn.execute(text("DROP INDEX IF EXISTS uq_tfd_especialidades_cbo"))
         except Exception:
             pass
         try:
             conn.execute(text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_tfd_especialidades_cbo "
                 "ON tfd_especialidades (codigo_cbo) "
-                "WHERE codigo_cbo != '' AND codigo_cbo IS NOT NULL"
+                "WHERE codigo_cbo != '' AND codigo_cbo IS NOT NULL "
+                "AND COALESCE(tipo_profissional_distinto, FALSE) = FALSE"
             ))
         except Exception:
             pass

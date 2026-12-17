@@ -18,6 +18,8 @@ import {
   ReceiptText,
   FileText,
   FileCheck,
+  RotateCcw,
+  XCircle,
 } from "lucide-react";
 import SituacaoPacienteBadge, {
   normalizarSituacao,
@@ -27,6 +29,7 @@ import SituacaoPacienteBadge, {
 import {
   tfdPerfilPaciente,
   tfdPacienteFamilia,
+  tfdReativarExame,
   type PacientePerfil,
   labBiGastosPaciente,
   type PacienteGastosResumo,
@@ -79,7 +82,7 @@ export default function PerfilPaciente({
   const navigate = useNavigate();
   const [perfil, setPerfil] = useState<PacientePerfil | null>(null);
   const [erro, setErro] = useState("");
-  const [abaDemanda, setAbaDemanda] = useState<"espera" | "realizados" | "historico" | "financeiro" | "rede">("espera");
+  const [abaDemanda, setAbaDemanda] = useState<"espera" | "realizados" | "cancelados" | "historico" | "financeiro" | "rede">("espera");
   const [modoVisao, setModoVisao] = useState<"geral" | "procedimento">("geral");
   const [gastos, setGastos] = useState<PacienteGastosResumo | null>(null);
   const [carregandoGastos, setCarregandoGastos] = useState(false);
@@ -117,7 +120,14 @@ export default function PerfilPaciente({
   }, [perfil]);
 
   const itensRealizados = useMemo(() => {
-    return (perfil?.demanda || []).filter((d) => (d.status || "").toLowerCase() !== "aguardando");
+    return (perfil?.demanda || []).filter((d) => {
+      const st = (d.status || "").toLowerCase();
+      return st !== "aguardando" && st !== "cancelado";
+    });
+  }, [perfil]);
+
+  const itensCancelados = useMemo(() => {
+    return (perfil?.demanda || []).filter((d) => (d.status || "").toLowerCase() === "cancelado");
   }, [perfil]);
 
   const historico = useMemo(() => perfil?.historico ?? [], [perfil]);
@@ -128,6 +138,17 @@ export default function PerfilPaciente({
       : `/fila-exames?registro=${id}&q=${id}`;
     window.open(url, "_blank", "noopener,noreferrer");
   };
+
+  async function reativarPedido(id: number) {
+    if (!window.confirm("Reativar este pedido cancelado e devolvê-lo à fila de espera?")) return;
+    try {
+      await tfdReativarExame(id);
+      const atualizado = await tfdPerfilPaciente(pid);
+      setPerfil(atualizado);
+    } catch {
+      setErro("Não foi possível reativar o pedido. Verifique suas permissões.");
+    }
+  }
 
   useEffect(() => {
     setPerfil(null);
@@ -409,6 +430,24 @@ export default function PerfilPaciente({
                 abaDemanda === "realizados" ? "bg-white/20 text-white" : "bg-emerald-600/10 text-emerald-700"
               }`}>
                 {itensRealizados.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAbaDemanda("cancelados")}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition shadow-xs ${
+                abaDemanda === "cancelados"
+                  ? "bg-red-700 text-white shadow-red-700/20"
+                  : "bg-sand/60 text-sus-900/70 hover:bg-sand hover:text-sus-950 border border-sus-900/10"
+              }`}
+            >
+              <XCircle className="h-4 w-4" />
+              <span>Cancelados</span>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                abaDemanda === "cancelados" ? "bg-white/20 text-white" : "bg-red-700/10 text-red-700"
+              }`}>
+                {itensCancelados.length}
               </span>
             </button>
 
@@ -717,6 +756,99 @@ export default function PerfilPaciente({
                 ? "Fila de Espera (Visão Geral): exibe todas as solicitações pendentes de agendamento em ordem cronológica de inclusão."
                 : "Fila de Espera (Por Procedimento): solicitações pendentes agrupadas pelo tipo de procedimento."}
             </p>
+          </div>
+        )}
+
+        {/* Conteúdo da Aba Cancelados: pedidos removidos da fila (soft delete) */}
+        {abaDemanda === "cancelados" && (
+          <div>
+            {itensCancelados.length === 0 ? (
+              <p className="mt-3 rounded-xl bg-sand/60 px-3 py-4 text-center text-xs text-ink/55">
+                Nenhum pedido cancelado/removido da fila para este paciente.
+              </p>
+            ) : (
+              <div className="mt-4 overflow-hidden rounded-xl border border-sus-900/10 bg-white">
+                <div className="flex items-center justify-between border-b border-sus-900/10 bg-red-50 px-4 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <XCircle className="h-4 w-4 text-red-700" />
+                    <h4 className="font-display text-xs font-bold uppercase tracking-wide text-red-950">
+                      Pedidos Cancelados / Removidos da Fila
+                    </h4>
+                  </div>
+                  <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-red-800 shadow-xs">
+                    {itensCancelados.length} {itensCancelados.length === 1 ? "registro" : "registros"}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[850px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-sus-900/10 bg-sand/50 text-[11px] uppercase text-sus-900/60">
+                        <th className="px-3 py-2.5">Cancelado em</th>
+                        <th className="px-3 py-2.5">Procedimento / Exame</th>
+                        <th className="px-3 py-2.5">Especialidade / Fila</th>
+                        <th className="px-3 py-2.5">Motivo</th>
+                        <th className="px-3 py-2.5">Status</th>
+                        <th className="px-3 py-2.5 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {itensCancelados
+                        .slice()
+                        .sort((a, b) => String(b.cancelado_em || b.data_pedido || "").localeCompare(String(a.cancelado_em || a.data_pedido || "")))
+                        .map((d) => (
+                          <tr key={`${d.tipo_fila}-${d.id}`} className="border-b border-sus-900/5 last:border-0 hover:bg-red-50/40">
+                            <td className="px-3 py-2.5 font-semibold text-sus-950">
+                              {fmtDataHora(d.cancelado_em) !== "—" ? fmtDataHora(d.cancelado_em) : (d.data_pedido ? d.data_pedido.split("-").reverse().join("/") : "—")}
+                              {d.cancelado_por ? (
+                                <span className="block text-[10px] font-normal text-ink/50">por {d.cancelado_por}</span>
+                              ) : null}
+                            </td>
+                            <td className="px-3 py-2.5 font-bold text-sus-950">{d.exame || "—"}</td>
+                            <td className="px-3 py-2.5">
+                              <span className="font-semibold text-sus-900">{d.nome_especialidade || d.especialidade || d.tipo_fila || "—"}</span>
+                              {d.tipo_fila && d.tipo_fila !== (d.nome_especialidade || d.especialidade) ? (
+                                <span className="block text-[10px] text-ink/50">{d.tipo_fila}</span>
+                              ) : null}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="font-semibold text-red-700">{d.motivo_cancelamento || "Não informado"}</span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <span className="inline-flex items-center rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                                {d.status_rotulo || "Cancelado"}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => abrirExame(d.id, d.tipo_fila)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-sus-900/15 bg-white px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900 hover:text-white"
+                                  title="Abrir os dados do pedido"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                  <span>Dados</span>
+                                </button>
+                                {!((d.tipo_fila || "").toUpperCase().includes("SANGUE") || (d.tipo_fila || "").toUpperCase().includes("LABORAT")) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void reativarPedido(d.id)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white"
+                                    title="Devolver este pedido à fila de espera"
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" />
+                                    <span>Reativar</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

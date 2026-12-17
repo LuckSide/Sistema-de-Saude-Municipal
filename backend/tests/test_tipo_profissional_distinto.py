@@ -187,3 +187,91 @@ def test_unificar_cbos_nao_remove_profissional_distinto(session):
     nomes = {e.nome for e in session.exec(select(Especialidade)).all()}
     assert "Médico Pediatra" in nomes
     assert "Médico Neuropediatra" in nomes
+
+
+def _engine_com_indice_especialidade(parcial: bool):
+    """Engine SQLite reproduzindo o índice único de produção.
+
+    parcial=True  -> índice novo (só bloqueia CBO repetido em registros normais).
+    parcial=False -> índice antigo (bloqueia qualquer CBO repetido).
+    """
+    from sqlalchemy import text
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import SQLModel, create_engine
+
+    import app.models.cadastros_saude  # noqa: F401
+    import app.models.lab_exames  # noqa: F401
+    import app.models.tfd  # noqa: F401
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    where = "codigo_cbo IS NOT NULL AND codigo_cbo != ''"
+    if parcial:
+        where += " AND COALESCE(tipo_profissional_distinto, FALSE) = FALSE"
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE UNIQUE INDEX uq_tfd_especialidades_cbo "
+            "ON tfd_especialidades (codigo_cbo) "
+            f"WHERE {where}"
+        ))
+    return engine
+
+
+def test_criar_distinto_com_indice_parcial_de_producao():
+    """Com o índice parcial, Neuropediatra pode compartilhar o CBO do Neurologista."""
+    from sqlmodel import Session
+
+    from app.api.v1.tfd import criar_especialidade
+    from app.models.tfd import Especialidade
+    from app.schemas.tfd import EspecialidadeIn
+
+    engine = _engine_com_indice_especialidade(parcial=True)
+    with Session(engine) as s:
+        s.add(Especialidade(codigo_cbo="225112", nome="Médico Neurologista", ativo=True))
+        s.commit()
+
+        criado = criar_especialidade(
+            data=EspecialidadeIn(
+                nome="Neuropediatra",
+                codigo_cbo="225112",
+                ativo=True,
+                tipo_profissional_distinto=True,
+            ),
+            db=s,
+            _=_ator(),
+        )
+        assert criado.id is not None
+        assert criado.codigo_cbo == "225112"
+        assert criado.tipo_profissional_distinto is True
+
+
+def test_cbo_duplicado_com_indice_antigo_retorna_400_e_nao_500():
+    """Se o índice antigo ainda existir, o endpoint deve responder 400 (não 500)."""
+    from sqlmodel import Session
+
+    from app.api.v1.tfd import criar_especialidade
+    from app.models.tfd import Especialidade
+    from app.schemas.tfd import EspecialidadeIn
+
+    engine = _engine_com_indice_especialidade(parcial=False)
+    with Session(engine) as s:
+        s.add(Especialidade(codigo_cbo="225112", nome="Médico Neurologista", ativo=True))
+        s.commit()
+
+        with pytest.raises(HTTPException) as exc:
+            criar_especialidade(
+                data=EspecialidadeIn(
+                    nome="Neuropediatra",
+                    codigo_cbo="225112",
+                    ativo=True,
+                    tipo_profissional_distinto=True,
+                ),
+                db=s,
+                _=_ator(),
+            )
+        assert exc.value.status_code == 400
+        assert "já cadastrado" in exc.value.detail.lower()

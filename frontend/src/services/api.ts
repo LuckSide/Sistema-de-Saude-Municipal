@@ -1051,6 +1051,9 @@ export type DemandaItem = {
   unidade_nome?: string;
   resultado?: string;
   realizado_em?: string | null;
+  motivo_cancelamento?: string;
+  cancelado_em?: string | null;
+  cancelado_por?: string;
 };
 
 export type PacientePerfil = {
@@ -1415,6 +1418,9 @@ export type Exame = {
   agendado_por?: string;
   agendado_por_nome?: string;
   motivo_cancelamento?: string;
+  cancelado_em?: string | null;
+  cancelado_por?: string;
+  ativo?: boolean;
 };
 
 export type ExamePublico = {
@@ -2052,6 +2058,8 @@ export const tfdCriarExamesLote = (p: ExameLoteCriarIn) =>
   api.post<ExameLoteCriarOut>("/api/tfd/exames/lote", p).then((r) => r.data);
 export const tfdExcluirExame = (id: number, motivo?: string) =>
   api.delete(`/api/tfd/exames/${id}`, { params: motivo ? { motivo } : undefined });
+export const tfdReativarExame = (id: number) =>
+  api.post<Exame>(`/api/tfd/exames/${id}/reativar`).then((r) => r.data);
 export type CatalogoProc = {
   exame: string;
   nome_procedimento?: string;

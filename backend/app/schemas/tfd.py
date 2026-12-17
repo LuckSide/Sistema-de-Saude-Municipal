@@ -142,6 +142,10 @@ class DemandaItemOut(BaseModel):
     unidade_nome: str = ""
     resultado: str = ""
     realizado_em: date | None = None
+    # Cancelamento/remoção: preservado para exibir o motivo na demanda reprimida
+    motivo_cancelamento: str = ""
+    cancelado_em: datetime | None = None
+    cancelado_por: str = ""
 
 
 class PacientePerfilOut(BaseModel):
@@ -548,6 +552,12 @@ class ExameOut(ExameBase):
     paciente_nome: str = ""
     paciente_cpf: str = ""
     public_token: str = ""
+    # Situação do registro: cancelados ficam ativo=False (soft delete), mas
+    # continuam consultáveis para auditoria/reativação.
+    ativo: bool = True
+    motivo_cancelamento: str = ""
+    cancelado_em: datetime | None = None
+    cancelado_por: str = ""
     posicao: int | None = None
     total_fila: int | None = None
     grupo_fila: str = ""
