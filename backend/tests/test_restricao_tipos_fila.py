@@ -280,32 +280,33 @@ def test_restricao_fila_tfd_listagem_e_bloqueio_403(session: Session):
         app.dependency_overrides.clear()
 
 
-def test_trava_lancamento_bloqueia_tipos_sem_esconder_fila(session: Session):
-    """Os 11 tipos têm lançamento bloqueado, mas a fila continua consultável.
+def test_lancamento_sem_trava_geral_respeita_perfil(session: Session):
+    """Não existe trava geral de lançamento: quem tem permissão pode criar.
 
-    Isentos: Daniel/Erica/Joice, superusuários e contas sem acesso à tela de
-    fila (`tfd_exames`) — ex.: perfil somente de lançamento PSF.
+    O controle fica no perfil do usuário (telas/ações e allowlist de filas).
     """
     admin = session.get(User, 1)
     _override_ator(session, admin)
     client = TestClient(app)
     try:
-        def _criar_user(username: str, telas: list[str]) -> User:
-            r = client.post(
-                "/api/usuarios/",
-                json={
-                    "username": username,
-                    "nome": username.title(),
-                    "area": "painel",
-                    "telas": telas,
-                },
-            )
-            assert r.status_code == 201, r.text
-            return session.exec(select(User).where(User.username == username)).one()
+        r_user = client.post(
+            "/api/usuarios/",
+            json={
+                "username": "op.lancamento.livre",
+                "nome": "Operador Livre",
+                "area": "painel",
+                "telas": ["tfd_exames", "tfd_agenda"],
+            },
+        )
+        assert r_user.status_code == 201, r_user.text
+        op_livre = session.exec(
+            select(User).where(User.username == "op.lancamento.livre")
+        ).one()
 
-        op_livre = _criar_user("op.lancamento.livre", ["tfd_exames", "tfd_agenda"])
-        daniel = _criar_user("daniel", ["tfd_exames", "tfd_agenda"])
-        lancamento_psf = _criar_user("lancamento.psf", ["tfd_fila_lancamento"])
+        _override_ator(session, op_livre)
+        me = client.get("/api/me")
+        assert me.status_code == 200, me.text
+        assert "tipos_fila_lancamento_bloqueados_ids" not in me.json()
 
         payload = {
             "paciente_id": 10,
@@ -316,54 +317,19 @@ def test_trava_lancamento_bloqueia_tipos_sem_esconder_fila(session: Session):
             "fila_id": 2,
             "data_pedido": date.today().isoformat(),
         }
+        res = client.post("/api/tfd/exames", json=payload)
+        assert res.status_code == 201, res.text
+
         payload_lote = {
-            "tipo_fila": "ULTRASSONOGRAFIA",
-            "exame": "USG Pélvica",
-            "fila_id": 2,
+            "tipo_fila": "MAMOGRAFIA",
+            "exame": "Mamografia Bilateral",
+            "fila_id": 1,
             "justificativa_padrao": "Investigação clínica de rotina",
             "data_pedido": date.today().isoformat(),
             "itens": [{"paciente_id": 10}],
         }
-
-        # Usuário comum com acesso à fila: bloqueio só no lançamento.
-        _override_ator(session, op_livre)
-        res_me = client.get("/api/me")
-        assert res_me.status_code == 200, res_me.text
-        me = res_me.json()
-        assert 4 in me["tipos_fila_lancamento_bloqueados_ids"]
-        assert "ULTRASSONOGRAFIA" in me["tipos_fila_lancamento_bloqueados_nomes"]
-        assert client.get("/api/tfd/fila").status_code == 200
-        r_ind = client.post("/api/tfd/exames", json=payload)
-        assert r_ind.status_code == 403, r_ind.text
-        r_lote = client.post("/api/tfd/exames/lote", json=payload_lote)
-        assert r_lote.status_code == 403, r_lote.text
-
-        # Isentos por nome.
-        _override_ator(session, daniel)
-        me_daniel = client.get("/api/me").json()
-        assert me_daniel["tipos_fila_lancamento_bloqueados_ids"] == []
-        assert me_daniel["tipos_fila_lancamento_bloqueados_nomes"] == []
-        assert client.post("/api/tfd/exames", json=payload).status_code == 201
-
-        # Isento por não ter acesso à tela de fila (perfil só de lançamento PSF).
-        _override_ator(session, lancamento_psf)
-        me_psf = client.get("/api/me").json()
-        assert me_psf["tipos_fila_lancamento_bloqueados_ids"] == []
-        assert client.post("/api/tfd/exames", json=payload).status_code == 201
-
-        # Matching também por ID, mesmo que o nome do tipo divirja.
-        from app.services.users import tipo_fila_bloqueado_para_lancamento
-
-        _override_ator(session, op_livre)
-        assert tipo_fila_bloqueado_para_lancamento(
-            session, op_livre, fila_id=18, tipo_fila_nome="TOMOGRAFIA COMPUTADORIZADA"
-        ) is True
-        assert tipo_fila_bloqueado_para_lancamento(
-            session, op_livre, tipo_fila_nome="ULTRASSONOGRAFIA ABDOMINAL"
-        ) is True
-        assert tipo_fila_bloqueado_para_lancamento(
-            session, op_livre, fila_id=1, tipo_fila_nome="MAMOGRAFIA"
-        ) is False
+        res_lote = client.post("/api/tfd/exames/lote", json=payload_lote)
+        assert res_lote.status_code == 201, res_lote.text
     finally:
         app.dependency_overrides.clear()
 

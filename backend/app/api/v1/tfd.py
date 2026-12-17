@@ -4477,14 +4477,6 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         fila_id=getattr(data, "fila_id", None),
         tipo_fila_nome=getattr(data, "tipo_fila", None),
     )
-    from app.services.users import validar_lancamento_tipo_fila_bloqueado
-
-    validar_lancamento_tipo_fila_bloqueado(
-        db,
-        ator,
-        fila_id=getattr(data, "fila_id", None),
-        tipo_fila_nome=getattr(data, "tipo_fila", None),
-    )
     payload = data.model_dump()
     if not str(payload.get("nome_especialidade") or "").strip():
         payload["nome_especialidade"] = str(payload.get("especialidade") or "")[:120]
@@ -4671,16 +4663,6 @@ def criar_exames_lote(
             fila_id=getattr(item, "fila_id", None) or getattr(data, "fila_id", None),
             tipo_fila_nome=getattr(item, "tipo_fila", None) or getattr(data, "tipo_fila", None),
         )
-    from app.services.users import validar_lancamento_tipo_fila_bloqueado
-
-    for item in data.itens:
-        validar_lancamento_tipo_fila_bloqueado(
-            db,
-            ator,
-            fila_id=getattr(item, "fila_id", None) or getattr(data, "fila_id", None),
-            tipo_fila_nome=getattr(item, "tipo_fila", None) or getattr(data, "tipo_fila", None),
-        )
-
     exige_sem_retroativo(ator, data.data_pedido, data.data_pedido is not None)
     for item in data.itens:
         if getattr(item, "data_pedido", None) is not None:

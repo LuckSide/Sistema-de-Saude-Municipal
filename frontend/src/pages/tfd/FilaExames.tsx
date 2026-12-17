@@ -43,7 +43,7 @@ import {
   type UnidadeSaude,
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
-import { podeAcessarTipoFila, podeCancelarPedido, tipoFilaBloqueadoParaLancamento } from "../../permissoes";
+import { podeAcessarTipoFila, podeCancelarPedido } from "../../permissoes";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
@@ -990,13 +990,7 @@ export default function FilaExames() {
   // O Combobox de Tipo de Serviço precisa exibir também tipos legados que não
   // estão na lista de contagens (ex.: pedido antigo com fila desativada).
   const opcoesTipoModal = useMemo<ComboOption[]>(() => {
-    // Trava de lançamento: ao criar um novo pedido, não oferece os tipos
-    // bloqueados. Ao editar, mantém o tipo atual (inclusive bloqueado).
-    const disponiveis = editId
-      ? opcoesTipo
-      : opcoesTipo.filter(
-          (o) => !tipoFilaBloqueadoParaLancamento(user, { nome: o.value }),
-        );
+    const disponiveis = opcoesTipo;
     const atual = (form.tipo_fila || "").trim();
     if (!atual) return disponiveis;
     const normalizado = removerAcentos(atual.toUpperCase());
@@ -1004,7 +998,7 @@ export default function FilaExames() {
       (o) => removerAcentos((o.value || "").trim().toUpperCase()) === normalizado,
     );
     return existe ? disponiveis : [{ value: atual, label: atual }, ...disponiveis];
-  }, [opcoesTipo, form.tipo_fila, editId, user]);
+  }, [opcoesTipo, form.tipo_fila]);
   const opcoesProc = useMemo(() => paraCombo(opProcs), [opProcs]);
   const opcoesCbo = useMemo(() => paraCombo(opCbos), [opCbos]);
   const opcoesEsp = useMemo(() => paraCombo(opEsps), [opEsps]);

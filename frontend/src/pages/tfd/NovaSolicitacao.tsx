@@ -34,7 +34,7 @@ import {
 import { useAuth } from "../../hooks/useAuth";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { copiarTextoClipboard } from "../../utils/clipboard";
-import { acoesEfetivas, tipoFilaBloqueadoParaLancamento, type Acao } from "../../permissoes";
+import { acoesEfetivas, type Acao } from "../../permissoes";
 import {
   fetchMedicos,
   fetchUnidadesSaude,
@@ -737,12 +737,7 @@ export default function NovaSolicitacao() {
 
   const tiposServicoDisponiveis = useMemo(
     () =>
-      tiposFila.filter(
-        (tf) =>
-          tf.ativo &&
-          !ehFilaLaboratorio(tf) &&
-          !tipoFilaBloqueadoParaLancamento(user, { id: tf.id, nome: tf.nome }),
-      ),
+      tiposFila.filter((tf) => tf.ativo && !ehFilaLaboratorio(tf)),
     [tiposFila, user],
   );
 
