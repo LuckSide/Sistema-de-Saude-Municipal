@@ -1639,8 +1639,7 @@ def processar_linhas(
                             ExameFila.paciente_id == pac.id,
                             ExameFila.exame == exame_nome_ef,
                             ExameFila.data_pedido == data_ped,
-                            ExameFila.ativo == True,  # noqa: E712
-                        )
+                        ).order_by(ExameFila.ativo.desc(), ExameFila.id.desc())
                     ).all()
                     for cand_ef in candidatos_ef:
                         chave_cand = (
@@ -1653,7 +1652,11 @@ def processar_linhas(
             else:
                 ja = exames_fila_cache.get(chave_ef)
 
-            if ja:
+            if ja and not bool(getattr(ja, "ativo", True)):
+                # Pedido já cancelado/removido no sistema novo: reimportar não
+                # pode ressuscitá-lo nem criar uma cópia ativa na fila.
+                duplicados += 1
+            elif ja:
                 houve_alt = False
                 if pode_aplicar_status_tfd(ja, status):
                     ja.status = status

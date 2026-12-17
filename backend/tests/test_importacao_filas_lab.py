@@ -422,6 +422,46 @@ def test_reimportacao_nao_devolve_pedido_tfd_agendado_para_fila(db_session: Sess
     assert ex.status == "realizado"
 
 
+def test_reimportacao_nao_recria_pedido_tfd_cancelado(db_session: Session):
+    """Pedido cancelado/removido no sistema novo não pode voltar como cópia ativa.
+
+    Regressão real: a reimportação de 02/12/2026 recriou pedidos que já haviam
+    sido cancelados, porque a deduplicação só olhava registros com `ativo=True`.
+    """
+    xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <exames>
+      <exame>
+        <nome>PACIENTE CANCELADO REIMPORTADO</nome>
+        <tipo_fila>CONSULTAS ESPECIALIZADAS</tipo_fila>
+        <data_pedido>10/11/2026</data_pedido>
+        <codigo_solicitacao_origem>90001</codigo_solicitacao_origem>
+        <codigo_procedimento>0301010072</codigo_procedimento>
+        <nome_procedimento>CONSULTA MEDICA EM ATENCAO ESPECIALIZADA</nome_procedimento>
+        <nome_especialidade>Médico ortopedista e traumatologista</nome_especialidade>
+      </exame>
+    </exames>
+    """.encode("utf-8")
+
+    linhas = ler_xml(xml)
+    assert processar_linhas(linhas, db_session)["exames_novos"] == 1
+    ex = db_session.exec(select(ExameFila)).one()
+
+    # Cancelado/removido no sistema novo (como o DELETE da tela de fila)
+    ex.status = "cancelado"
+    ex.ativo = False
+    db_session.add(ex)
+    db_session.commit()
+
+    res = processar_linhas(linhas, db_session)
+    assert res["exames_novos"] == 0
+    assert res["duplicados"] == 1
+    todos = db_session.exec(select(ExameFila)).all()
+    assert len(todos) == 1
+    assert todos[0].id == ex.id
+    assert todos[0].status == "cancelado"
+    assert todos[0].ativo is False
+
+
 def test_vinculo_pec_prioritario_sem_duplicar_e_aviso_novos_pacientes(db_session: Session):
     # 1. Seed de pacientes vindos do PEC + stub legado com mesmo nome + colisão de prontuário
     pec_maria = Paciente(
