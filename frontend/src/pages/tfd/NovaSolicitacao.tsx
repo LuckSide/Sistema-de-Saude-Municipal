@@ -34,7 +34,7 @@ import {
 import { useAuth } from "../../hooks/useAuth";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { copiarTextoClipboard } from "../../utils/clipboard";
-import { acoesEfetivas, type Acao } from "../../permissoes";
+import { acoesEfetivas, tipoFilaBloqueadoParaLancamento, type Acao } from "../../permissoes";
 import {
   fetchMedicos,
   fetchUnidadesSaude,
@@ -736,8 +736,14 @@ export default function NovaSolicitacao() {
   }, [podeAgendarDireto, agendamentoDireto, agendamentoDiretoLote]);
 
   const tiposServicoDisponiveis = useMemo(
-    () => tiposFila.filter((tf) => tf.ativo && !ehFilaLaboratorio(tf)),
-    [tiposFila],
+    () =>
+      tiposFila.filter(
+        (tf) =>
+          tf.ativo &&
+          !ehFilaLaboratorio(tf) &&
+          !tipoFilaBloqueadoParaLancamento(user, { id: tf.id, nome: tf.nome }),
+      ),
+    [tiposFila, user],
   );
 
   // Regra 3: Seleção (Serviço -> Procedimento/Especialidade)
@@ -1315,6 +1321,7 @@ export default function NovaSolicitacao() {
           exame: proc.codigo ? `${proc.codigo} · ${proc.nome}` : proc.nome,
           codigo_procedimento: proc.codigo || undefined,
           especialidade: proc.especialidade || especialidade.trim() || undefined,
+          nome_especialidade: proc.especialidade || especialidade.trim() || undefined,
           codigo_especialidade: proc.codigo_especialidade || codigoEspecialidade.trim() || undefined,
           unidade_saude_id: unidadeId ? Number(unidadeId) : undefined,
           medico_id: medicoId ? Number(medicoId) : undefined,

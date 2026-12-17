@@ -110,6 +110,8 @@ class UserOut(BaseModel):
     restringir_tipos_fila_lab: bool = False
     tipos_fila_lab_ids: list[int] = Field(default_factory=list)
     tipos_fila_lab_nomes: list[str] = Field(default_factory=list)
+    tipos_fila_lancamento_bloqueados_ids: list[int] = Field(default_factory=list)
+    tipos_fila_lancamento_bloqueados_nomes: list[str] = Field(default_factory=list)
     laboratorio_id: int | None = None
     laboratorio_nome: str | None = None
     paciente_id: int | None = None

@@ -156,6 +156,11 @@ def test_enfermeira_nao_pode_ultrassom_obstetrico_mas_medico_pode(session: Sessi
 def test_rota_exame_bloqueia_enfermeira_com_403(client: TestClient, session: Session):
     unidade, _lab, proc, pac = _cenario(session)
     enfermeira = _usuario(session, username="enf2", cbo="223580", conselho="COREN")
+    # Perfil PSF somente de lançamento (sem tela de fila): isento da trava
+    # global dos 11 tipos, preservando a validação profissional específica.
+    enfermeira.telas = "tfd_fila_lancamento"
+    session.add(enfermeira)
+    session.commit()
     app.dependency_overrides[get_current_user] = lambda: session.get(User, enfermeira.id)
 
     payload = {

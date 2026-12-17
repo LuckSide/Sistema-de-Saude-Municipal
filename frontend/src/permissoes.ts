@@ -352,6 +352,41 @@ export function filtrarTiposFilaPermitidos<
   return tipos.filter((t) => podeAcessarTipoFila(user, t.id, categoria));
 }
 
+export interface UsuarioBloqueioLancamento {
+  is_superuser?: boolean;
+  tipos_fila_lancamento_bloqueados_ids?: number[];
+  tipos_fila_lancamento_bloqueados_nomes?: string[];
+}
+
+function normalizarNomeTipoFila(nome: string | null | undefined): string {
+  return (nome ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, " ");
+}
+
+/**
+ * Trava apenas de LANÇAMENTO: os tipos bloqueados continuam visíveis e
+ * buscáveis na fila de espera, mas não podem receber novos pedidos.
+ */
+export function tipoFilaBloqueadoParaLancamento(
+  user: UsuarioBloqueioLancamento | null | undefined,
+  tipo: { id?: number | null; nome?: string | null }
+): boolean {
+  if (!user || user.is_superuser) return false;
+  const ids = user.tipos_fila_lancamento_bloqueados_ids ?? [];
+  const nomes = user.tipos_fila_lancamento_bloqueados_nomes ?? [];
+  if (tipo.id != null && ids.includes(Number(tipo.id))) return true;
+  const nome = normalizarNomeTipoFila(tipo.nome);
+  if (!nome) return false;
+  return nomes.some((n) => {
+    const bloqueado = normalizarNomeTipoFila(n);
+    return !!bloqueado && (nome === bloqueado || nome.includes(` ${bloqueado} `));
+  });
+}
+
 const STATUS_NAO_CANCELAVEIS = new Set([
   "realizado",
   "coletado",

@@ -122,6 +122,14 @@ _STOPWORDS_CBO = frozenset({
     "geral",
 })
 
+# Qualificadores que não mudam a especialidade quando o nome-base já é a
+# ginecologia: "MEDICO GINECOLOGISTA" e "Médico Ginecologista e Obstetriz/
+# Obstetriz" pertencem à mesma fila (CBO 225250). Não afeta outros pares,
+# como Neuropediatra x Pediatra.
+_QUALIFICADORES_OPCIONAIS_GINECO = frozenset({
+    "obstetra", "obstetras", "obstetriz", "obstetrizes", "obstetricia", "obstetrico",
+})
+
 _SUBSTITUICOES_LEXICAS: dict[str, str] = {
     "gastrologista": "gastroenterologia",
     "gastrologia": "gastroenterologia",
@@ -440,6 +448,12 @@ def nomes_textualmente_equivalentes(nome_a: str, nome_b: str) -> bool:
     if not ta or not tb:
         return False
     if ta == tb:
+        return True
+    # "Ginecologista" e "Ginecologista e Obstetriz/Obstetra" são o mesmo tipo
+    # de profissional (CBO 225250): o qualificador obstetrício é opcional.
+    ta_gin = " ".join(t for t in ta.split() if t not in _QUALIFICADORES_OPCIONAIS_GINECO)
+    tb_gin = " ".join(t for t in tb.split() if t not in _QUALIFICADORES_OPCIONAIS_GINECO)
+    if ta_gin and tb_gin and ta_gin == tb_gin:
         return True
     return SequenceMatcher(None, ta, tb).ratio() >= 0.88
 

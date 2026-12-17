@@ -146,6 +146,8 @@ export type Usuario = {
   restringir_tipos_fila_lab?: boolean;
   tipos_fila_lab_ids?: number[];
   tipos_fila_lab_nomes?: string[];
+  tipos_fila_lancamento_bloqueados_ids?: number[];
+  tipos_fila_lancamento_bloqueados_nomes?: string[];
   laboratorio_id?: number | null;
   laboratorio_nome?: string | null;
   paciente_id?: number | null;

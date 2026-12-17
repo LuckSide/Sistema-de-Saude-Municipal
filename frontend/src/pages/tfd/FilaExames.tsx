@@ -42,7 +42,7 @@ import {
   type UnidadeSaude,
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
-import { filtrarTiposFilaPermitidos, podeCancelarPedido } from "../../permissoes";
+import { podeCancelarPedido, tipoFilaBloqueadoParaLancamento } from "../../permissoes";
 import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
@@ -975,14 +975,21 @@ export default function FilaExames() {
   // O Combobox de Tipo de Serviço precisa exibir também tipos legados que não
   // estão na lista de contagens (ex.: pedido antigo com fila desativada).
   const opcoesTipoModal = useMemo<ComboOption[]>(() => {
+    // Trava de lançamento: ao criar um novo pedido, não oferece os tipos
+    // bloqueados. Ao editar, mantém o tipo atual (inclusive bloqueado).
+    const disponiveis = editId
+      ? opcoesTipo
+      : opcoesTipo.filter(
+          (o) => !tipoFilaBloqueadoParaLancamento(user, { nome: o.value }),
+        );
     const atual = (form.tipo_fila || "").trim();
-    if (!atual) return opcoesTipo;
+    if (!atual) return disponiveis;
     const normalizado = removerAcentos(atual.toUpperCase());
-    const existe = opcoesTipo.some(
+    const existe = disponiveis.some(
       (o) => removerAcentos((o.value || "").trim().toUpperCase()) === normalizado,
     );
-    return existe ? opcoesTipo : [{ value: atual, label: atual }, ...opcoesTipo];
-  }, [opcoesTipo, form.tipo_fila]);
+    return existe ? disponiveis : [{ value: atual, label: atual }, ...disponiveis];
+  }, [opcoesTipo, form.tipo_fila, editId, user]);
   const opcoesProc = useMemo(() => paraCombo(opProcs), [opProcs]);
   const opcoesCbo = useMemo(() => paraCombo(opCbos), [opCbos]);
   const opcoesEsp = useMemo(() => paraCombo(opEsps), [opEsps]);
@@ -993,11 +1000,7 @@ export default function FilaExames() {
     tfdTipos({ ativos: true, limit: 500 })
       .then((r) =>
         setTiposCadastrados(
-          filtrarTiposFilaPermitidos(
-            user,
-            pagData<TipoFila>(r).filter((t) => t.ativo && t.tipo_fila !== "EXAME_LABORATORIAL"),
-            "tfd"
-          )
+          pagData<TipoFila>(r).filter((t) => t.ativo && t.tipo_fila !== "EXAME_LABORATORIAL")
         )
       )
       .catch(() => setTiposCadastrados([]));

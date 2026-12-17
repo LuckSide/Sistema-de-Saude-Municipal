@@ -139,7 +139,7 @@ def test_retroativo_permitido_nao_conflita_com_unidade_nem_com_tfd_exames(sessio
             json={
                 "paciente_id": 1,
                 "exame": "ULTRASSONOGRAFIA ABDOMINAL TOTAL",
-                "tipo_fila": "ULTRASSONOGRAFIA",
+                "tipo_fila": "CIRURGIAS",
                 "data_pedido": ontem,
                 "justificativa": "Investigação clínica retroativa solicitada em unidade",
                 "unidade_saude_id": 1,
@@ -171,7 +171,7 @@ def test_retroativo_permitido_nao_conflita_com_unidade_nem_com_tfd_exames(sessio
             json={
                 "paciente_id": 1,
                 "exame": "ELETROCARDIOGRAMA",
-                "tipo_fila": "EXAMES CARDIOLOGICOS",
+                "tipo_fila": "CIRURGIAS",
                 "data_pedido": ontem,
                 "justificativa": "Pedido retroativo com permissão completa de fila",
                 "unidade_saude_id": 1,
@@ -188,7 +188,7 @@ def test_retroativo_permitido_nao_conflita_com_unidade_nem_com_tfd_exames(sessio
             json={
                 "paciente_id": 1,
                 "exame": "ELETROCARDIOGRAMA",
-                "tipo_fila": "EXAMES CARDIOLOGICOS",
+                "tipo_fila": "CIRURGIAS",
                 "data_pedido": ontem,
                 "justificativa": "Pedido retroativo por perfil médico vinculado à unidade",
                 "unidade_saude_id": 1,
@@ -205,7 +205,7 @@ def test_retroativo_permitido_nao_conflita_com_unidade_nem_com_tfd_exames(sessio
             json={
                 "paciente_id": 1,
                 "exame": "ELETROCARDIOGRAMA",
-                "tipo_fila": "EXAMES CARDIOLOGICOS",
+                "tipo_fila": "CIRURGIAS",
                 "data_pedido": ontem,
                 "justificativa": "Tentativa sem permissão retroativa individual",
                 "unidade_saude_id": 1,

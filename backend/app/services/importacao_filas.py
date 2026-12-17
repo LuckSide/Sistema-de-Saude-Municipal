@@ -319,6 +319,14 @@ def normalizar_linha(bruta: dict) -> dict:
             out["observacao"] = f"{base} | {txt}" if base and txt else (base or txt)
         else:
             out[campo] = txt
+            if campo == "data_agendada" and txt:
+                # Guarda a origem da data: `data_min_agendamento` do Vivver é
+                # apenas previsão, não agendamento efetivo. Campos de
+                # agendamento/atendimento têm prioridade sobre a data mínima.
+                atual = out.get("_data_agendada_de", "")
+                mins = ("data_min_agendamento", "data_primeiro_agendamento")
+                if not atual or (atual in mins and chave not in mins):
+                    out["_data_agendada_de"] = chave
     return out
 
 
@@ -1471,12 +1479,33 @@ def processar_linhas(
         hoje = date.today()
         raw_st = (r.get("status") or "").strip().lower()
         dt_agend_lin = parse_data(r.get("data_agendada") or "")
+        origem_data_ag = (r.get("_data_agendada_de") or "").strip()
         hora_agend_lin = (r.get("hora_agendada") or "").strip()[:10]
         data_ped_raw = parse_data(r.get("data_pedido") or "")
         res_lin = (r.get("resultado") or "").strip().lower()
         tem_resultado_real = bool(
             res_lin and not _eh_placeholder(res_lin) and res_lin not in ("nao", "não", "sem resultado", "pendente")
         )
+
+        # Data agendada só vira agendamento com evidência intencional. O
+        # `data_min_agendamento` do Vivver é a data mínima prevista para o
+        # procedimento, exportada também para pedidos que seguem na fila —
+        # tratá-la como agendamento criava pedidos "agendados sozinhos".
+        campos_execucao = {
+            "data_atendimento",
+            "data_realizacao",
+            "data_coleta",
+            "data_execucao",
+            "data_resultado",
+        }
+        agendamento_intencional = bool(
+            raw_st in TERMOS_AGENDADO
+            or hora_agend_lin
+            or (r.get("medico_nome") or "").strip()
+            or origem_data_ag in campos_execucao
+        )
+        if dt_agend_lin and not eh_lab and not agendamento_intencional:
+            dt_agend_lin = None
 
         if raw_st in TERMOS_CANCELADO:
             status = "cancelado"

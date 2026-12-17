@@ -325,6 +325,54 @@ def test_fila_nao_lab_continua_em_tfd_exames_fila(db_session: Session):
     assert len(db_session.exec(select(SolicitacaoMestre)).all()) == 0
 
 
+def test_data_min_agendamento_futura_nao_agenda_pedido_tfd(db_session: Session):
+    """`data_min_agendamento` do Vivver é previsão, não agendamento efetivo.
+
+    Só vira `agendado` com evidência intencional (status explícito, hora ou
+    médico). Sem isso, o pedido permanece em `aguardando` e sem data agendada.
+    """
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+    <exames>
+      <exame>
+        <nome>PACIENTE GINECO MINIMO</nome>
+        <tipo_fila>CONSULTAS ESPECIALIZADAS</tipo_fila>
+        <data_pedido>10/11/2026</data_pedido>
+        <data_min_agendamento>{FUTURO_STR}</data_min_agendamento>
+        <codigo_procedimento>0301010072</codigo_procedimento>
+        <nome_especialidade>Médico ginecologista e obstetra</nome_especialidade>
+      </exame>
+      <exame>
+        <nome>PACIENTE GINECO AGENDADO</nome>
+        <tipo_fila>CONSULTAS ESPECIALIZADAS</tipo_fila>
+        <data_pedido>10/11/2026</data_pedido>
+        <data_min_agendamento>{FUTURO_STR}</data_min_agendamento>
+        <hora_agendada>08:30</hora_agendada>
+        <codigo_procedimento>0301010072</codigo_procedimento>
+        <nome_especialidade>Médico ginecologista e obstetra</nome_especialidade>
+      </exame>
+    </exames>
+    """.encode("utf-8")
+
+    res = processar_linhas(ler_xml(xml), db_session)
+    assert res["exames_novos"] == 2
+
+    sem_evidencia = db_session.exec(
+        select(ExameFila).where(ExameFila.paciente_id.in_(
+            select(Paciente.id).where(Paciente.nome == "PACIENTE GINECO MINIMO")
+        ))
+    ).one()
+    assert sem_evidencia.status == "aguardando"
+    assert sem_evidencia.data_agendada is None
+
+    com_evidencia = db_session.exec(
+        select(ExameFila).where(ExameFila.paciente_id.in_(
+            select(Paciente.id).where(Paciente.nome == "PACIENTE GINECO AGENDADO")
+        ))
+    ).one()
+    assert com_evidencia.status == "agendado"
+    assert com_evidencia.data_agendada == FUTURO_DATE
+
+
 def test_reimportacao_nao_devolve_pedido_tfd_agendado_para_fila(db_session: Session):
     """Reimportar a fila não pode devolver para 'aguardando' um pedido já
     agendado no sistema (o arquivo de origem é uma foto antiga do Vivver).

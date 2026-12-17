@@ -36,6 +36,134 @@ TELAS_VALIDAS = set(TODAS_TELAS)
 
 SENHA_MIN = SENHA_MIN_CARACTERES
 
+# Trava de LANÇAMENTO (não de visualização) de tipos de fila TFD.
+# A fila de espera continua livre para consulta/busca por código ou nome do
+# paciente; o bloqueio vale apenas para criar novos pedidos nesses tipos.
+TIPOS_FILA_LANCAMENTO_BLOQUEADOS_IDS: frozenset[int] = frozenset(
+    {4, 6, 16, 17, 18, 19, 20, 23, 24, 26, 73}
+)
+TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES: tuple[str, ...] = (
+    "ULTRASSONOGRAFIA",
+    "CONSULTAS ESPECIALIZADAS",
+    "RESSONÂNCIA MAGNÉTICA",
+    "MAMOGRAFIA E MASTOLOGIA",
+    "TOMOGRAFIA",
+    "EXAMES CARDIOLOGICOS",
+    "CINTILOGRAFIA",
+    "DENSITOMETRIA OSSEA",
+    "EXAMES UROLOGICOS",
+    "ESPIROMETRIA",
+    "ELETROCARDIOGRAMA",
+)
+
+# Isenções nominais da trava de lançamento (regulação/TFD).
+USUARIOS_ISENTOS_TRAVA_LANCAMENTO_IDS: frozenset[int] = frozenset({446, 448, 459})
+USUARIOS_ISENTOS_TRAVA_LANCAMENTO_USERNAMES: frozenset[str] = frozenset(
+    {"daniel", "erica", "joice.oliveira"}
+)
+
+
+def _normalizar_nome_tipo_fila(nome: str | None) -> str:
+    """Chave de comparação de nome de tipo de fila (sem acento, maiúscula)."""
+    import unicodedata
+
+    texto = unicodedata.normalize("NFKD", str(nome or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join(texto.upper().split())
+
+
+_TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES_NORM: frozenset[str] = frozenset(
+    _normalizar_nome_tipo_fila(n) for n in TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES
+)
+
+
+def usuario_isento_trava_lancamento_fila(user: User | None) -> bool:
+    """True quando o usuário pode lançar os tipos bloqueados.
+
+    Isentos: superusuários, os nomes da regulação/TFD (Daniel, Erica e Joice)
+    e contas sem acesso à tela de fila de exames (ex.: perfil somente de
+    lançamento PSF ou acesso apenas laboratorial).
+    """
+    if not user:
+        return True
+    if bool(getattr(user, "is_superuser", False)):
+        return True
+    try:
+        uid = int(getattr(user, "id", 0) or 0)
+    except (TypeError, ValueError):
+        uid = 0
+    if uid in USUARIOS_ISENTOS_TRAVA_LANCAMENTO_IDS:
+        return True
+    username = (getattr(user, "username", "") or "").strip().lower()
+    if username in USUARIOS_ISENTOS_TRAVA_LANCAMENTO_USERNAMES:
+        return True
+    from app.services.permissoes import tem_tela
+
+    return not tem_tela(user, "tfd_exames")
+
+
+def tipos_fila_lancamento_bloqueados_usuario(
+    user: User | None,
+) -> tuple[list[int], list[str]]:
+    """IDs e nomes bloqueados para lançamento; listas vazias quando isento."""
+    if usuario_isento_trava_lancamento_fila(user):
+        return [], []
+    return sorted(TIPOS_FILA_LANCAMENTO_BLOQUEADOS_IDS), list(
+        TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES
+    )
+
+
+def tipo_fila_bloqueado_para_lancamento(
+    db: Session,
+    user: User | None,
+    *,
+    fila_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> bool:
+    """True quando o tipo de fila informado está bloqueado para lançamento."""
+    if usuario_isento_trava_lancamento_fila(user):
+        return False
+    if fila_id is not None:
+        try:
+            if int(fila_id) in TIPOS_FILA_LANCAMENTO_BLOQUEADOS_IDS:
+                return True
+        except (TypeError, ValueError):
+            pass
+    nome_norm = _normalizar_nome_tipo_fila(tipo_fila_nome)
+    if nome_norm in _TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES_NORM:
+        return True
+    if nome_norm and any(
+        f" {bloqueado} " in f" {nome_norm} "
+        for bloqueado in _TIPOS_FILA_LANCAMENTO_BLOQUEADOS_NOMES_NORM
+    ):
+        # Ex.: "ULTRASSONOGRAFIA ABDOMINAL" continua sendo o tipo bloqueado.
+        return True
+    tf_id = _resolver_tipo_fila_id(db, fila_id=fila_id, tipo_fila_nome=tipo_fila_nome)
+    return tf_id is not None and int(tf_id) in TIPOS_FILA_LANCAMENTO_BLOQUEADOS_IDS
+
+
+def validar_lancamento_tipo_fila_bloqueado(
+    db: Session,
+    user: User | None,
+    *,
+    fila_id: int | None = None,
+    tipo_fila_nome: str | None = None,
+) -> None:
+    """Bloqueia a CRIAÇÃO de pedidos nos tipos travados (403), sem afetar a consulta."""
+    if not tipo_fila_bloqueado_para_lancamento(
+        db, user, fila_id=fila_id, tipo_fila_nome=tipo_fila_nome
+    ):
+        return
+    from fastapi import HTTPException
+
+    raise HTTPException(
+        status_code=403,
+        detail=(
+            "Este tipo de fila está bloqueado para lançamento. "
+            "Os pedidos existentes continuam disponíveis para consulta na fila de espera."
+        ),
+    )
+
 
 def telas_to_str(telas: list[str]) -> str:
     limpas = sorted({t.strip() for t in telas if t.strip()})
@@ -423,7 +551,7 @@ def validar_acesso_tipo_fila_tfd(
         return
     raise HTTPException(
         status_code=403,
-        detail="Usuário sem permissão para visualizar ou liberar este tipo de fila de procedimentos.",
+        detail="Usuário sem permissão para lançar ou liberar este tipo de fila de procedimentos.",
     )
 
 
@@ -711,6 +839,9 @@ def _montar_user_out(
     pid = getattr(user, "paciente_id", None)
     p_nasc = getattr(paciente, "nascimento", None) if paciente else None
     perfil = perfil_profissional or {}
+    bloqueados_lanc_ids, bloqueados_lanc_nomes = tipos_fila_lancamento_bloqueados_usuario(
+        user
+    )
     return {
         "id": user.id,
         "username": user.username,
@@ -750,6 +881,8 @@ def _montar_user_out(
         ),
         "tipos_fila_lab_ids": list(tipos_fila_lab_ids or []),
         "tipos_fila_lab_nomes": list(tipos_fila_lab_nomes or []),
+        "tipos_fila_lancamento_bloqueados_ids": bloqueados_lanc_ids,
+        "tipos_fila_lancamento_bloqueados_nomes": bloqueados_lanc_nomes,
         "laboratorio_id": getattr(user, "laboratorio_id", None),
         "laboratorio_nome": lab_nome,
         "paciente_id": pid,

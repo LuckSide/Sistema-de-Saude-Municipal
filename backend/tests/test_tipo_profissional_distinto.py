@@ -64,6 +64,44 @@ def test_criar_profissional_distinto_mesmo_cbo(session):
         )
 
 
+def test_ginecologista_e_obstetra_equivalentes_sem_unir_outros_tipos():
+    from app.services.cbo_normalizacao import nomes_textualmente_equivalentes
+
+    assert nomes_textualmente_equivalentes(
+        "MEDICO GINECOLOGISTA", "Médico Ginecologista e Obstetriz/Obstetra"
+    )
+    assert nomes_textualmente_equivalentes(
+        "Médico Ginecologista e Obstetriz/Obstetra", "Médico ginecologista e obstetra"
+    )
+    # A regra é só para o qualificador obstetrício.
+    assert not nomes_textualmente_equivalentes("Médico Neuropediatra", "Médico Pediatra")
+    assert not nomes_textualmente_equivalentes("Obstetra", "Médico Ginecologista")
+
+
+def test_grupo_especialidade_ginecologista_usa_fila_canonica():
+    from app.api.v1.tfd import _identificar_grupo_especialidade
+    from app.models.tfd import ExameFila
+
+    def _grupo(nome_esp, cbo):
+        e = ExameFila(
+            paciente_id=1,
+            exame="0301010072 - CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA",
+            nome_especialidade=nome_esp,
+            codigo_especialidade=cbo,
+            especialidade=nome_esp,
+            tipo_fila="CONSULTAS ESPECIALIZADAS",
+        )
+        return _identificar_grupo_especialidade(e)
+
+    for nome in (
+        "MEDICO GINECOLOGISTA",
+        "Médico Ginecologista e Obstetriz/Obstetra",
+        "Médico ginecologista e obstetra",
+    ):
+        chave, _rotulo = _grupo(nome, "225250")
+        assert chave == "CBO:225250"
+
+
 def test_grupo_especialidade_separa_neuropediatra_de_pediatra():
     from app.api.v1.tfd import _identificar_grupo_especialidade
     from app.models.tfd import ExameFila

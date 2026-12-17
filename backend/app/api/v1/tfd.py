@@ -3512,15 +3512,15 @@ def _filtrar_exames_lista(
     from app.services.users import (
         condicao_filtro_tipos_fila,
         tipos_fila_lab_autorizados_usuario,
-        tipos_fila_tfd_autorizados_usuario,
     )
 
     filtros = [ExameFila.ativo == True]  # noqa: E712
 
+    # A fila TFD é de consulta livre: a allowlist de tipos vale apenas para
+    # lançamento (validada em criar_exame/criar_exames_lote). A fila de
+    # laboratório mantém a restrição própria de visualização.
     autorizados_fila = (
-        tipos_fila_lab_autorizados_usuario(db, ator)
-        if apenas_laboratorio
-        else tipos_fila_tfd_autorizados_usuario(db, ator)
+        tipos_fila_lab_autorizados_usuario(db, ator) if apenas_laboratorio else None
     )
     cond_rbac_fila = condicao_filtro_tipos_fila(
         db, autorizados_fila, ExameFila.fila_id, ExameFila.tipo_fila
@@ -4187,19 +4187,10 @@ def filtros_opcoes(
     from sqlalchemy import func as sa_func
     from app.models.lab_exames import SigtapCbo
     from app.services.cbo_normalizacao import especialidade_pertence_ao_cbo, limpar_codigo_cbo
-    from app.services.users import condicao_filtro_tipos_fila, tipos_fila_tfd_autorizados_usuario
 
     p_status = status_ if (isinstance(status_, str) or status_ is None) else "aguardando"
     cbo_alvo = limpar_codigo_cbo(cbo) if isinstance(cbo, str) else ""
     base_f = [ExameFila.ativo == True]  # noqa: E712
-    cond_rbac = condicao_filtro_tipos_fila(
-        db,
-        tipos_fila_tfd_autorizados_usuario(db, ator),
-        ExameFila.fila_id,
-        ExameFila.tipo_fila,
-    )
-    if cond_rbac is not None:
-        base_f.append(cond_rbac)
     if p_status:
         base_f.append(ExameFila.status == p_status)
 
@@ -4459,7 +4450,17 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         fila_id=getattr(data, "fila_id", None),
         tipo_fila_nome=getattr(data, "tipo_fila", None),
     )
+    from app.services.users import validar_lancamento_tipo_fila_bloqueado
+
+    validar_lancamento_tipo_fila_bloqueado(
+        db,
+        ator,
+        fila_id=getattr(data, "fila_id", None),
+        tipo_fila_nome=getattr(data, "tipo_fila", None),
+    )
     payload = data.model_dump()
+    if not str(payload.get("nome_especialidade") or "").strip():
+        payload["nome_especialidade"] = str(payload.get("especialidade") or "")[:120]
 
     # Regra 2: Restrições de Lançamento por Perfil (PSF vs. TFD)
     from app.services.users import validar_trava_psf_usuario
@@ -4638,6 +4639,15 @@ def criar_exames_lote(
 
     for item in data.itens:
         validar_acesso_tipo_fila_tfd(
+            db,
+            ator,
+            fila_id=getattr(item, "fila_id", None) or getattr(data, "fila_id", None),
+            tipo_fila_nome=getattr(item, "tipo_fila", None) or getattr(data, "tipo_fila", None),
+        )
+    from app.services.users import validar_lancamento_tipo_fila_bloqueado
+
+    for item in data.itens:
+        validar_lancamento_tipo_fila_bloqueado(
             db,
             ator,
             fila_id=getattr(item, "fila_id", None) or getattr(data, "fila_id", None),
@@ -7608,7 +7618,6 @@ def listar_tipos(
 ):
     from app.services.users import (
         tipos_fila_lab_autorizados_usuario,
-        tipos_fila_tfd_autorizados_usuario,
     )
 
     p_page = page if isinstance(page, int) and page > 0 else 1
@@ -7625,15 +7634,9 @@ def listar_tipos(
     if isinstance(ativos, bool):
         filtros.append(TipoFila.ativo == ativos)
     if not getattr(ator, "is_superuser", False) and not tem_tela(ator, "usuarios") and not tem_tela(ator, "cfg_filas"):
-        aut_tfd = tipos_fila_tfd_autorizados_usuario(db, ator)
+        # Tipos TFD são listados integralmente (a trava de tipos vale só para
+        # lançamento); a allowlist de laboratório continua restringindo a lista.
         aut_lab = tipos_fila_lab_autorizados_usuario(db, ator)
-        if aut_tfd is not None:
-            filtros.append(
-                or_(
-                    TipoFila.tipo_fila == "EXAME_LABORATORIAL",
-                    TipoFila.id.in_(aut_tfd) if aut_tfd else False,
-                )
-            )
         if aut_lab is not None:
             filtros.append(
                 or_(
