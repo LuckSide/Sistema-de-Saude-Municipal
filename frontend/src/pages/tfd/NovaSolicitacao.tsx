@@ -1484,6 +1484,17 @@ export default function NovaSolicitacao() {
         if (!mapaLiberados.has(cod)) {
           mapaLiberados.set(cod, { nome, cbo: cod });
         }
+        // Profissional distinto com o mesmo CBO (ex.: Neuropediatra 225112)
+        // tem fila própria: entra como opção separada, sem sumir atrás do
+        // detentor principal do CBO (Médico neurologista).
+        for (const cad of especialidadesCadastradas) {
+          if (cad.tipo_profissional_distinto && normalizarCodigoCbo(cad.codigo_cbo) === cod && cad.nome?.trim()) {
+            const chaveDistinta = `TXT:${normalizarTexto(cad.nome)}`;
+            if (!mapaLiberados.has(chaveDistinta)) {
+              mapaLiberados.set(chaveDistinta, { nome: cad.nome.trim(), cbo: cod });
+            }
+          }
+        }
       }
 
       if (!isConsulta && cbosAutorizados.length > 0) {
@@ -1518,12 +1529,16 @@ export default function NovaSolicitacao() {
       nomeRaw: string,
       cboRaw?: string,
       extra?: { autorizadoSigtap?: boolean },
+      distinto?: boolean,
     ) => {
       const nome = (nomeRaw || "").trim();
       if (!nome) return;
       const nomeNorm = normalizarTexto(nome);
       const cboLimpo = normalizarCodigoCbo(cboRaw);
-      const chave = cboLimpo ? `CBO:${cboLimpo}` : `TXT:${nomeNorm}`;
+      // Profissional distinto com o mesmo CBO (ex.: Neuropediatra 225112 x
+      // Médico neurologista 225112) precisa aparecer como opção separada;
+      // deduplicar só pelo CBO apagava o Neuropediatra da lista.
+      const chave = distinto || !cboLimpo ? `TXT:${nomeNorm}` : `CBO:${cboLimpo}`;
       const atual = mapa.get(chave);
       if (atual) {
         if (ehTudoMaiusculo(atual.nome) && !ehTudoMaiusculo(nome)) {
@@ -1548,7 +1563,7 @@ export default function NovaSolicitacao() {
       for (const e of especialidadesCadastradas) {
         const ec = normalizarCodigoCbo(e.codigo_cbo);
         if (ec && ec === cboFiltNorm) {
-          adicionarEspUnica(mapaCbo, nomesCbo, e.nome || "", ec);
+          adicionarEspUnica(mapaCbo, nomesCbo, e.nome || "", ec, undefined, Boolean(e.tipo_profissional_distinto));
         }
       }
       if (!isConsulta && cbosAutorizados.length > 0) {
@@ -1603,14 +1618,19 @@ export default function NovaSolicitacao() {
     const mapa = new Map<string, { nome: string; cbo?: string }>();
     const nomesVistos = new Set<string>();
     // 3. Especialidades cadastradas e oficiais na base (prioridade canônica por CBO)
+    const nomesDistintos = new Set(
+      especialidadesCadastradas
+        .filter((e) => e.tipo_profissional_distinto)
+        .map((e) => normalizarTexto(e.nome || "")),
+    );
     for (const e of especialidadesCadastradas) {
-      adicionarEspUnica(mapa, nomesVistos, e.nome || "", e.codigo_cbo);
+      adicionarEspUnica(mapa, nomesVistos, e.nome || "", e.codigo_cbo, undefined, Boolean(e.tipo_profissional_distinto));
     }
     // 4. Especialidades complementares presentes no catálogo de procedimentos (sem duplicar CBO ou caixa)
     for (const p of procedimentosTodos) {
       const esp = (p.nome_especialidade || p.especialidade || "").trim();
       if (esp) {
-        adicionarEspUnica(mapa, nomesVistos, esp, p.codigo_especialidade);
+        adicionarEspUnica(mapa, nomesVistos, esp, p.codigo_especialidade, undefined, nomesDistintos.has(normalizarTexto(esp)));
       }
     }
     return Array.from(mapa.values())

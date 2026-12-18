@@ -2924,6 +2924,43 @@ MAPA_ESPECIALIDADES_CANONICAS = [
 
 CBO_PARA_NOME_CANONICO = {cbo: nome for _, cbo, nome in MAPA_ESPECIALIDADES_CANONICAS}
 
+def _resolver_especialidade_cadastrada(db, nome_filtro: str | None):
+    """Resolve (nome, codigo_cbo) pela especialidade CADASTRADA, se houver.
+
+    Tem prioridade sobre MAPA_ESPECIALIDADES_CANONICAS (heurística por
+    substring): nomes distintos que apenas CONTÊM o padrão de outra
+    especialidade (ex.: "Neuropediatra" contém "PEDIATR") seriam
+    classificados como Médico Pediatra (225124) pelo mapa, mesmo quando o
+    cadastro local usa outro CBO (ex.: Neuropediatra com o CBO 225112 do
+    neurologista, tipo_profissional_distinto).
+    """
+    alvo = _remover_acentos((nome_filtro or "").strip()).upper()
+    if not alvo:
+        return None
+    try:
+        linhas = db.exec(
+            select(Especialidade).where(Especialidade.ativo == True)  # noqa: E712
+        ).all()
+    except Exception:
+        return None
+    candidatos = []
+    for e in linhas:
+        nome_norm = _remover_acentos((e.nome or "").strip()).upper()
+        if not nome_norm:
+            continue
+        exato = nome_norm == alvo
+        contem = nome_norm in alvo or alvo in nome_norm
+        if exato or contem:
+            candidatos.append((e, exato, len(nome_norm)))
+    if not candidatos:
+        return None
+    candidatos.sort(
+        key=lambda t: (0 if t[1] else 1, -t[2], 0 if getattr(t[0], "tipo_profissional_distinto", False) else 1)
+    )
+    esc = candidatos[0][0]
+    return (esc.nome or "").strip(), (esc.codigo_cbo or "").strip()
+
+
 TERMOS_FILA_GENERICOS = {
     "CONSULTAS ESPECIALIZADAS",
     "CONSULTA ESPECIALIZADA",
@@ -5448,11 +5485,15 @@ def catalogo_procedimentos(
         if esp_filtro:
             if "CONSULTA" in tf_up:
                 especialidade_saida = especialidade.strip()
-                for padrao, cbo_padrao, rotulo_padrao in MAPA_ESPECIALIDADES_CANONICAS:
-                    if padrao in esp_filtro.upper():
-                        cbo_saida = cbo_padrao
-                        especialidade_saida = rotulo_padrao
-                        break
+                cadastrada = _resolver_especialidade_cadastrada(db, especialidade)
+                if cadastrada:
+                    especialidade_saida, cbo_saida = cadastrada
+                else:
+                    for padrao, cbo_padrao, rotulo_padrao in MAPA_ESPECIALIDADES_CANONICAS:
+                        if padrao in esp_filtro.upper():
+                            cbo_saida = cbo_padrao
+                            especialidade_saida = rotulo_padrao
+                            break
             elif not esp_nome or esp_nome == "Cirurgia Geral":
                 hier = decompor_codigo_sigtap(p.codigo or "")
                 if hier.get("subgrupo_nome") and hier.get("subgrupo_nome") != "Outros subgrupos":
@@ -5643,11 +5684,15 @@ def catalogo_procedimentos(
     if "CONSULTA" in tf_up and not any(p.get("codigo_procedimento") == "0301010072" for p in out):
         esp_final = especialidade.strip() if especialidade else "CONSULTAS ESPECIALIZADAS"
         cbo_final = ""
-        for padrao, cbo_padrao, rotulo_padrao in MAPA_ESPECIALIDADES_CANONICAS:
-            if padrao in esp_final.upper():
-                cbo_final = cbo_padrao
-                esp_final = rotulo_padrao
-                break
+        cadastrada = _resolver_especialidade_cadastrada(db, especialidade)
+        if cadastrada:
+            esp_final, cbo_final = cadastrada
+        else:
+            for padrao, cbo_padrao, rotulo_padrao in MAPA_ESPECIALIDADES_CANONICAS:
+                if padrao in esp_final.upper():
+                    cbo_final = cbo_padrao
+                    esp_final = rotulo_padrao
+                    break
         out.insert(0, {
             "exame": "0301010072 - CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
             "nome_procedimento": "CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",

@@ -275,3 +275,36 @@ def test_cbo_duplicado_com_indice_antigo_retorna_400_e_nao_500():
             )
         assert exc.value.status_code == 400
         assert "já cadastrado" in exc.value.detail.lower()
+
+
+def test_catalogo_consulta_neuropediatra_usa_especialidade_cadastrada(session):
+    """Catálogo de consulta com especialidade=Neuropediatra não pode virar
+    Médico Pediatra (225124): o nome distinto contém "PEDIATR" e o mapa
+    heurístico o classificava errado. A especialidade cadastrada prevalece."""
+    from app.api.v1.tfd import _resolver_especialidade_cadastrada, catalogo_procedimentos
+    from app.models.tfd import Especialidade
+
+    session.add_all([
+        Especialidade(codigo_cbo="225112", nome="Médico neurologista", ativo=True),
+        Especialidade(
+            codigo_cbo="225112", nome="Neuropediatra", ativo=True,
+            tipo_profissional_distinto=True,
+        ),
+        Especialidade(codigo_cbo="225124", nome="Médico pediatra", ativo=True),
+    ])
+    session.commit()
+
+    assert _resolver_especialidade_cadastrada(session, "Neuropediatra") == ("Neuropediatra", "225112")
+    assert _resolver_especialidade_cadastrada(session, "Médico Neuropediatra") == ("Neuropediatra", "225112")
+
+    res = catalogo_procedimentos(
+        q="",
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        especialidade="Neuropediatra",
+        db=session,
+        _=None,
+    )
+    itens = [p for p in res if p.get("codigo_procedimento") == "0301010072"]
+    assert itens, res[:3]
+    assert itens[0]["nome_especialidade"] == "Neuropediatra"
+    assert itens[0]["codigo_especialidade"] == "225112"

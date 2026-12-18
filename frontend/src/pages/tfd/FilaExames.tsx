@@ -1187,12 +1187,20 @@ export default function FilaExames() {
     const mapa = new Map<string, { nome: string; cbo: string }>();
     const nomesVistos = new Set<string>();
     const ehTudoMaiusculo = (s: string) => s.length > 3 && s === s.toUpperCase() && s !== s.toLowerCase();
-    const adicionar = (nomeRaw?: string | null, cboRaw?: string | null) => {
+    const nomesDistintos = new Set(
+      listaEspecialidades
+        .filter((e) => e.tipo_profissional_distinto)
+        .map((e) => removerAcentos(e.nome || "").toLowerCase()),
+    );
+    const adicionar = (nomeRaw?: string | null, cboRaw?: string | null, distinto?: boolean) => {
       const nome = (nomeRaw || "").trim();
       if (!nome) return;
       const nomeNorm = removerAcentos(nome).toLowerCase();
       const cboLimpo = (cboRaw || "").replace(/\D/g, "");
-      const chave = cboLimpo ? `CBO:${cboLimpo}` : `TXT:${nomeNorm}`;
+      // Profissional distinto com o mesmo CBO (ex.: Neuropediatra 225112)
+      // mantém opção própria; deduplicar só pelo CBO apagava o Neuropediatra.
+      const ehDistinto = Boolean(distinto) || nomesDistintos.has(nomeNorm);
+      const chave = ehDistinto || !cboLimpo ? `TXT:${nomeNorm}` : `CBO:${cboLimpo}`;
       const atual = mapa.get(chave);
       if (atual) {
         if (ehTudoMaiusculo(atual.nome) && !ehTudoMaiusculo(nome)) {
@@ -1205,7 +1213,7 @@ export default function FilaExames() {
       mapa.set(chave, { nome, cbo: cboLimpo });
     };
     for (const e of listaEspecialidades) {
-      adicionar(e.nome, e.codigo_cbo);
+      adicionar(e.nome, e.codigo_cbo, Boolean(e.tipo_profissional_distinto));
     }
     for (const p of procsDoTipo) {
       adicionar(p.nome_especialidade || p.especialidade, p.codigo_especialidade);
@@ -2620,6 +2628,10 @@ export default function FilaExames() {
                           const matchLista = listaEspecialidades.filter(
                             (esp) => (esp.codigo_cbo || "") === novoCbo,
                           );
+                          const nomeAtual = (form.nome_especialidade || form.especialidade || "").trim();
+                          const nomeEhMatch = matchLista.some(
+                            (esp) => esp.nome.trim().toLowerCase() === nomeAtual.toLowerCase(),
+                          );
                           setForm({
                             ...form,
                             codigo_especialidade: novoCbo,
@@ -2628,9 +2640,16 @@ export default function FilaExames() {
                                   nome_especialidade: matchLista[0].nome,
                                   especialidade: matchLista[0].nome,
                                 }
-                              : novoCbo.length >= 6
+                              : novoCbo.length >= 6 && matchLista.length === 0
                                 ? { nome_especialidade: "", especialidade: "" }
-                                : {}),
+                                : nomeEhMatch
+                                  ? {}
+                                  : matchLista.length > 1 && novoCbo.length >= 6
+                                    ? // CBO compartilhado (ex.: 225112 = Neurologista e
+                                      // Neuropediatra): mantém o nome digitado/selecionado
+                                      // em vez de apagá-lo; a fila segue o nome_especialidade.
+                                      {}
+                                    : {}),
                           });
                         }}
                         placeholder="Ex: 225285"
@@ -2642,7 +2661,7 @@ export default function FilaExames() {
                           new Map(
                             listaEspecialidades
                               .filter((esp) => esp.codigo_cbo)
-                              .map((esp) => [esp.codigo_cbo, { cbo: esp.codigo_cbo, nome: esp.nome }]),
+                              .map((esp) => [`${esp.codigo_cbo}|${esp.nome}`, { cbo: esp.codigo_cbo, nome: esp.nome }]),
                           ).values(),
                         ).map((esp) => (
                           <option key={esp.cbo} value={esp.cbo}>
