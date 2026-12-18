@@ -1548,16 +1548,20 @@ export default function FilaPsf() {
                             f,
                             ["lab_fila", "lab_agenda"],
                             ["lab_marcacao"],
-                            ["na_fila", "aguardando", "pendente", ""]
+                            ["na_fila", "aguardando", "pendente", "", "agendado"]
                           )) &&
-                          ["na_fila", "aguardando", "pendente", ""].includes(
+                          ["na_fila", "aguardando", "pendente", "", "agendado"].includes(
                             (f.status || "").trim().toLowerCase()
                           ) && (
                           <button
                             type="button"
                             onClick={() => setCancelarAlvo(f)}
                             className="rounded-lg p-1.5 text-red-600 hover:bg-red-50 transition"
-                            title="Remover da fila"
+                            title={
+                              (f.status || "").trim().toLowerCase() === "agendado"
+                                ? "Cancelar pedido agendado (estorna vaga/verba)"
+                                : "Remover da fila"
+                            }
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>

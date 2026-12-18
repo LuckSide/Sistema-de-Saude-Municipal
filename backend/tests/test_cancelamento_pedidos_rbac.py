@@ -10,7 +10,7 @@ from app.main import app
 from app.models.audit import AuditLog
 from app.models.cadastros_saude import UnidadeSaude
 from app.models.lab_exames import LabSolicitacao, SigtapProcedimento
-from app.models.lab_fase6 import FilaPsf, Laboratorio, SolicitacaoMestre, VagaLab
+from app.models.lab_fase6 import FilaPsf, ItemSolic, Laboratorio, SolicitacaoMestre, VagaLab
 from app.models.tfd import ExameFila, Paciente
 from app.models.user import User
 
@@ -393,3 +393,135 @@ def test_pedido_cancelado_continua_consultavel_e_pode_ser_reativado(session: Ses
     fila = client.get("/api/tfd/exames")
     assert fila.status_code == 200, fila.text
     assert any(i["id"] == 103 for i in fila.json()["data"])
+
+
+def test_terceiros_cancela_fila_sangue_agendada_com_estorno(session: Session):
+    """Pedido da fila de sangue já agendado pode ser cancelado por quem tem
+    gerenciar_lancamentos_terceiros (ex.: agente do postinho, paciente
+    desistiu), com motivo, cancelando a solicitação vinculada, estornando a
+    vaga e retirando o valor da verba (mestre cancelada sai do consumo)."""
+    gestor_terceiros = _user(
+        40,
+        "agente_terceiros",
+        "Agente Terceiros",
+        "lab_fila",
+        '{"lab_fila": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    gestor_terceiros.gerenciar_lancamentos_terceiros = True
+    criador = _user(
+        41,
+        "psf_criador",
+        "Criador PSF",
+        "lab_fila",
+        '{"lab_fila": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    intruso = _user(
+        42,
+        "intruso_agendado",
+        "Intruso Agendado",
+        "lab_fila",
+        '{"lab_fila": ["ver", "criar"]}',
+        unidade_saude_id=1,
+    )
+    session.add_all([gestor_terceiros, criador, intruso])
+
+    # Agendado em outra unidade (2): só terceiros/gestão/criador da unidade cancela.
+    fila_agendada = FilaPsf(
+        id=205,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="agendado",
+        unidade_saude_id=2,
+        criado_por="Outro Operador",
+        data_agendada=date(2026, 12, 10),
+    )
+    mestre_vinculada = SolicitacaoMestre(
+        id=303,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="agendado",
+        agendado_por="lab_user",
+        origem_fila_id=205,
+        unidade_saude_id=2,
+    )
+    # Criado pelo próprio agente do postinho (mesma unidade), já agendado.
+    fila_propria = FilaPsf(
+        id=206,
+        paciente_id=1,
+        data_solicitacao=date(2026, 12, 1),
+        status="agendado",
+        unidade_saude_id=1,
+        criado_por="Criador PSF",
+        data_agendada=date(2026, 12, 10),
+    )
+    mestre_propria = SolicitacaoMestre(
+        id=304,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="agendado",
+        agendado_por="lab_user",
+        origem_fila_id=206,
+        unidade_saude_id=1,
+    )
+    session.add_all([fila_agendada, mestre_vinculada, fila_propria, mestre_propria])
+    session.add(ItemSolic(
+        solicitacao_id=303, sigtap_id=1, quantidade=1, valor_unitario_aplicado=10.0
+    ))
+    session.commit()
+
+    # Antes do cancelamento, o valor compõe o consumo da verba da competência.
+    from app.services.lab_lote_service import consumo_orcamento_competencia
+
+    assert consumo_orcamento_competencia(session, "2026-12") == 10.0
+
+    # Sem motivo: 400 em ambos os caminhos.
+    c_terc = _make_client(session, gestor_terceiros)
+    assert c_terc.delete("/api/exames/fila-psf/205").status_code == 400
+    assert c_terc.patch(
+        "/api/exames/fila-psf/205", json={"status": "cancelado"}
+    ).status_code == 400
+
+    # Intruso sem terceiros, de outra unidade: 403 (DELETE e PATCH).
+    c_intr = _make_client(session, intruso)
+    assert c_intr.delete(
+        "/api/exames/fila-psf/205", params={"motivo": "Paciente desistiu"}
+    ).status_code == 403
+    assert c_intr.patch(
+        "/api/exames/fila-psf/205",
+        json={"status": "cancelado", "motivo": "Paciente desistiu"},
+    ).status_code == 403
+
+    # Terceiros (outra unidade, só ver/criar): cancela agendado com motivo.
+    c_terc = _make_client(session, gestor_terceiros)
+    r = c_terc.delete(
+        "/api/exames/fila-psf/205", params={"motivo": "Paciente desistiu do exame"}
+    )
+    assert r.status_code == 204, r.text
+    session.refresh(fila_agendada)
+    session.refresh(mestre_vinculada)
+    assert fila_agendada.status == "cancelado"
+    assert fila_agendada.motivo_cancelamento == "Paciente desistiu do exame"
+    assert mestre_vinculada.status == "cancelado"
+    assert "Paciente desistiu do exame" in (mestre_vinculada.observacao_laboratorio or "")
+    vaga = session.get(VagaLab, 1)
+    assert vaga.vagas_ocupadas == 1
+    assert vaga.vagas_fila_ocupadas == 0
+    # Verba liberada: mestre cancelada sai do consumo da competência.
+    assert consumo_orcamento_competencia(session, "2026-12") == 0.0
+
+    # Criador da fila (mesma unidade, sem terceiros): cancela o próprio agendado via PATCH.
+    c_cri = _make_client(session, criador)
+    r2 = c_cri.patch(
+        "/api/exames/fila-psf/206",
+        json={"status": "cancelado", "motivo": "Paciente desistiu"},
+    )
+    assert r2.status_code == 200, r2.text
+    session.refresh(fila_propria)
+    session.refresh(mestre_propria)
+    assert fila_propria.status == "cancelado"
+    assert fila_propria.motivo_cancelamento == "Paciente desistiu"
+    assert mestre_propria.status == "cancelado"

@@ -2394,7 +2394,7 @@ def atualizar_status_fila(
             obj,
             telas_gestao=("lab_fila", "lab_agenda"),
             telas_criador=("lab_marcacao",),
-            status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", ""}),
+            status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", "", "agendado"}),
         )
     else:
         from app.services.permissoes import tem_acao, tem_tela
@@ -2411,6 +2411,14 @@ def atualizar_status_fila(
     motivo_limpo = (getattr(data, "motivo", "") or "").strip()
     if data.status == "cancelado" and not motivo_limpo:
         raise HTTPException(400, "Informe a justificativa do cancelamento.")
+    if data.status == "cancelado":
+        _cancelar_solicitacoes_vinculadas_fila(
+            db,
+            obj.id,
+            motivo_limpo,
+            (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120],
+        )
+        db.refresh(obj)
     obj.status = data.status
     if data.status == "cancelado" and motivo_limpo:
         obj.motivo_cancelamento = motivo_limpo[:500]
@@ -2766,6 +2774,73 @@ def dar_baixa_pedidos_inelegiveis_psf(
     }
 
 
+def _cancelar_solicitacoes_vinculadas_fila(
+    db: Session, fila_id: int, motivo_limpo: str, usuario_nome: str
+) -> list[int]:
+    """Cancela as solicitações mestre vinculadas à fila PSF, com estorno de vaga.
+
+    Usada ao cancelar um pedido da fila já AGENDADO (ex.: paciente desistiu):
+    cancela a mestre vinculada para a vaga ser liberada e o valor deixar de
+    compor o consumo da verba/orçamento da competência (o consumo exclui
+    mestres com status "cancelado"). Retorna os IDs efetivamente cancelados.
+    Levanta 400 se alguma vinculada já foi coletada/realizada/faturada.
+    """
+    from sqlalchemy import text
+
+    mestres = db.exec(
+        select(SolicitacaoMestre).where(SolicitacaoMestre.origem_fila_id == fila_id)
+    ).all()
+    nao_cancelaveis = {"coletado", "realizado", "faturado", "concluido", "concluído"}
+    for m in mestres:
+        st = (getattr(m, "status", "") or "").strip().lower()
+        if st in nao_cancelaveis:
+            raise HTTPException(
+                400,
+                "Pedido já agendado não pode ser cancelado: a solicitação vinculada "
+                f"está com status '{m.status}' (coletado/realizado/faturado).",
+            )
+    cancelados: list[int] = []
+    for m in mestres:
+        if (getattr(m, "status", "") or "").strip().lower() == "cancelado":
+            continue
+        res = db.exec(
+            text(
+                "UPDATE lab_solic_mestre "
+                "SET status = 'cancelado' "
+                "WHERE id = :mid AND status NOT IN ('cancelado', 'coletado', 'realizado', 'faturado')"
+            ).bindparams(mid=m.id)
+        )
+        if not getattr(res, "rowcount", 0):
+            continue
+        bucket = "vagas_fila_ocupadas" if getattr(m, "origem_fila_id", None) else "vagas_diretas_ocupadas"
+        db.exec(
+            text(
+                "UPDATE lab_vagas "
+                "SET vagas_ocupadas = vagas_ocupadas - 1 "
+                "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
+            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
+        )
+        db.exec(
+            text(
+                f"UPDATE lab_vagas SET {bucket} = {bucket} - 1 "
+                "WHERE laboratorio_id = :lid AND data = :dt AND "
+                f"{bucket} > 0"
+            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
+        )
+        db.expire(m)
+        m_ref = db.get(SolicitacaoMestre, m.id)
+        if m_ref:
+            obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
+            m_ref.observacao_laboratorio = (
+                f"{m_ref.observacao_laboratorio} | {obs_extra}"
+                if m_ref.observacao_laboratorio
+                else obs_extra
+            )[:500]
+            db.add(m_ref)
+        cancelados.append(int(m.id))
+    return cancelados
+
+
 @router.delete("/exames/fila-psf/{fid}", status_code=204)
 def excluir_fila(
     fid: int,
@@ -2781,19 +2856,27 @@ def excluir_fila(
     if not obj:
         raise HTTPException(404, "Fila não encontrada")
     validar_acesso_tipo_fila_lab(db, user, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
+    # "agendado" entra nos pendentes do criador: quem lançou na fila (ou quem
+    # tem gerenciar_lancamentos_terceiros, via pode_cancelar_pedido) pode
+    # cancelar depois do agendamento — ex.: paciente desistiu do exame.
     pode_cancelar_pedido(
         user,
         obj,
         telas_gestao=("lab_fila", "lab_agenda"),
         telas_criador=("lab_marcacao",),
-        status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", ""}),
+        status_pendentes_criador=frozenset({"na_fila", "aguardando", "pendente", "", "agendado"}),
     )
-    if (obj.status or "").strip().lower() not in ("na_fila", "aguardando", "pendente", ""):
-        raise HTTPException(400, "Só fila em espera pode ser removida")
+    if (obj.status or "").strip().lower() not in ("na_fila", "aguardando", "pendente", "", "agendado"):
+        raise HTTPException(400, "Só pedidos na fila ou agendados podem ser cancelados")
     motivo_limpo = (motivo or "").strip()
     if not motivo_limpo:
         raise HTTPException(400, "Informe a justificativa do cancelamento.")
     usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "Operador")[:120]
+    # Pedido já agendado: cancela também a solicitação mestre vinculada
+    # (estorna a vaga e retira o valor do consumo da verba da competência).
+    canceladas_vinculadas = _cancelar_solicitacoes_vinculadas_fila(
+        db, obj.id, motivo_limpo, usuario_nome
+    )
     obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
     obj.observacoes = (f"{obj.observacoes} | {obs_extra}" if obj.observacoes else obs_extra)[:500]
     obj.motivo_cancelamento = motivo_limpo[:500]
@@ -2809,6 +2892,7 @@ def excluir_fila(
             "evento": "cancelamento_fila_psf",
             "motivo": motivo_limpo,
             "codigo_solicitacao": obj.codigo_solicitacao or "",
+            "solicitacoes_canceladas": canceladas_vinculadas,
         }, ensure_ascii=False)[:2000],
         timestamp=datetime.now(),
     ))
