@@ -220,6 +220,41 @@ def eh_criador_pedido(user, obj) -> bool:
     return alvo in candidatos
 
 
+def mensagem_paciente_inapto_lancamento(pac) -> str | None:
+    """Motivo pelo qual NÃO se pode lançar pedido para o paciente, ou None.
+
+    Óbito, mudança de município e cadastro inativo bloqueiam o lançamento
+    (a mensagem traz o rótulo + o motivo cadastral). ``mudanca_territorio``
+    (saída da área da equipe no PEC) NÃO bloqueia: o paciente segue no
+    município e só precisa de revisão do vínculo.
+    """
+    if pac is None:
+        return None
+    sit = (getattr(pac, "situacao_cadastral", None) or "ativo").strip().lower()
+    if getattr(pac, "data_obito", None):
+        sit = "obito"
+    rotulos = {
+        "obito": "em óbito",
+        "mudanca_municipio": "com mudança de município",
+        "inativo": "inativo",
+    }
+    if sit not in rotulos:
+        return None
+    motivo = (getattr(pac, "motivo_situacao", "") or "").strip()
+    msg = f"Não é possível lançar pedido para este paciente: cadastro {rotulos[sit]}"
+    if motivo:
+        msg += f" — {motivo}"
+    msg += ". Regularize/reative o cadastro do paciente antes de lançar o pedido."
+    return msg
+
+
+def validar_paciente_para_lancamento(pac) -> None:
+    """400 com o motivo cadastral quando o paciente não pode receber pedido."""
+    msg = mensagem_paciente_inapto_lancamento(pac)
+    if msg:
+        raise HTTPException(400, msg)
+
+
 def pode_cancelar_pedido(
     user,
     obj,

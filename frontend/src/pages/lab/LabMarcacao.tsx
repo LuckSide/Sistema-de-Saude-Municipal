@@ -50,6 +50,7 @@ import GradeDias from "../../components/GradeDias";
 import MonthPicker from "../../components/MonthPicker";
 import { Combobox, type ComboOption } from "../../components/ui/combobox";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
+import { normalizarSituacao } from "../../components/SituacaoPacienteBadge";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
 import { useAuth } from "../../hooks/useAuth";
@@ -604,6 +605,17 @@ export default function LabMarcacao() {
     setOk("");
     if (!pacienteId) {
       setErro("Selecione o paciente.");
+      return;
+    }
+    const sitPacLab = normalizarSituacao(pacienteSelecionado?.situacao_cadastral);
+    if (sitPacLab === "obito" || sitPacLab === "mudanca_municipio" || sitPacLab === "inativo") {
+      const rotLab =
+        sitPacLab === "obito" ? "em óbito" : sitPacLab === "mudanca_municipio" ? "com mudança de município" : "inativo";
+      setErro(
+        `Não é possível marcar exame para este paciente: cadastro ${rotLab}` +
+          `${(pacienteSelecionado?.motivo_situacao || "").trim() ? ` — ${(pacienteSelecionado?.motivo_situacao || "").trim()}` : ""}. ` +
+          `Regularize/reative o cadastro do paciente antes de lançar.`
+      );
       return;
     }
     if (duplicidadeLab && !ignorarDuplicidadeLab) {

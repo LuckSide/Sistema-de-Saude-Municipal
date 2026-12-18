@@ -2,6 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { Building2, MapPin, RefreshCw, Search, User } from "lucide-react";
 import { tfdPacientes, tfdPaciente, pagData, msgErro, type Paciente } from "../services/api";
 import { Label } from "./ui/primitives";
+import SituacaoPacienteBadge, { normalizarSituacao, situacaoRotulo } from "./SituacaoPacienteBadge";
+
+function situacaoInaptaLancamento(p: Paciente): ReturnType<typeof normalizarSituacao> | null {
+  const sit = normalizarSituacao(p.situacao_cadastral);
+  return sit === "obito" || sit === "mudanca_municipio" || sit === "inativo" ? sit : null;
+}
+
+function rotuloInapto(sit: string): string {
+  if (sit === "obito") return "em óbito";
+  if (sit === "mudanca_municipio") return "com mudança de município";
+  return "inativo";
+}
 
 type PacienteComUnidade = Paciente & {
   unidade_nome?: string;
@@ -137,7 +149,7 @@ export default function BuscaPacienteAutocomplete({
       )}
 
       {pacienteAtivo ? (
-        <div className="flex min-h-[44px] items-center justify-between rounded-xl border border-teal/40 bg-teal/5 px-3.5 py-2.5 shadow-xs">
+        <div className={`flex min-h-[44px] items-center justify-between rounded-xl border px-3.5 py-2.5 shadow-xs ${situacaoInaptaLancamento(pacienteAtivo) ? "border-red-400 bg-red-50/70" : "border-teal/40 bg-teal/5"}`}>
           <div className="flex items-start gap-3 min-w-0">
             <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal/20 text-teal">
               <User className="h-4 w-4" />
@@ -145,6 +157,9 @@ export default function BuscaPacienteAutocomplete({
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-sus-950 text-sm truncate">{pacienteAtivo.nome}</span>
+                {normalizarSituacao(pacienteAtivo.situacao_cadastral) !== "ativo" && (
+                  <SituacaoPacienteBadge situacao={pacienteAtivo.situacao_cadastral} className="shrink-0" />
+                )}
                 {(pacienteAtivo.eh_teste || pacienteAtivo.nome?.trim().toLowerCase() === "testes") && (
                   <span className="rounded-md bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800 uppercase tracking-wider shrink-0">
                     Ambiente de Teste
@@ -173,6 +188,13 @@ export default function BuscaPacienteAutocomplete({
                   </span>
                 )}
               </div>
+              {situacaoInaptaLancamento(pacienteAtivo) && (
+                <div className="mt-1 rounded-md border border-red-300 bg-red-50 px-2 py-1 text-[11px] font-semibold text-red-700">
+                  Cadastro {rotuloInapto(situacaoInaptaLancamento(pacienteAtivo)!)}
+                  {(pacienteAtivo.motivo_situacao || "").trim() ? ` — ${(pacienteAtivo.motivo_situacao || "").trim()}` : ""}.
+                  Não é possível lançar pedidos para este paciente.
+                </div>
+              )}
               {(() => {
                 const pacExt = pacienteAtivo as PacienteComUnidade;
                 const endResumido = formatarEnderecoResumido(pacienteAtivo);
@@ -244,6 +266,9 @@ export default function BuscaPacienteAutocomplete({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-sm text-sus-950">{p.nome}</span>
+                        {normalizarSituacao(p.situacao_cadastral) !== "ativo" && (
+                          <SituacaoPacienteBadge situacao={p.situacao_cadastral} className="shrink-0" />
+                        )}
                         {(p.eh_teste || p.nome?.trim().toLowerCase() === "testes") && (
                           <span className="rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 uppercase tracking-wider shrink-0">
                             Ambiente de Teste
@@ -257,6 +282,11 @@ export default function BuscaPacienteAutocomplete({
                         {p.cpf ? `CPF: ${p.cpf}` : "Sem CPF"} · {p.cns ? `CNS: ${p.cns}` : "Sem CNS"}
                         {p.nascimento ? ` · Nasc: ${p.nascimento.slice(0, 10).split("-").reverse().join("/")}` : ""}
                       </span>
+                      {situacaoInaptaLancamento(p) && (
+                        <span className="block text-[11px] font-semibold text-red-700 mt-0.5">
+                          {situacaoRotulo(p.situacao_cadastral)} — {(p.motivo_situacao || "").trim() || "cadastro inativo"} · Não é possível lançar pedidos
+                        </span>
+                      )}
                       {(pacExt.unidade_nome || endResumido) && (
                         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink/65">
                           {pacExt.unidade_nome && (

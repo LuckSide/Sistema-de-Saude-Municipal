@@ -56,6 +56,7 @@ import JustificativaCancelamentoModal, {
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
 import PerfilPaciente from "../../components/PerfilPaciente";
+import SituacaoPacienteBadge, { normalizarSituacao } from "../../components/SituacaoPacienteBadge";
 import BotaoWhatsApp from "../../components/BotaoWhatsApp";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import ModalPedidosInelegiveis from "../../components/ModalPedidosInelegiveis";
@@ -843,6 +844,8 @@ export default function FilaExames() {
                 cpf: l.cpf || "",
                 prontuario: "",
                 nascimento: l.nascimento || null,
+                situacao_cadastral: l.situacao_cadastral || "ativo",
+                motivo_situacao: l.motivo_situacao || "",
               });
             }
           }
@@ -1316,6 +1319,22 @@ export default function FilaExames() {
     setModalConfirmacaoLancamento(false);
   }
 
+  function erroPacienteInaptoLancamento(): string | null {
+    const pidN = Number(form.paciente_id);
+    const pacSel: any =
+      pacienteSelecionado && Number((pacienteSelecionado as any).id) === pidN
+        ? pacienteSelecionado
+        : pacientesLocais.find((p) => p.id === pidN);
+    const sit = normalizarSituacao(pacSel?.situacao_cadastral);
+    if (sit !== "obito" && sit !== "mudanca_municipio" && sit !== "inativo") return null;
+    const rot = sit === "obito" ? "em óbito" : sit === "mudanca_municipio" ? "com mudança de município" : "inativo";
+    return (
+      `Não é possível lançar pedido para este paciente: cadastro ${rot}` +
+      `${(pacSel?.motivo_situacao || "").trim() ? ` — ${(pacSel.motivo_situacao || "").trim()}` : ""}. ` +
+      `Regularize/reative o cadastro do paciente antes de lançar.`
+    );
+  }
+
   function iniciarSalvar() {
     setErro("");
     setOk("");
@@ -1358,6 +1377,11 @@ export default function FilaExames() {
     }
 
     if (!editId) {
+      const msgInapto = erroPacienteInaptoLancamento();
+      if (msgInapto) {
+        setErro(msgInapto);
+        return;
+      }
       setModalConfirmacaoLancamento(true);
       return;
     }
@@ -1375,6 +1399,13 @@ export default function FilaExames() {
     if (!form.justificativa || form.justificativa.trim().length < 12) {
       setErro("A justificativa é obrigatória e deve ter pelo menos 12 caracteres.");
       return;
+    }
+    if (!editId) {
+      const msgInaptoSalvar = erroPacienteInaptoLancamento();
+      if (msgInaptoSalvar) {
+        setErro(msgInaptoSalvar);
+        return;
+      }
     }
     // Agendamento expandido exige data + médico + unidade.
     if (mostrarAgendamento && (!form.data_agendada || (!form.medico_id && !form.medico_nome.trim()) || !form.unidade_saude_id)) {
@@ -2100,6 +2131,12 @@ export default function FilaExames() {
                       Motivo: {e.motivo_cancelamento}
                     </p>
                   ) : null}
+                  {e.status === "cancelado" && e.alerta_situacao ? (
+                    <p className="mt-0.5 max-w-[260px] text-[11px] font-semibold text-red-700" title={e.paciente_motivo_situacao || e.alerta_situacao}>
+                      Paciente: {e.alerta_situacao}
+                      {e.paciente_motivo_situacao ? ` — ${e.paciente_motivo_situacao}` : ""}
+                    </p>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3"><div className="flex items-center justify-end gap-1">
                   <BotaoWhatsApp exameId={e.id} exame={e} variante="compacto" />
@@ -2108,7 +2145,7 @@ export default function FilaExames() {
                     <button onClick={() => setComprovante(e)} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Comprovante / QR"><QrCode className="h-4 w-4" /></button>
                   )}
                   {e.status === "cancelado" ? (
-                    <button onClick={() => reativar(e.id)} className="rounded-lg p-2 text-emerald-700 hover:bg-emerald-50" title="Reativar na fila"><RotateCcw className="h-4 w-4" /></button>
+                    <button onClick={() => reativar(e.id)} className="inline-flex items-center gap-1 rounded-lg p-2 text-emerald-700 hover:bg-emerald-50" title="Devolver à fila"><RotateCcw className="h-4 w-4" /><span className="text-xs font-bold">Devolver à fila</span></button>
                   ) : (
                     <button onClick={() => abrirModal(e.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
                   )}
@@ -2443,6 +2480,23 @@ export default function FilaExames() {
                                   <span>Nasc.: {fmtData(String(pacienteSelecionado?.nascimento || pacientesLocais.find(p => String(p.id) === form.paciente_id)?.nascimento))}</span>
                                 )}
                               </div>
+                              {(() => {
+                                const pacChip: any =
+                                  pacienteSelecionado && Number((pacienteSelecionado as any).id) === Number(form.paciente_id)
+                                    ? pacienteSelecionado
+                                    : pacientesLocais.find((p) => String(p.id) === form.paciente_id);
+                                const sitChip = normalizarSituacao(pacChip?.situacao_cadastral);
+                                if (sitChip !== "obito" && sitChip !== "mudanca_municipio" && sitChip !== "inativo") return null;
+                                const rotChip =
+                                  sitChip === "obito" ? "em óbito" : sitChip === "mudanca_municipio" ? "com mudança de município" : "inativo";
+                                return (
+                                  <p className="mt-1.5 text-[11px] font-semibold text-red-700">
+                                    Cadastro {rotChip}
+                                    {(pacChip?.motivo_situacao || "").trim() ? ` — ${pacChip.motivo_situacao.trim()}` : ""}.
+                                    Não é possível lançar pedidos para este paciente.
+                                  </p>
+                                );
+                              })()}
                             </div>
                             <button
                               type="button"
@@ -2507,7 +2561,17 @@ export default function FilaExames() {
                                     className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm hover:bg-teal/5 transition group"
                                   >
                                     <div className="flex flex-col">
-                                      <span className="font-semibold text-sus-950 group-hover:text-teal">{p.nome}</span>
+                                      <span className="flex flex-wrap items-center gap-2">
+                                        <span className="font-semibold text-sus-950 group-hover:text-teal">{p.nome}</span>
+                                        {normalizarSituacao(p.situacao_cadastral) !== "ativo" && (
+                                          <SituacaoPacienteBadge situacao={p.situacao_cadastral} />
+                                        )}
+                                      </span>
+                                      {["obito", "mudanca_municipio", "inativo"].includes(normalizarSituacao(p.situacao_cadastral)) && (
+                                        <span className="text-[11px] font-semibold text-red-700">
+                                          {(p.motivo_situacao || "").trim() || "Cadastro inativo"} · Não é possível lançar pedidos
+                                        </span>
+                                      )}
                                       <div className="flex flex-wrap gap-2 text-xs text-ink/60 mt-0.5">
                                         {p.cpf && <span>CPF: <strong>{p.cpf}</strong></span>}
                                         {p.cns && <span>CNS: <strong>{p.cns}</strong></span>}
@@ -3398,6 +3462,19 @@ export default function FilaExames() {
                           </span>
                         ) : null}
                       </dd>
+                      {detalhe.alerta_situacao && (
+                        <p className="mt-1 text-xs font-semibold text-red-700">
+                          Paciente: {detalhe.alerta_situacao}
+                          {detalhe.paciente_motivo_situacao ? ` — ${detalhe.paciente_motivo_situacao}` : ""}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => { await reativar(detalhe.id); setDetalhe(null); }}
+                        className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" /> Devolver à fila
+                      </button>
                     </div>
                   ) : null}
                   <div>

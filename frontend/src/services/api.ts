@@ -1575,6 +1575,8 @@ export type PacientePec = {
   cpf: string;
   prontuario: string;
   nascimento: string | null;
+  situacao_cadastral?: string;
+  motivo_situacao?: string;
   nome_mae?: string;
   nome_pai?: string;
   ubs?: string;

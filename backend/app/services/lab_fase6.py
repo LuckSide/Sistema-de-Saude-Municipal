@@ -367,6 +367,13 @@ def criar_solicitacao_mestre(
     paciente = db.get(Paciente, paciente_id)
     if not paciente:
         raise HTTPException(404, "Paciente não encontrado")
+    if origem_fila_id is None:
+        # Marcação direta = lançamento de pedido novo: paciente em óbito /
+        # mudança de município / inativo é bloqueado com o motivo cadastral.
+        # (Agendamento de pedido já na fila segue o fluxo de inelegíveis.)
+        from app.services.permissoes import validar_paciente_para_lancamento
+
+        validar_paciente_para_lancamento(paciente)
     get_lab_or_404(db, laboratorio_id)
     validar_data_sem_feriado_bloqueante(db, data_agendada, laboratorio_id)
 

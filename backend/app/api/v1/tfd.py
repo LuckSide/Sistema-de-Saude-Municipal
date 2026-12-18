@@ -721,11 +721,8 @@ def listar_pacientes(
     )
 
     if exatos is not None:
-        if not p_incluir_inativos:
-            exatos = [
-                p for p in exatos
-                if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "", "mudanca_territorio")
-            ]
+        # Inativos (óbito/mudança/inativo) também aparecem na busca, com a
+        # situação + motivo no resultado; o bloqueio é no lançamento.
         exatos = _deduplicar_lista_pacientes(exatos)
         for p in exatos:
             if not getattr(p, "codigo_prontuario", ""):
@@ -740,7 +737,7 @@ def listar_pacientes(
             pass
         return {"data": _enriquecer_pacientes_com_fila(db, exatos), "total": len(exatos), "page": 1, "pages": 1}
 
-    where_cond = filtro_and if p_incluir_inativos else and_(filtro_and, filtro_ativo)
+    where_cond = filtro_and
     base = select(Paciente).where(where_cond).order_by(ordem_relevancia, Paciente.nome)
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
     meta = paginar(total, page, limit)
@@ -784,14 +781,11 @@ def buscar_pacientes_pec(
     )
 
     if exatos is not None:
-        locais = [
-            p for p in exatos
-            if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "", "mudanca_territorio")
-        ]
+        locais = list(exatos)
     else:
         locais = db.exec(
             select(Paciente)
-            .where(and_(filtro_and, filtro_ativo))
+            .where(filtro_and)
             .order_by(ordem_relevancia, Paciente.nome)
             .limit(40)
         ).all()
@@ -823,6 +817,8 @@ def buscar_pacientes_pec(
             "bairro": p.bairro or "",
             "municipio": p.municipio or "",
             "cep": p.cep or "",
+            "situacao_cadastral": p.situacao_cadastral or "ativo",
+            "motivo_situacao": p.motivo_situacao or "",
         })
     if termo_limpo:
         try:
@@ -4504,8 +4500,12 @@ def verificar_duplicidade_exame(
 
 @router.post("/exames", response_model=ExameOut, status_code=201)
 def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depends(need_any_perm("tfd_exames", "tfd_fila_lancamento", acoes=("criar",)))):
-    if not db.get(Paciente, data.paciente_id):
+    pac_exame = db.get(Paciente, data.paciente_id)
+    if not pac_exame:
         raise HTTPException(404, "Paciente não encontrado")
+    from app.services.permissoes import validar_paciente_para_lancamento
+
+    validar_paciente_para_lancamento(pac_exame)
     exige_sem_retroativo(ator, data.data_pedido, True)
     exige_sem_retroativo(ator, data.data_agendada, data.data_agendada is not None)
     from app.services.users import validar_acesso_tipo_fila_tfd
@@ -4692,6 +4692,14 @@ def criar_exames_lote(
     """
     if not data.itens:
         raise HTTPException(400, "Nenhum paciente informado no lote.")
+
+    from app.services.permissoes import validar_paciente_para_lancamento
+
+    for _item in data.itens:
+        _pac_lote = db.get(Paciente, _item.paciente_id)
+        if not _pac_lote:
+            raise HTTPException(404, "Paciente não encontrado")
+        validar_paciente_para_lancamento(_pac_lote)
 
     from app.services.users import validar_acesso_tipo_fila_tfd
 

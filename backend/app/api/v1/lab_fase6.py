@@ -2157,6 +2157,10 @@ def criar_fila(
     if not pac:
         raise HTTPException(404, "Paciente não encontrado")
 
+    from app.services.permissoes import validar_paciente_para_lancamento
+
+    validar_paciente_para_lancamento(pac)
+
     from app.services.permissoes import exige_sem_retroativo
 
     exige_sem_retroativo(user, getattr(data, "data_pedido", None), getattr(data, "data_pedido", None) is not None)

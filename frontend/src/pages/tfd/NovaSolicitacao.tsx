@@ -70,6 +70,7 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { Combobox } from "../../components/ui/combobox";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
+import { normalizarSituacao } from "../../components/SituacaoPacienteBadge";
 import BotaoWhatsApp from "../../components/BotaoWhatsApp";
 import ComprovanteExameModal from "../../components/ComprovanteExameModal";
 import AlertaPedidoDuplicado from "../../components/AlertaPedidoDuplicado";
@@ -196,6 +197,18 @@ export default function NovaSolicitacao() {
 
   // Seleções do Formulário
   const [pacienteSelecionado, setPacienteSelecionado] = useState<Paciente | null>(null);
+  const sitPacienteSel = pacienteSelecionado ? normalizarSituacao(pacienteSelecionado.situacao_cadastral) : "ativo";
+  const pacienteInapto =
+    sitPacienteSel === "obito" || sitPacienteSel === "mudanca_municipio" || sitPacienteSel === "inativo";
+  const rotuloPacienteInapto =
+    sitPacienteSel === "obito"
+      ? "em óbito"
+      : sitPacienteSel === "mudanca_municipio"
+        ? "com mudança de município"
+        : "inativo";
+  const msgPacienteInapto = pacienteSelecionado
+    ? `Não é possível lançar pedido para este paciente: cadastro ${rotuloPacienteInapto}${(pacienteSelecionado.motivo_situacao || "").trim() ? ` — ${(pacienteSelecionado.motivo_situacao || "").trim()}` : ""}. Regularize/reative o cadastro do paciente antes de lançar.`
+    : "";
 
   // Hierarquia: 1º Tipo de Serviço -> 2º Procedimento ou CBO (Consultas vs Exames/Cirurgias)
   const [tipoServico, setTipoServico] = useState("");
@@ -533,6 +546,18 @@ export default function NovaSolicitacao() {
     if (pacientesLote.length === 0) {
       setErro("Adicione pelo menos 1 paciente à lista para realizar o lançamento em lote.");
       return;
+    }
+    for (const itemLote of pacientesLote) {
+      const sitLote = normalizarSituacao(itemLote.paciente.situacao_cadastral);
+      if (sitLote === "obito" || sitLote === "mudanca_municipio" || sitLote === "inativo") {
+        const rotLote = sitLote === "obito" ? "em óbito" : sitLote === "mudanca_municipio" ? "com mudança de município" : "inativo";
+        setErro(
+          `Não é possível lançar em lote: o paciente "${itemLote.paciente.nome}" está com cadastro ${rotLote}` +
+            `${(itemLote.paciente.motivo_situacao || "").trim() ? ` — ${(itemLote.paciente.motivo_situacao || "").trim()}` : ""}. ` +
+            `Remova-o do lote e regularize/reative o cadastro antes de lançar.`
+        );
+        return;
+      }
     }
     if (!tipoServico) {
       setErro("Selecione o Tipo de Serviço a ser aplicado ao lote.");
@@ -1245,6 +1270,10 @@ export default function NovaSolicitacao() {
 
     if (!pacienteSelecionado?.id) {
       setErro("Selecione um paciente para a solicitação.");
+      return;
+    }
+    if (pacienteInapto) {
+      setErro(msgPacienteInapto);
       return;
     }
     if (duplicidadeAtiva && !ignorarDuplicidade) {
@@ -2079,6 +2108,13 @@ export default function NovaSolicitacao() {
                       </div>
                     );
                   })()}
+
+                  {pacienteInapto && (
+                    <div className="mt-3 flex items-start gap-2 rounded-xl border border-red-300 bg-red-50 p-3 text-xs font-semibold text-red-800">
+                      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                      <span>{msgPacienteInapto}</span>
+                    </div>
+                  )}
                 </Card>
 
                 {/* Bloco 2: Data do Pedido, Tipo de Serviço e Especialidade */}
@@ -2782,7 +2818,8 @@ export default function NovaSolicitacao() {
 
                     <Button
                       type="submit"
-                      disabled={salvando}
+                      disabled={salvando || pacienteInapto}
+                      title={pacienteInapto ? msgPacienteInapto : undefined}
                       className="bg-teal text-white hover:brightness-110 shadow-sm text-xs font-bold px-5"
                     >
                       {salvando ? (
@@ -3752,7 +3789,8 @@ export default function NovaSolicitacao() {
               <div className="flex items-center gap-2">
                 <Button
                   type="submit"
-                  disabled={salvandoLote || pacientesLote.length === 0}
+                  disabled={salvandoLote || pacientesLote.length === 0 || pacientesLote.some((i) => ["obito", "mudanca_municipio", "inativo"].includes(normalizarSituacao(i.paciente.situacao_cadastral)))}
+                  title={pacientesLote.some((i) => ["obito", "mudanca_municipio", "inativo"].includes(normalizarSituacao(i.paciente.situacao_cadastral))) ? "Há paciente com cadastro inativo no lote — remova-o e regularize o cadastro antes de lançar." : undefined}
                   className="bg-teal text-white hover:brightness-110 shadow-sm text-xs font-bold px-6 py-2.5"
                 >
                   {salvandoLote ? (

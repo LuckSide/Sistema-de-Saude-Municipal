@@ -260,6 +260,9 @@ def criar_solicitacao(
     paciente = db.get(Paciente, payload.paciente_id)
     if not paciente:
         raise HTTPException(status_code=404, detail="Paciente não encontrado.")
+    from app.services.permissoes import validar_paciente_para_lancamento
+
+    validar_paciente_para_lancamento(paciente)
 
     medico = db.get(Medico, payload.medico_solicitante_id)
     if not medico:
