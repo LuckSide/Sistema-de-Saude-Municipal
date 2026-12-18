@@ -352,7 +352,14 @@ def classificar_situacao_pec(row_map: dict, municipio_sede: str = "Guapé") -> t
     """Identifica se o registro do e-SUS PEC indica Óbito, Mudança/Outro Município, Inativo ou Ativo.
 
     Retorna `(situacao, detalhe, data_obito)` onde `situacao` é `'obito'`,
-    `'mudanca_municipio'`, `'inativo'` ou `'ativo'`.
+    `'mudanca_municipio'`, `'mudanca_territorio'`, `'inativo'` ou `'ativo'`.
+
+    PEC 6.x: o tipo de saída 2 de ``tb_dim_tipo_saida_cadastro`` é
+    "Mudança de território" (saída da área da equipe), NÃO mudança de
+    município. ``mudanca_municipio`` só quando o município de residência
+    diverge da sede (ou a saída é explicitamente para outro município);
+    saída de território sozinha vira ``mudanca_territorio`` — sinaliza para
+    revisão do vínculo sem baixar pedidos da fila.
     """
     st_faleceu = any(
         _eh_verdadeiro(row_map.get(k))
@@ -417,13 +424,20 @@ def classificar_situacao_pec(row_map: dict, municipio_sede: str = "Guapé") -> t
         and sede_norm not in muni_norm
     )
 
-    if mudanca_por_saida or mudanca_por_cidade:
+    if mudanca_por_cidade or (not unificado_pec and "OUTRO MUNICIPIO" in ds_saida):
         detalhe = (
             f"Residente fora do município ({muni_raw}) / Mudança identificada no e-SUS PEC."
             if mudanca_por_cidade
-            else "Mudança de Município / Território registrada no e-SUS PEC."
+            else "Mudança para outro município registrada no e-SUS PEC."
         )
         return "mudanca_municipio", detalhe, None
+
+    if mudanca_por_saida:
+        return (
+            "mudanca_territorio",
+            "Saída de território da equipe registrada no e-SUS PEC (revisar vínculo; pedidos mantidos).",
+            None,
+        )
 
     # Inativação interna no próprio PEC.
     # DIRETRIZ ARQUITETURAL 1 (PEC): Pacientes com status 'unificado' (st_unificado) ou vinculados a cidadão master
@@ -724,6 +738,11 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             ve_order = "1"
         ve_sel = ["ve.nu_ine"]
         ve_sel.append("ve.nu_cnes" if "nu_cnes" in vinc_cols else "NULL::text AS nu_cnes")
+        ve_sel.append(
+            "ve.co_prof_cadastrante_cds"
+            if "co_prof_cadastrante_cds" in vinc_cols
+            else "NULL::bigint AS co_prof_cadastrante_cds"
+        )
         join_ve = (
             f"LEFT JOIN LATERAL (SELECT {', '.join(ve_sel)} "
             f"FROM tb_cidadao_vinculacao_equipe ve "
@@ -806,9 +825,19 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         join_dm = "LEFT JOIN tb_dim_municipio dm ON dm.co_seq_dim_municipio = f.co_dim_municipio"
         dm_expr = "NULLIF(TRIM(dm.no_municipio), '')"
 
-    # Join lateral na FCI mais recente (quando existir) sem multiplicar linhas
+    # Join lateral na FCI mais recente (quando existir) sem multiplicar linhas.
+    # PEC 6.x: tb_cds_cad_individual NÃO tem co_cidadao; o vínculo oficial é
+    # co_unico_ficha = tb_cidadao.co_unico_ultima_ficha (mesmo join do DML de
+    # tb_cidadao_nucleo_familiar no migrador 6.0.2). Legado mantém co_cidadao.
     join_fci = ""
+    fci_link = ""
     if "co_cidadao" in fci_cols:
+        fci_link = "fci_sub.co_cidadao = c.co_seq_cidadao"
+    elif "co_unico_ficha" in fci_cols and "co_unico_ultima_ficha" in c_cols:
+        fci_link = "fci_sub.co_unico_ficha = c.co_unico_ultima_ficha"
+    elif "nu_cns_cidadao" in fci_cols and "nu_cns" in c_cols:
+        fci_link = "NULLIF(TRIM(fci_sub.nu_cns_cidadao::text), '') = NULLIF(TRIM(c.nu_cns::text), '')"
+    if fci_link:
         fci_order = []
         if "st_versao_atual" in fci_cols:
             fci_order.append("st_versao_atual DESC NULLS LAST")
@@ -843,7 +872,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             join_fci = (
                 f"LEFT JOIN LATERAL ("
                 f"SELECT {', '.join(fci_sel)} FROM tb_cds_cad_individual fci_sub "
-                f"WHERE fci_sub.co_cidadao = c.co_seq_cidadao "
+                f"WHERE {fci_link} "
                 f"ORDER BY {order_fci_sql} LIMIT 1"
                 f") fci ON TRUE"
             )
@@ -940,6 +969,18 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
         )
         acs_exprs.insert(0, "NULLIF(TRIM(cnf_acs.no_acs_cnf::text), '')")
         sel_ine_acs = "NULLIF(TRIM(cnf_acs.nu_ine_cnf::text), '') AS nu_ine_acs"
+
+    join_ve_prof = ""
+    if tem_ve and "co_prof_cadastrante_cds" in vinc_cols and cds_prof_pk and cds_prof_cns and dp_cns and dp_nome:
+        # Profissional cadastrante do vínculo vigente (PEC 6.x):
+        # tb_cidadao_vinculacao_equipe.co_prof_cadastrante_cds -> tb_cds_prof
+        # (CNS/CBO) -> tb_dim_profissional (nome). Fonte de ACS quando o
+        # núcleo familiar não traz o profissional.
+        join_ve_prof = (
+            f"LEFT JOIN tb_cds_prof ve_p ON ve_p.{cds_prof_pk} = ve.co_prof_cadastrante_cds "
+            f"LEFT JOIN tb_dim_profissional ve_dp ON NULLIF(TRIM(ve_dp.{dp_cns}::text), '') = NULLIF(TRIM(ve_p.{cds_prof_cns}::text), '')"
+        )
+        acs_exprs.append(f"NULLIF(TRIM(ve_dp.{dp_nome}::text), '')")
 
     if join_fci and fci_cds_fk and cds_prof_pk:
         join_cds_prof = f"LEFT JOIN tb_cds_prof cds_p ON cds_p.{cds_prof_pk} = fci.{fci_cds_fk}"
@@ -1247,6 +1288,7 @@ def _construir_query_pec(cols_pec: dict[str, set[str]]) -> str:
             {join_cds_prof}
             {join_cds_prof_nome}
             {join_prof_fci}
+            {join_ve_prof}
             {join_fat_terr}
             {join_fat_fci}
             {join_fat_vd}
@@ -1651,7 +1693,7 @@ def _consolidar_campos_master_em_memoria(
         master.situacao_cadastral = "ativo"
         master.motivo_situacao = ""
         master.data_obito = None
-    elif sit_m == "ativo" and sit_d in ("obito", "mudanca_municipio"):
+    elif sit_m == "ativo" and sit_d in ("obito", "mudanca_municipio", "mudanca_territorio"):
         if dup.sincronizado_em and (not master.sincronizado_em or dup.sincronizado_em > master.sincronizado_em):
             master.situacao_cadastral = sit_d
             master.motivo_situacao = dup.motivo_situacao
@@ -2586,7 +2628,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
 
                         # Se o cidadão NÃO está no banco local e é óbito / mudança / inativo / inválido: NÃO IMPORTAR!
                         if not paciente_id:
-                            if situacao_pec in ("obito", "mudanca_municipio", "inativo") or not _eh_cadastro_valido_pec(
+                            if situacao_pec in ("obito", "mudanca_municipio", "mudanca_territorio", "inativo") or not _eh_cadastro_valido_pec(
                                 row_map, cpf, cns, dt_nasc
                             ):
                                 total_ignorados_pec += 1
@@ -2664,7 +2706,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                             # Se uma ficha ativa desse mesmo cidadão já foi processada neste ciclo (outro co_seq_cidadao),
                             # não sobrescreve com ficha secundária antiga inativa ou de endereço anterior (óbito sempre prevalece).
                             if (
-                                situacao_pec in ("inativo", "mudanca_municipio")
+                                situacao_pec in ("inativo", "mudanca_municipio", "mudanca_territorio")
                                 and p.id in pacientes_ativos_nesta_execucao
                                 and p.co_seq_cidadao_pec
                                 and int(p.co_seq_cidadao_pec) != pec_id
@@ -2824,6 +2866,14 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
                                     if dt_obito_pec is not None:
                                         p.data_obito = dt_obito_pec
                                     db.add(p)
+                            elif situacao_pec == "mudanca_territorio":
+                                # Saída de território da equipe != mudança de município
+                                # (tipo 2 do PEC): NÃO baixa pedidos; só sinaliza para
+                                # a equipe revisar o vínculo (paciente segue visível).
+                                p.situacao_cadastral = "mudanca_territorio"
+                                p.motivo_situacao = (detalhe_pec or situacao_pec)[:255]
+                                p.situacao_atualizada_em = agora
+                                db.add(p)
                             elif situacao_pec == "inativo" and (getattr(p, "situacao_cadastral", "ativo") == "ativo"):
                                 p.situacao_cadastral = "inativo"
                                 p.motivo_situacao = detalhe_pec[:255]
@@ -2879,7 +2929,7 @@ def sincronizar_pacientes_pec(db: Session, origem: str = "manual") -> PecSyncLog
         total_removidos_inativos = pos_limp["inelegiveis_removidos"]
         total_ativos_base = len(
             db.exec(
-                select(Paciente.id).where(Paciente.situacao_cadastral == "ativo")
+                select(Paciente.id).where(Paciente.situacao_cadastral.in_(["ativo", "mudanca_territorio"]))
             ).all()
         )
 

@@ -715,6 +715,7 @@ def listar_pacientes(
     exatos, filtro_and, ordem_relevancia = _montar_filtros_busca_paciente(db, q_limpo)
     filtro_ativo = or_(
         Paciente.situacao_cadastral == "ativo",
+        Paciente.situacao_cadastral == "mudanca_territorio",
         Paciente.situacao_cadastral == "",
         Paciente.situacao_cadastral.is_(None),
     )
@@ -723,7 +724,7 @@ def listar_pacientes(
         if not p_incluir_inativos:
             exatos = [
                 p for p in exatos
-                if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "")
+                if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "", "mudanca_territorio")
             ]
         exatos = _deduplicar_lista_pacientes(exatos)
         for p in exatos:
@@ -777,6 +778,7 @@ def buscar_pacientes_pec(
     exatos, filtro_and, ordem_relevancia = _montar_filtros_busca_paciente(db, termo_limpo)
     filtro_ativo = or_(
         Paciente.situacao_cadastral == "ativo",
+        Paciente.situacao_cadastral == "mudanca_territorio",
         Paciente.situacao_cadastral == "",
         Paciente.situacao_cadastral.is_(None),
     )
@@ -784,7 +786,7 @@ def buscar_pacientes_pec(
     if exatos is not None:
         locais = [
             p for p in exatos
-            if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "")
+            if (getattr(p, "situacao_cadastral", None) or "ativo").strip().lower() in ("ativo", "", "mudanca_territorio")
         ]
     else:
         locais = db.exec(

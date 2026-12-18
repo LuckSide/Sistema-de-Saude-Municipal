@@ -518,7 +518,7 @@ def testar_pec(db: Session = Depends(get_db), user: User = Depends(need_perm("cf
             eng.dispose()
         from app.models.tfd import Paciente as _Pac
         total_locais_ativos = len(
-            db.exec(select(_Pac.id).where(_Pac.situacao_cadastral == "ativo")).all()
+            db.exec(select(_Pac.id).where(_Pac.situacao_cadastral.in_(["ativo", "mudanca_territorio"]))).all()
         )
         ms = int((time.monotonic() - t0) * 1000)
         db_nome = row_db[0] if row_db else (c.pec_banco_nome or "esus")

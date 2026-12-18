@@ -39,7 +39,7 @@ class Paciente(SQLModel, table=True):
     co_seq_cidadao_pec: int | None = Field(default=None, sa_column=Column(BigInteger, index=True, nullable=True))
     codigo_prontuario: str = Field(default="", max_length=20, index=True)
     eh_teste: bool = Field(default=False, index=True)
-    situacao_cadastral: str = Field(default="ativo", max_length=30, index=True)  # ativo | obito | mudanca_municipio
+    situacao_cadastral: str = Field(default="ativo", max_length=30, index=True)  # ativo | obito | mudanca_municipio | mudanca_territorio | inativo
     data_obito: date | None = Field(default=None, sa_column=Column(Date))
     motivo_situacao: str = Field(default="", max_length=255)
     situacao_atualizada_em: datetime | None = Field(

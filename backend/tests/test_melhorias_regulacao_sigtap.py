@@ -144,12 +144,14 @@ def test_req1_classificacao_e_baixa_automatica_pec(session):
     assert dt_ob == date(2026, 4, 2)
     assert "Óbito" in det_ob
 
+    # PEC 6.x: "Mudança de Território" (tipo 2) = saída da área da equipe,
+    # NÃO mudança de município — não baixa pedidos (revisão do vínculo).
     sit_mud, det_mud, _ = classificar_situacao_pec(
         {"ds_tipo_saida_pec": "Mudança de Território", "no_municipio": "Guapé"},
         municipio_sede="Guapé",
     )
-    assert sit_mud == "mudanca_municipio"
-    assert "Mudança de Município" in det_mud
+    assert sit_mud == "mudanca_territorio"
+    assert "território" in det_mud
 
     sit_outro_mun, _, _ = classificar_situacao_pec(
         {"no_municipio": "Boa Esperança"},

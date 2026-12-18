@@ -348,11 +348,18 @@ def test_sincronizacao_nao_importa_obito_mudanca_inativo_e_outra_cidade(sqlite_s
     from app.services.pec_sync import classificar_situacao_pec
 
     assert classificar_situacao_pec({"st_faleceu": 1})[0] == "obito"
-    assert classificar_situacao_pec({"st_mudanca": 1}, "Guapé")[0] == "mudanca_municipio"
-    assert classificar_situacao_pec({"st_fora_area": 1}, "Guapé")[0] == "mudanca_municipio"
+    # PEC 6.x: tipo de saída 2 / st_saida_cadastro_territorio = saída da área
+    # da EQUIPE (território), não mudança de município: não baixa pedidos.
+    assert classificar_situacao_pec({"st_mudanca": 1}, "Guapé")[0] == "mudanca_territorio"
+    assert classificar_situacao_pec({"st_fora_area": 1}, "Guapé")[0] == "mudanca_territorio"
+    assert classificar_situacao_pec({"co_tipo_saida_pec": 2}, "Guapé")[0] == "mudanca_territorio"
+    assert classificar_situacao_pec({"ds_tipo_saida_pec": "Mudança de Território"}, "Guapé")[0] == "mudanca_territorio"
+    # Município de residência divergente da sede (ou saída p/ outro município):
+    # aí sim é mudança de município (baixa automática).
     assert classificar_situacao_pec({"no_municipio_raw": "Boa Esperança"}, "Guapé")[0] == "mudanca_municipio"
+    assert classificar_situacao_pec({"ds_tipo_saida_pec": "Outro Município"}, "Guapé")[0] == "mudanca_municipio"
     # PEC 5+: vínculo encerrado por mudança de território e nenhum vínculo novo.
-    assert classificar_situacao_pec({"st_saida_territorio_pec": "1"}, "Guapé")[0] == "mudanca_municipio"
+    assert classificar_situacao_pec({"st_saida_territorio_pec": "1"}, "Guapé")[0] == "mudanca_territorio"
     assert classificar_situacao_pec({"st_saida_territorio_pec": ""}, "Guapé")[0] == "ativo"
     # Registro unificado no PEC é duplicata secundária: o master define a situação.
     assert classificar_situacao_pec(
@@ -641,3 +648,70 @@ def test_consolidar_duplicados_migra_unidades_e_recorrentes(sqlite_session: Sess
     ).all()
     assert len(vinculados) == 1
     assert vinculados[0].paciente_id == master.id
+
+
+def test_query_pec6_liga_fci_por_co_unico_ficha():
+    """PEC 6.0.2: tb_cds_cad_individual NÃO tem co_cidadao. O vínculo oficial
+    com tb_cidadao é co_unico_ficha = co_unico_ultima_ficha; sem isso o lateral
+    da FCI (e o ACS via profissional cadastrante) nunca é montado."""
+    from app.services.pec_sync import _construir_query_pec
+
+    cols = {
+        "tb_cidadao": {
+            "co_seq_cidadao", "no_cidadao", "no_social", "nu_cpf", "nu_cns",
+            "dt_nascimento", "no_sexo", "no_mae", "no_pai", "nu_telefone_celular",
+            "nu_telefone_contato", "nu_telefone_residencial", "ds_logradouro",
+            "nu_numero", "ds_complemento", "no_bairro", "ds_cep",
+            "ds_ponto_referencia", "nu_micro_area", "co_localidade_endereco",
+            "co_unico_ultima_ficha", "st_ativo", "st_ativo_para_exibicao",
+            "st_unificado", "st_faleceu", "dt_obito", "dt_atualizado",
+        },
+        # schema 6.0.2 real: sem co_cidadao / st_mudanca / st_faleceu
+        "tb_cds_cad_individual": {
+            "co_seq_cds_cad_individual", "co_unico_ficha", "nu_cns_cidadao",
+            "st_versao_atual", "dt_cad_individual", "st_ficha_inativa",
+            "st_fora_area", "dt_obito", "tp_cds_origem", "co_cds_prof_cadastrante",
+        },
+        "tb_cds_prof": {"co_seq_cds_prof", "nu_cns", "nu_ine", "nu_cbo_2002", "nu_cnes"},
+        "tb_dim_profissional": {"co_seq_dim_profissional", "nu_cns", "no_profissional"},
+        "tb_cidadao_vinculacao_equipe": {
+            "co_cidadao", "nu_ine", "nu_cnes", "co_prof_cadastrante_cds",
+            "st_saida_cadastro_obito", "st_saida_cadastro_territorio",
+            "dt_atualizacao_cadastro",
+        },
+    }
+    q = _construir_query_pec(cols)
+    assert "fci_sub.co_unico_ficha = c.co_unico_ultima_ficha" in q
+    assert "fci_sub.co_cidadao" not in q
+    # ACS cadastrante via vinculo vigente -> tb_cds_prof -> dimensao (nome).
+    assert "ve_p" in q and "ve.co_prof_cadastrante_cds" in q
+    assert "no_acs_pec" in q
+
+
+def test_baixa_automatica_nao_cancela_em_mudanca_territorio(sqlite_session: Session):
+    """Saída de território (PEC tipo 2) não baixa pedidos: só óbito e
+    mudança de município (município divergente da sede) baixam a fila."""
+    from app.models.tfd import ExameFila
+    from app.services.pec_sync import aplicar_baixa_automatica_paciente
+
+    pac = Paciente(nome="Beatriz Teste Territorio", cpf="11122233344", cns="700000000000099")
+    sqlite_session.add(pac)
+    sqlite_session.commit()
+    sqlite_session.refresh(pac)
+    ex = ExameFila(
+        paciente_id=pac.id, tipo_fila="CONSULTAS ESPECIALIZADAS",
+        exame="CONSULTA", status="aguardando", ativo=True,
+    )
+    sqlite_session.add(ex)
+    sqlite_session.commit()
+
+    qtd = aplicar_baixa_automatica_paciente(
+        sqlite_session, pac, "mudanca_territorio",
+        "Saída de território da equipe registrada no e-SUS PEC (revisar vínculo; pedidos mantidos).",
+    )
+    sqlite_session.commit()
+    sqlite_session.refresh(ex)
+    sqlite_session.refresh(pac)
+    assert qtd == 0
+    assert ex.ativo is True and ex.status == "aguardando"
+    assert pac.situacao_cadastral == "ativo"

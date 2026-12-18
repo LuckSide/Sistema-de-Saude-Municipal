@@ -1,11 +1,12 @@
 import { AlertTriangle, CheckCircle2, UserMinus } from "lucide-react";
 
-export type SituacaoPacienteValor = "ativo" | "obito" | "mudanca_municipio" | "inativo";
+export type SituacaoPacienteValor = "ativo" | "obito" | "mudanca_municipio" | "mudanca_territorio" | "inativo";
 
 export function normalizarSituacao(situacao?: string | null): SituacaoPacienteValor {
   const s = (situacao || "ativo").trim().toLowerCase();
   if (s === "obito" || s === "óbito") return "obito";
   if (s === "mudanca_municipio" || s === "mudança de município") return "mudanca_municipio";
+  if (s === "mudanca_territorio" || s === "mudança de território") return "mudanca_territorio";
   if (s === "inativo" || s === "inativa") return "inativo";
   return "ativo";
 }
@@ -14,6 +15,7 @@ export function situacaoRotulo(situacao?: string | null): string {
   const s = normalizarSituacao(situacao);
   if (s === "obito") return "Óbito";
   if (s === "mudanca_municipio") return "Mudou de município";
+  if (s === "mudanca_territorio") return "Mudou de território";
   if (s === "inativo") return "Inativo";
   return "Ativo";
 }
@@ -29,6 +31,8 @@ export function situacaoDescricao(
     : "";
   if (s === "obito") return dataFmt ? `Óbito registrado em ${dataFmt}` : "Óbito registrado";
   if (s === "mudanca_municipio") return (motivo || "").trim() || "Paciente mudou de município";
+  if (s === "mudanca_territorio")
+    return (motivo || "").trim() || "Saída de território da equipe registrada no PEC (pedidos mantidos)";
   if (s === "inativo") return (motivo || "").trim() || "Cadastro inativo";
   return "Cadastro ativo, apto a receber novos pedidos e agendamentos";
 }
@@ -40,6 +44,10 @@ const ESTILOS: Record<SituacaoPacienteValor, { classe: string; Icone: typeof Che
   },
   obito: {
     classe: "bg-red-600 text-white border border-red-700",
+    Icone: AlertTriangle,
+  },
+  mudanca_territorio: {
+    classe: "bg-sky-100 text-sky-800 border border-sky-300",
     Icone: AlertTriangle,
   },
   mudanca_municipio: {
