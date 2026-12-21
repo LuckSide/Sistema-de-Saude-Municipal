@@ -21,6 +21,7 @@ import {
 import { useTiposDocumentoPaciente } from "../hooks/useTiposDocumentoPaciente";
 import { Button, Input, Label, Select } from "./ui/primitives";
 import { useConfirm } from "./ConfirmDialog";
+import { normalizarBusca } from "../utils/busca";
 
 function formatarBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return "—";
@@ -156,7 +157,7 @@ export default function PacienteDocumentosLista({
         ]),
       ]
         .filter(Boolean)
-        .some((valor) => String(valor).toLowerCase().includes(termo))
+        .some((valor) => normalizarBusca(valor).includes(normalizarBusca(termo)))
     );
   }, [lancamentos, busca]);
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Building2, CalendarClock, Filter, Stethoscope, User, FileCheck, FileText } from "lucide-react";
 import { fetchTimeline, type TimelineEvento, labAbrirLaudoPdf } from "../services/api";
 import { cn } from "./ui/primitives";
+import { normalizarBusca } from "../utils/busca";
 
 const COR_TIPO: Record<string, string> = {
   cadastro: "bg-sus-900",
@@ -49,13 +50,13 @@ export default function Timeline({
   /** Filtra eventos pelo procedimento selecionado (busca por termo completo, nome ou código). */
   const eventosFiltrados = useMemo(() => {
     if (!mostrarSoProc || !filtrarProcedimento) return eventos;
-    const termo = filtrarProcedimento.trim().toLowerCase();
+    const termo = normalizarBusca(filtrarProcedimento);
     if (!termo) return eventos;
     const match = termo.match(/^([0-9.\-]+)\s*-\s*(.+)$/);
     const codigo = match ? match[1].trim() : "";
     const nome = match ? match[2].trim() : termo;
     return eventos.filter((e) => {
-      const texto = `${e.titulo} ${e.detalhe}`.toLowerCase();
+      const texto = normalizarBusca(`${e.titulo} ${e.detalhe}`);
       if (texto.includes(termo)) return true;
       if (nome && nome.length >= 3 && texto.includes(nome)) return true;
       if (codigo && codigo.length >= 4 && texto.includes(codigo)) return true;

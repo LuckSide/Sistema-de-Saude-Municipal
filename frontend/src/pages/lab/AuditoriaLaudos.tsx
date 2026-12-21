@@ -41,6 +41,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { incluiBusca, normalizarBusca } from "../../utils/busca";
 
 function resumoReconferencia(r: LabReconferencia): string {
   const partes = [
@@ -199,12 +200,11 @@ export default function AuditoriaLaudos() {
 
   const listaFiltrada = lista.filter((item) => {
     if (!busca.trim()) return true;
-    const q = busca.toLowerCase();
     return (
-      item.paciente_nome.toLowerCase().includes(q) ||
-      (item.paciente_cpf && item.paciente_cpf.includes(q)) ||
-      (item.laboratorio_nome && item.laboratorio_nome.toLowerCase().includes(q)) ||
-      String(item.solicitacao_id).includes(q)
+      incluiBusca(item.paciente_nome, busca) ||
+      incluiBusca(item.paciente_cpf, busca) ||
+      incluiBusca(item.laboratorio_nome, busca) ||
+      String(item.solicitacao_id).includes(busca.trim())
     );
   });
 

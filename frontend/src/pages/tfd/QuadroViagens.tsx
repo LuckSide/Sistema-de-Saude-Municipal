@@ -79,6 +79,7 @@ import JustificativaCancelamentoModal, {
 } from "../../components/JustificativaCancelamentoModal";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { rotuloPrioridade } from "../../utils/rotulos";
+import { incluiBusca, normalizarBusca } from "../../utils/busca";
 import { retornoAutomatico, useDisponibilidade } from "../../hooks/useDisponibilidade";
 import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplete";
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
@@ -1698,18 +1699,18 @@ export default function QuadroViagens() {
   }
 
   const pacFiltrados = buscaPac.trim().length < 2 ? [] : pacientes.filter((p) =>
-    `${p.nome} ${p.cpf} ${p.cns}`.toLowerCase().includes(buscaPac.trim().toLowerCase())
+    incluiBusca(`${p.nome} ${p.cpf} ${p.cns}`, buscaPac)
   ).slice(0, 10);
 
   const acompFiltrados = buscaAcomp.trim().length < 2 ? [] : pacientes.filter((p) =>
-    `${p.nome} ${p.cpf} ${p.cns}`.toLowerCase().includes(buscaAcomp.trim().toLowerCase())
+    incluiBusca(`${p.nome} ${p.cpf} ${p.cns}`, buscaAcomp)
     && String(p.id) !== String(formFila.paciente_id)
   ).slice(0, 10);
 
   const destinosFiltrados = useMemo(() => {
-    const q = formFila.destino.trim().toUpperCase();
+    const q = normalizarBusca(formFila.destino);
     if (!q) return destinos.filter((d) => d.ativo).slice(0, 10);
-    return destinos.filter((d) => d.ativo && d.nome_destino.toUpperCase().includes(q)).slice(0, 10);
+    return destinos.filter((d) => d.ativo && incluiBusca(d.nome_destino, formFila.destino)).slice(0, 10);
   }, [formFila.destino, destinos]);
 
   function viagemCompativelParaFila(f: ViagemFila): DiaViagem | null {

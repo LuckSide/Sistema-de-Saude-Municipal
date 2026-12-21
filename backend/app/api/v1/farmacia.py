@@ -33,6 +33,7 @@ from app.schemas.farmacia import (
     calcular_contagem_regressiva,
 )
 from app.api.v1.users import get_current_user
+from app.services.busca import ilike_sem_acento, normalizar_busca
 from app.services.permissoes import need_any_perm
 from app.services.export_xlsx import resposta_xlsx
 
@@ -403,19 +404,17 @@ def listar_medicamentos(
     resultado = [enriquecer_medicamento(m) for m in meds]
 
     if q and q.strip():
-        termo = q.strip().lower()
+        termo = normalizar_busca(q)
         resultado = [
             r for r in resultado
-            if termo in r.nome.lower()
-            or termo in (r.principio_ativo or "").lower()
-            or termo in r.codigo.lower()
-            or termo in (r.fabricante or "").lower()
-            or termo in (r.lote or "").lower()
+            if termo in normalizar_busca(
+                f"{r.nome} {r.principio_ativo or ''} {r.codigo} {r.fabricante or ''} {r.lote or ''}"
+            )
         ]
 
     if categoria and categoria.strip():
-        cat_norm = categoria.strip().lower()
-        resultado = [r for r in resultado if cat_norm in (r.categoria or "").lower()]
+        cat_norm = normalizar_busca(categoria)
+        resultado = [r for r in resultado if cat_norm in normalizar_busca(r.categoria or "")]
 
     if status_estoque:
         if status_estoque.upper() == "ZERADO":
@@ -460,10 +459,10 @@ def listar_movimentacoes_medicamento(
     if tipo:
         query = query.where(MovimentacaoMedicamento.tipo == tipo)
     if termo_paciente and termo_paciente.strip():
-        tp = f"%{termo_paciente.strip().lower()}%"
+        tp = f"%{termo_paciente.strip()}%"
         query = query.where(
-            func.lower(MovimentacaoMedicamento.paciente_nome).like(tp) |
-            func.lower(MovimentacaoMedicamento.paciente_cpf).like(tp)
+            ilike_sem_acento(db, MovimentacaoMedicamento.paciente_nome, termo_paciente.strip())
+            | MovimentacaoMedicamento.paciente_cpf.ilike(tp)
         )
 
     movs = db.exec(
@@ -694,18 +693,17 @@ def listar_insumos(
     resultado = [enriquecer_insumo(i) for i in insumos]
 
     if q and q.strip():
-        termo = q.strip().lower()
+        termo = normalizar_busca(q)
         resultado = [
             r for r in resultado
-            if termo in r.nome.lower()
-            or termo in r.codigo.lower()
-            or termo in (r.lote or "").lower()
-            or termo in (r.local_armazenamento or "").lower()
+            if termo in normalizar_busca(
+                f"{r.nome} {r.codigo} {r.lote or ''} {r.local_armazenamento or ''}"
+            )
         ]
 
     if categoria and categoria.strip():
-        cat_norm = categoria.strip().lower()
-        resultado = [r for r in resultado if cat_norm in (r.categoria or "").lower()]
+        cat_norm = normalizar_busca(categoria)
+        resultado = [r for r in resultado if cat_norm in normalizar_busca(r.categoria or "")]
 
     return resultado
 
@@ -1037,7 +1035,9 @@ def consultar_painel_publico(
     if link.filtro_tipo == "especificos" and med_ids:
         query = query.where(Medicamento.id.in_(med_ids))
     elif link.filtro_tipo == "categoria" and link.categoria_filtro:
-        query = query.where(func.lower(Medicamento.categoria).like(f"%{link.categoria_filtro.lower()}%"))
+        query = query.where(
+            ilike_sem_acento(db, Medicamento.categoria, link.categoria_filtro)
+        )
 
     meds = db.exec(query.order_by(Medicamento.nome.asc())).all()
 

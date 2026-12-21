@@ -28,6 +28,7 @@ from app.schemas.cadastros_saude import (
     EquipeSaudeIn,
     EquipeSaudeOut,
 )
+from app.services.busca import contem_todos_termos, normalizar_busca
 from app.services.permissoes import need_any_perm
 from app.services.users import gerar_temporaria
 
@@ -175,25 +176,31 @@ def listar_medicos(
     if eh_lista_acs:
         medicos = [m for m in medicos if _eh_agente_comunitario_saude(m)]
 
-    termo = (q or "").strip().lower()
+    termo = normalizar_busca(q)
     if termo:
         medicos = [
             m for m in medicos
-            if termo in (m.nome or "").lower()
-            or termo in (m.crm or "").lower()
-            or termo in (getattr(m, "cns", "") or "").lower()
-            or termo in (getattr(m, "conselho_tipo", "") or "").lower()
-            or termo in (getattr(m, "vinculo", "") or "").lower()
-            or termo in (m.cpf or "").lower()
-            or termo in (m.cbo_codigo or "").lower()
-            or termo in (m.cbo_descricao or "").lower()
-            or termo in (m.especialidades or "").lower()
-            or termo in (m.email or "").lower()
+            if contem_todos_termos(
+                [
+                    m.nome or "",
+                    m.crm or "",
+                    getattr(m, "cns", "") or "",
+                    getattr(m, "conselho_tipo", "") or "",
+                    getattr(m, "vinculo", "") or "",
+                    m.cpf or "",
+                    m.cbo_codigo or "",
+                    m.cbo_descricao or "",
+                    m.especialidade or "",
+                    m.especialidades or "",
+                    m.email or "",
+                ],
+                termo,
+            )
         ]
         # Ordenação por Coincidência de Início (Relevância Inteligente)
         def _chave_med(m):
-            nome_l = (m.nome or "").strip().lower()
-            crm_l = (m.crm or "").strip().lower()
+            nome_l = normalizar_busca(m.nome).strip()
+            crm_l = normalizar_busca(m.crm).strip()
             comeca = 0 if (nome_l.startswith(termo) or crm_l.startswith(termo)) else 1
             return (comeca, nome_l)
         medicos.sort(key=_chave_med)
@@ -488,7 +495,7 @@ def listar_unidades(
             base = base.where(UnidadeSaude.id == int(_ator.unidade_saude_id))
 
     unidades = list(db.exec(base).all())
-    termo = (q or "").strip().lower()
+    termo = normalizar_busca(q)
     med_ids = {u.medico_id for u in unidades if getattr(u, "medico_id", None)}
     med_map = (
         {m.id: m.nome for m in db.exec(select(Medico).where(Medico.id.in_(med_ids))).all()}
@@ -498,16 +505,21 @@ def listar_unidades(
     if termo:
         unidades = [
             u for u in unidades
-            if termo in (u.nome or "").lower()
-            or termo in (u.cnes or "").lower()
-            or termo in (getattr(u, "tipo_estabelecimento", "") or "").lower()
-            or termo in (getattr(u, "responsavel_tecnico_nome", "") or "").lower()
-            or termo in (med_map.get(getattr(u, "medico_id", None) or 0, "")).lower()
-            or termo in (getattr(u, "cnpj", "") or "").lower()
-            or termo in (getattr(u, "codigo_ibge", "") or "").lower()
-            or termo in (u.bairro or "").lower()
-            or termo in (u.municipio or "").lower()
-            or termo in (u.endereco or "").lower()
+            if contem_todos_termos(
+                [
+                    u.nome or "",
+                    u.cnes or "",
+                    getattr(u, "tipo_estabelecimento", "") or "",
+                    getattr(u, "responsavel_tecnico_nome", "") or "",
+                    med_map.get(getattr(u, "medico_id", None) or 0, "") or "",
+                    getattr(u, "cnpj", "") or "",
+                    getattr(u, "codigo_ibge", "") or "",
+                    u.bairro or "",
+                    u.municipio or "",
+                    u.endereco or "",
+                ],
+                termo,
+            )
         ]
     from app.models.cadastros_saude import UnidadeMedico
 
@@ -853,14 +865,19 @@ def listar_equipes(
     base = base.order_by(EquipeSaude.nome_equipe)
     equipes = list(db.exec(base).all())
 
-    termo = (q or "").strip().lower()
+    termo = normalizar_busca(q)
     if termo:
         equipes = [
             e for e in equipes
-            if termo in (e.nome_equipe or "").lower()
-            or termo in (e.ine or "").lower()
-            or termo in (e.tipo_equipe or "").lower()
-            or termo in (e.area or "").lower()
+            if contem_todos_termos(
+                [
+                    e.nome_equipe or "",
+                    e.ine or "",
+                    e.tipo_equipe or "",
+                    e.area or "",
+                ],
+                termo,
+            )
         ]
     return [_equipe_to_out(eq, db) for eq in equipes]
 
@@ -1038,19 +1055,24 @@ def listar_prestadores(
         base = select(Prestador).where(Prestador.ativo == False).order_by(Prestador.razao_social)  # noqa: E712
 
     itens = list(db.exec(base).all())
-    termo = (q or "").strip().lower()
+    termo = normalizar_busca(q)
     tipo_norm = (tipo or "").strip().lower()
     if tipo_norm:
         itens = [p for p in itens if (p.tipo_entidade or "").lower() == tipo_norm]
     if termo:
         itens = [
             p for p in itens
-            if termo in (p.razao_social or "").lower()
-            or termo in (p.nome_fantasia or "").lower()
-            or termo in (p.cnpj or "").lower()
-            or termo in (p.cnes or "").lower()
-            or termo in (p.responsavel_nome or "").lower()
-            or termo in (p.municipio or "").lower()
+            if contem_todos_termos(
+                [
+                    p.razao_social or "",
+                    p.nome_fantasia or "",
+                    p.cnpj or "",
+                    p.cnes or "",
+                    p.responsavel_nome or "",
+                    p.municipio or "",
+                ],
+                termo,
+            )
         ]
     return [PrestadorOut(**p.model_dump()) for p in itens]
 

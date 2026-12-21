@@ -34,6 +34,7 @@ import { useConfirm } from "../components/ConfirmDialog";
 import ExportarExcel from "../components/ExportarExcel";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { medicosPorCbo, normalizarCodigoCbo } from "../utils/medicos";
+import { incluiBusca, normalizarBusca } from "../utils/busca";
 
 const CONSELHOS = ["CRM", "COREN", "CRF", "CRO", "CREFITO", "CRP", "CRESS", "CRN", "CRFa", "OUTROS"];
 const VINCULOS = [
@@ -96,13 +97,15 @@ export default function Medicos() {
     let res = lista;
     if (filtroStatus === "ativos") res = res.filter((m) => m.ativo);
     if (filtroStatus === "inativos") res = res.filter((m) => !m.ativo);
-    const termo = buscaTabela.trim().toLowerCase();
+    const termo = normalizarBusca(buscaTabela);
     if (!termo) return res;
     return res.filter((m) => {
       const unis = (m.unidades_ids || [])
         .map((uid) => unidades.find((u) => u.id === uid)?.nome || "")
         .join(" ");
-      const texto = `${m.nome} ${m.cns || ""} ${m.crm || ""} ${m.conselho_tipo || ""} ${m.conselho_uf || ""} ${m.vinculo || ""} ${m.cpf || ""} ${m.cbo_codigo || ""} ${m.cbo_descricao || ""} ${m.especialidade || ""} ${m.especialidades || ""} ${m.telefone || ""} ${m.email || ""} ${unis}`.toLowerCase();
+      const texto = normalizarBusca(
+        `${m.nome} ${m.cns || ""} ${m.crm || ""} ${m.conselho_tipo || ""} ${m.conselho_uf || ""} ${m.vinculo || ""} ${m.cpf || ""} ${m.cbo_codigo || ""} ${m.cbo_descricao || ""} ${m.especialidade || ""} ${m.especialidades || ""} ${m.telefone || ""} ${m.email || ""} ${unis}`
+      );
       return texto.includes(termo);
     });
   }, [lista, buscaTabela, filtroStatus, unidades]);
@@ -866,8 +869,8 @@ export default function Medicos() {
                     .filter(
                       (u) =>
                         u.ativo &&
-                        (!buscaUnidade.trim() ||
-                          u.nome.toLowerCase().includes(buscaUnidade.toLowerCase()) ||
+                        (incluiBusca(u.nome, buscaUnidade) ||
+                          !buscaUnidade.trim() ||
                           (u.cnes && u.cnes.includes(buscaUnidade.trim())))
                     )
                     .map((u) => {
@@ -903,8 +906,8 @@ export default function Medicos() {
                   {unidades.filter(
                     (u) =>
                       u.ativo &&
-                      (!buscaUnidade.trim() ||
-                        u.nome.toLowerCase().includes(buscaUnidade.toLowerCase()) ||
+                      (incluiBusca(u.nome, buscaUnidade) ||
+                        !buscaUnidade.trim() ||
                         (u.cnes && u.cnes.includes(buscaUnidade.trim())))
                   ).length === 0 && (
                     <p className="col-span-2 py-3 text-center text-xs text-ink/45">

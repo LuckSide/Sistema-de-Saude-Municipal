@@ -65,6 +65,7 @@ from app.services.sigtap_valores import definir_valor_combinado
 router = APIRouter()
 
 
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido
 
 
@@ -755,7 +756,7 @@ def listar_solicitacoes(
     if status_:
         filtros.append(LabSolicitacao.status == status_)
     if laboratorio:
-        filtros.append(LabSolicitacao.laboratorio.ilike(f"%{laboratorio}%"))
+        filtros.append(ilike_sem_acento(db, LabSolicitacao.laboratorio, laboratorio))
     if de:
         filtros.append(LabSolicitacao.data_solicitacao >= de)
     if ate:
@@ -988,7 +989,7 @@ def exportar_solicitacoes(
     if status_:
         filtros.append(LabSolicitacao.status == status_)
     if laboratorio:
-        filtros.append(LabSolicitacao.laboratorio.ilike(f"%{laboratorio}%"))
+        filtros.append(ilike_sem_acento(db, LabSolicitacao.laboratorio, laboratorio))
     if competencia:
         filtros.append(LabSolicitacao.competencia == competencia)
     if filtros:

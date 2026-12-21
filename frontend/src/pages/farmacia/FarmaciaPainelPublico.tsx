@@ -20,6 +20,7 @@ import {
   type FarmaciaPainelPublicoResponse,
   type ItemDisponibilidadePublicaOut,
 } from "../../services/api";
+import { normalizarBusca } from "../../utils/busca";
 
 export default function FarmaciaPainelPublico() {
   const { token } = useParams<{ token: string }>();
@@ -121,9 +122,9 @@ export default function FarmaciaPainelPublico() {
   const filtrados = itens.filter((m) => {
     if (categoriaFiltro && m.categoria !== categoriaFiltro) return false;
     if (busca.trim()) {
-      const t = busca.toLowerCase();
-      const matchNome = m.nome.toLowerCase().includes(t);
-      const matchPrincipio = (m.principio_ativo || "").toLowerCase().includes(t);
+      const t = normalizarBusca(busca);
+      const matchNome = normalizarBusca(m.nome).includes(t);
+      const matchPrincipio = normalizarBusca(m.principio_ativo).includes(t);
       return matchNome || matchPrincipio;
     }
     return true;

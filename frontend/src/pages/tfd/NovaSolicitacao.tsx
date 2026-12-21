@@ -896,7 +896,9 @@ export default function NovaSolicitacao() {
             );
             if (!jaAutorizado) {
               const match = lista.find((c) =>
-                especialidade ? c.descricao?.toLowerCase().includes(especialidade.toLowerCase()) : false,
+                especialidade
+                  ? normalizarTexto(c.descricao || "").includes(normalizarTexto(especialidade))
+                  : false,
               );
               if (match) {
                 setEspecialidade(match.descricao || `CBO ${match.cbo}`);

@@ -30,6 +30,7 @@ from app.models.lab_fase6 import (
 from app.models.cadastros_saude import Medico
 from app.models.tfd import Paciente, PacienteHistorico
 from app.models.user import User
+from app.services.busca import ilike_sem_acento, normalizar_busca
 from app.services.geradores import gerar_prontuario_aleatorio
 from app.services.tfd import coluna_sem_acento, remover_acentos
 from app.core.pagination import Pagina, paginar
@@ -1970,10 +1971,12 @@ def _filtro_busca_fila_psf(db: Session, q_raw: str):
         Paciente.nome.ilike(f"%{q_clean}%"),
         coluna_sem_acento(db, Paciente.nome).ilike(f"%{q_norm}%"),
         FilaPsf.codigo_solicitacao.ilike(f"%{q_clean}%"),
-        FilaPsf.unidade_psf.ilike(f"%{q_clean}%"),
-        FilaPsf.medico_solicitante.ilike(f"%{q_clean}%"),
-        FilaPsf.observacoes.ilike(f"%{q_clean}%"),
-        FilaPsf.justificativa.ilike(f"%{q_clean}%"),
+        ilike_sem_acento(db, FilaPsf.unidade_psf, q_clean),
+        ilike_sem_acento(db, FilaPsf.medico_solicitante, q_clean),
+        ilike_sem_acento(db, FilaPsf.observacoes, q_clean),
+        ilike_sem_acento(db, FilaPsf.justificativa, q_clean),
+        ilike_sem_acento(db, FilaPsf.especialidade, q_clean),
+        ilike_sem_acento(db, FilaPsf.tipo_fila, q_clean),
     ]
     if so_num:
         conds.append(Paciente.cpf.ilike(f"%{so_num}%"))
@@ -2053,7 +2056,7 @@ def listar_fila(
                             == (tf.nome or "").strip().upper(),
                             and_(
                                 func.trim(FilaPsf.tipo_fila) == "",
-                                FilaPsf.especialidade.ilike(f"%{tf.nome}%"),
+                                ilike_sem_acento(db, FilaPsf.especialidade, tf.nome),
                             ),
                         ),
                     ),
@@ -2065,10 +2068,10 @@ def listar_fila(
         tf_clean = str(tipo_fila).strip()
         filtros.append(
             or_(
-                FilaPsf.tipo_fila.ilike(f"%{tf_clean}%"),
+                ilike_sem_acento(db, FilaPsf.tipo_fila, tf_clean),
                 and_(
                     func.trim(FilaPsf.tipo_fila) == "",
-                    FilaPsf.especialidade.ilike(f"%{tf_clean}%"),
+                    ilike_sem_acento(db, FilaPsf.especialidade, tf_clean),
                 ),
             )
         )
@@ -2082,9 +2085,9 @@ def listar_fila(
         else:
             filtros.append(FilaPsf.status == st_clean)
     if especialidade and especialidade.strip():
-        filtros.append(FilaPsf.especialidade.ilike(f"%{especialidade.strip()}%"))
+        filtros.append(ilike_sem_acento(db, FilaPsf.especialidade, especialidade.strip()))
     if unidade and unidade.strip() and unidade != "todas":
-        filtros.append(FilaPsf.unidade_psf.ilike(f"%{unidade.strip()}%"))
+        filtros.append(ilike_sem_acento(db, FilaPsf.unidade_psf, unidade.strip()))
     if prioridade and prioridade.strip() and prioridade.strip().lower() != "todos":
         filtros.append(FilaPsf.prioridade == prioridade.strip().lower())
     if data_de and str(data_de).strip():
@@ -2941,7 +2944,7 @@ def listar_mestre(
         q_clean = q.strip()
         so_num = re.sub(r"\D", "", q_clean)
         condicoes_pac = [
-            Paciente.nome.ilike(f"%{q_clean}%"),
+            ilike_sem_acento(db, Paciente.nome, q_clean),
             Paciente.cpf.ilike(f"%{q_clean}%"),
             Paciente.codigo_prontuario.ilike(f"%{q_clean}%"),
             Paciente.cns.ilike(f"%{q_clean}%"),
@@ -3009,7 +3012,7 @@ def verificar_duplicidade_lab(
         if cod_proc:
             sig_stmt = sig_stmt.where(SigtapProcedimento.codigo == cod_proc)
         elif proc_nome:
-            sig_stmt = sig_stmt.where(SigtapProcedimento.descricao.ilike(f"%{proc_nome}%"))
+            sig_stmt = sig_stmt.where(ilike_sem_acento(db, SigtapProcedimento.descricao, proc_nome))
         sig_procs = db.exec(sig_stmt).all()
         for sp in sig_procs:
             if sp.id:
@@ -3089,7 +3092,7 @@ def verificar_duplicidade_lab(
                     break
         if not match_fila and cod_proc and cod_proc in obs:
             match_fila = True
-        if not match_fila and proc_nome and proc_nome.lower() in obs.lower():
+        if not match_fila and proc_nome and normalizar_busca(proc_nome) in normalizar_busca(obs):
             match_fila = True
 
         if match_fila:
@@ -3888,7 +3891,7 @@ def exportar_fila_psf(
     if st_val and st_val.strip() and st_val != "todos":
         filtros.append(FilaPsf.status == st_val.strip())
     if unid_val and unid_val != "todas":
-        filtros.append(FilaPsf.unidade_psf.ilike(f"%{unid_val}%"))
+        filtros.append(ilike_sem_acento(db, FilaPsf.unidade_psf, unid_val))
     if prio_val and prio_val != "todos":
         filtros.append(FilaPsf.prioridade == prio_val)
     if data_de and str(data_de).strip():

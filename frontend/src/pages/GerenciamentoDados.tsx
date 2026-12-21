@@ -54,6 +54,7 @@ import {
   type TipoLimpezaMassa,
   type UnificarResponse,
 } from "../services/api";
+import { normalizarBusca } from "../utils/busca";
 
 type SubAba = "diagnostico" | "unificacao" | "limpeza" | "auditoria";
 type DominioFiltro = "todos" | "pacientes" | "filas" | "laboratorio" | "viagens" | "cadastros";
@@ -658,26 +659,27 @@ function SecaoDiagnostico({
 
   // Aplica busca textual, categoria e tipo
   const itensFiltrados = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const termo = normalizarBusca(busca);
     return itensDoDominio.filter(({ item }) => {
       const ehDup = item.tipo.toLowerCase().includes("duplic");
       if (filtroCategoria === "duplicidades" && !ehDup) return false;
       if (filtroCategoria === "inconsistencias" && ehDup) return false;
       if (filtroTipo !== "todos" && item.tipo !== filtroTipo) return false;
       if (termo) {
-        const texto = [
-          item.tipo,
-          item.descricao,
-          item.dominio,
-          item.chave,
-          item.nome,
-          item.acao_sugerida,
-          Array.isArray(item.ids) ? item.ids.join(" ") : "",
-          item.registros ? JSON.stringify(item.registros) : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
+        const texto = normalizarBusca(
+          [
+            item.tipo,
+            item.descricao,
+            item.dominio,
+            item.chave,
+            item.nome,
+            item.acao_sugerida,
+            Array.isArray(item.ids) ? item.ids.join(" ") : "",
+            item.registros ? JSON.stringify(item.registros) : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
+        );
         if (!texto.includes(termo)) return false;
       }
       return true;

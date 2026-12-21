@@ -28,6 +28,7 @@ import {
   type TicketSuporte,
 } from "../../services/api";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { normalizarBusca } from "../../utils/busca";
 
 const TIPO_INFO: Record<
   string,
@@ -140,13 +141,12 @@ export default function GestaoTickets() {
   // Tickets filtrados pela busca textual
   const ticketsExibidos = useMemo(() => {
     if (!busca.trim()) return tickets;
-    const termo = busca.toLowerCase();
+    const termo = normalizarBusca(busca);
     return tickets.filter(
       (t) =>
-        t.usuario_nome.toLowerCase().includes(termo) ||
-        t.descricao.toLowerCase().includes(termo) ||
-        t.pagina_url.toLowerCase().includes(termo) ||
-        (t.resposta_admin && t.resposta_admin.toLowerCase().includes(termo))
+        normalizarBusca(
+          `${t.usuario_nome} ${t.descricao} ${t.pagina_url} ${t.resposta_admin || ""}`
+        ).includes(termo)
     );
   }, [tickets, busca]);
 

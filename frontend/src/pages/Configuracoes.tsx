@@ -45,6 +45,7 @@ import Medicos from "./Medicos";
 import UnidadesSaude from "./UnidadesSaude";
 import GestaoFilas from "./GestaoFilas";
 import GerenciamentoDados from "./GerenciamentoDados";
+import { normalizarBusca } from "../utils/busca";
 import ImportacaoMassaDocumentos from "../components/ImportacaoMassaDocumentos";
 import {
   confirmarImportacaoContratoLocal,
@@ -3978,12 +3979,14 @@ function AbaExamesPermitidos() {
       if (importFiltroStatus === "modificado" && l.classificacao !== "modificado") return false;
       if (importFiltroStatus === "novo" && l.classificacao !== "novo") return false;
       if (importFiltroStatus === "nao_identificado" && l.classificacao !== "nao_identificado") return false;
-      if (q) {
-        const hit =
-          l.nome_arquivo.toLowerCase().includes(q) ||
-          l.codigo_sigtap.toLowerCase().includes(q) ||
-          l.descricao_sigtap.toLowerCase().includes(q);
-        if (!hit) return false;
+      if (importBusca.trim()) {
+        if (
+          !normalizarBusca(
+            `${l.nome_arquivo} ${l.codigo_sigtap} ${l.descricao_sigtap}`
+          ).includes(normalizarBusca(importBusca))
+        ) {
+          return false;
+        }
       }
       return true;
     });
@@ -3991,10 +3994,12 @@ function AbaExamesPermitidos() {
 
   const opcoesCatalogoFiltradas = useMemo(() => {
     const base = importPrevia?.catalogo_opcoes ?? [];
-    const q = importBuscaCatalogo.trim().toLowerCase();
+    const q = normalizarBusca(importBuscaCatalogo);
     if (!q) return base.slice(0, 30);
     return base
-      .filter((o) => o.codigo.toLowerCase().includes(q) || o.descricao.toLowerCase().includes(q))
+      .filter((o) =>
+        normalizarBusca(`${o.codigo} ${o.descricao}`).includes(q)
+      )
       .slice(0, 40);
   }, [importPrevia, importBuscaCatalogo]);
 
@@ -4401,13 +4406,10 @@ function AbaExamesPermitidos() {
 
   const filtrados = useMemo(() => {
     let lista = procedimentos;
-    const q = busca.trim().toLowerCase();
+    const q = normalizarBusca(busca);
     if (q) {
-      lista = lista.filter(
-        (p) =>
-          p.codigo.toLowerCase().includes(q) ||
-          p.descricao.toLowerCase().includes(q) ||
-          p.instrumento?.toLowerCase().includes(q)
+      lista = lista.filter((p) =>
+        normalizarBusca(`${p.codigo} ${p.descricao} ${p.instrumento || ""}`).includes(q)
       );
     }
     if (filtro === "habilitados") {

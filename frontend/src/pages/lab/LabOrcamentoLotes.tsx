@@ -57,6 +57,7 @@ import MonthPicker from "../../components/MonthPicker";
 import Modal from "../../components/ui/Modal";
 import type { ModalHandle } from "../../components/ui/Modal";
 import ComprovantesLoteModal from "../../components/lab/ComprovantesLoteModal";
+import { normalizarBusca } from "../../utils/busca";
 
 function getMesAtualIso(): string {
   const d = new Date();
@@ -267,12 +268,10 @@ export default function LabOrcamentoLotes() {
   );
 
   const filasFiltradas = useMemo(() => {
-    const termo = buscaFila.trim().toLowerCase();
+    const termo = normalizarBusca(buscaFila);
     if (!termo) return filasLiberacao;
-    return filasLiberacao.filter(
-      (f) =>
-        f.nome.toLowerCase().includes(termo) ||
-        (f.codigo || "").toLowerCase().includes(termo)
+    return filasLiberacao.filter((f) =>
+      normalizarBusca(`${f.nome} ${f.codigo || ""}`).includes(termo)
     );
   }, [filasLiberacao, buscaFila]);
 

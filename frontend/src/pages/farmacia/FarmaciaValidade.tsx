@@ -21,6 +21,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
+import { normalizarBusca } from "../../utils/busca";
 
 type TabFiltro = "todos" | "vencidos" | "proximos" | "ok";
 
@@ -81,12 +82,13 @@ export default function FarmaciaValidade() {
     if (categoriaFiltro && m.categoria !== categoriaFiltro) return false;
 
     if (busca.trim()) {
-      const t = busca.toLowerCase();
-      const matchNome = m.nome.toLowerCase().includes(t);
-      const matchPrincipio = (m.principio_ativo || "").toLowerCase().includes(t);
-      const matchCodigo = m.codigo.toLowerCase().includes(t);
-      const matchLote = (m.lote || "").toLowerCase().includes(t);
-      return matchNome || matchPrincipio || matchCodigo || matchLote;
+      const t = busca;
+      return (
+        normalizarBusca(m.nome).includes(normalizarBusca(t)) ||
+        normalizarBusca(m.principio_ativo).includes(normalizarBusca(t)) ||
+        normalizarBusca(m.codigo).includes(normalizarBusca(t)) ||
+        normalizarBusca(m.lote).includes(normalizarBusca(t))
+      );
     }
 
     return true;

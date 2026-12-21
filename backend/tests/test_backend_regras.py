@@ -877,6 +877,11 @@ def test_motorista_toxicologico_validade(session: Session):
     assert res["total"] == 1
     assert res["data"][0].toxicologico_validade == val_toxi
 
+    # Busca ignora acento: "Sebastiao" encontra "Sebastião".
+    res_sem_acento = listar_motoristas(q="Sebastiao", db=session, _=operador)
+    assert res_sem_acento["total"] == 1
+    assert res_sem_acento["data"][0].nome == "Sebastião da Silva"
+
 
 def test_timeline_origem_unidade_e_profissional(session: Session):
     """Garante que a linha do tempo exiba explicitamente a unidade de cadastro e o profissional solicitante."""

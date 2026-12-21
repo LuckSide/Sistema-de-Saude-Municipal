@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, Lock, Search, X } from "lucide-react";
 import { cn } from "./ui/primitives";
+import { normalizarBusca } from "../utils/busca";
 
 export type ItemBuscaMultipla = {
   id: number;
@@ -13,10 +14,7 @@ export type ItemBuscaMultipla = {
 };
 
 function textoBusca(item: ItemBuscaMultipla): string {
-  return [item.titulo, item.subtitulo, item.busca]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
+  return normalizarBusca([item.titulo, item.subtitulo, item.busca].filter(Boolean).join(" "));
 }
 
 /**
@@ -65,7 +63,7 @@ export default function BuscaMultipla({
   );
 
   const filtrados = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const termo = normalizarBusca(busca);
     if (!termo) return listaDisponivel;
     return listaDisponivel.filter((item) => textoBusca(item).includes(termo));
   }, [listaDisponivel, busca]);

@@ -44,6 +44,7 @@ import {
   validaTelefone,
 } from "../utils/validacoes";
 import ExportarExcel from "../components/ExportarExcel";
+import { normalizarBusca } from "../utils/busca";
 import BuscaMultiplaMedicos from "../components/BuscaMultiplaMedicos";
 
 const TIPOS_ESTABELECIMENTO = [
@@ -238,10 +239,12 @@ export default function UnidadesSaude() {
     let res = lista;
     if (filtroStatus === "ativos") res = res.filter((u) => u.ativo);
     if (filtroStatus === "inativos") res = res.filter((u) => !u.ativo);
-    const termo = buscaTabela.trim().toLowerCase();
+    const termo = normalizarBusca(buscaTabela);
     if (!termo) return res;
     return res.filter((u) => {
-      const texto = `${u.nome} ${u.cnes || ""} ${u.tipo_estabelecimento || ""} ${u.responsavel_tecnico_nome || ""} ${u.cnpj || ""} ${u.endereco || ""} ${u.bairro || ""} ${u.municipio || ""} ${u.telefone || ""}`.toLowerCase();
+      const texto = normalizarBusca(
+        `${u.nome} ${u.cnes || ""} ${u.tipo_estabelecimento || ""} ${u.responsavel_tecnico_nome || ""} ${u.cnpj || ""} ${u.endereco || ""} ${u.bairro || ""} ${u.municipio || ""} ${u.telefone || ""}`
+      );
       return texto.includes(termo);
     });
   }, [lista, buscaTabela, filtroStatus]);

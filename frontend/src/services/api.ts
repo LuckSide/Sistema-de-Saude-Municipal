@@ -1,5 +1,6 @@
 import axios from "axios";
 import { API_TIMEOUT_MS, timeoutParaRequisicao } from "../utils/apiTimeout";
+import { incluiBusca, normalizarBusca } from "../utils/busca";
 
 export { API_TIMEOUT_MS };
 
@@ -4883,8 +4884,7 @@ export async function fetchSigtapApac(q?: string): Promise<ItemSigtapApac[]> {
     { id: 112, codigo: "0304030015", descricao: "HORMONIOTERAPIA DO CANCER DE MAMA", complexidade: "Alta Complexidade", valor_sa: 340.0, valor_sp: 45.0, valor_total: 385.0, instrumento: "APAC", dias_validade: 180 },
   ];
   if (!q) return padrao;
-  const qq = q.toLowerCase();
-  return padrao.filter((p) => p.codigo.includes(qq) || p.descricao.toLowerCase().includes(qq));
+  return padrao.filter((p) => incluiBusca(`${p.codigo} ${p.descricao}`, q));
 }
 
 export async function fetchCidsApac(q?: string): Promise<CidItem[]> {
@@ -4919,8 +4919,7 @@ export async function fetchCidsApac(q?: string): Promise<CidItem[]> {
     { codigo: "G35", descricao: "Esclerose múltipla", estadiamento_obrigatorio: false },
   ];
   if (!q) return cidsPadrao;
-  const qq = q.toLowerCase();
-  return cidsPadrao.filter((c) => c.codigo.toLowerCase().includes(qq) || c.descricao.toLowerCase().includes(qq));
+  return cidsPadrao.filter((c) => incluiBusca(`${c.codigo} ${c.descricao}`, q));
 }
 
 // ==========================================

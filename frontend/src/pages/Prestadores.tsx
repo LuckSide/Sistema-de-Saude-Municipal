@@ -36,6 +36,7 @@ import { useUndo } from "../components/UndoToast";
 import { useConfirm } from "../components/ConfirmDialog";
 import { erros422, toastCampos, validaCnes, validaTelefone } from "../utils/validacoes";
 import ExportarExcel from "../components/ExportarExcel";
+import { normalizarBusca } from "../utils/busca";
 
 const vazio: Omit<Prestador, "id"> = {
   razao_social: "",
@@ -142,19 +143,23 @@ export default function Prestadores() {
     if (filtroStatus === "inativos") res = res.filter((p) => !p.ativo);
     if (filtroTipo !== "todos") res = res.filter((p) => (p.tipo_entidade || "").toLowerCase() === filtroTipo.toLowerCase());
 
-    const termo = buscaTabela.trim().toLowerCase();
+    const termo = normalizarBusca(buscaTabela);
     if (!termo) return res;
     return res.filter((p) => {
-      const texto = `${p.razao_social} ${p.nome_fantasia || ""} ${p.cnpj || ""} ${p.cnes || ""} ${p.responsavel_nome || ""} ${p.municipio || ""} ${p.tipo_entidade || ""}`.toLowerCase();
+      const texto = normalizarBusca(
+        `${p.razao_social} ${p.nome_fantasia || ""} ${p.cnpj || ""} ${p.cnes || ""} ${p.responsavel_nome || ""} ${p.municipio || ""} ${p.tipo_entidade || ""}`
+      );
       return texto.includes(termo);
     });
   }, [lista, buscaTabela, filtroStatus, filtroTipo]);
 
   const labsFiltrados = useMemo(() => {
-    const termo = labBusca.trim().toLowerCase();
+    const termo = normalizarBusca(labBusca);
     if (!termo) return labsLista;
     return labsLista.filter((l) =>
-      `${l.nome} ${l.responsavel_tecnico || ""} ${l.horario_funcionamento || ""}`.toLowerCase().includes(termo)
+      normalizarBusca(
+        `${l.nome} ${l.responsavel_tecnico || ""} ${l.horario_funcionamento || ""}`
+      ).includes(termo)
     );
   }, [labsLista, labBusca]);
 

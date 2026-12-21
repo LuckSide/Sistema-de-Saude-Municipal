@@ -22,6 +22,7 @@ import {
   type NoPermissao,
 } from "../permissoes";
 import { cn } from "./ui/primitives";
+import { normalizarBusca } from "../utils/busca";
 
 const TODAS: Acao[] = ["ver", "criar", "editar", "excluir"];
 
@@ -192,18 +193,18 @@ export default function PermissoesTree({
     );
   }
 
-  const termo = filtro.trim().toLowerCase();
+  const termo = normalizarBusca(filtro);
   const modulosFiltrados = MODULOS.map((m) => {
     if (!termo) return m;
     const batePai =
-      m.rotulo.toLowerCase().includes(termo) ||
-      m.codigo.toLowerCase().includes(termo) ||
-      (m.rota || "").toLowerCase().includes(termo);
+      normalizarBusca(m.rotulo).includes(termo) ||
+      normalizarBusca(m.codigo).includes(termo) ||
+      normalizarBusca(m.rota).includes(termo);
     const filhosBatendo = (m.filhos ?? []).filter(
       (f) =>
-        f.rotulo.toLowerCase().includes(termo) ||
-        f.codigo.toLowerCase().includes(termo) ||
-        (f.rota || "").toLowerCase().includes(termo)
+        normalizarBusca(f.rotulo).includes(termo) ||
+        normalizarBusca(f.codigo).includes(termo) ||
+        normalizarBusca(f.rota).includes(termo)
     );
     if (batePai) return m;
     if (filhosBatendo.length > 0) return { ...m, filhos: filhosBatendo };

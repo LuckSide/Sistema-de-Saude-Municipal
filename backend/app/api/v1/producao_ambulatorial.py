@@ -10,6 +10,7 @@ from app.models.lab_exames import SigtapCbo, SigtapCid, SigtapProcedimento
 from app.models.producao_ambulatorial import ProducaoAmbulatorial
 from app.models.tfd import Paciente
 from app.models.user import User
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import telas_list
 from app.schemas.producao_ambulatorial import (
     ProcedimentoSigtapItem,
@@ -359,8 +360,8 @@ def listar_producoes(
         stmt = stmt.where(
             or_(
                 ProducaoAmbulatorial.procedimento_codigo.ilike(t),
-                ProducaoAmbulatorial.procedimento_nome.ilike(t),
-                ProducaoAmbulatorial.paciente_nome.ilike(t),
+                ilike_sem_acento(db, ProducaoAmbulatorial.procedimento_nome, termo.strip()),
+                ilike_sem_acento(db, ProducaoAmbulatorial.paciente_nome, termo.strip()),
                 ProducaoAmbulatorial.paciente_cns.ilike(t),
                 ProducaoAmbulatorial.cid10.ilike(t),
             )
@@ -660,11 +661,13 @@ def buscar_procedimentos_sigtap(
         stmt = stmt.where(
             or_(
                 *condicoes_codigo,
-                SigtapProcedimento.descricao.ilike(f"%{termo_limpo}%"),
+                ilike_sem_acento(db, SigtapProcedimento.descricao, termo_limpo),
             )
         )
     else:
-        stmt = stmt.where(SigtapProcedimento.descricao.ilike(f"%{termo_limpo}%"))
+        stmt = stmt.where(
+            ilike_sem_acento(db, SigtapProcedimento.descricao, termo_limpo)
+        )
 
     # Filtro estrito por CBO na tabela de compatibilidade SIGTAP
     if aplicar_filtro_cbo:
@@ -782,7 +785,12 @@ def buscar_cids(
 ):
     """Busca rápida de diagnósticos CID-10 para preenchimento de BPA-I."""
     t = f"%{termo.strip()}%"
-    stmt = select(SigtapCid).where(or_(SigtapCid.cid.ilike(t), SigtapCid.descricao.ilike(t)))
+    stmt = select(SigtapCid).where(
+        or_(
+            SigtapCid.cid.ilike(t),
+            ilike_sem_acento(db, SigtapCid.descricao, termo.strip()),
+        )
+    )
     if procedimento_codigo and procedimento_codigo.strip():
         proc_dig = "".join(ch for ch in procedimento_codigo if ch.isdigit())
         if proc_dig:

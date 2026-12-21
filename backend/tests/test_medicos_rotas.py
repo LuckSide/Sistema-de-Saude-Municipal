@@ -39,6 +39,21 @@ def test_get_medicos_retorna_lista_sem_exigir_corpo():
             )
         )
         db.add(Medico(nome="Dr. Clínico", cbo_codigo="225125", ativo=True))
+        db.add(
+            Medico(
+                nome="Médico da Unidade / Responsável Técnico",
+                cbo_codigo="225125",
+                ativo=True,
+            )
+        )
+        db.add(
+            Medico(
+                nome="Dr. João Álvares",
+                cbo_codigo="225125",
+                cbo_descricao="Médico de família",
+                ativo=True,
+            )
+        )
         db.commit()
 
         def override_db():
@@ -50,11 +65,35 @@ def test_get_medicos_retorna_lista_sem_exigir_corpo():
             client = TestClient(app)
             resposta = client.get("/api/medicos")
             assert resposta.status_code == 200, resposta.text
-            assert {m["nome"] for m in resposta.json()} == {"Maria ACS", "Dr. Clínico"}
+            assert {
+                "Maria ACS",
+                "Dr. Clínico",
+                "Médico da Unidade / Responsável Técnico",
+                "Dr. João Álvares",
+            } <= {m["nome"] for m in resposta.json()}
 
             acs = client.get("/api/medicos", params={"tipo": "acs"})
             assert acs.status_code == 200, acs.text
             assert [m["nome"] for m in acs.json()] == ["Maria ACS"]
+
+            # Busca ignora acentos: "medico" encontra "Médico ..." e "joao" encontra "João".
+            busca_medico = client.get("/api/medicos", params={"q": "medico"})
+            assert busca_medico.status_code == 200, busca_medico.text
+            nomes_medico = {m["nome"] for m in busca_medico.json()}
+            assert "Médico da Unidade / Responsável Técnico" in nomes_medico
+            assert "Dr. João Álvares" in nomes_medico
+            assert "Maria ACS" not in nomes_medico
+
+            busca_joao = client.get("/api/medicos", params={"q": "joao alvares"})
+            assert busca_joao.status_code == 200, busca_joao.text
+            assert [m["nome"] for m in busca_joao.json()] == ["Dr. João Álvares"]
+
+            busca_acentuada = client.get("/api/medicos", params={"q": "Médico"})
+            assert busca_acentuada.status_code == 200, busca_acentuada.text
+            assert any(
+                m["nome"] == "Médico da Unidade / Responsável Técnico"
+                for m in busca_acentuada.json()
+            )
         finally:
             app.dependency_overrides.clear()
 

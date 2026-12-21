@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { cn } from "./primitives";
+import { normalizarBusca } from "../../utils/busca";
 
 export type ComboOption = {
   value: string;
@@ -80,10 +81,12 @@ export function Combobox({
   }, [open]);
 
   const filtradas = useMemo(() => {
-    const t = query.trim().toLowerCase();
+    const t = normalizarBusca(query);
     if (!t) return options;
     return options.filter((o) =>
-      `${o.value} ${o.label} ${o.sub ?? ""} ${o.keywords ?? ""}`.toLowerCase().includes(t)
+      normalizarBusca(
+        `${o.value} ${o.label} ${o.sub ?? ""} ${o.keywords ?? ""}`
+      ).includes(t)
     );
   }, [query, options]);
 

@@ -48,6 +48,7 @@ import { Badge, Button, Card, Input, Label, Select } from "../components/ui/prim
 import { Combobox } from "../components/ui/combobox";
 import { useConfirm } from "../components/ConfirmDialog";
 import { formatarSubMedico, isMedicoGenericoNome, medicosPorCbo, normalizarCodigoCbo } from "../utils/medicos";
+import { incluiBusca, normalizarBusca } from "../utils/busca";
 
 const TIPOS_FILA_CONFIG: {
   id: string;
@@ -1979,10 +1980,12 @@ export default function GestaoFilas() {
                     />
                     <div className="max-h-36 overflow-y-auto divide-y divide-sus-900/5 text-xs">
                       {unidadesSistema
-                        .filter((u) => {
-                          const t = buscaUnidadeRegra.trim().toLowerCase();
-                          return !t || u.nome.toLowerCase().includes(t) || (u.cnes || "").includes(t);
-                        })
+                        .filter(
+                          (u) =>
+                            !buscaUnidadeRegra.trim() ||
+                            incluiBusca(u.nome, buscaUnidadeRegra) ||
+                            (u.cnes || "").includes(buscaUnidadeRegra.trim())
+                        )
                         .map((u) => {
                           const checked = form.unidades_permitidas.includes(u.id);
                           return (
@@ -2030,14 +2033,10 @@ export default function GestaoFilas() {
                     <div className="max-h-36 overflow-y-auto divide-y divide-sus-900/5 text-xs">
                       {medicosSistema
                         .filter((m) => {
-                          const t = buscaMedicoRegra.trim().toLowerCase();
-                          if (!t) return true;
-                          return (
-                            m.nome.toLowerCase().includes(t) ||
-                            (m.crm || "").toLowerCase().includes(t) ||
-                            (m.cbo_codigo || "").toLowerCase().includes(t) ||
-                            (m.especialidade || "").toLowerCase().includes(t) ||
-                            (m.especialidades || "").toLowerCase().includes(t)
+                          if (!buscaMedicoRegra.trim()) return true;
+                          return incluiBusca(
+                            `${m.nome} ${m.crm || ""} ${m.cbo_codigo || ""} ${m.especialidade || ""} ${m.especialidades || ""}`,
+                            buscaMedicoRegra
                           );
                         })
                         .map((m) => {

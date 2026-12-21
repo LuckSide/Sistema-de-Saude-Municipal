@@ -31,6 +31,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
+import { normalizarBusca } from "../../utils/busca";
 
 const CATEGORIAS_INSUMO = [
   "EPIs & Proteção",
@@ -132,12 +133,13 @@ export default function FarmaciaInsumos() {
     if (apenasEstoqueBaixo && item.estoque_atual > item.estoque_minimo) return false;
     if (filtroCategoria && item.categoria !== filtroCategoria) return false;
     if (busca.trim()) {
-      const t = busca.toLowerCase();
-      const matchNome = item.nome.toLowerCase().includes(t);
-      const matchCodigo = item.codigo.toLowerCase().includes(t);
-      const matchLote = (item.lote || "").toLowerCase().includes(t);
-      const matchLocal = (item.local_armazenamento || "").toLowerCase().includes(t);
-      return matchNome || matchCodigo || matchLote || matchLocal;
+      const t = normalizarBusca(busca);
+      return (
+        normalizarBusca(item.nome).includes(t) ||
+        normalizarBusca(item.codigo).includes(t) ||
+        normalizarBusca(item.lote).includes(t) ||
+        normalizarBusca(item.local_armazenamento).includes(t)
+      );
     }
     return true;
   });

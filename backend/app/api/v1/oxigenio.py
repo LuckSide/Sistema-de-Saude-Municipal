@@ -62,6 +62,7 @@ from app.schemas.oxigenio import (
     TrocaCilindroHistoricoOut,
 )
 from app.services.export_xlsx import resposta_xlsx
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_any_perm, need_perm
 
 router = APIRouter()
@@ -93,12 +94,11 @@ def listar_empresas(
         stmt = stmt.where(EmpresaOxigenio.ativo == False)
 
     if q.strip():
-        t = f"%{q.strip().lower()}%"
         stmt = stmt.where(
             or_(
-                func.lower(EmpresaOxigenio.razao_social).like(t),
-                func.lower(EmpresaOxigenio.nome_fantasia).like(t),
-                func.lower(EmpresaOxigenio.cnpj).like(t),
+                ilike_sem_acento(db, EmpresaOxigenio.razao_social, q.strip()),
+                ilike_sem_acento(db, EmpresaOxigenio.nome_fantasia, q.strip()),
+                ilike_sem_acento(db, EmpresaOxigenio.cnpj, q.strip()),
             )
         )
     empresas = db.exec(stmt).all()
@@ -718,12 +718,11 @@ def listar_equipamentos(
     if empresa_id:
         stmt = stmt.where(EquipamentoRespiratorio.empresa_id == empresa_id)
     if q.strip():
-        t = f"%{q.strip().lower()}%"
         stmt = stmt.where(
             or_(
-                func.lower(EquipamentoRespiratorio.patrimonio).like(t),
-                func.lower(EquipamentoRespiratorio.numero_serie).like(t),
-                func.lower(EquipamentoRespiratorio.marca_modelo).like(t),
+                ilike_sem_acento(db, EquipamentoRespiratorio.patrimonio, q.strip()),
+                ilike_sem_acento(db, EquipamentoRespiratorio.numero_serie, q.strip()),
+                ilike_sem_acento(db, EquipamentoRespiratorio.marca_modelo, q.strip()),
             )
         )
 
@@ -960,14 +959,13 @@ def listar_emprestimos(
         stmt = stmt.where(EmprestimoOxigenio.paciente_id == paciente_id)
 
     if q.strip():
-        t = f"%{q.strip().lower()}%"
         stmt = stmt.where(
             or_(
-                func.lower(EmprestimoOxigenio.paciente_nome).like(t),
-                func.lower(EmprestimoOxigenio.paciente_cpf).like(t),
-                func.lower(EmprestimoOxigenio.paciente_prontuario).like(t),
-                func.lower(EmprestimoOxigenio.codigo_termo).like(t),
-                func.lower(EmprestimoOxigenio.equipamento_patrimonio).like(t),
+                ilike_sem_acento(db, EmprestimoOxigenio.paciente_nome, q.strip()),
+                ilike_sem_acento(db, EmprestimoOxigenio.paciente_cpf, q.strip()),
+                ilike_sem_acento(db, EmprestimoOxigenio.paciente_prontuario, q.strip()),
+                ilike_sem_acento(db, EmprestimoOxigenio.codigo_termo, q.strip()),
+                ilike_sem_acento(db, EmprestimoOxigenio.equipamento_patrimonio, q.strip()),
             )
         )
 
@@ -2153,8 +2151,9 @@ def listar_cilindros_vazios(
     if empresa_id:
         stmt = stmt.where(CilindroVazioRecolhimento.empresa_id == empresa_id)
     if q.strip():
-        t = f"%{q.strip().lower()}%"
-        stmt = stmt.where(func.lower(CilindroVazioRecolhimento.paciente_nome).like(t))
+        stmt = stmt.where(
+            ilike_sem_acento(db, CilindroVazioRecolhimento.paciente_nome, q.strip())
+        )
 
     itens = db.exec(stmt).all()
     return [CilindroVazioOut.model_validate(it) for it in itens]

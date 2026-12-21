@@ -45,6 +45,7 @@ import {
 } from "../services/api";
 import { MODULOS, type NoPermissao } from "../permissoes";
 import { WIDGETS, WidgetMiniPreview, WidgetPorId } from "../widgets";
+import { normalizarBusca } from "../utils/busca";
 
 const CARDS_PADRAO = [
   { refs: ["dash_indicadores"], titulo: "Indicadores e Agenda", desc: "Evolução das filas e volume.", icon: ChartColumn, to: "/indicadores" },
@@ -265,11 +266,12 @@ export default function Dashboard() {
   // Remove duplicatas de código
   const nosUnicos = Array.from(new Map(listaNosPermitidos.map((n) => [n.codigo, n])).values());
 
+  const termoGaleria = normalizarBusca(buscaGaleria);
   const atalhosGal = nosUnicos.filter(
     (n) => can(n.codigo) && !refsUsados.has(`atalho:${n.codigo}`) &&
-      (buscaGaleria === "" ||
-        n.rotulo.toLowerCase().includes(buscaGaleria.toLowerCase()) ||
-        (n.rota && n.rota.toLowerCase().includes(buscaGaleria.toLowerCase())))
+      (!termoGaleria ||
+        normalizarBusca(n.rotulo).includes(termoGaleria) ||
+        normalizarBusca(n.rota).includes(termoGaleria))
   );
 
   const widgetsGal = WIDGETS.filter(
@@ -277,9 +279,9 @@ export default function Dashboard() {
       w.telas.some((t) => can(t)) &&
       (w.configuravel || !refsUsados.has(`widget:${w.id}`)) &&
       (categoriaGaleria === "todas" || w.categoria === categoriaGaleria) &&
-      (buscaGaleria === "" ||
-        w.titulo.toLowerCase().includes(buscaGaleria.toLowerCase()) ||
-        w.desc.toLowerCase().includes(buscaGaleria.toLowerCase()))
+      (!termoGaleria ||
+        normalizarBusca(w.titulo).includes(termoGaleria) ||
+        normalizarBusca(w.desc).includes(termoGaleria))
   );
 
   if (items === null) {

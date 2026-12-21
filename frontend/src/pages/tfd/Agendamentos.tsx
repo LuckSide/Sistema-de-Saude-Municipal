@@ -48,6 +48,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { rotuloPrioridade } from "../../utils/rotulos";
+import { incluiBusca, normalizarBusca } from "../../utils/busca";
 import ExportarExcel from "../../components/ExportarExcel";
 import BotaoWhatsApp from "../../components/BotaoWhatsApp";
 import ModalLeituraRapidaQR from "../../components/ModalLeituraRapidaQR";
@@ -274,16 +275,16 @@ export default function Agendamentos() {
   }, [periodoBusca]);
 
   const lista = useMemo(() => {
-    const termo = fBusca.trim().toLowerCase();
+    const termo = normalizarBusca(fBusca);
     return listaBruta.filter((e) => {
       if (fStatus && e.status !== fStatus) return false;
-      if (fTipo && !`${e.tipo_fila} ${e.exame}`.toLowerCase().includes(fTipo.toLowerCase())) return false;
+      if (fTipo && !incluiBusca(`${e.tipo_fila} ${e.exame}`, fTipo)) return false;
       if (fUnidade && String(e.unidade_saude_id ?? "") !== fUnidade && (e.unidade_nome || "") !== fUnidade) return false;
       if (fMedico && String(e.medico_id ?? "") !== fMedico) return false;
       if (termo) {
-        const matchPac = (e.paciente_nome || "").toLowerCase().includes(termo);
-        const matchProc = (e.exame || "").toLowerCase().includes(termo);
-        const matchCod = `${e.numero_pedido || ""} ${e.codigo_curto || ""}`.toLowerCase().includes(termo);
+        const matchPac = incluiBusca(e.paciente_nome, termo);
+        const matchProc = incluiBusca(e.exame, termo);
+        const matchCod = incluiBusca(`${e.numero_pedido || ""} ${e.codigo_curto || ""}`, termo);
         if (!matchPac && !matchProc && !matchCod) return false;
       }
       return true;

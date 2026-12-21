@@ -90,6 +90,7 @@ from app.schemas.tfd import (
     ImportarViagensWordConfirmIn,
     ImportarViagensWordConfirmOut,
 )
+from app.services.busca import ilike_sem_acento, normalizar_busca, prefixo_sem_acento
 from app.services.tfd import coluna_sem_acento, hoje_str, remover_acentos, resumo_tfd
 from app.services.geradores import (
     gerar_prontuario_aleatorio,
@@ -995,12 +996,12 @@ def exportar_pacientes(
         else:
             like = f"%{q_limpo}%"
             ordem_relevancia = case(
-                (Paciente.nome.ilike(f"{q_limpo}%"), 0),
+                (prefixo_sem_acento(db, Paciente.nome, q_limpo), 0),
                 (Paciente.codigo_prontuario.ilike(f"{q_limpo}%"), 0),
                 else_=1,
             )
             base = select(Paciente).where(
-                (Paciente.nome.ilike(like))
+                (ilike_sem_acento(db, Paciente.nome, q_limpo))
                 | (Paciente.cpf.ilike(like))
                 | (Paciente.cns.ilike(like))
                 | (Paciente.codigo_prontuario.ilike(like))
@@ -1600,8 +1601,10 @@ def listar_veiculos(
 ):
     filtros = []
     if q.strip():
-        like = f"%{q.strip().upper()}%"
-        filtros.append((Veiculo.placa.like(like)) | (Veiculo.modelo.ilike(f"%{q.strip()}%")))
+        filtros.append(
+            (Veiculo.placa.ilike(f"%{q.strip()}%"))
+            | (ilike_sem_acento(db, Veiculo.modelo, q.strip()))
+        )
     if ativo is not None:
         filtros.append(Veiculo.ativo == ativo)
     if status:
@@ -1735,7 +1738,10 @@ def listar_motoristas(
     filtros = []
     if q.strip():
         like = f"%{q.strip()}%"
-        filtros.append((Motorista.nome.ilike(like)) | (Motorista.cpf.ilike(like)))
+        filtros.append(
+            (ilike_sem_acento(db, Motorista.nome, q.strip()))
+            | (Motorista.cpf.ilike(like))
+        )
     if ativos is not None:
         filtros.append(Motorista.ativo == ativos)
     if filtros:
@@ -3624,7 +3630,7 @@ def _filtrar_exames_lista(
                 or_(
                     ExameFila.fila_id == fila_id,
                     ExameFila.tipo_fila == tf_match.nome,
-                    ExameFila.especialidade.ilike(f"%{tf_match.nome}%"),
+                    ilike_sem_acento(db, ExameFila.especialidade, tf_match.nome),
                 )
             )
         else:
@@ -3689,43 +3695,45 @@ def _filtrar_exames_lista(
     elif isinstance(unidade, str) and unidade.strip():
         u_str = unidade.strip()
         filtros.append(
-            (ExameFila.unidade_nome.ilike(f"%{u_str}%"))
+            (ilike_sem_acento(db, ExameFila.unidade_nome, u_str))
             | (ExameFila.unidade_cnes == u_str)
         )
     if isinstance(especialidade, str) and especialidade.strip():
         # Compat: busca em especialidade legada + CBO + nome especialidade novo modelo + exame
-        like_esp = f"%{especialidade.strip()}%"
+        esp_strip = especialidade.strip()
         filtros.append(
-            (ExameFila.especialidade.ilike(like_esp))
-            | (ExameFila.codigo_especialidade.ilike(like_esp))
-            | (ExameFila.nome_especialidade.ilike(like_esp))
-            | (ExameFila.exame.ilike(like_esp))
+            (ilike_sem_acento(db, ExameFila.especialidade, esp_strip))
+            | (ExameFila.codigo_especialidade.ilike(f"%{esp_strip}%"))
+            | (ilike_sem_acento(db, ExameFila.nome_especialidade, esp_strip))
+            | (ilike_sem_acento(db, ExameFila.exame, esp_strip))
         )
     if isinstance(tipo_fila, str) and tipo_fila.strip():
         tf_strip = tipo_fila.strip()
         if tf_strip.upper() in ("EXAME", "PROCEDIMENTO", "EXAMES", "PROCEDIMENTOS"):
             filtros.append(
-                (ExameFila.tipo_fila.ilike("%EXAME%"))
-                | (ExameFila.tipo_fila.ilike("%PROCEDIMENTO%"))
+                (ilike_sem_acento(db, ExameFila.tipo_fila, "EXAME"))
+                | (ilike_sem_acento(db, ExameFila.tipo_fila, "PROCEDIMENTO"))
             )
         else:
-            filtros.append(ExameFila.tipo_fila.ilike(f"%{tf_strip}%"))
+            filtros.append(ilike_sem_acento(db, ExameFila.tipo_fila, tf_strip))
     if isinstance(procedimento, str) and procedimento.strip():
         # Busca por nome exato do procedimento OU código procedimento OU texto exame
         p_strip = procedimento.strip()
         if p_strip.upper() in ("EXAME", "PROCEDIMENTO", "EXAMES", "PROCEDIMENTOS"):
             filtros.append(
-                (ExameFila.exame.ilike("%EXAME%"))
-                | (ExameFila.exame.ilike("%PROCEDIMENTO%"))
+                (ilike_sem_acento(db, ExameFila.exame, "EXAME"))
+                | (ilike_sem_acento(db, ExameFila.exame, "PROCEDIMENTO"))
                 | (ExameFila.codigo_procedimento.ilike(f"%{p_strip}%"))
             )
         else:
             filtros.append(
-                (ExameFila.exame.ilike(f"%{p_strip}%"))
+                (ilike_sem_acento(db, ExameFila.exame, p_strip))
                 | (ExameFila.codigo_procedimento.ilike(f"%{p_strip}%"))
             )
     if isinstance(justificativa, str) and justificativa.strip():
-        filtros.append(ExameFila.justificativa.ilike(f"%{justificativa.strip()}%"))
+        filtros.append(
+            ilike_sem_acento(db, ExameFila.justificativa, justificativa.strip())
+        )
     if isinstance(codigo_especialidade, str) and codigo_especialidade.strip():
         esp_strip = codigo_especialidade.strip()
         # O filtro "Especialidade (do CBO)" chega como código CBO (ex.: 225265)
@@ -3790,7 +3798,7 @@ def _filtrar_exames_lista(
                 )
             )
     if isinstance(destino, str) and destino.strip():
-        filtros.append(ExameFila.destino.ilike(f"%{destino}%"))
+        filtros.append(ilike_sem_acento(db, ExameFila.destino, destino.strip()))
     if isinstance(data_de, str) and data_de:
         try:
             filtros.append(ExameFila.data_pedido >= date.fromisoformat(data_de))
@@ -3847,14 +3855,14 @@ def _filtrar_exames_lista(
         itens = filtrados_idade
 
     if isinstance(q, str) and q.strip():
-        ql = q.strip().lower()
+        ql = normalizar_busca(q)
         palavras = [p for p in ql.split() if p]
         com_nome = []
         for e in itens:
             pac = pacs_filtro.get(e.paciente_id) or db.get(Paciente, e.paciente_id)
             pront = (pac.codigo_prontuario or "") if pac else ""
             pront_num = "".join(c for c in pront if c.isdigit())
-            hay = " ".join([
+            hay = normalizar_busca(" ".join([
                 str(e.id),
                 f"EX-{e.id:06d}",
                 str(e.id).zfill(6),
@@ -3872,7 +3880,7 @@ def _filtrar_exames_lista(
                 e.justificativa or "", e.justificativa_prioridade or "",
                 pac.nome if pac else "", pac.cns if pac else "",
                 pac.cpf if pac else "",
-            ]).lower()
+            ]))
             if all(p in hay for p in palavras):
                 com_nome.append(e)
         itens = com_nome
@@ -6455,9 +6463,9 @@ def obter_relatorio_agendados(
         else:
             filtros.append(ExameFila.status == st_clean)
     if isinstance(tipo_fila, str) and tipo_fila.strip():
-        filtros.append(ExameFila.tipo_fila.ilike(f"%{tipo_fila.strip()}%"))
+        filtros.append(ilike_sem_acento(db, ExameFila.tipo_fila, tipo_fila.strip()))
     if isinstance(procedimento, str) and procedimento.strip():
-        filtros.append(ExameFila.exame.ilike(f"%{procedimento.strip()}%"))
+        filtros.append(ilike_sem_acento(db, ExameFila.exame, procedimento.strip()))
 
     # Pedido físico (papel): já recebido na sala do TFD x ainda no PSF.
     if isinstance(pedido_fisico, str) and pedido_fisico.strip().lower() == "recebido":
@@ -6494,13 +6502,20 @@ def obter_relatorio_agendados(
     todos = list(db.exec(stmt).all())
 
     if isinstance(q, str) and q.strip():
-        termo = q.strip().lower()
+        termo = normalizar_busca(q)
         filtrados = []
         for e in todos:
             pac = db.get(Paciente, e.paciente_id)
-            if pac and (termo in (pac.nome or "").lower() or termo in (pac.cpf or "").lower() or termo in (pac.cns or "").lower()):
+            if pac and (
+                termo in normalizar_busca(pac.nome)
+                or termo in normalizar_busca(pac.cpf)
+                or termo in normalizar_busca(pac.cns)
+            ):
                 filtrados.append(e)
-            elif termo in (e.paciente_nome or "").lower() or termo in (e.exame or "").lower():
+            elif (
+                termo in normalizar_busca(e.paciente_nome)
+                or termo in normalizar_busca(e.exame)
+            ):
                 filtrados.append(e)
         todos = filtrados
 
@@ -7791,7 +7806,7 @@ def listar_tipos(
     base = select(TipoFila).order_by(TipoFila.nome)
     filtros = []
     if q_str:
-        filtros.append(TipoFila.nome.ilike(f"%{q_str}%"))
+        filtros.append(ilike_sem_acento(db, TipoFila.nome, q_str))
     if tf_str and tf_str.upper() != "TODOS":
         filtros.append(TipoFila.tipo_fila == tf_str.upper())
     if isinstance(ativos, bool):
@@ -7966,20 +7981,19 @@ def listar_procedimentos(
     ordem_extra = None
     if q:
         q_limpo = q.strip()
-        like = f"%{q_limpo}%"
         filtros.append(
-            (ProcedimentoCatalogo.nome.ilike(like))
-            | (ProcedimentoCatalogo.codigo.ilike(like))
-            | (ProcedimentoCatalogo.codigo_curto.ilike(like))
+            (ilike_sem_acento(db, ProcedimentoCatalogo.nome, q_limpo))
+            | (ProcedimentoCatalogo.codigo.ilike(f"%{q_limpo}%"))
+            | (ProcedimentoCatalogo.codigo_curto.ilike(f"%{q_limpo}%"))
         )
         ordem_extra = case(
-            (ProcedimentoCatalogo.nome.ilike(f"{q_limpo}%"), 0),
+            (prefixo_sem_acento(db, ProcedimentoCatalogo.nome, q_limpo), 0),
             (ProcedimentoCatalogo.codigo.ilike(f"{q_limpo}%"), 0),
             (ProcedimentoCatalogo.codigo_curto.ilike(f"{q_limpo}%"), 0),
             else_=1,
         )
     if tipo_fila:
-        filtros.append(ProcedimentoCatalogo.tipo_fila.ilike(f"%{tipo_fila}%"))
+        filtros.append(ilike_sem_acento(db, ProcedimentoCatalogo.tipo_fila, tipo_fila))
     if ativos is not None:
         filtros.append(ProcedimentoCatalogo.ativo == ativos)
     if filtros:
@@ -8371,7 +8385,7 @@ def buscar_cids_tfd(
         .where(
             or_(
                 SigtapCid.cid.ilike(termo),
-                SigtapCid.descricao.ilike(termo),
+                ilike_sem_acento(db, SigtapCid.descricao, q.strip()),
             )
         )
         .order_by(SigtapCid.cid.asc())
@@ -8790,14 +8804,16 @@ def listar_fila_viagem(
         # volume da fila é pequeno, aplica-se o recorte em Python p/ precisão.
         todos = list(db.exec(select(ViagemFila)).all())
         if destino:
-            termo = destino.strip().upper()
+            termo = normalizar_busca(destino)
             todos = [o for o in todos
-                     if termo in (o.destino or "").upper() and not _eh_psf(o.destino)]
+                     if termo in normalizar_busca(o.destino) and not _eh_psf(o.destino)]
         if psf:
-            termo = psf.strip().upper()
+            termo = normalizar_busca(psf)
             todos = [o for o in todos
-                     if _eh_psf(o.destino) and termo in (o.destino or "").upper()
-                     or termo in (o.unidade or "").upper()]
+                     if _eh_psf(o.destino) and (
+                         termo in normalizar_busca(o.destino)
+                         or termo in normalizar_busca(o.unidade)
+                     )]
         ids = {o.id for o in todos}
         filtros.append(ViagemFila.id.in_(ids) if ids else ViagemFila.id == -1)
     if status_:

@@ -42,6 +42,7 @@ from app.services.apac_service import (
     gerar_arquivo_apac_mag,
     registrar_evento_tramitacao,
 )
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_any_perm, need_perm
 
 router = APIRouter()
@@ -204,12 +205,12 @@ def listar_solicitacoes(
         termo = f"%{q.strip()}%"
         query = query.where(
             or_(
-                SolicitacaoAPAC.paciente_nome.ilike(termo),
+                ilike_sem_acento(db, SolicitacaoAPAC.paciente_nome, q.strip()),
                 SolicitacaoAPAC.paciente_cpf.ilike(termo),
                 SolicitacaoAPAC.paciente_cns.ilike(termo),
                 SolicitacaoAPAC.numero_apac.ilike(termo),
                 SolicitacaoAPAC.procedimento_principal_codigo.ilike(termo),
-                SolicitacaoAPAC.procedimento_principal_nome.ilike(termo),
+                ilike_sem_acento(db, SolicitacaoAPAC.procedimento_principal_nome, q.strip()),
                 SolicitacaoAPAC.cid_principal_codigo.ilike(termo),
             )
         )
@@ -435,12 +436,12 @@ def exportar_solicitacoes_excel(
         termo = f"%{q.strip()}%"
         query = query.where(
             or_(
-                SolicitacaoAPAC.paciente_nome.ilike(termo),
+                ilike_sem_acento(db, SolicitacaoAPAC.paciente_nome, q.strip()),
                 SolicitacaoAPAC.paciente_cpf.ilike(termo),
                 SolicitacaoAPAC.paciente_cns.ilike(termo),
                 SolicitacaoAPAC.numero_apac.ilike(termo),
                 SolicitacaoAPAC.procedimento_principal_codigo.ilike(termo),
-                SolicitacaoAPAC.procedimento_principal_nome.ilike(termo),
+                ilike_sem_acento(db, SolicitacaoAPAC.procedimento_principal_nome, q.strip()),
             )
         )
 
@@ -1174,7 +1175,7 @@ def listar_sigtap_apac(
         query = query.where(
             or_(
                 SigtapProcedimento.codigo.ilike(termo),
-                SigtapProcedimento.descricao.ilike(termo),
+                ilike_sem_acento(db, SigtapProcedimento.descricao, q.strip()),
             )
         )
     return db.exec(query.order_by(SigtapProcedimento.codigo.asc()).limit(100)).all()
@@ -1193,7 +1194,7 @@ def buscar_cids(
         .where(
             or_(
                 SigtapCid.cid.ilike(termo),
-                SigtapCid.descricao.ilike(termo),
+                ilike_sem_acento(db, SigtapCid.descricao, q.strip()),
             )
         )
         .order_by(SigtapCid.cid.asc())

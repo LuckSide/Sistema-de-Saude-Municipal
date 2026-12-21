@@ -63,6 +63,7 @@ import AgendaProfissionalCalendario, {
   type VisaoCalendario,
 } from "../components/AgendaProfissionalCalendario";
 import { Button, Card, Input, Label, Select } from "../components/ui/primitives";
+import { normalizarBusca } from "../utils/busca";
 
 type FormatoTela = "lista" | "calendario" | "config";
 
@@ -375,12 +376,17 @@ export default function AgendaProfissional() {
 
   // Lista filtrada localmente por status e busca textual
   const agendamentosFiltrados = useMemo(() => {
-    const q = buscaTexto.trim().toLowerCase();
+    const q = normalizarBusca(buscaTexto);
     return agendamentosBrutos.filter((a) => {
       if (statusFiltro && a.status !== statusFiltro) return false;
       if (q) {
-        const alvo = `${a.paciente_nome || ""} ${a.paciente_cpf || ""} ${a.paciente_cns || ""} ${a.procedimento_codigo || ""} ${a.procedimento_nome || ""} ${a.medico_nome || ""}`.toLowerCase();
-        if (!alvo.includes(q)) return false;
+        if (
+          !normalizarBusca(
+            `${a.paciente_nome || ""} ${a.paciente_cpf || ""} ${a.paciente_cns || ""} ${a.procedimento_codigo || ""} ${a.procedimento_nome || ""} ${a.medico_nome || ""}`
+          ).includes(q)
+        ) {
+          return false;
+        }
       }
       return true;
     });

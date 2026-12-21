@@ -33,6 +33,7 @@ import {
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { incluiBusca, normalizarBusca } from "../../utils/busca";
 import AuditoriaLaudos from "./AuditoriaLaudos";
 
 const STATUS = ["pendente_conferencia", "aprovado", "divergente", "aguardando_autorizacao_sec"];
@@ -415,13 +416,12 @@ export default function AuditLab() {
 
   const pedidosAjusteFiltrados = pedidosAjuste.filter((p) => {
     if (!buscaAjuste.trim()) return true;
-    const q = buscaAjuste.toLowerCase();
     return (
-      (p.paciente_nome && p.paciente_nome.toLowerCase().includes(q)) ||
-      (p.laboratorio_nome && p.laboratorio_nome.toLowerCase().includes(q)) ||
-      String(p.solicitacao_id).includes(q) ||
-      (p.justificativa && p.justificativa.toLowerCase().includes(q)) ||
-      (p.tipo_ajuste && p.tipo_ajuste.toLowerCase().includes(q))
+      incluiBusca(p.paciente_nome, buscaAjuste) ||
+      incluiBusca(p.laboratorio_nome, buscaAjuste) ||
+      String(p.solicitacao_id).includes(buscaAjuste.trim()) ||
+      incluiBusca(p.justificativa, buscaAjuste) ||
+      incluiBusca(p.tipo_ajuste, buscaAjuste)
     );
   });
 

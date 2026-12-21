@@ -41,6 +41,7 @@ import BuscaMultiplaMedicos from "./BuscaMultiplaMedicos";
 import BuscaMultipla, { type ItemBuscaMultipla } from "./BuscaMultipla";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { ACOES, MODULOS, concedida, type Acao } from "../permissoes";
+import { normalizarBusca } from "../utils/busca";
 
 export interface PerfisTagsManagerProps {
   onAlterado?: () => void;
@@ -625,14 +626,14 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
 
   // Filtragem local da lista
   const tagsFiltradas = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
+    const termo = normalizarBusca(busca);
     return tags.filter((t) => {
       if (filtroStatus === "ativos" && !t.ativo) return false;
       if (filtroStatus === "inativos" && t.ativo) return false;
       if (filtroOrigem === "sistema" && !t.eh_sistema) return false;
       if (filtroOrigem === "customizadas" && t.eh_sistema) return false;
       if (!termo) return true;
-      const texto = `${t.nome} ${t.descricao || ""} ${t.slug || ""}`.toLowerCase();
+      const texto = normalizarBusca(`${t.nome} ${t.descricao || ""} ${t.slug || ""}`);
       return texto.includes(termo);
     });
   }, [tags, busca, filtroStatus, filtroOrigem]);

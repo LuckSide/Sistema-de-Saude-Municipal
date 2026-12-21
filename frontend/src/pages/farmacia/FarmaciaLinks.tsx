@@ -27,6 +27,7 @@ import {
   type MedicamentoOut,
 } from "../../services/api";
 import { Button, Card, Input, Label } from "../../components/ui/primitives";
+import { normalizarBusca } from "../../utils/busca";
 
 const CATEGORIAS_PADRAO = [
   "Básico / Atenção Primária",
@@ -187,12 +188,8 @@ export default function FarmaciaLinks() {
   // Filtro de remédios para o modal
   const medsFiltradosModal = todosMedicamentos.filter((m) => {
     if (!termoBuscaMed.trim()) return true;
-    const t = termoBuscaMed.toLowerCase();
-    return (
-      m.nome.toLowerCase().includes(t) ||
-      (m.principio_ativo || "").toLowerCase().includes(t) ||
-      m.codigo.toLowerCase().includes(t)
-    );
+    const t = normalizarBusca(termoBuscaMed);
+    return normalizarBusca(`${m.nome} ${m.principio_ativo || ""} ${m.codigo}`).includes(t);
   });
 
   return (

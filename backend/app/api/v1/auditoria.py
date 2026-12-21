@@ -13,6 +13,7 @@ from app.core.pagination import paginar
 from app.models.audit import AuditLog
 from app.models.tfd import ExameFila, Paciente, Viagem, ViagemPaciente, PacienteHistorico
 from app.models.user import User
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_perm
 
 router = APIRouter()
@@ -75,7 +76,7 @@ def listar_logs(
     if data_ate:
         q = q.where(AuditLog.timestamp <= datetime.combine(data_ate, time.max))
     if usuario.strip():
-        q = q.where(AuditLog.user_name.ilike(f"%{usuario.strip()}%"))
+        q = q.where(ilike_sem_acento(db, AuditLog.user_name, usuario.strip()))
     if acao.strip():
         q = q.where(AuditLog.action == acao.strip().upper())
     if entidade.strip():
@@ -333,7 +334,7 @@ def _filtros_logs(db, data_de, data_ate, usuario, acao, entidade):
     if data_ate:
         q = q.where(AuditLog.timestamp <= datetime.combine(data_ate, time.max))
     if (usuario or "").strip():
-        q = q.where(AuditLog.user_name.ilike(f"%{usuario.strip()}%"))
+        q = q.where(ilike_sem_acento(db, AuditLog.user_name, usuario.strip()))
     if (acao or "").strip():
         q = q.where(AuditLog.action == acao.strip().upper())
     if (entidade or "").strip():

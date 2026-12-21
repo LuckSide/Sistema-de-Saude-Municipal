@@ -48,6 +48,7 @@ import {
 } from "../services/api";
 import { Badge, Button, Card, Input, Label, Select } from "../components/ui/primitives";
 import MonthPicker from "../components/MonthPicker";
+import { incluiBusca, normalizarBusca } from "../utils/busca";
 
 export default function FaturamentoBpa() {
   const mesAtual = useMemo(() => {
@@ -227,14 +228,13 @@ export default function FaturamentoBpa() {
     }
 
     if (!termoBusca.trim()) return base;
-    const termo = termoBusca.toLowerCase();
     return base.filter(
       (it) =>
-        it.procedimento.toLowerCase().includes(termo) ||
-        it.descricao.toLowerCase().includes(termo) ||
-        (it.paciente_nome && it.paciente_nome.toLowerCase().includes(termo)) ||
-        (it.paciente_cpf && it.paciente_cpf.includes(termo)) ||
-        it.origem.toLowerCase().includes(termo)
+        incluiBusca(it.procedimento, termoBusca) ||
+        incluiBusca(it.descricao, termoBusca) ||
+        incluiBusca(it.paciente_nome, termoBusca) ||
+        incluiBusca(it.paciente_cpf, termoBusca) ||
+        incluiBusca(it.origem, termoBusca)
     );
   }, [resumo, abaAtiva, termoBusca]);
 
@@ -250,13 +250,12 @@ export default function FaturamentoBpa() {
     }
 
     if (!termoBusca.trim()) return lista;
-    const t = termoBusca.toLowerCase();
     return lista.filter(
       (c) =>
-        c.mensagem.toLowerCase().includes(t) ||
-        c.modulo.toLowerCase().includes(t) ||
-        (c.registro_identificador && c.registro_identificador.toLowerCase().includes(t)) ||
-        (c.sugestao_correcao && c.sugestao_correcao.toLowerCase().includes(t))
+        incluiBusca(c.mensagem, termoBusca) ||
+        incluiBusca(c.modulo, termoBusca) ||
+        incluiBusca(c.registro_identificador, termoBusca) ||
+        incluiBusca(c.sugestao_correcao, termoBusca)
     );
   }, [criticas, filtroTipoCritica, termoBusca]);
 

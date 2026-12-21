@@ -28,6 +28,7 @@ from app.schemas import (
     UserUpdate,
     UsuarioConfigBaseOut,
 )
+from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_perm
 from app.services.users import (
     alternar_ativo_perfil_template,
@@ -198,9 +199,9 @@ def listar(
         like = f"%{termo}%"
         digitos = "".join(c for c in termo if c.isdigit())
         conds = [
-            User.username.ilike(like),
-            User.nome.ilike(like),
-            Paciente.nome.ilike(like),
+            ilike_sem_acento(db, User.username, termo),
+            ilike_sem_acento(db, User.nome, termo),
+            ilike_sem_acento(db, Paciente.nome, termo),
             Paciente.cpf.ilike(like),
             Paciente.cns.ilike(like),
         ]
