@@ -272,6 +272,7 @@ export default function FilaExames() {
   const [qDebounce, setQDebounce] = useState(() => sp.get("q") || "");
   const qBuscaMontadaRef = useRef(true);
   const carregarSeqRef = useRef(0);
+  const carregarAbortRef = useRef<AbortController | null>(null);
   const [prio, setPrio] = useState("");
   const [tipoFila, setTipoFila] = useState("");
   const [proc, setProc] = useState("");
@@ -673,10 +674,15 @@ export default function FilaExames() {
       limit: limitAtual,
     };
     const seq = ++carregarSeqRef.current;
+    // Cancela a listagem anterior: libera a conexão em vez de deixá-la
+    // pendurada (ex.: requisição congelada com a aba em segundo plano).
+    carregarAbortRef.current?.abort();
+    const controller = new AbortController();
+    carregarAbortRef.current = controller;
     setCarregando(true);
     setErro("");
     try {
-      const r = await tfdExames(params);
+      const r = await tfdExames(params, controller.signal);
       // Resposta de uma busca superada pela digitação não pode sobrescrever a atual.
       if (seq !== carregarSeqRef.current) return;
       setLista(pagData<Exame>(r));
@@ -694,6 +700,21 @@ export default function FilaExames() {
       if (seq === carregarSeqRef.current) setCarregando(false);
     }
   }
+
+  // Ao voltar para esta aba, se houver uma listagem pendurada (requisição
+  // congelada com a aba em segundo plano), cancela e recarrega em vez de
+  // deixar a tela em "Carregando..." até o usuário recarregar a página.
+  useEffect(() => {
+    if (!carregando) return;
+    function aoVoltarParaAba() {
+      if (document.visibilityState === "visible") void carregar(page);
+    }
+    document.addEventListener("visibilitychange", aoVoltarParaAba);
+    return () => document.removeEventListener("visibilitychange", aoVoltarParaAba);
+    // carregar é recriada a cada render; o efeito só precisa re-registrar
+    // quando o estado de carregamento/página muda.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carregando, page]);
 
   async function carregarOpcoes(st = filtro, tf = tipoFila, cboSel = filtroCbo) {
     try {

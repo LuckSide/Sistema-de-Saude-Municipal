@@ -1,9 +1,13 @@
 import axios from "axios";
+import { API_TIMEOUT_MS, timeoutParaRequisicao } from "../utils/apiTimeout";
+
+export { API_TIMEOUT_MS };
 
 const api = axios.create({
   // Mesmo-origin por padrão: dev usa proxy do Vite (/api → localhost:8000),
   // prod usa proxy do nginx (/api → backend). Evita CSP connect-src e localhost absoluto.
   baseURL: import.meta.env.VITE_API_URL ?? "",
+  timeout: API_TIMEOUT_MS,
 });
 
 // Token também em memória: se o localStorage for limpo no meio da sessão
@@ -23,6 +27,7 @@ export function definirTokenMemoria(token: string | null): void {
 }
 
 api.interceptors.request.use((config) => {
+  config.timeout = timeoutParaRequisicao(config.data, config.timeout);
   const token = tokenMemoria ?? localStorage.getItem("guape:token");
   if (token) {
     tokenMemoria = token;
@@ -1940,10 +1945,10 @@ export type SigtapCidItem = {
 export const tfdBuscarCids = (q: string) =>
   api.get<SigtapCidItem[]>("/api/tfd/cids", { params: { q } }).then((r) => r.data);
 
-export const tfdExames = (statusOrParams?: string | FilaExamesParams) => {
+export const tfdExames = (statusOrParams?: string | FilaExamesParams, signal?: AbortSignal) => {
   const params =
     typeof statusOrParams === "string" ? { status: statusOrParams || undefined } : statusOrParams;
-  return api.get<Pagina<Exame> | Exame[]>("/api/tfd/exames", { params }).then((r) => r.data);
+  return api.get<Pagina<Exame> | Exame[]>("/api/tfd/exames", { params, signal }).then((r) => r.data);
 };
 export const tfdExameDetalhe = (id: number) =>
   api.get<Exame>(`/api/tfd/exames/${id}`).then((r) => r.data);

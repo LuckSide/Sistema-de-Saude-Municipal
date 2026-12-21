@@ -1,6 +1,13 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 import { useConfirm } from "../components/ConfirmDialog";
 
+/** Trava de scroll do body compartilhada entre todas as instâncias do hook.
+ * Sem contador, fechar um modal restaurava o `overflow` capturado por outro
+ * modal aberto por último ("hidden"), deixando a página sem rolar até o
+ * reload — sintoma de "travado" relatado ao voltar para a aba. */
+let travasScrollAtivas = 0;
+let overflowAnteriorGlobal: string | null = null;
+
 export interface UseBackdropCloseOptions {
   onClose?: () => void;
   modalAberto?: boolean;
@@ -90,13 +97,20 @@ export function useBackdropClose(
   useEffect(() => {
     if (!modalAberto) return;
     const body = document.body;
-    const scrollAnterior = body.style.overflow;
-    body.classList.add("modal-aberto");
-    body.style.overflow = "hidden";
+    if (travasScrollAtivas === 0) {
+      overflowAnteriorGlobal = body.style.overflow;
+      body.classList.add("modal-aberto");
+      body.style.overflow = "hidden";
+    }
+    travasScrollAtivas += 1;
 
     return () => {
-      body.classList.remove("modal-aberto");
-      body.style.overflow = scrollAnterior;
+      travasScrollAtivas = Math.max(0, travasScrollAtivas - 1);
+      if (travasScrollAtivas === 0) {
+        body.classList.remove("modal-aberto");
+        body.style.overflow = overflowAnteriorGlobal ?? "";
+        overflowAnteriorGlobal = null;
+      }
     };
   }, [modalAberto]);
 
