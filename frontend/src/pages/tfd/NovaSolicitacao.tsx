@@ -614,7 +614,7 @@ export default function NovaSolicitacao() {
     setSalvandoLote(true);
     setErro("");
     try {
-      const nomeProcAtual = procTexto.trim() || procedimentoSel?.exame || "";
+      const nomeProcAtual = (procTexto.trim() || procedimentoSel?.exame || "").replace(/^(\d{4,10}\s*[·.\/-]\s*)+/, "");
       const podeAgendarEfetivo = agendamentoDiretoLote && podeAgendarDireto;
       const res = await tfdCriarExamesLote({
         tipo_fila: tipoServico,
@@ -1342,7 +1342,7 @@ export default function NovaSolicitacao() {
           paciente_id: pacienteSelecionado!.id,
           paciente_nome: pacienteSelecionado!.nome,
           tipo_fila: proc.tipo_fila || tipoServico,
-          exame: proc.codigo ? `${proc.codigo} · ${proc.nome}` : proc.nome,
+          exame: proc.codigo ? `${proc.codigo} · ${proc.nome.replace(/^(\d{4,10}\s*[·.\/-]\s*)+/, "")}` : proc.nome,
           codigo_procedimento: proc.codigo || undefined,
           especialidade: proc.especialidade || especialidade.trim() || undefined,
           nome_especialidade: proc.especialidade || especialidade.trim() || undefined,

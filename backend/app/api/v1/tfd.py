@@ -2842,18 +2842,44 @@ def _resolver_fila_id(
     return None, nome
 
 
-def _exame_sem_prefixo_duplicado(exame: str | None, codigo_procedimento: str | None) -> str:
-    """Colapsa prefixo duplicado do código no texto do exame.
+def _nome_limpo_exame(exame: str | None, codigo_procedimento: str | None = None) -> str:
+    """Nome do exame sem nenhum prefixo de código no início.
 
-    Ex.: "0205020046 · 0205020046 - ULTRASSONOGRAFIA..." ->
-    "0205020046 - ULTRASSONOGRAFIA..."."""
+    Remove repetidamente trechos "<código 4-10 dígitos><separador>" do início
+    (ex.: "0209010029 · 0209010029 - 0209010029 - COLONOSCOPIA..." ->
+    "COLONOSCOPIA..."). Quando ``codigo_procedimento`` é informado, só remove
+    prefixos iguais a ele; sem código, remove qualquer código numérico.
+    """
     txt = (exame or "").strip()
     cod = (codigo_procedimento or "").strip()
-    if txt and cod:
-        m = _re.match(rf"^{_re.escape(cod)}\s*[·\-\u2013]\s*{_re.escape(cod)}\s*[-\u2013·]\s*(.+)$", txt)
-        if m:
-            return f"{cod} - {m.group(1).strip()}"
+    while txt:
+        m = _re.match(r"^(\d{4,10})(?:\s*[·.\-/])+\s*", txt)
+        if not m:
+            break
+        if cod and m.group(1) != cod:
+            break
+        resto = txt[m.end():].strip()
+        if not resto:
+            break
+        txt = resto
     return txt
+
+
+def _exame_sem_prefixo_duplicado(exame: str | None, codigo_procedimento: str | None) -> str:
+    """Colapsa prefixos repetidos do código no texto do exame.
+
+    Ex.: "0205020046 · 0205020046 - ULTRASSONOGRAFIA..." ->
+    "0205020046 - ULTRASSONOGRAFIA...". Vale também para prefixo único com
+    separador "·" (forma gravada pelo lançamento em lote), canonicalizando
+    para "{codigo} - {nome}" — a mesma forma da maioria das linhas, para o
+    procedimento não aparecer duplicado nos filtros da fila.
+    """
+    txt = (exame or "").strip()
+    cod = (codigo_procedimento or "").strip()
+    limpo = _nome_limpo_exame(txt, cod)
+    if cod and limpo != txt:
+        return f"{cod} - {limpo}"
+    return limpo if limpo != txt and not cod else txt
 
 
 def _grupo_procedimento(e: ExameFila) -> str:
@@ -4285,7 +4311,7 @@ def filtros_opcoes(
     # Especialidades CBO e lista distinta de CBOs (filtrados por tipo_fila e opcionalmente por cbo)
     esps_map: dict[str, dict] = {}
     cbos_map: dict[str, dict] = {}
-    procs_counts: dict[tuple[str, str], int] = {}
+    procs_counts: dict[tuple[str, str], list] = {}
     todos_itens = db.exec(select(ExameFila).where(*base_procs_esps)).all()
     for e in todos_itens:
         chave, rot = _identificar_grupo_especialidade(e)
@@ -4312,15 +4338,20 @@ def filtros_opcoes(
                 esps_map[rot] = {"val": rot, "rot": rot, "total": 0}
             esps_map[rot]["total"] += 1
 
-        k_proc = (e.codigo_procedimento or "", e.exame or "")
-        procs_counts[k_proc] = procs_counts.get(k_proc, 0) + 1
+        # Agrupa pelo nome limpo (sem prefixo(s) de código): linhas legadas
+        # com o código repetido no texto ("0209010029 · 0209010029 - ...")
+        # são o mesmo procedimento da forma canônica ("0209010029 - ...").
+        nome_proc_limpo = _nome_limpo_exame(e.exame, e.codigo_procedimento) or (e.exame or "").strip()
+        k_proc = (e.codigo_procedimento or "", _remover_acentos(nome_proc_limpo).upper())
+        if k_proc not in procs_counts:
+            procs_counts[k_proc] = [nome_proc_limpo, 0]
+        procs_counts[k_proc][1] += 1
 
     # Procedimentos filtrados
     procs: list[OpcaoFiltro] = []
-    for (cod, exame), n in sorted(procs_counts.items(), key=lambda x: x[1], reverse=True)[:500]:
-        nome_limpo = (exame or "").strip()
-        m = _re.match(r"^[0-9.\-]{4,}\s*-\s*(.+)$", nome_limpo)
-        nome_curto = (m.group(1) if m else nome_limpo).strip() or nome_limpo
+    for (cod, _chave_nome), (nome_curto, n) in sorted(
+        procs_counts.items(), key=lambda x: x[1][1], reverse=True
+    )[:500]:
         value = nome_curto or (cod or "")
         label = f"{nome_curto} ({n})" if nome_curto else f"{cod} ({n})"
         if value:
@@ -5834,6 +5865,7 @@ def atualizar_exame(
         setattr(obj, k, v)
     if not str(obj.tipo_fila or "").strip():
         obj.tipo_fila = "ELETIVO"
+    obj.exame = _exame_sem_prefixo_duplicado(obj.exame, obj.codigo_procedimento)
 
     # Trava por categoria profissional: enfermagem não edita/agenda ultrassom obstétrico/morfológico.
     from app.services.restricoes_profissionais import validar_lancamento_tfd_por_cbo

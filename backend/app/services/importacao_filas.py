@@ -1433,6 +1433,12 @@ def processar_linhas(
         if " - " in nome_esp:
             nome_esp = nome_esp.split(" - ", 1)[1].strip()
         nome_esp = nome_esp[:120]
+        # Nome vindo de origens diversas pode já trazer o código como prefixo
+        # ("0209010029 - COLONOSCOPIA"); remover todos antes de compor evita
+        # texto duplicado ("0209010029 - 0209010029 - ...").
+        import re as _re_imp
+
+        nproc = _re_imp.sub(r"^(\d{4,10}\s*[·.\-/]\s*)+", "", nproc).strip() or nproc
         exame = (f"{cod} - {nproc}" if cod and nproc else (nproc or tipo or "EXAME"))[:120]
         data_ped = parse_data(r.get("data_pedido") or "") or date.today()
 

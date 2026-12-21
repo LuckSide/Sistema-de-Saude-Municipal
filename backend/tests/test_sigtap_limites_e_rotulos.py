@@ -305,3 +305,22 @@ def test_listar_sigtap_nao_falha_com_complexidade_vazia_ou_legada(session: Sessi
     res_ext = listar_sigtap(q="0206010010", db=session, _=admin)
     assert res_ext["total"] == 1
     assert res_ext["data"][0].complexidade == "AC"
+
+
+def test_exame_sem_prefixo_duplicado_colapsa_repeticoes():
+    """Mesmo procedimento não pode aparecer duplicado nos filtros da fila.
+
+    Regressão (produção, colonoscopia): variantes "cod - NOME",
+    "cod · cod - NOME" e "cod · cod - cod - NOME" são o mesmo exame.
+    """
+    from app.api.v1.tfd import _exame_sem_prefixo_duplicado, _nome_limpo_exame
+
+    cod = "0209010029"
+    canonico = "0209010029 - COLONOSCOPIA (COLOSCOPIA)"
+    assert _exame_sem_prefixo_duplicado(canonico, cod) == canonico
+    assert _exame_sem_prefixo_duplicado(f"{cod} · {canonico}", cod) == canonico
+    assert _exame_sem_prefixo_duplicado(f"{cod} · {cod} - {canonico}", cod) == canonico
+    assert _exame_sem_prefixo_duplicado("COLONOSCOPIA (COLOSCOPIA)", cod) == "COLONOSCOPIA (COLOSCOPIA)"
+    assert _nome_limpo_exame(f"{cod} · {cod} - {canonico}", cod) == "COLONOSCOPIA (COLOSCOPIA)"
+    # Código divergente do prefixo não é removido.
+    assert _exame_sem_prefixo_duplicado("9999999999 - OUTRO", cod) == "9999999999 - OUTRO"
