@@ -33,6 +33,25 @@ from app.services.lab_vagas_fila_service import (
 
 LABS_PADRAO = ["Municipal", "Santa Casa", "Terceirizado"]
 
+# Limite físico da coluna lab_solic_mestre.observacao_laboratorio (VARCHAR(500)
+# no Postgres). Anexar sem teto fazia o commit falhar com "value too long"
+# (HTTP 500 genérico) em pedidos antigos com histórico extenso — ex.: #148749
+# ao reconferir o laudo. O SQLite dos testes não impõe o limite, o Postgres impõe.
+OBSERVACAO_LABORATORIO_LIMITE = 500
+
+
+def anexar_observacao_laboratorio(mestre: SolicitacaoMestre, novo: str) -> None:
+    """Anexa um registro ao histórico do pedido respeitando o limite da coluna.
+
+    Ao exceder o limite, preserva o trecho mais recente (onde ficam os
+    registros novos) em vez do início do histórico.
+    """
+    atual = getattr(mestre, "observacao_laboratorio", "") or ""
+    combinado = f"{atual} | {novo}" if atual else novo
+    if len(combinado) > OBSERVACAO_LABORATORIO_LIMITE:
+        combinado = combinado[-OBSERVACAO_LABORATORIO_LIMITE:].lstrip(" |")
+    mestre.observacao_laboratorio = combinado
+
 
 def seed_laboratorios(db: Session) -> int:
     total = db.exec(select(func.count(Laboratorio.id))).one() or 0
@@ -1811,9 +1830,7 @@ def pedir_ajuste_laboratorio(
         m.status_auditoria = "aguardando_autorizacao_sec"
         obs = f"[Pedido de Ajuste]: {justificativa}"
 
-    m.observacao_laboratorio = (
-        f"{m.observacao_laboratorio} | {obs}" if m.observacao_laboratorio else obs
-    )
+    anexar_observacao_laboratorio(m, obs)
     db.add(m)
     db.commit()
     db.refresh(ajuste)
@@ -1923,9 +1940,7 @@ def analisar_pedido_ajuste(
     if m:
         rotulo = "Ajuste Aprovado" if aprovado else "Ajuste Rejeitado"
         obs = f"[{rotulo}]: {resposta}"
-        m.observacao_laboratorio = (
-            f"{m.observacao_laboratorio} | {obs}" if m.observacao_laboratorio else obs
-        )
+        anexar_observacao_laboratorio(m, obs)
         if aprovado:
             m.status_auditoria = "aprovado"
         else:
@@ -2072,10 +2087,7 @@ def remover_item_solicitacao(
         f"[Exame {proc_desc} removido por {usuario_nome} em {ts}. "
         f"Justificativa: {justificativa.strip()}]"
     )
-    if mestre.observacao_laboratorio:
-        mestre.observacao_laboratorio = f"{mestre.observacao_laboratorio} | {obs_registro}"
-    else:
-        mestre.observacao_laboratorio = obs_registro
+    anexar_observacao_laboratorio(mestre, obs_registro)
 
     # Exclui o item para não ser faturado nem cobrado na leitura do laudo
     db.delete(item)
@@ -2242,10 +2254,7 @@ def editar_pedido_exames(
 
     ts = datetime.now().strftime("%d/%m/%Y %H:%M")
     obs_registro = f"[Pedido editado por {usuario_nome} em {ts}: {len(itens_novos)} exames]"
-    if mestre.observacao_laboratorio:
-        mestre.observacao_laboratorio = f"{mestre.observacao_laboratorio} | {obs_registro}"
-    else:
-        mestre.observacao_laboratorio = obs_registro
+    anexar_observacao_laboratorio(mestre, obs_registro)
 
     db.add(mestre)
     if not commit:

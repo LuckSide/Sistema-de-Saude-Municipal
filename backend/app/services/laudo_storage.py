@@ -208,7 +208,7 @@ def vincular_laudo_prontuario(
         origem="laboratorio_laudo",
         exames_baixados_qtd=1,
         exames_baixados_ids=cod_solic,
-        registrado_por=usuario_nome or "Sistema de Conferência Laboratorial",
+        registrado_por=(usuario_nome or "Sistema de Conferência Laboratorial")[:120],
         registrado_em=agora,
     )
     db.add(evento_historico)

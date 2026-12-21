@@ -970,3 +970,78 @@ def test_reconferir_laudo_libera_pedido_quando_conferencia_fica_limpa(
     db_session.refresh(mestre)
     assert mestre.status == "realizado"
     assert mestre.status_auditoria == "conferido_aprovado"
+
+
+def test_reconferir_laudo_com_observacao_no_limite_da_coluna(
+    db_session, monkeypatch, tmp_path
+):
+    """Pedido com observacao_laboratorio perto de VARCHAR(500) não pode dar 500.
+
+    Regressão do caso real #148749: o append da reconferência estourava o
+    tamanho da coluna no Postgres (commit falhava -> erro interno genérico).
+    """
+    from app.api.v1.lab_fase6 import reconferir_laudo_armazenado
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    hemograma = next(p for p in procs if "HEMOGRAMA" in p.descricao)
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[hemograma.id],
+        agendado_por="regulacao",
+        justificativa="Pedido antigo com historico extenso de ajustes",
+    )
+    # Histórico acumulado de ajustes/edições deixa a observação perto do limite.
+    mestre.observacao_laboratorio = "[Historico] " + ("ajuste anterior registrado; " * 16)
+    assert len(mestre.observacao_laboratorio) <= 500
+    db_session.add(mestre)
+    db_session.commit()
+    db_session.refresh(mestre)
+
+    pasta = tmp_path / "2026-12"
+    pasta.mkdir(parents=True)
+    caminho = pasta / "laudo_SL_999999_abcdef123456.pdf"
+    caminho.write_bytes(_pdf_minimo("HEMOGRAMA COMPLETO - RESULTADO"))
+    arquivo = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema=caminho.name,
+        caminho_storage=str(caminho),
+        sha256_hash="f" * 64,
+        tamanho_bytes=caminho.stat().st_size,
+    )
+    db_session.add(arquivo)
+    db_session.commit()
+    db_session.refresh(arquivo)
+    mestre.laudo_arquivo_id = arquivo.id
+    db_session.add(mestre)
+    db_session.commit()
+
+    class UsuarioAuditor:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Auditor da Secretaria"
+        telas = "lab,lab_auditoria_laudos"
+
+    tamanho_antes = len(mestre.observacao_laboratorio)
+    resposta = reconferir_laudo_armazenado(
+        mid=mestre.id, db=db_session, user=UsuarioAuditor()
+    )
+
+    assert resposta["ok"] is True
+    db_session.refresh(mestre)
+    # Nunca acima do limite da coluna; o registro da reconferência é o mais
+    # recente e precisa ser preservado no texto.
+    assert len(mestre.observacao_laboratorio) <= 500
+    assert len(mestre.observacao_laboratorio) <= tamanho_antes + 120
+    assert "[Laudo reconferido" in mestre.observacao_laboratorio

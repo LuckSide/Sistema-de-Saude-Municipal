@@ -101,6 +101,7 @@ from app.services.laudo_storage import (
 )
 from app.services.lab_fase6 import (
     agendar_lote_fila,
+    anexar_observacao_laboratorio,
     analisar_pedido_ajuste,
     auditar_mestre,
     consolidar_bpa_laboratorial,
@@ -2738,7 +2739,7 @@ def dar_baixa_pedidos_inelegiveis_psf(
         ).all()
         for sm in solics:
             sm.status = "cancelado"
-            sm.observacao_laboratorio = f"{sm.observacao_laboratorio or ''} | {motivo_txt}".strip(" | ")[:500]
+            anexar_observacao_laboratorio(sm, motivo_txt)
             db.add(sm)
 
         pacs_afetados.setdefault(pac.id, []).append(f_obj)
@@ -2835,11 +2836,7 @@ def _cancelar_solicitacoes_vinculadas_fila(
         m_ref = db.get(SolicitacaoMestre, m.id)
         if m_ref:
             obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
-            m_ref.observacao_laboratorio = (
-                f"{m_ref.observacao_laboratorio} | {obs_extra}"
-                if m_ref.observacao_laboratorio
-                else obs_extra
-            )[:500]
+            anexar_observacao_laboratorio(m_ref, obs_extra)
             db.add(m_ref)
         cancelados.append(int(m.id))
     return cancelados
@@ -3305,11 +3302,7 @@ def cancelar_solicitacao(
         m_ref = db.get(SolicitacaoMestre, mid)
         if m_ref:
             obs_extra = f"[Cancelado por {usuario_nome}: {motivo_limpo}]"
-            m_ref.observacao_laboratorio = (
-                f"{m_ref.observacao_laboratorio} | {obs_extra}"
-                if m_ref.observacao_laboratorio
-                else obs_extra
-            )[:500]
+            anexar_observacao_laboratorio(m_ref, obs_extra)
             db.add(m_ref)
         db.add(AuditLog(
             user_id=user.id,
@@ -3423,7 +3416,7 @@ def transferir_agendamento(
     if data.motivo:
         usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
         obs_extra = f"[Transferido para {data.nova_data.strftime('%d/%m/%Y')} por {usuario_nome}: {data.motivo.strip()}]"
-        mestre.observacao_laboratorio = f"{mestre.observacao_laboratorio} | {obs_extra}" if mestre.observacao_laboratorio else obs_extra
+        anexar_observacao_laboratorio(mestre, obs_extra)
 
     db.add(mestre)
     db.commit()
@@ -3531,7 +3524,7 @@ def alterar_status_agendamento(
     if data.motivo:
         usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
         obs_extra = f"[Status alterado para {data.status} por {usuario_nome}: {data.motivo.strip()}]"
-        mestre.observacao_laboratorio = f"{mestre.observacao_laboratorio} | {obs_extra}" if mestre.observacao_laboratorio else obs_extra
+        anexar_observacao_laboratorio(mestre, obs_extra)
 
     db.add(mestre)
     db.commit()
@@ -4095,7 +4088,7 @@ async def upload_e_conferir_laudo(
         solicitacao_id=mid,
         arquivo_id=arquivo_db.id or 0,
         match_paciente_ok=res_conf["match_paciente_ok"],
-        paciente_criterio_match=res_conf["paciente_criterio_match"],
+        paciente_criterio_match=(res_conf["paciente_criterio_match"] or "")[:200],
         dados_paciente_encontrados_json=json.dumps(res_conf["dados_paciente_encontrados"], ensure_ascii=False),
         status_conferencia=res_conf["status_conferencia"],
         exames_solicitados_json=json.dumps(res_conf["exames_solicitados_match"], ensure_ascii=False),
@@ -4136,7 +4129,7 @@ async def upload_e_conferir_laudo(
         arquivo_id=arquivo_db.id or 0,
         nome_arquivo=arquivo_db.nome_arquivo_original,
         match_paciente_ok=res_conf["match_paciente_ok"],
-        paciente_criterio_match=res_conf["paciente_criterio_match"],
+        paciente_criterio_match=(res_conf["paciente_criterio_match"] or "")[:200],
         dados_paciente_encontrados=res_conf["dados_paciente_encontrados"],
         status_conferencia=res_conf["status_conferencia"],
         exames_solicitados=exames_match_out,
@@ -4477,7 +4470,7 @@ def reconferir_laudo_armazenado(
         solicitacao_id=mid,
         arquivo_id=arq.id or 0,
         match_paciente_ok=res_conf["match_paciente_ok"],
-        paciente_criterio_match=res_conf["paciente_criterio_match"],
+        paciente_criterio_match=(res_conf["paciente_criterio_match"] or "")[:200],
         dados_paciente_encontrados_json=json.dumps(
             res_conf["dados_paciente_encontrados"], ensure_ascii=False
         ),
@@ -4502,9 +4495,7 @@ def reconferir_laudo_armazenado(
         f"[Laudo reconferido por {usuario_nome} em {ts}: "
         f"{res_conf['total_encontrados']}/{res_conf['total_solicitados']} exames conferidos]"
     )
-    m.observacao_laboratorio = (
-        f"{m.observacao_laboratorio} | {obs}" if m.observacao_laboratorio else obs
-    )
+    anexar_observacao_laboratorio(m, obs)
     db.add(m)
     db.commit()
     db.refresh(conf_db)
