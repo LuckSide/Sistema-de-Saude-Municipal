@@ -4563,6 +4563,7 @@ def reconferir_laudo_armazenado(
         "finalizado": finalizado,
         "novo_status": m.status,
         "match_paciente_ok": res_conf["match_paciente_ok"],
+        "paciente_criterio_match": res_conf["paciente_criterio_match"],
         "status_conferencia": res_conf["status_conferencia"],
         "exames_encontrados": res_conf["exames_encontrados"],
         "exames_faltantes": res_conf["exames_faltantes"],

@@ -4354,6 +4354,7 @@ export type LabReconferencia = {
   finalizado: boolean;
   novo_status: string;
   match_paciente_ok: boolean;
+  paciente_criterio_match?: string;
   status_conferencia: string;
   exames_encontrados: string[];
   exames_faltantes: string[];

@@ -15,6 +15,7 @@ import re
 import subprocess
 import unicodedata
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
@@ -199,9 +200,50 @@ def normalizar_texto(texto: str) -> str:
 # 2. MATCH DO PACIENTE (CPF, CNS, NOME)
 # ==============================================================================
 
+_RE_CPF_CITADO = re.compile(
+    r"CPF[^\d\n]{0,60}(\d{3}\.?\d{3}\.?\d{3}-?\d{2})", re.IGNORECASE
+)
+
+
+def _cpfs_citados_no_texto(texto_pdf: str) -> set[str]:
+    """CPFs de 11 dígitos impressos no laudo (campo CPF preenchido)."""
+    achados: set[str] = set()
+    for m in _RE_CPF_CITADO.finditer(texto_pdf or ""):
+        digitos = re.sub(r"\D", "", m.group(1))
+        if len(digitos) == 11:
+            achados.add(digitos)
+    return achados
+
+
+def _fmt_cpf(cpf_digitos: str) -> str:
+    return f"{cpf_digitos[:3]}.{cpf_digitos[3:6]}.{cpf_digitos[6:9]}-{cpf_digitos[9:]}"
+
+
+def _melhor_token_similar(token: str, tokens_texto: set[str]) -> tuple[float, str]:
+    """Maior semelhança (0..1) do token do paciente com alguma palavra do laudo."""
+    melhor = 0.0
+    melhor_alvo = ""
+    for candidato in tokens_texto:
+        if abs(len(candidato) - len(token)) > 2:
+            continue
+        nota = SequenceMatcher(None, token, candidato).ratio()
+        if nota > melhor:
+            melhor = nota
+            melhor_alvo = candidato
+    return melhor, melhor_alvo
+
+
 def verificar_match_paciente(texto_pdf: str, paciente: Paciente) -> tuple[bool, str, dict[str, Any]]:
     """Verifica se o laudo pertence ao paciente informado por CPF, CNS ou Nome Completo.
-    
+
+    Regras de bloqueio e aviso:
+    - CPF/CNS iguais ao cadastro confirmam a identidade;
+    - CPF preenchido no laudo diferente do cadastrado bloqueia sempre;
+    - nome exato ou maioria dos tokens exatos confirma a identidade;
+    - se o laudo NÃO traz CPF e o nome tem apenas pequena divergência de
+      grafia (ex.: ROSANIA × ROSANEA), aceita com AVISO sem bloquear;
+    - nome diferente sem CPF no laudo continua bloqueando.
+
     Retorna:
     - match_ok (bool): True se confirmado pertencer ao paciente.
     - criterio (str): Explicação do critério que validou o match.
@@ -214,12 +256,17 @@ def verificar_match_paciente(texto_pdf: str, paciente: Paciente) -> tuple[bool, 
         "cpf_encontrado": False,
         "cns_encontrado": False,
         "nome_score": 0.0,
+        "cpf_citado_no_laudo": False,
     }
+
+    cpfs_citados = _cpfs_citados_no_texto(texto_pdf)
+    dados_encontrados["cpf_citado_no_laudo"] = bool(cpfs_citados)
 
     # 1. Match de CPF
     cpf_limpo = re.sub(r"\D", "", paciente.cpf or "")
+    cpf_fmt = ""
     if len(cpf_limpo) == 11:
-        cpf_fmt = f"{cpf_limpo[:3]}.{cpf_limpo[3:6]}.{cpf_limpo[6:9]}-{cpf_limpo[9:]}"
+        cpf_fmt = _fmt_cpf(cpf_limpo)
         cpf_semi = f"{cpf_limpo[:3]}{cpf_limpo[3:6]}{cpf_limpo[6:9]}-{cpf_limpo[9:]}"
         if (
             cpf_limpo in somente_numeros_pdf
@@ -230,6 +277,18 @@ def verificar_match_paciente(texto_pdf: str, paciente: Paciente) -> tuple[bool, 
             dados_encontrados["cpf_encontrado"] = True
             dados_encontrados["cpf_valor"] = cpf_fmt
             return True, f"Identificação biométrica/cadastral confirmada via CPF ({cpf_fmt})", dados_encontrados
+
+        # CPF preenchido no laudo que não é o do paciente: bloqueia a conferência.
+        outros_cpfs = sorted(cpfs_citados - {cpf_limpo})
+        if outros_cpfs:
+            outro_fmt = _fmt_cpf(outros_cpfs[0])
+            dados_encontrados["cpf_divergente_no_laudo"] = outro_fmt
+            return (
+                False,
+                f"CPF do laudo ({outro_fmt}) diverge do CPF cadastrado ({cpf_fmt}); "
+                "laudo bloqueado para correção/auditoria.",
+                dados_encontrados,
+            )
 
     # 2. Match de CNS (Cartão SUS - 15 dígitos)
     cns_limpo = re.sub(r"\D", "", paciente.cns or "")
@@ -264,6 +323,43 @@ def verificar_match_paciente(texto_pdf: str, paciente: Paciente) -> tuple[bool, 
                     f"Identificação por tokens nominais confirmada ({primeiro_nome} {ultimo_nome} - {score:.0f}% de correspondência)",
                     dados_encontrados,
                 )
+
+            # Sem CPF no laudo: pequena divergência de grafia no nome é avisada,
+            # sem bloquear o laudo (ex.: cadastro ROSANEA FONSECA × laudo
+            # ROSANIA FONCECA). Com CPF divergente o bloqueio já ocorreu acima.
+            if (
+                len(tokens_paciente) >= 2
+                and not cpfs_citados
+                and not (len(cpf_limpo) == 11 and cpf_limpo in somente_numeros_pdf)
+            ):
+                tokens_texto = {
+                    t for t in re.findall(r"[A-Z]+", texto_norm) if len(t) >= 3
+                }
+                avaliacoes = [
+                    (tok, *_melhor_token_similar(tok, tokens_texto))
+                    for tok in tokens_paciente
+                ]
+                score_fuzzy = (
+                    sum(nota for _, nota, _ in avaliacoes) / len(avaliacoes) * 100.0
+                )
+                dados_encontrados["nome_score_fuzzy"] = round(score_fuzzy, 1)
+                primeiro_ok = avaliacoes[0][1] >= 0.85
+                ultimo_ok = avaliacoes[-1][1] >= 0.85
+                todos_minimos = all(nota >= 0.80 for _, nota, _ in avaliacoes)
+                if primeiro_ok and ultimo_ok and todos_minimos and score_fuzzy >= 85.0:
+                    correspondencia = ", ".join(
+                        tok if alvo == tok else f"{tok}≈{alvo}"
+                        for tok, _, alvo in avaliacoes
+                    )
+                    aviso = (
+                        "CPF não informado no laudo; identificação por semelhança "
+                        f"nominal ({correspondencia} - {score_fuzzy:.0f}% de "
+                        "correspondência). Laudo liberado com aviso."
+                    )
+                    dados_encontrados["cpf_ausente_no_laudo"] = True
+                    dados_encontrados["aviso"] = aviso
+                    dados_encontrados["nome_encontrado"] = correspondencia
+                    return True, f"AVISO: {aviso}", dados_encontrados
 
     return False, "Dados do paciente (CPF, CNS ou Nome) NÃO foram identificados no arquivo enviado", dados_encontrados
 
@@ -1143,9 +1239,13 @@ def executar_conferencia_completa(
 
     if conferencia_limpa:
         status_conf = "aprovado_automatico"
+        aviso_paciente = ""
+        if dados_pac.get("aviso"):
+            aviso_paciente = f" Aviso: {dados_pac['aviso']}"
         mensagem = (
             "Conferência aprovada: paciente e todos os exames solicitados foram "
             "conferidos com sucesso no PDF."
+            + aviso_paciente
             + aviso_adicionais
         )
     elif not match_paciente:

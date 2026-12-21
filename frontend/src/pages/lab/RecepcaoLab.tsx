@@ -1368,21 +1368,28 @@ export default function RecepcaoLab() {
               {dadosConferencia && (
                 <div
                   className={`p-3.5 rounded-xl border ${
-                    dadosConferencia.match_paciente_ok
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-950"
-                      : "bg-red-50 border-red-200 text-red-950"
+                    !dadosConferencia.match_paciente_ok
+                      ? "bg-red-50 border-red-200 text-red-950"
+                      : (dadosConferencia.paciente_criterio_match || "").startsWith("AVISO")
+                      ? "bg-amber-50 border-amber-200 text-amber-950"
+                      : "bg-emerald-50 border-emerald-200 text-emerald-950"
                   }`}
                 >
                   <p className="font-bold flex items-center gap-1.5 text-xs">
-                    {dadosConferencia.match_paciente_ok ? (
-                      <>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                        Identificação do Paciente Confirmada no Laudo
-                      </>
-                    ) : (
+                    {!dadosConferencia.match_paciente_ok ? (
                       <>
                         <AlertTriangle className="h-4 w-4 text-red-600" />
                         Atenção Crítica: Paciente não identificado com certeza no cabeçalho do laudo!
+                      </>
+                    ) : (dadosConferencia.paciente_criterio_match || "").startsWith("AVISO") ? (
+                      <>
+                        <AlertTriangle className="h-4 w-4 text-amber-600" />
+                        Identificação do Paciente com Aviso (não bloqueia)
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        Identificação do Paciente Confirmada no Laudo
                       </>
                     )}
                   </p>

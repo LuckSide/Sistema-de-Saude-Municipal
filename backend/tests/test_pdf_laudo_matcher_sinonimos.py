@@ -420,3 +420,89 @@ def test_creatinina_nao_cumpre_dosagem_de_cpk():
     )
 
     assert resultado["exames_faltantes"] == ["DOSAGEM DE CREATINOFOSFOQUINASE (CPK)"]
+
+
+def test_paciente_sem_cpf_no_laudo_com_grafia_proxima_avisa_sem_bloquear():
+    from app.services.pdf_laudo_matcher import verificar_match_paciente
+
+    paciente = SimpleNamespace(
+        nome="PATRICIA ROSANEA FONSECA", cpf="065.716.336-80", cns=""
+    )
+    texto = (
+        "Paciente : PATRICIA ROSANIA FONCECA    Protocolo: 0099165\n"
+        "Convênio : SISTEMA UNICO DE SAUDE / PARTICULAR   CPF:    Coleta : 02/12/2026\n"
+        "Médico(a): DR TIAGO DE OLIVEIRA PEREIRA           Emissão : 21/12/2026\n"
+        "HEMOGRAMA COMPLETO  Data Coleta: 02/12/2026 às 08:42:36\n"
+        "RESULTADO: normal"
+    )
+
+    ok, criterio, dados = verificar_match_paciente(texto, paciente)
+
+    assert ok is True
+    assert criterio.startswith("AVISO:")
+    assert "CPF não informado no laudo" in criterio
+    assert dados["cpf_ausente_no_laudo"] is True
+    assert dados["cpf_citado_no_laudo"] is False
+    assert dados["nome_score_fuzzy"] >= 85.0
+
+
+def test_conferencia_paciente_sem_cpf_e_grafia_proxima_aprova_com_aviso(monkeypatch):
+    from app.services import pdf_laudo_matcher as matcher
+
+    texto = (
+        "Paciente: PATRICIA ROSANIA FONCECA\n"
+        "CPF:\n"
+        "HEMOGRAMA COMPLETO\nRESULTADO: normal"
+    )
+    monkeypatch.setattr(matcher, "extrair_texto_pdf", lambda _pdf: texto)
+    proc = SimpleNamespace(id=1, descricao="HEMOGRAMA COMPLETO", codigo="")
+    paciente = SimpleNamespace(
+        nome="PATRICIA ROSANEA FONSECA", cpf="065.716.336-80", cns=""
+    )
+
+    resultado = matcher.executar_conferencia_completa(
+        b"%PDF-fake", paciente, [SimpleNamespace(sigtap_id=1)], {1: proc}
+    )
+
+    assert resultado["match_paciente_ok"] is True
+    assert resultado["conferencia_limpa"] is True
+    assert resultado["status_conferencia"] == "aprovado_automatico"
+    assert resultado["paciente_criterio_match"].startswith("AVISO:")
+    assert "Aviso:" in resultado["mensagem"]
+
+
+def test_paciente_com_cpf_divergente_no_laudo_continua_bloqueando():
+    from app.services.pdf_laudo_matcher import verificar_match_paciente
+
+    paciente = SimpleNamespace(
+        nome="KAROLINE LARA SILVA", cpf="095.375.616-58", cns=""
+    )
+    texto = (
+        "Paciente : RAIANY WOSTON CARDOSO\n"
+        "CPF do paciente: 148.120.126-35\n"
+        "Beta HCG - Qualitativo (Soro)\nRESULTADO: Negativo"
+    )
+
+    ok, criterio, dados = verificar_match_paciente(texto, paciente)
+
+    assert ok is False
+    assert "diverge do CPF cadastrado" in criterio
+    assert dados["cpf_divergente_no_laudo"] == "148.120.126-35"
+
+
+def test_paciente_com_nome_diferente_sem_cpf_continua_bloqueando():
+    from app.services.pdf_laudo_matcher import verificar_match_paciente
+
+    paciente = SimpleNamespace(
+        nome="KAROLINE LARA SILVA", cpf="095.375.616-58", cns=""
+    )
+    texto = (
+        "Paciente : RAIANY WOSTON CARDOSO\n"
+        "CPF:\n"
+        "Beta HCG - Qualitativo (Soro)\nRESULTADO: Negativo"
+    )
+
+    ok, criterio, _ = verificar_match_paciente(texto, paciente)
+
+    assert ok is False
+    assert "NÃO foram identificados" in criterio

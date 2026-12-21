@@ -49,7 +49,13 @@ function resumoReconferencia(r: LabReconferencia): string {
   if (r.total_faltantes) partes.push(`${r.total_faltantes} faltante(s)`);
   if (r.total_adicionais) partes.push(`${r.total_adicionais} adicional(is)`);
   if (!r.match_paciente_ok) partes.push("paciente não identificado");
+  else if ((r.paciente_criterio_match || "").startsWith("AVISO"))
+    partes.push("aviso no CPF/nome do paciente");
   return partes.join(", ");
+}
+
+function ehAvisoPaciente(matchOk: boolean, criterio?: string | null): boolean {
+  return Boolean(matchOk && (criterio || "").startsWith("AVISO"));
 }
 
 export default function AuditoriaLaudos() {
@@ -421,6 +427,8 @@ export default function AuditoriaLaudos() {
         status: r.novo_status || item.status,
         conferencia_id: r.conferencia_id,
         match_paciente_ok: r.match_paciente_ok,
+        paciente_criterio_match:
+          r.paciente_criterio_match ?? item.paciente_criterio_match,
         exames_encontrados: r.exames_encontrados,
         exames_faltantes: r.exames_faltantes,
         exames_adicionais: r.exames_adicionais,
@@ -706,6 +714,18 @@ export default function AuditoriaLaudos() {
                           ⚠️ Divergência no Nome / CPF do Paciente
                         </div>
                       )}
+
+                      {ehAvisoPaciente(
+                        item.match_paciente_ok,
+                        item.paciente_criterio_match
+                      ) && (
+                        <div
+                          className="flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-amber-900 text-[11px] font-semibold"
+                          title={item.paciente_criterio_match}
+                        >
+                          ⚠️ Aviso: CPF ausente / nome aproximado (não bloqueia)
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -834,26 +854,44 @@ export default function AuditoriaLaudos() {
                 {/* Validação de Identidade do Paciente */}
                 <div
                   className={`p-3.5 rounded-xl border ${
-                    itemSelecionado.match_paciente_ok
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-950"
-                      : "bg-red-50 border-red-200 text-red-950"
+                    !itemSelecionado.match_paciente_ok
+                      ? "bg-red-50 border-red-200 text-red-950"
+                      : ehAvisoPaciente(
+                          itemSelecionado.match_paciente_ok,
+                          itemSelecionado.paciente_criterio_match
+                        )
+                      ? "bg-amber-50 border-amber-200 text-amber-950"
+                      : "bg-emerald-50 border-emerald-200 text-emerald-950"
                   }`}
                 >
                   <p className="font-bold flex items-center gap-1.5">
-                    {itemSelecionado.match_paciente_ok ? (
-                      <>
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                        Identificação do Paciente Confirmada no Laudo
-                      </>
-                    ) : (
+                    {!itemSelecionado.match_paciente_ok ? (
                       <>
                         <AlertCircle className="h-4 w-4 text-red-600" />
                         Alerta Crítico: Divergência Cadastral no Laudo!
                       </>
+                    ) : ehAvisoPaciente(
+                        itemSelecionado.match_paciente_ok,
+                        itemSelecionado.paciente_criterio_match
+                      ) ? (
+                      <>
+                        <AlertTriangle className="h-4 w-4 text-amber-600" />
+                        Identificação do Paciente com Aviso (não bloqueia)
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                        Identificação do Paciente Confirmada no Laudo
+                      </>
                     )}
                   </p>
                   <p className="mt-1 text-[11px] opacity-90">
-                    O robô conferiu os dados do cabeçalho do documento com o cadastro do e-SUS PEC.
+                    {ehAvisoPaciente(
+                      itemSelecionado.match_paciente_ok,
+                      itemSelecionado.paciente_criterio_match
+                    )
+                      ? itemSelecionado.paciente_criterio_match
+                      : "O robô conferiu os dados do cabeçalho do documento com o cadastro do e-SUS PEC."}
                   </p>
                 </div>
 
