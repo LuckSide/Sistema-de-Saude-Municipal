@@ -5,7 +5,7 @@ número da solicitação de origem (Vivver)."""
 from datetime import date, datetime
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 
 @pytest.fixture
@@ -254,3 +254,140 @@ def test_reconciliar_filas_vivver(session):
     assert stats2.get("numero_pedido_regenerado", 0) == 0
     assert stats2.get("teste_desativado", 0) == 0
     assert stats2.get("duplicado_desativado", 0) == 0
+
+
+def test_carregar_fila_csv_e_reconciliar_restaura_ausentes_por_especialidade(session, tmp_path):
+    """Pedidos FIE que colidiram na chave antiga (sem especialidade) precisam
+    ser restaurados, sem trocar a origem de pedidos de outra especialidade,
+    sem duplicar equivalentes e sem reativar pacientes inelegíveis."""
+    from app.models.cadastros_saude import UnidadeSaude
+    from app.models.tfd import ExameFila, TipoFila
+    from scripts.reconciliar_filas_vivver import carregar_vivver, reconciliar
+
+    fila = TipoFila(codigo="6", nome="CONSULTAS ESPECIALIZADAS", tipo_fila="REGULACAO_GERAL", ativo=True)
+    unidade = UnidadeSaude(nome="ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE", cnes="2147009")
+    session.add(fila)
+    session.add(unidade)
+    session.commit()
+    session.refresh(fila)
+    session.refresh(unidade)
+
+    luzia = _pac(session, nome="Luzia Gonçalves Silva", cpf="07145396602", cns="706901119822535")
+    bernadete = _pac(session, nome="Bernadete França Correa", cpf="09612477620", cns="704500365322612")
+    inativa = _pac(
+        session, nome="Paciente Mudou de Municipio", cpf="55566677788",
+        situacao_cadastral="mudanca_municipio",
+    )
+
+    cardio = _exame(
+        session, luzia,
+        exame="0301010072 - CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA",
+        especialidade="Médico cardiologista", nome_especialidade="Médico cardiologista",
+        tipo_fila="CONSULTAS ESPECIALIZADAS", fila_id=None,
+        codigo_procedimento="0301010072", codigo_especialidade="225120",
+        data_pedido=date(2025, 7, 15), codigo_solicitacao_origem="",
+    )
+
+    csv_path = tmp_path / "filas_espera_saude_guape.csv"
+    csv_path.write_text(
+        "codigo_pedido;nome_paciente;cpf_paciente;numero_cartao;codigo_procedimento;"
+        "nome_procedimento;servico_tipo_nome;codigo_especialidade_executante;"
+        "nome_especialidade_executante;data_hora_solicitacao;prioridade;status;unidade;"
+        "observacao;justificativa\n"
+        "53328;Luzia Gonçalves Silva;07145396602;706901119822535;0301010072;"
+        "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA;CONSULTAS ESPECIALIZADAS;225120;"
+        "Médico cardiologista;15/07/2025 14:20;rotina;aguardando;"
+        "ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE;Pedido Vivver #53328;"
+        "Avaliação cardiológica\n"
+        "53329;Luzia Gonçalves Silva;07145396602;706901119822535;0301010072;"
+        "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA;CONSULTAS ESPECIALIZADAS;225270;"
+        "Médico ortopedista e traumatologista;15/07/2025 14:23;rotina;aguardando;"
+        "ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE;Pedido Vivver #53329;"
+        "Paciente com dorsalgia crônica\n"
+        "47276;Bernadete França Correa;09612477620;704500365322612;0301010072;"
+        "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA;CONSULTAS ESPECIALIZADAS;225270;"
+        "Médico ortopedista e traumatologista;30/04/2025 14:55;urgente;aguardando;"
+        "ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE;Pedido Vivver #47276;"
+        "Avaliação ortopédica\n"
+        "47277;Bernadete França Correa;09612477620;704500365322612;0301010072;"
+        "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA;CONSULTAS ESPECIALIZADAS;225270;"
+        "Médico ortopedista e traumatologista;30/04/2025 15:00;rotina;aguardando;"
+        "ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE;Pedido duplicado;;\n"
+        "90001;Paciente Mudou de Municipio;55566677788;;0301010072;"
+        "CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA;CONSULTAS ESPECIALIZADAS;225270;"
+        "Médico ortopedista e traumatologista;01/02/2025 08:00;rotina;aguardando;"
+        "ESF DONA MARIA DA CONCEICAO BARBOSA GUAPE;Pedido de paciente inativa;;\n",
+        encoding="utf-8-sig",
+    )
+
+    mapa_cpf, mapa_nome, pedidos, info = carregar_vivver(str(tmp_path), fila_csv=str(csv_path))
+    assert info["pedidos_fila_lidos"] == 5
+    assert mapa_cpf[("07145396602", "0301010072", "2025-07-15", "CBO", "225120")] == "53328"
+    assert mapa_cpf[("07145396602", "0301010072", "2025-07-15", "CBO", "225270")] == "53329"
+    assert mapa_cpf[("09612477620", "0301010072", "2025-04-30", "CBO", "225270")] == "47276"
+
+    stats = reconciliar(session, mapa_cpf, mapa_nome, pedidos)
+    session.flush()
+
+    # Origem preenchida com a especialidade certa (cardiologia, não ortopedia).
+    assert cardio.codigo_solicitacao_origem == "53328"
+
+    luzia_orto = session.exec(
+        select(ExameFila).where(
+            ExameFila.paciente_id == luzia.id,
+            ExameFila.codigo_solicitacao_origem == "53329",
+        )
+    ).one()
+    assert luzia_orto.ativo and luzia_orto.status == "aguardando"
+    assert luzia_orto.codigo_especialidade == "225270"
+    assert luzia_orto.nome_especialidade == "Médico ortopedista e traumatologista"
+    assert luzia_orto.especialidade == "Médico ortopedista e traumatologista"
+    assert luzia_orto.fila_id == fila.id
+    assert luzia_orto.unidade_saude_id == unidade.id
+    assert luzia_orto.unidade_cnes == "2147009"
+    assert luzia_orto.data_pedido == date(2025, 7, 15)
+    assert "Pedido Vivver #53329" in luzia_orto.observacoes
+    assert "dorsalgia" in luzia_orto.observacoes
+
+    bernadete_orto = session.exec(
+        select(ExameFila).where(
+            ExameFila.paciente_id == bernadete.id,
+            ExameFila.codigo_solicitacao_origem == "47276",
+        )
+    ).one()
+    assert bernadete_orto.prioridade == "urgente"
+    assert stats["ausente_restaurado"] == 2
+    assert stats["ausente_equivalente_existente"] == 1
+    assert stats["ausente_paciente_inelegivel"] == 1
+    assert session.exec(
+        select(ExameFila).where(ExameFila.paciente_id == inativa.id)
+    ).all() == []
+
+    total_antes = len(session.exec(select(ExameFila)).all())
+    stats2 = reconciliar(session, mapa_cpf, mapa_nome, pedidos)
+    session.flush()
+    assert stats2.get("ausente_restaurado", 0) == 0
+    assert len(session.exec(select(ExameFila)).all()) == total_antes
+
+
+def test_reconciliar_preenche_nome_especialidade_vazio(session):
+    from app.models.tfd import ExameFila
+    from scripts.reconciliar_filas_vivver import reconciliar
+
+    pac = _pac(session, nome="Rosilene Patricia Dutra", cpf="11217819690", cns="709800006552391")
+    rosi = _exame(
+        session, pac,
+        exame="0301010072 - CONSULTA MEDICA EM ATENÇÃO ESPECIALIZADA",
+        especialidade="Médico ortopedista e traumatologista",
+        nome_especialidade="", tipo_fila="CONSULTAS ESPECIALIZADAS",
+        codigo_procedimento="0301010072", codigo_especialidade="225270",
+        data_pedido=date(2026, 11, 27), codigo_solicitacao_origem="",
+    )
+
+    stats = reconciliar(session, {}, {})
+    session.flush()
+    assert rosi.nome_especialidade == "Médico ortopedista e traumatologista"
+    assert stats["nome_especialidade_preenchido"] == 1
+    # Idempotente: já preenchido não altera de novo.
+    stats2 = reconciliar(session, {}, {})
+    assert stats2.get("nome_especialidade_preenchido", 0) == 0
