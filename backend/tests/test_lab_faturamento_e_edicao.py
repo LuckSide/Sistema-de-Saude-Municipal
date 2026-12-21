@@ -1,5 +1,6 @@
 import pytest
 from datetime import date
+from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
 # Datas dinâmicas: o agendamento precisa estar no dia atual ou no futuro
@@ -173,6 +174,62 @@ def test_remover_exame_com_justificativa_laboratorio(session: Session):
     # Confere se a justificativa foi registrada nas observações do pedido
     mestre_db = session.get(SolicitacaoMestre, mestre.id)
     assert "Paciente não trouxe frasco com amostra" in mestre_db.observacao_laboratorio
+
+    # A remoção direta fica registrada como alteração aplicada do laboratório,
+    # com antes/depois visíveis no próprio pedido (sem autorização da Secretaria).
+    from app.models.lab_fase6 import LabPedidoAjuste
+    from app.services.lab_fase6 import enriquecer_mestre, parse_payload_ajuste
+
+    ajustes = session.exec(
+        select(LabPedidoAjuste).where(LabPedidoAjuste.solicitacao_id == mestre.id)
+    ).all()
+    assert len(ajustes) == 1
+    assert ajustes[0].status == "aplicado"
+    assert ajustes[0].tipo_ajuste == "remocao_direta"
+    payload = parse_payload_ajuste(ajustes[0].itens_propostos)
+    assert payload["alteracoes"][0]["acao"] == "remover"
+    assert payload["alteracoes"][0]["sigtap_id"] == procs[2].id
+    assert {i["sigtap_id"] for i in payload["antes"]} == {p.id for p in procs}
+    assert {i["sigtap_id"] for i in payload["depois"]} == {procs[0].id, procs[1].id}
+
+    detalhe = enriquecer_mestre(session, mestre_db)
+    assert len(detalhe["alteracoes_laboratorio"]) == 1
+    assert detalhe["alteracoes_laboratorio"][0]["solicitado_por"] == "Recepção Lab Central"
+
+
+def test_remover_ultimo_exame_do_pedido_e_bloqueado(session: Session):
+    pac = session.exec(select(Paciente)).first()
+    lab = session.exec(select(Laboratorio)).first()
+    proc = session.exec(select(SigtapProcedimento)).first()
+    dt = HOJE
+
+    mestre = criar_solicitacao_mestre(
+        session,
+        paciente_id=pac.id,
+        data_agendada=dt,
+        laboratorio_id=lab.id,
+        sigtap_ids=[proc.id],
+        justificativa="Exame único do pedido",
+    )
+    item = session.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == mestre.id)
+    ).first()
+
+    with pytest.raises(HTTPException) as exc:
+        remover_item_solicitacao(
+            session,
+            solicitacao_id=mestre.id,
+            item_id=item.id,
+            justificativa="Paciente não colheu este exame",
+            usuario_nome="Recepção Lab Central",
+        )
+    assert exc.value.status_code == 400
+    assert "único exame" in exc.value.detail
+    session.rollback()
+    itens = session.exec(
+        select(ItemSolic).where(ItemSolic.solicitacao_id == mestre.id)
+    ).all()
+    assert len(itens) == 1
 
 
 def test_editar_pedido_exames_adicionar_e_remover(session: Session):

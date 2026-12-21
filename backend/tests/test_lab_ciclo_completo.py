@@ -224,9 +224,9 @@ def test_pedido_ajuste_laboratorio(db_session):
 
 
 def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
-    """Aprovar um ajuste estruturado aplica o antes/depois no pedido."""
+    """Alteração de exames pelo laboratório é aplicada na hora, sem Secretaria."""
     from app.models.lab_fase6 import ItemSolic
-    from app.services.lab_fase6 import parse_payload_ajuste
+    from app.services.lab_fase6 import enriquecer_mestre, parse_payload_ajuste
 
     lab = db_session.exec(select(Laboratorio)).first()
     pac = db_session.exec(select(Paciente)).first()
@@ -256,18 +256,12 @@ def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
         solicitado_por="recepcao_lab",
     )
 
+    # Aplicou imediatamente: nada de "pendente"/"aguardando_autorizacao_sec".
+    assert ajuste.status == "aplicado"
     payload = parse_payload_ajuste(ajuste.itens_propostos)
     assert len(payload["alteracoes"]) == 2
     assert {i["sigtap_id"] for i in payload["antes"]} == {manter.id, remover.id}
     assert {i["sigtap_id"] for i in payload["depois"]} == {manter.id, incluir.id}
-
-    analisar_pedido_ajuste(
-        db_session,
-        ajuste_id=ajuste.id,
-        aprovado=True,
-        resposta="Alteração confere com o pedido físico",
-        user_nome="auditor_secretaria",
-    )
 
     itens_finais = set(
         db_session.exec(
@@ -276,7 +270,18 @@ def test_pedido_ajuste_aplica_inclusao_e_remocao(db_session):
     )
     assert itens_finais == {manter.id, incluir.id}
     db_session.refresh(mestre)
-    assert mestre.status_auditoria == "aprovado"
+    assert mestre.status_auditoria != "aguardando_autorizacao_sec"
+    assert "[Alteração do laboratório aplicada" in mestre.observacao_laboratorio
+    # A justificativa clínica original do pedido é preservada.
+    assert mestre.justificativa == "Pedido com exames divergentes para conferência"
+
+    # O histórico do que o laboratório mudou fica visível no próprio pedido.
+    detalhe = enriquecer_mestre(db_session, mestre)
+    assert len(detalhe["alteracoes_laboratorio"]) == 1
+    registro = detalhe["alteracoes_laboratorio"][0]
+    assert registro["id"] == ajuste.id
+    assert registro["justificativa"] == "Eletroforese cadastrada errada e exame faltante"
+    assert {a["acao"] for a in registro["alteracoes"]} == {"remover", "adicionar"}
 
 
 def test_pedido_ajuste_aplica_lista_editada_pela_secretaria(db_session):
@@ -308,18 +313,18 @@ def test_pedido_ajuste_aplica_lista_editada_pela_secretaria(db_session):
         justificativa="Pedido com exames divergentes para conferência",
     )
 
+    # Ajuste legado/informativo (sem alterações concretas) continua pendente
+    # de análise; é nele que a Secretaria edita a lista final antes de aprovar.
     ajuste = pedir_ajuste_laboratorio(
         db_session,
         mestre_id=mestre.id,
         laboratorio_id=lab.id,
         tipo_ajuste="divergencia_pedido",
-        justificativa="Laboratório propôs incluir um exame",
-        itens_propostos=[
-            {"acao": "remover", "sigtap_id": remover.id},
-            {"acao": "adicionar", "sigtap_id": incluir_lab.id, "quantidade": 1},
-        ],
+        justificativa="Laboratório solicitou revisão da lista de exames",
+        itens_propostos=[{"codigo": incluir_lab.codigo, "quantidade": 1}],
         solicitado_por="recepcao_lab",
     )
+    assert ajuste.status == "pendente"
 
     analisar_pedido_ajuste(
         db_session,

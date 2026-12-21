@@ -3593,9 +3593,11 @@ def api_remover_item_solicitacao(
     item_id: int,
     data: SolicItemRemoverIn,
     db: Session = Depends(get_db),
-    ator=Depends(need_any_perm("lab_recepcao", "lab_agenda", "lab_marcacao", acoes=("editar",))),
+    # Sem exigir a ação "editar": o usuário do laboratório com acesso à tela
+    # já podia pedir ajuste; exigir "editar" retornava 403 só nesta remoção.
+    ator=Depends(need_any_perm("lab_recepcao", "lab_agenda", "lab_marcacao")),
 ):
-    """Permite ao laboratório remover exame do pedido com justificativa técnica (ex: amostra não trazida/colhida)."""
+    """Laboratório remove o exame na hora, com justificativa técnica (ex: amostra não trazida/colhida), sem aguardar a Secretaria."""
     mestre = db.get(SolicitacaoMestre, mid)
     if not mestre:
         raise HTTPException(404, "Solicitação não encontrada.")
@@ -3682,7 +3684,11 @@ def solicitar_ajuste(
     db: Session = Depends(get_db),
     user=Depends(need_any_perm("lab_recepcao", "lab_audit", "lab_marcacao")),
 ):
-    """Laboratório submete pedido de modificação/ajuste para aprovação da Secretaria."""
+    """Laboratório altera os exames do pedido (aplicação imediata registrada no pedido).
+
+    Sem alteração concreta de exames (apenas informativo), segue para análise
+    da Secretaria como antes.
+    """
     m = db.get(SolicitacaoMestre, mid)
     if not m:
         raise HTTPException(404, "Solicitação não encontrada")

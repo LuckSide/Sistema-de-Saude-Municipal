@@ -1,8 +1,8 @@
 """Testes do dicionário de nomenclaturas reais dos laudos laboratoriais.
 
-Os casos abaixo reproduzem títulos encontrados nos laudos da rede (Labcon e
-Hermes Pardini/Ferreira e Oliveira) e as descrições do SIGTAP usadas nos
-pedidos, garantindo que o match automático reconheça as variações.
+Os casos abaixo reproduzem títulos encontrados nos laudos da rede (Labcon,
+Hermes Pardini/Ferreira e Oliveira e MedLabor) e as descrições do SIGTAP
+usadas nos pedidos, garantindo que o match automático reconheça as variações.
 """
 
 from types import SimpleNamespace
@@ -109,6 +109,91 @@ def _rodar(descricao: str, texto: str) -> dict:
             "Glicose 120 min ... 110 mg/dL\n"
             "RESULTADO",
         ),
+        # --- Títulos dos laudos anexados (Labcon, Hermes Pardini, MedLabor) ---
+        (
+            "DOSAGEM DE GONADOTROFINA CORIONICA HUMANA (HCG, BETA HCG)",
+            "Beta HCG - Qualitativo (Soro)\n"
+            "Material biológico: Soro Método: Imunocromatografia\n"
+            "Resultado: Negativo",
+        ),
+        (
+            "DOSAGEM DE HORMONIO FOLICULO-ESTIMULANTE (FSH)",
+            "HORMÔNIO FOLÍCULO ESTIMULANTE - FSH\n"
+            "MÉTODO: QUIMIOLUMINESCÊNCIA\nRESULTADO: 4,64 mUI/mL",
+        ),
+        (
+            "DOSAGEM DE HORMONIO LUTEINIZANTE (LH)",
+            "HORMÔNIO LUTEINIZANTE - LH\n"
+            "MÉTODO: QUIMIOLUMINESCÊNCIA\nRESULTADO: 5,02 mUI/mL",
+        ),
+        (
+            "DOSAGEM DE ESTRADIOL",
+            "ESTRADIOL, 17 BETA\n"
+            "MÉTODO: QUIMIOLUMINESCÊNCIA\nRESULTADO: 39,4 pg/mL",
+        ),
+        (
+            "DOSAGEM DE PROLACTINA",
+            "PROLACTINA\nMÉTODO: QUIMIOLUMINESCÊNCIA\nRESULTADO: 9,7 ng/mL",
+        ),
+        (
+            "DOSAGEM DE TESTOSTERONA LIVRE",
+            "TESTOSTERONA LIVRE CALCULADA\n"
+            "GLOBULINA LIGADORA DE HORMÔNIOS SEXUAIS - SHBG\nRESULTADO: 13,5 nmol/L\n"
+            "TESTOSTERONA TOTAL\nRESULTADO: 31 ng/dL\n"
+            "TESTOSTERONA LIVRE CALCULADA\nRESULTADO: 0,85 ng/dL",
+        ),
+        (
+            "DOSAGEM DE TESTOSTERONA",
+            "TESTOSTERONA LIVRE CALCULADA\n"
+            "GLOBULINA LIGADORA DE HORMÔNIOS SEXUAIS - SHBG\nRESULTADO: 13,5 nmol/L\n"
+            "TESTOSTERONA TOTAL\nRESULTADO: 31 ng/dL",
+        ),
+        (
+            "DOSAGEM DE GLOBULINA LIGADORA DE HORMONIOS SEXUAIS (SHBG)",
+            "GLOBULINA LIGADORA DE HORMÔNIOS SEXUAIS - SHBG\n"
+            "RESULTADO: 13,5 nmol/L",
+        ),
+        (
+            "DOSAGEM DE GLOBULINA LIGADORA DE HORMONIOS SEXUAIS (SHBG)",
+            "SHBG\nRESULTADO: 13,5 nmol/L",
+        ),
+        (
+            "PESQUISA DE ANTIGENO CARCINOEMBRIONARIO (CEA)",
+            "CEA\nMÉTODO: QUIMIOLUMINESCÊNCIA (SIEMENS)\nRESULTADO: 1,0 ng/mL",
+        ),
+        (
+            "DOSAGEM DE CA 15-3",
+            "CA 15-3\nMÉTODO: QUIMIOLUMINESCÊNCIA (SIEMENS)\nRESULTADO: 19,8 U/mL",
+        ),
+        (
+            "TEMPO E ATIVIDADE DA PROTROMBINA",
+            "TAP - Tempo de Atividade da Protrombina\n"
+            "RNI ..... 1,07\nAtividade de Protrombina ..... 93 %\n"
+            "Tempo de Atividade de Protrombina ..... 13,6 Segundos",
+        ),
+        (
+            "TEMPO E ATIVIDADE DA PROTROMBINA",
+            "TEMPO DE PROTROMBINA\n"
+            "PROTROMBINA (CLIENTE): 14,0 seg.\nATIVIDADE DE PROTROMBINA: 75 %\n"
+            "RELAÇÃO PADRÃO INTERNACIONAL (INR): 1,18",
+        ),
+        (
+            "DETERMINACAO DO TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA (TTPA)",
+            "TEMPO DE TROMBOPLASTINA P. ATIVADA\nResultado: 26 seg\n"
+            "Valor de referencia: 25 a 38 segundos",
+        ),
+        (
+            "DOSAGEM DE COLESTEROL NAO HDL",
+            "LIPIDOGRAMA\nCOLESTEROL NÃO - HDL\nResultado: 150,0 mg/dL",
+        ),
+        (
+            "DOSAGEM DE VLDL COLESTEROL",
+            "LIPIDOGRAMA\nVLDL - COLESTEROL\nResultado: 34,1 mg/dL",
+        ),
+        (
+            "DOSAGEM DE GLICOSE",
+            "GLICOSE JEJUM\nResultado: 100 mg/dL\nVALOR DE REFERÊNCIA: 70 - 99 mg/dL",
+        ),
     ],
 )
 def test_reconhece_nomenclaturas_reais_dos_laudos(descricao: str, texto: str):
@@ -117,6 +202,42 @@ def test_reconhece_nomenclaturas_reais_dos_laudos(descricao: str, texto: str):
     assert resultado["exames_faltantes"] == []
     assert resultado["exames_encontrados"] == [descricao]
     assert resultado["exames_solicitados_match"][0]["termo_identificado"]
+
+
+def test_glicose_nao_casa_com_glicemia_media_estimada_da_hba1c():
+    """A "glicemia média estimada" do laudo de HbA1c não é dosagem de glicose."""
+    texto = (
+        "HEMOGLOBINA GLICOSILADA\n"
+        "RESULTADO: HEMOGLOBINA GLICADA (A1C): 5,1 %\n"
+        "GLICEMIA MEDIA ESTIMADA RESULTADO: 99,7 mg/dL"
+    )
+
+    resultado = _rodar("DOSAGEM DE GLICOSE", texto)
+
+    assert resultado["exames_faltantes"] == ["DOSAGEM DE GLICOSE"]
+    assert "DOSAGEM DE HEMOGLOBINA GLICADA (HBA1C)" in resultado["exames_adicionais"]
+
+
+def test_testosterona_total_nao_casa_com_testosterona_livre_apenas():
+    texto = "TESTOSTERONA LIVRE CALCULADA\nRESULTADO: 0,85 ng/dL"
+
+    resultado = _rodar("DOSAGEM DE TESTOSTERONA", texto)
+
+    assert resultado["exames_faltantes"] == ["DOSAGEM DE TESTOSTERONA"]
+
+
+def test_beta_hcg_extra_e_listado_como_adicional():
+    texto = (
+        "GLICOSE JEJUM\nRESULTADO: 92 mg/dL\n"
+        "Beta HCG - Qualitativo (Soro)\n"
+        "Material biológico: Soro Método: Imunocromatografia\n"
+        "Resultado: Negativo"
+    )
+
+    resultado = _rodar("DOSAGEM DE GLICOSE", texto)
+
+    assert resultado["exames_faltantes"] == []
+    assert "DOSAGEM DE BETA-HCG (HCG)" in resultado["exames_adicionais"]
 
 
 def test_sorologia_igg_nao_casa_com_pagina_igm():

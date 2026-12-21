@@ -98,6 +98,30 @@ REGRAS_PREPARO = [
         ],
     },
     {
+        "id": "hormonios_sexuais",
+        "nome": "Hormônios Sexuais (FSH, LH, Estradiol, Testosterona e SHBG)",
+        "padrao_re": r"(FSH\b|LH\b|FOLICULO[\s\-]+ESTIMULANTE|LUTEINIZANTE|\bESTRADIOL\b|TESTOSTERONA|SHBG|GLOBULINA\s+LIGADORA|PROGESTERONA)",
+        "jejum_horas": "4 horas",
+        "nivel_jejum": 4,
+        "badge": "Jejum 4h · Coleta matutina",
+        "instrucoes": [
+            "Hormônios sexuais: coleta preferencialmente matutina; para testosterona, no início da manhã, conforme solicitação médica.",
+            "Informar medicamentos em uso (incluindo hormônios e pomadas/cremes) e, para mulheres, uso de contraceptivo hormonal — interfere na SHBG e nos níveis de estradiol/testosterona.",
+        ],
+    },
+    {
+        "id": "marcadores_tumorais",
+        "nome": "Marcadores Tumorais (CEA e CA 15-3)",
+        "padrao_re": r"(CARCINOEMBRIONARIO|\bCEA\b|CA\s*15[\s\-]?3|CA153|MARCADOR)",
+        "jejum_horas": "4 horas",
+        "nivel_jejum": 4,
+        "badge": "Jejum leve 4h",
+        "instrucoes": [
+            "Marcadores tumorais (CEA, CA 15-3): jejum leve de 4 horas recomendado; evitar lipemia pós-prandial intensa, que pode interferir no imunoensaio.",
+            "Suspender biotina/suplementos com biotina conforme orientação do laboratório, quando solicitada.",
+        ],
+    },
+    {
         "id": "cortisol",
         "nome": "Cortisol Matutino (Basal)",
         "padrao_re": r"(CORTISOL)",
@@ -227,7 +251,7 @@ REGRAS_PREPARO = [
     {
         "id": "sorologia",
         "nome": "Sorologias, Imunologia e Beta-HCG",
-        "padrao_re": r"(HIV|VDRL|SIFILIS|HEPATITE|TOXOPLASMOSE|CHAGAS|DENGUE|BETA\s+HCG|GRAVIDEZ|RUBÉOLA|CITOMEGALOVIRUS)",
+        "padrao_re": r"(HIV|VDRL|SIFILIS|HEPATITE|TOXOPLASMOSE|CHAGAS|DENGUE|BETA[\s\-]*HCG|BHCG|\bHCG\b|GONADOTROFINA\s+CORIONICA|GRAVIDEZ|RUBEOLA|CITOMEGALOVIRUS)",
         "jejum_horas": "4 horas (ou sem jejum)",
         "nivel_jejum": 2,
         "badge": "Jejum leve 4h",

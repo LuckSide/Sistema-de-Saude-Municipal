@@ -87,6 +87,9 @@ export default function RecepcaoLab() {
   const [tipoAjuste, setTipoAjuste] = useState("divergencia_pedido");
   const [justificativaAjuste, setJustificativaAjuste] = useState("");
   const [enviandoAjuste, setEnviandoAjuste] = useState(false);
+  // Erros exibidos dentro do próprio modal (o aviso global fica atrás do overlay)
+  const [erroAjuste, setErroAjuste] = useState("");
+  const [erroRemocao, setErroRemocao] = useState("");
   const [ajusteRemover, setAjusteRemover] = useState<number[]>([]);
   const [ajusteAdicionar, setAjusteAdicionar] = useState<SigtapProc[]>([]);
   const [buscaSigAjuste, setBuscaSigAjuste] = useState("");
@@ -225,6 +228,7 @@ export default function RecepcaoLab() {
     setItemAjuste(item);
     setTipoAjuste("divergencia_pedido");
     setJustificativaAjuste("");
+    setErroAjuste("");
     setAjusteRemover([]);
     setAjusteAdicionar([]);
     setBuscaSigAjuste("");
@@ -268,8 +272,9 @@ export default function RecepcaoLab() {
 
   async function submeterAjuste() {
     if (!itemAjuste) return;
+    setErroAjuste("");
     if (justificativaAjuste.trim().length < 8) {
-      setErro("Por favor, preencha a justificativa detalhada da divergência (mínimo 8 caracteres).");
+      setErroAjuste("Por favor, preencha a justificativa detalhada da divergência (mínimo 8 caracteres).");
       return;
     }
 
@@ -299,33 +304,37 @@ export default function RecepcaoLab() {
       tipoAjuste === "inclusao_exame" &&
       ajusteAdicionar.length === 0
     ) {
-      setErro("Selecione abaixo o(s) exame(s) que o laboratório precisa incluir no pedido.");
+      setErroAjuste("Selecione abaixo o(s) exame(s) que o laboratório precisa incluir no pedido.");
       return;
     }
     if (
       tipoAjuste === "cancelamento_exame" &&
       ajusteRemover.length === 0
     ) {
-      setErro("Selecione abaixo o(s) exame(s) que devem ser removidos do pedido.");
+      setErroAjuste("Selecione abaixo o(s) exame(s) que devem ser removidos do pedido.");
+      return;
+    }
+    if (alteracoes.length === 0 && tipoAjuste !== "divergencia_dados" && tipoAjuste !== "outro") {
+      setErroAjuste("Marque ao menos um exame para remover ou inclua um exame no pedido.");
       return;
     }
 
     setEnviandoAjuste(true);
     try {
-      await labPedirAjuste(itemAjuste.id, {
+      const res = await labPedirAjuste(itemAjuste.id, {
         tipo_ajuste: tipoAjuste,
         justificativa: justificativaAjuste.trim(),
         itens_propostos: alteracoes,
       });
       setModalAjuste(false);
       setOk(
-        `Pedido de ajuste para ${itemAjuste.paciente_nome} enviado para a Secretaria com sucesso.` +
-          (alteracoes.length > 0
-            ? " As alterações de exames serão aplicadas após a aprovação."
-            : "")
+        res.status === "aplicado"
+          ? `Alterações aplicadas ao pedido de ${itemAjuste.paciente_nome}: ${alteracoes.length} exame(s) ajustado(s) pelo laboratório, com o motivo registrado no histórico do pedido.`
+          : `Aviso registrado para ${itemAjuste.paciente_nome} e enviado para a Secretaria com sucesso.`
       );
+      carregar();
     } catch (e: any) {
-      setErro(e?.response?.data?.detail || "Erro ao registrar pedido de ajuste.");
+      setErroAjuste(e?.response?.data?.detail || "Erro ao aplicar a alteração no pedido.");
     } finally {
       setEnviandoAjuste(false);
     }
@@ -465,6 +474,7 @@ export default function RecepcaoLab() {
   function abrirModalRemoverExame(mestre: SolicMestre, exame: any) {
     setItemRemoverMestre(mestre);
     setExameParaRemover(exame);
+    setErroRemocao("");
     setMotivoRemocaoPredefinido("Paciente não trouxe material biológico (urina/fezes)");
     setDetalhesRemocao("");
     setModalRemoverExame(true);
@@ -472,27 +482,31 @@ export default function RecepcaoLab() {
 
   async function submeterRemocaoExame() {
     if (!itemRemoverMestre || !exameParaRemover) return;
+    setErroRemocao("");
     const justificativaCompleta = detalhesRemocao.trim()
       ? `${motivoRemocaoPredefinido}: ${detalhesRemocao.trim()}`
       : motivoRemocaoPredefinido;
 
     if (justificativaCompleta.length < 5) {
-      setErro("Informe uma justificativa técnica explicativa para remoção do exame.");
+      setErroRemocao("Informe uma justificativa técnica explicativa para remoção do exame.");
+      return;
+    }
+    if (!exameParaRemover.id) {
+      setErroRemocao("Exame sem identificação no pedido. Feche e tente novamente recarregando a lista.");
       return;
     }
 
     setEnviandoRemocaoExame(true);
-    setErro("");
     setOk("");
     try {
       await labRemoverItemExame(itemRemoverMestre.id, exameParaRemover.id, justificativaCompleta);
       setOk(
-        `Exame "${exameParaRemover.descricao || exameParaRemover.procedimento_descricao || exameParaRemover.codigo}" removido do pedido com justificativa técnica. O item não constará no faturamento.`
+        `Exame "${exameParaRemover.descricao || exameParaRemover.procedimento_descricao || exameParaRemover.codigo}" removido do pedido com justificativa técnica, registrada no histórico do pedido. O item não constará no faturamento.`
       );
       setModalRemoverExame(false);
       carregar();
     } catch (e: any) {
-      setErro(e?.response?.data?.detail || "Erro ao remover exame do pedido.");
+      setErroRemocao(e?.response?.data?.detail || "Erro ao remover exame do pedido.");
     } finally {
       setEnviandoRemocaoExame(false);
     }
@@ -917,6 +931,36 @@ export default function RecepcaoLab() {
                     </div>
                   </div>
 
+                  {/* Histórico de alterações aplicadas pelo laboratório neste pedido */}
+                  {(item.alteracoes_laboratorio || []).length > 0 && (
+                    <div className="mb-2.5 rounded-lg bg-sky-50 border border-sky-200 p-2 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase text-sky-900/80 flex items-center gap-1">
+                        <AlertTriangle className="h-3 w-3" /> Alterações feitas pelo laboratório
+                      </p>
+                      {(item.alteracoes_laboratorio || []).map((alt) => (
+                        <div key={alt.id} className="text-[11px] text-sky-950">
+                          <p>
+                            {alt.created_at
+                              ? `${new Date(alt.created_at).toLocaleString("pt-BR")} · `
+                              : ""}
+                            {alt.solicitado_por} — “{alt.justificativa}”
+                          </p>
+                          <ul className="list-disc pl-4 mt-0.5 space-y-0.5">
+                            {(alt.alteracoes || []).map((a: any, i: number) => (
+                              <li key={i} className={a.acao === "remover" ? "line-through text-red-800" : ""}>
+                                {a.acao === "remover"
+                                  ? `Removido: ${a.codigo || ""} ${a.descricao || ""}`.trim()
+                                  : a.acao === "adicionar"
+                                  ? `Incluído: ${a.codigo || ""} ${a.descricao || ""} ×${a.quantidade || 1}`.trim()
+                                  : `Quantidade alterada: ${a.codigo || ""} ${a.descricao || ""} (${a.quantidade_anterior ?? "?"} → ${a.quantidade ?? "?"})`.trim()}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Informações de Cancelamento se houver */}
                   {isCancelado && (item.observacoes || item.observacao) && (
                     <div className="rounded-lg bg-red-50 p-2 text-[11px] text-red-800 border border-red-200 mb-2">
@@ -991,9 +1035,9 @@ export default function RecepcaoLab() {
                         type="button"
                         onClick={() => abrirModalAjuste(item)}
                         className="border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 !h-9 text-xs"
-                        title="Notificar divergência ou solicitar correção"
+                        title="Alterar exames do pedido (aplicação imediata, com motivo registrado)"
                       >
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Solicitar Correção / Ajuste
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Alterar Exames
                       </Button>
 
                       <Button
@@ -1022,9 +1066,9 @@ export default function RecepcaoLab() {
                         type="button"
                         onClick={() => abrirModalAjuste(item)}
                         className="border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 !h-9 text-xs"
-                        title="Enviar pedido de correção para a Secretaria"
+                        title="Alterar exames do pedido (aplicação imediata, com motivo registrado)"
                       >
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Pedido de Correção
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Alterar Exames
                       </Button>
 
                       <Button
@@ -1044,9 +1088,9 @@ export default function RecepcaoLab() {
                         type="button"
                         onClick={() => abrirModalAjuste(item)}
                         className="border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 !h-9 text-xs"
-                        title="Enviar pedido de correção para a Secretaria"
+                        title="Alterar exames do pedido (aplicação imediata, com motivo registrado)"
                       >
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Pedido de Correção
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Alterar Exames
                       </Button>
 
                       <Button
@@ -1083,9 +1127,9 @@ export default function RecepcaoLab() {
                         type="button"
                         onClick={() => abrirModalAjuste(item)}
                         className="border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 !h-9 text-xs"
-                        title="Enviar pedido de correção para a Secretaria"
+                        title="Alterar exames do pedido (aplicação imediata, com motivo registrado)"
                       >
-                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Pedido de Correção
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Alterar Exames
                       </Button>
 
                       <Button
@@ -1487,10 +1531,10 @@ export default function RecepcaoLab() {
               <div>
                 <h3 className="font-display text-base font-bold text-sus-950 flex items-center gap-2">
                   <AlertTriangle className="h-5 w-5 text-amber-600" />
-                  Solicitar Ajuste / Pedido de Correção
+                  Alterar Exames do Pedido
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
-                  Paciente: <strong>{itemAjuste.paciente_nome}</strong> (Número do Pedido: {itemAjuste.numero_pedido || itemAjuste.codigo_solicitacao || `#${itemAjuste.id}`})
+                  Paciente: <strong>{itemAjuste.paciente_nome}</strong> (Número do Pedido: {itemAjuste.numero_pedido || itemAjuste.codigo_solicitacao || `#${itemAjuste.id}`}) — as alterações são aplicadas na hora e ficam registradas no histórico do pedido.
                 </p>
               </div>
               <button
@@ -1503,6 +1547,11 @@ export default function RecepcaoLab() {
             </div>
 
             <div className="space-y-4 text-xs">
+              {erroAjuste && (
+                <div className="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 border border-red-200">
+                  {erroAjuste}
+                </div>
+              )}
               <div>
                 <Label>Motivo / Tipo de Divergência *</Label>
                 <Select
@@ -1532,8 +1581,8 @@ export default function RecepcaoLab() {
                     Exames do pedido ({itemAjuste.itens?.length || 0})
                   </p>
                   <p className="text-[11px] text-ink/55 mb-2">
-                    Marque os exames que devem ser <strong>removidos</strong>. Ao aprovar, a
-                    Secretaria aplica exatamente estas alterações no pedido.
+                    Marque os exames que devem ser <strong>removidos</strong>. As alterações são
+                    aplicadas ao pedido na hora e ficam registradas no histórico, com o motivo informado abaixo.
                   </p>
                   <div className="space-y-1.5">
                     {(itemAjuste.itens || []).map((it: any) => {
@@ -1610,7 +1659,7 @@ export default function RecepcaoLab() {
                   {ajusteAdicionar.length > 0 && (
                     <div className="mt-2 space-y-1.5">
                       <p className="text-[10px] font-bold uppercase text-emerald-700">
-                        Serão incluídos após aprovação
+                        Serão incluídos no pedido
                       </p>
                       {ajusteAdicionar.map((proc) => (
                         <div
@@ -1638,8 +1687,8 @@ export default function RecepcaoLab() {
                 {(ajusteRemover.length > 0 || ajusteAdicionar.length > 0) && (
                   <p className="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-semibold text-sus-900 border border-sus-900/10">
                     Resumo da alteração: {ajusteAdicionar.length} inclusão(ões) e{" "}
-                    {ajusteRemover.length} remoção(ões). A Secretaria verá o antes/depois antes de
-                    aprovar.
+                    {ajusteRemover.length} remoção(ões). Será aplicada imediatamente e registrada
+                    no histórico do pedido (antes/depois + motivo).
                   </p>
                 )}
               </div>
@@ -1650,11 +1699,11 @@ export default function RecepcaoLab() {
                   rows={4}
                   value={justificativaAjuste}
                   onChange={(e) => setJustificativaAjuste(e.target.value)}
-                  placeholder="Descreva de forma clara o que diverge e a alteração necessária para conferência da Secretaria de Saúde..."
+                  placeholder="Descreva de forma clara o que diverge e a alteração necessária (ex.: antibiograma sem crescimento na cultura, amostra insuficiente...)"
                   className="w-full rounded-xl border border-sus-900/15 bg-white p-3 text-sm text-ink outline-none focus:border-teal"
                 />
                 <p className="mt-1 text-[11px] text-ink/50">
-                  Este pedido ficará registrado na Secretaria de Saúde para análise do auditor regulador.
+                  O motivo e o antes/depois ficam registrados no histórico do pedido para conferência posterior.
                 </p>
               </div>
 
@@ -1667,7 +1716,7 @@ export default function RecepcaoLab() {
                   Cancelar
                 </Button>
                 <Button onClick={submeterAjuste} disabled={enviandoAjuste}>
-                  {enviandoAjuste ? "Enviando pedido..." : "Enviar para Aprovação da Secretaria"}
+                  {enviandoAjuste ? "Aplicando alterações..." : "Aplicar Alterações ao Pedido"}
                 </Button>
               </div>
             </div>
@@ -1797,6 +1846,11 @@ export default function RecepcaoLab() {
             </div>
 
             <div className="space-y-4 text-xs">
+              {erroRemocao && (
+                <div className="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 border border-red-200">
+                  {erroRemocao}
+                </div>
+              )}
               <div className="p-3 bg-sand/40 border border-sus-900/10 rounded-xl">
                 <span className="text-[10px] uppercase font-bold text-sus-900/70 block">Exame a ser removido:</span>
                 <span className="font-mono text-xs font-bold text-teal mr-2">

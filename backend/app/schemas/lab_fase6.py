@@ -601,6 +601,8 @@ class SolicMestreOut(BaseModel):
     tem_laudo: bool = False
     preparo_instrucoes: list[str] = []
     itens: list[ItemOut] = []
+    # Histórico de alterações aplicadas pelo laboratório (antes/depois + motivo)
+    alteracoes_laboratorio: list[dict] = []
 
 
 # ---------- Comprovante de Agendamento ----------

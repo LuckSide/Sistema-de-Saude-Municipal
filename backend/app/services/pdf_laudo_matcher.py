@@ -280,6 +280,11 @@ class ConceitoExame:
     SIGTAP; ``termos_laudo`` são os títulos/termos usados pelos laboratórios.
     ``qualificadores`` resolve sorologias com classes IGG/IGM: o termo do
     laudo só conta quando a classe pedida aparece próxima a ele.
+    ``excluir_descricoes`` impede que descrições de exames vizinhos disparem
+    este conceito (ex.: "TESTOSTERONA LIVRE" não é "TESTOSTERONA TOTAL").
+    ``contextos_negativos`` invalida ocorrências do termo no laudo quando o
+    trecho próximo indica outro exame (ex.: "GLICEMIA MÉDIA ESTIMADA" é
+    valor derivado da HbA1c, não dosagem de glicose).
     """
 
     chave: str
@@ -287,6 +292,8 @@ class ConceitoExame:
     termos_laudo: tuple[str, ...]
     qualificadores: tuple[str, ...] = ()
     rotulo_adicional: str | None = None
+    excluir_descricoes: tuple[str, ...] = ()
+    contextos_negativos: tuple[str, ...] = ()
 
 
 # Catálogo de conceitos clínicos construído a partir das nomenclaturas reais
@@ -312,13 +319,37 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ),
     ConceitoExame(
         "TAP",
-        ("TEMPO E ATIVIDADE DA PROTROMBINA", "TEMPO DE PROTROMBINA", "TAP"),
-        ("TAP", "TEMPO DE PROTROMBINA", "ATIVIDADE DA PROTROMBINA"),
+        (
+            "TEMPO E ATIVIDADE DA PROTROMBINA",
+            "TEMPO DE ATIVIDADE DA PROTROMBINA",
+            "ATIVIDADE DE PROTROMBINA",
+            "TEMPO DE PROTROMBINA",
+            "TAP",
+        ),
+        (
+            "TAP - TEMPO DE ATIVIDADE DA PROTROMBINA",
+            "TEMPO DE ATIVIDADE DA PROTROMBINA",
+            "TEMPO DE PROTROMBINA",
+            "ATIVIDADE DE PROTROMBINA",
+            "ATIVIDADE DA PROTROMBINA",
+            "TAP",
+            # INR (MedLabor/Hermes) e RNI (Labcon) são o mesmo TAP expresso
+            # como razão normalizada internacional.
+            "INR",
+            "RNI",
+        ),
     ),
     ConceitoExame(
         "TTPA",
-        ("TROMBOPLASTINA", "TTP ATIVADA", "TTPA"),
-        ("TTPA", "TTP", "TROMBOPLASTINA"),
+        ("TROMBOPLASTINA PARCIAL", "TROMBOPLASTINA", "TTP ATIVADA", "TTPA"),
+        (
+            "TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA",
+            "TEMPO DE TROMBOPLASTINA P. ATIVADA",
+            "TROMBOPLASTINA PARCIAL",
+            "TTPA",
+            "TTP",
+            "TROMBOPLASTINA",
+        ),
     ),
     ConceitoExame(
         "COAGULOGRAMA",
@@ -342,7 +373,13 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ConceitoExame(
         "GLICOSE",
         ("GLICOSE", "GLICEMIA"),
-        ("GLICOSE", "GLICEMIA"),
+        ("GLICOSE JEJUM", "GLICEMIA DE JEJUM", "GLICOSE", "GLICEMIA"),
+        # HbA1c e curva glicêmica contêm "GLICOSE/GLICEMIA" na descrição, mas
+        # são procedimentos próprios (conceitos abaixo), não glicose isolada.
+        excluir_descricoes=("GLICOSILADA", "GLICADA", "CURVA", "TOLERANCIA", "MEDIA ESTIMADA", "HBA1C"),
+        # "GLICEMIA MÉDIA ESTIMADA" impressa no laudo de HbA1c é valor
+        # derivado, não dosagem de glicose (visto nos laudos MedLabor).
+        contextos_negativos=("MEDIA ESTIMADA",),
     ),
     ConceitoExame(
         "CURVA_GLICEMICA",
@@ -364,7 +401,15 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ConceitoExame(
         "HBA1C",
         ("HEMOGLOBINA GLICOSILADA", "HEMOGLOBINA GLICADA", "GLICO-HEMOGLOBINA", "HBA1C"),
-        ("HEMOGLOBINA GLICOSILADA", "HEMOGLOBINA GLICADA", "GLICO-HEMOGLOBINA", "HBA1C"),
+        (
+            "HEMOGLOBINA GLICOSILADA",
+            "HEMOGLOBINA GLICADA (A1C)",
+            "HEMOGLOBINA GLICADA",
+            "HEMOGLOBINA A1C",
+            "A1C",
+            "GLICO-HEMOGLOBINA",
+            "HBA1C",
+        ),
         rotulo_adicional="DOSAGEM DE HEMOGLOBINA GLICADA (HBA1C)",
     ),
     ConceitoExame(
@@ -407,6 +452,18 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         "LIPIDOGRAMA",
         ("LIPIDOGRAMA", "PERFIL LIPIDICO"),
         ("LIPIDOGRAMA", "PERFIL LIPIDICO"),
+    ),
+    ConceitoExame(
+        "COLESTEROL_NAO_HDL",
+        ("COLESTEROL NAO HDL", "COLESTEROL NAO-HDL", "NAO HDL", "NAO-HDL"),
+        ("COLESTEROL NAO - HDL", "COLESTEROL NAO HDL", "COLESTEROL NAO-HDL"),
+        rotulo_adicional="COLESTEROL NÃO-HDL",
+    ),
+    ConceitoExame(
+        "VLDL",
+        ("VLDL", "LIPOPROTEINA DE MUITO BAIXA DENSIDADE"),
+        ("VLDL - COLESTEROL", "VLDL COLESTEROL", "VLDL"),
+        # Sem rótulo de adicional: é componente impresso no lipidograma.
     ),
     # ------------------------------------------------------------------
     # Enzimas hepáticas / bilirrubinas
@@ -551,6 +608,84 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         ("MAGNESIO",),
         ("MAGNESIO",),
     ),
+    # Hormônios sexuais / gonadotrofinas (títulos Hermes Pardini dos laudos)
+    ConceitoExame(
+        "BETA_HCG",
+        ("GONADOTROFINA CORIONICA", "BETA HCG", "BETA-HCG", "BHCG", "HCG"),
+        (
+            "BETA HCG",
+            "BETA-HCG",
+            "BHCG",
+            "GONADOTROFINA CORIONICA HUMANA",
+            "GONADOTROFINA CORIONICA",
+            "HCG",
+        ),
+        rotulo_adicional="DOSAGEM DE BETA-HCG (HCG)",
+    ),
+    ConceitoExame(
+        "FSH",
+        ("FOLICULO ESTIMULANTE", "FOLICULO-ESTIMULANTE", "FSH"),
+        (
+            "HORMONIO FOLICULO ESTIMULANTE",
+            "HORMONIO FOLICULO-ESTIMULANTE",
+            "FOLICULO ESTIMULANTE",
+            "FSH",
+        ),
+        rotulo_adicional="DOSAGEM DE HORMÔNIO FOLÍCULO-ESTIMULANTE (FSH)",
+    ),
+    ConceitoExame(
+        "LH",
+        ("HORMONIO LUTEINIZANTE", "LUTEINIZANTE", "LH"),
+        ("HORMONIO LUTEINIZANTE", "LUTEINIZANTE", "LH"),
+        rotulo_adicional="DOSAGEM DE HORMÔNIO LUTEINIZANTE (LH)",
+    ),
+    ConceitoExame(
+        "ESTRADIOL",
+        ("ESTRADIOL",),
+        ("ESTRADIOL 17 BETA", "17 BETA ESTRADIOL", "ESTRADIOL"),
+        rotulo_adicional="DOSAGEM DE ESTRADIOL (17-BETA)",
+    ),
+    ConceitoExame(
+        "PROLACTINA",
+        ("PROLACTINA",),
+        ("PROLACTINA",),
+        rotulo_adicional="DOSAGEM DE PROLACTINA",
+    ),
+    ConceitoExame(
+        "TESTOSTERONA_TOTAL",
+        ("TESTOSTERONA TOTAL", "DOSAGEM DE TESTOSTERONA"),
+        ("TESTOSTERONA TOTAL",),
+        # "DOSAGEM DE TESTOSTERONA LIVRE" não pode disparar a total.
+        excluir_descricoes=("TESTOSTERONA LIVRE",),
+        # Sem rótulo de adicional: a total é componente do cálculo da livre.
+    ),
+    ConceitoExame(
+        "TESTOSTERONA_LIVRE",
+        ("TESTOSTERONA LIVRE",),
+        ("TESTOSTERONA LIVRE CALCULADA", "TESTOSTERONA LIVRE"),
+        rotulo_adicional="DOSAGEM DE TESTOSTERONA LIVRE (CALCULADA)",
+    ),
+    ConceitoExame(
+        "SHBG",
+        ("GLOBULINA LIGADORA", "SHBG"),
+        ("GLOBULINA LIGADORA DE HORMONIOS SEXUAIS", "GLOBULINA LIGADORA", "SHBG"),
+        # Sem rótulo de adicional: SHBG é componente do cálculo da livre.
+    ),
+    # ------------------------------------------------------------------
+    # Marcadores tumorais (títulos Hermes Pardini dos laudos)
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "CEA",
+        ("CARCINOEMBRIONARIO", "CARCINOEMBRIONICO", "CEA"),
+        ("ANTIGENO CARCINOEMBRIONARIO", "CEA"),
+        rotulo_adicional="PESQUISA DE ANTÍGENO CARCINOEMBRIONÁRIO (CEA)",
+    ),
+    ConceitoExame(
+        "CA_15_3",
+        ("CA 15-3", "CA 15 3", "CA 15.3", "CA153"),
+        ("CA 15-3", "CA 15 3", "CA 15.3", "CA153"),
+        rotulo_adicional="DOSAGEM DE CA 15-3",
+    ),
     # ------------------------------------------------------------------
     # Sorologias / imunologia
     # ------------------------------------------------------------------
@@ -616,11 +751,36 @@ _PREFIXOS_DESCRICAO = (
 )
 
 
+def _fragmento_em_texto(texto_norm: str, fragmento: str) -> bool:
+    """True se o fragmento ocorre como palavra/bloco, não dentro de outra palavra.
+
+    Siglas curtas (CEA, LH, FSH, TAP, ABO...) casadas por substring geravam
+    disparos falsos; para elas exige-se fronteira alphanumeric (preservando
+    hífens como em "CA 15-3"/"ANTI-HBS"). Fragmentos longos mantêm a busca
+    por trecho, pois ocorrem dentro de palavras como "ANTITOXOPLASMA".
+    """
+    if len(fragmento) > 5:
+        return fragmento in texto_norm
+    return (
+        re.search(r"(?<![A-Z0-9])" + re.escape(fragmento) + r"(?![A-Z0-9])", texto_norm)
+        is not None
+    )
+
+
+def _contexto_negativo(texto_norm: str, achado: re.Match[str], conceito: ConceitoExame) -> bool:
+    if not conceito.contextos_negativos:
+        return False
+    janela = texto_norm[max(0, achado.start() - 80) : min(len(texto_norm), achado.end() + 80)]
+    return any(fragmento in janela for fragmento in conceito.contextos_negativos)
+
+
 def _conceitos_da_descricao(desc_norm: str) -> list[tuple[ConceitoExame, str | None]]:
     """Relaciona a descrição SIGTAP aos conceitos clínicos que ela representa."""
     achados: list[tuple[ConceitoExame, str | None]] = []
     for conceito in CONCEITOS_EXAMES_LAB:
-        if not any(fragmento in desc_norm for fragmento in conceito.descricoes):
+        if any(_fragmento_em_texto(desc_norm, f) for f in conceito.excluir_descricoes):
+            continue
+        if not any(_fragmento_em_texto(desc_norm, fragmento) for fragmento in conceito.descricoes):
             continue
 
         qualificador: str | None = None
@@ -649,6 +809,8 @@ def _termo_presente_no_laudo(
     for termo in conceito.termos_laudo:
         padrao = r"\b" + re.escape(termo) + r"\b"
         for achado in re.finditer(padrao, texto_norm):
+            if _contexto_negativo(texto_norm, achado, conceito):
+                continue
             if not conceito.qualificadores or not qualificador:
                 return termo
             janela = texto_norm[max(0, achado.start() - 40) : achado.end() + 100]
@@ -717,6 +879,8 @@ def _termo_com_contexto_de_resultado(
     for termo in conceito.termos_laudo:
         padrao = r"\b" + re.escape(termo) + r"\b"
         for achado in re.finditer(padrao, texto_norm):
+            if _contexto_negativo(texto_norm, achado, conceito):
+                continue
             contexto = texto_norm[
                 max(0, achado.start() - 60) : min(len(texto_norm), achado.end() + 300)
             ]
@@ -761,8 +925,11 @@ def verificar_procedimentos_laudo(
                 encontrado = True
                 break
 
-        # Fallback: descrição literal (compatível com nomes ainda não catalogados)
-        if not encontrado:
+        # Fallback literal apenas para descrições ainda não catalogadas.
+        # Com conceito mapeado, aceitar a palavra literal solta reintroduz
+        # falsos positivos (ex.: "TESTOSTERONA" dentro de "TESTOSTERONA LIVRE"
+        # satisfazendo um pedido de testosterona total).
+        if not encontrado and not conceitos:
             for candidato in _variantes_literais(desc_norm):
                 if re.search(r"\b" + re.escape(candidato) + r"\b", texto_norm):
                     encontrado = True

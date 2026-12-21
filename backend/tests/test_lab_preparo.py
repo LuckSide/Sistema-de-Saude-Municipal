@@ -53,6 +53,36 @@ def test_preparo_prolactina_e_cortisol():
     assert any("07:00 e 09:00" in i for i in p_cort["instrucoes"])
 
 
+def test_preparo_hormonios_sexuais_e_marcadores_dos_laudos():
+    # Nomenclaturas dos laudos Hermes Pardini (FSH/LH/estradiol/testosterona/SHBG)
+    for nome in [
+        "DOSAGEM DE HORMONIO FOLICULO-ESTIMULANTE (FSH)",
+        "DOSAGEM DE HORMONIO LUTEINIZANTE (LH)",
+        "DOSAGEM DE ESTRADIOL",
+        "DOSAGEM DE TESTOSTERONA LIVRE",
+        "DOSAGEM DE GLOBULINA LIGADORA DE HORMONIOS SEXUAIS (SHBG)",
+    ]:
+        p = obter_preparo_exame(nome)
+        assert p["id"] == "hormonios_sexuais", nome
+
+    # Marcadores tumorais CEA / CA 15-3
+    for nome in [
+        "PESQUISA DE ANTIGENO CARCINOEMBRIONARIO (CEA)",
+        "DOSAGEM DE CA 15-3",
+    ]:
+        p = obter_preparo_exame(nome)
+        assert p["id"] == "marcadores_tumorais", nome
+
+    # Beta-HCG nas três grafias (SIGTAP, título Labcon e sigla)
+    for nome in [
+        "DOSAGEM DE GONADOTROFINA CORIONICA HUMANA (HCG, BETA HCG)",
+        "Beta HCG - Qualitativo (Soro)",
+        "DOSAGEM DE BHCG",
+    ]:
+        p = obter_preparo_exame(nome)
+        assert p["id"] == "sorologia", nome
+
+
 def test_preparo_urina_e_fezes():
     # Urina tipo 1 isolada não exige jejum alimentar
     jejum_urina, instrs_urina, _ = determinar_preparo(["SUMARIO DE URINA (EAS)"])

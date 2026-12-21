@@ -737,6 +737,7 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "tem_laudo": bool(getattr(m, "laudo_arquivo_id", None)),
         "preparo_instrucoes": prep,
         "itens": itens_out,
+        "alteracoes_laboratorio": _alteracoes_laboratorio_do_pedido(db, [m.id]).get(m.id, []),
     }
 
 
@@ -777,6 +778,8 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
         if tipo_ids
         else {}
     )
+
+    alteracoes_por_pedido = _alteracoes_laboratorio_do_pedido(db, list(mestre_ids))
 
     out = []
     for m in mestres:
@@ -847,6 +850,7 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "tem_laudo": bool(getattr(m, "laudo_arquivo_id", None)),
             "preparo_instrucoes": prep,
             "itens": itens_out,
+            "alteracoes_laboratorio": alteracoes_por_pedido.get(m.id, []),
         })
     return out
 
@@ -1654,6 +1658,68 @@ def _montar_payload_ajuste_editado(
     }
 
 
+def _resumo_alteracoes_lab(alteracoes: list[dict]) -> str:
+    """Resumo curto e legível das alterações feitas pelo laboratório."""
+    partes: list[str] = []
+    for alt in alteracoes or []:
+        acao = str(alt.get("acao") or "").strip().lower()
+        rotulo = f"{alt.get('codigo') or ''} {alt.get('descricao') or ''}".strip()
+        if acao == "remover":
+            partes.append(f"removeu {rotulo}".strip())
+        elif acao == "adicionar":
+            partes.append(f"incluiu {rotulo} (x{alt.get('quantidade') or 1})".strip())
+        elif acao == "alterar":
+            partes.append(
+                f"quantidade de {rotulo}: {alt.get('quantidade_anterior')}→{alt.get('quantidade')}".strip()
+            )
+    return "; ".join(partes)
+
+
+def _serializar_alteracao_lab(ajuste: LabPedidoAjuste) -> dict:
+    payload = parse_payload_ajuste(ajuste.itens_propostos)
+    return {
+        "id": ajuste.id,
+        "tipo_ajuste": ajuste.tipo_ajuste,
+        "justificativa": ajuste.justificativa,
+        "solicitado_por": ajuste.solicitado_por,
+        "status": ajuste.status,
+        "created_at": ajuste.created_at.isoformat() if ajuste.created_at else None,
+        "alteracoes": payload["alteracoes"],
+        "antes": payload["antes"],
+        "depois": payload["depois"],
+    }
+
+
+def _alteracoes_laboratorio_do_pedido(
+    db: Session, solicitacao_ids: list[int]
+) -> dict[int, list[dict]]:
+    """Alterações aplicadas pelo laboratório (diretas ou aprovadas), por pedido.
+
+    É o histórico visível no pedido: o que o laboratório mudou, quando, quem
+    fez e com qual justificativa — sem depender da Secretaria autorizar.
+    """
+    if not solicitacao_ids:
+        return {}
+    rows = list(
+        db.exec(
+            select(LabPedidoAjuste)
+            .where(
+                LabPedidoAjuste.solicitacao_id.in_(solicitacao_ids),
+                LabPedidoAjuste.status.in_(["aplicado", "aprovado"]),
+            )
+            .order_by(LabPedidoAjuste.created_at, LabPedidoAjuste.id)
+        ).all()
+    )
+    agrupado: dict[int, list[dict]] = {}
+    for ajuste in rows:
+        if not parse_payload_ajuste(ajuste.itens_propostos)["alteracoes"]:
+            continue
+        agrupado.setdefault(int(ajuste.solicitacao_id), []).append(
+            _serializar_alteracao_lab(ajuste)
+        )
+    return agrupado
+
+
 def pedir_ajuste_laboratorio(
     db: Session,
     mestre_id: int,
@@ -1663,11 +1729,15 @@ def pedir_ajuste_laboratorio(
     itens_propostos: list[dict],
     solicitado_por: str,
 ) -> LabPedidoAjuste:
-    """Laboratório submete pedido de alteração de pedido divergente.
+    """Laboratório altera os exames do pedido diretamente, com justificativa.
 
-    A partir desta versão o laboratório envia as alterações concretas
-    (`acao`: adicionar/remover/alterar) e o sistema grava o antes/depois do
-    pedido para a Secretaria conferir exatamente o que será aplicado.
+    Alterações concretas de exames (`acao`: adicionar/remover/alterar) são
+    aplicadas na hora, na mesma transação, e ficam registradas no próprio
+    pedido (antes/depois em `LabPedidoAjuste` com status "aplicado" +
+    observação legível) — sem aguardar autorização da Secretaria.
+    Pedidos apenas informativos (sem alteração de exames, ex.: divergência
+    cadastral) continuam indo para análise da Secretaria ("pendente"),
+    assim como os ajustes legados já submetidos.
     """
     m = db.get(SolicitacaoMestre, mestre_id)
     if not m:
@@ -1689,25 +1759,80 @@ def pedir_ajuste_laboratorio(
         "depois": depois,
         "informativos": informativos,
     }
+    aplicado_direto = bool(alteracoes)
     ajuste = LabPedidoAjuste(
         solicitacao_id=mestre_id,
         laboratorio_id=laboratorio_id,
         tipo_ajuste=tipo_ajuste,
         justificativa=justificativa,
         itens_propostos=json.dumps(payload, ensure_ascii=False),
-        status="pendente",
+        status="aplicado" if aplicado_direto else "pendente",
         solicitado_por=solicitado_por,
         created_at=datetime.utcnow(),
     )
     db.add(ajuste)
-    m.status_auditoria = "aguardando_autorizacao_sec"
-    obs = f"[Pedido de Ajuste]: {justificativa}"
+    db.flush()
+
+    if aplicado_direto:
+        itens_novos: dict[int, int] = {}
+        for item in depois:
+            try:
+                itens_novos[int(item.get("sigtap_id"))] = int(item.get("quantidade") or 1)
+            except (TypeError, ValueError):
+                continue
+        if not itens_novos:
+            db.rollback()
+            raise HTTPException(400, "O ajuste não contém exames válidos para aplicar.")
+        try:
+            # justificativa="" preserva a justificativa clínica do pedido:
+            # o motivo da alteração do laboratório vai no registro do ajuste.
+            editar_pedido_exames(
+                db,
+                solicitacao_id=mestre_id,
+                itens_novos=itens_novos,
+                justificativa="",
+                usuario_nome=solicitado_por,
+                commit=False,
+            )
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            raise HTTPException(
+                500, "Falha ao aplicar a alteração do laboratório no pedido."
+            )
+        ts = datetime.now().strftime("%d/%m/%Y %H:%M")
+        obs = (
+            f"[Alteração do laboratório aplicada em {ts} por {solicitado_por}]: "
+            f"{justificativa} | {_resumo_alteracoes_lab(alteracoes)}"
+        )
+    else:
+        m.status_auditoria = "aguardando_autorizacao_sec"
+        obs = f"[Pedido de Ajuste]: {justificativa}"
+
     m.observacao_laboratorio = (
         f"{m.observacao_laboratorio} | {obs}" if m.observacao_laboratorio else obs
     )
     db.add(m)
     db.commit()
     db.refresh(ajuste)
+
+    if aplicado_direto and m.tipo_marcacao_direta_id and not m.origem_fila_id:
+        try:
+            from app.services.marcacao_direta_service import (
+                alertar_se_limite_atingido,
+                competencia_de,
+            )
+
+            alertar_se_limite_atingido(
+                db,
+                tipo_marcacao_id=m.tipo_marcacao_direta_id,
+                laboratorio_id=m.laboratorio_id,
+                competencia=competencia_de(m.data_agendada),
+            )
+        except Exception:
+            db.rollback()
     return ajuste
 
 
@@ -1927,8 +2052,19 @@ def remover_item_solicitacao(
     if not item or item.solicitacao_id != solicitacao_id:
         raise HTTPException(404, "Procedimento/exame não encontrado nesta solicitação.")
 
+    itens_atuais = list(
+        db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == solicitacao_id)).all()
+    )
+    if len(itens_atuais) <= 1:
+        raise HTTPException(
+            400,
+            "Este é o único exame do pedido e não pode ser removido. "
+            "Para cancelar o atendimento, cancele o pedido inteiro.",
+        )
+
     proc = db.get(SigtapProcedimento, item.sigtap_id)
     proc_desc = f"{proc.codigo} · {proc.descricao}" if proc else f"SIGTAP #{item.sigtap_id}"
+    antes = snapshot_itens_pedido(db, solicitacao_id)
 
     # Registra no log de auditoria e observações do pedido
     ts = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -1943,6 +2079,38 @@ def remover_item_solicitacao(
 
     # Exclui o item para não ser faturado nem cobrado na leitura do laudo
     db.delete(item)
+    db.flush()
+    depois = snapshot_itens_pedido(db, solicitacao_id)
+
+    # Histórico estruturado da alteração no próprio pedido (antes/depois +
+    # motivo), visível na tela do pedido sem depender de autorização.
+    payload = {
+        "versao": 2,
+        "alteracoes": [
+            {
+                "acao": "remover",
+                "sigtap_id": item.sigtap_id,
+                "codigo": proc.codigo if proc else "",
+                "descricao": proc.descricao if proc else "",
+                "quantidade": 0,
+            }
+        ],
+        "antes": antes,
+        "depois": depois,
+        "informativos": [],
+    }
+    db.add(
+        LabPedidoAjuste(
+            solicitacao_id=solicitacao_id,
+            laboratorio_id=mestre.laboratorio_id,
+            tipo_ajuste="remocao_direta",
+            justificativa=justificativa.strip(),
+            itens_propostos=json.dumps(payload, ensure_ascii=False),
+            status="aplicado",
+            solicitado_por=usuario_nome,
+            created_at=datetime.utcnow(),
+        )
+    )
     db.add(mestre)
     db.commit()
     db.refresh(mestre)

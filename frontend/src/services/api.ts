@@ -3365,6 +3365,18 @@ export type SolicMestre = {
   criado_por?: string;
   criado_por_nome?: string;
   itens: { id: number; solicitacao_id: number; sigtap_id: number; quantidade: number; status_auditoria: string; observacao: string; procedimento_codigo: string; procedimento_descricao: string; codigo: string; descricao: string; conferido: boolean; divergente: boolean }[];
+  /** Histórico de alterações aplicadas pelo laboratório neste pedido. */
+  alteracoes_laboratorio?: Array<{
+    id: number;
+    tipo_ajuste: string;
+    justificativa: string;
+    solicitado_por: string;
+    status: string;
+    created_at?: string | null;
+    alteracoes: Array<{ acao: string; codigo?: string; descricao?: string; quantidade?: number; quantidade_anterior?: number }>;
+    antes?: any[];
+    depois?: any[];
+  }>;
 };
 
 export type ComprovanteExame = {
@@ -3514,6 +3526,7 @@ export function mapMestre(o: any): SolicMestre {
       conferido: it.status_auditoria === "aprovado",
       divergente: it.status_auditoria === "divergente",
     })),
+    alteracoes_laboratorio: o.alteracoes_laboratorio ?? [],
   };
 }
 

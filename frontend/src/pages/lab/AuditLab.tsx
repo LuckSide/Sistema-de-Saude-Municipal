@@ -82,6 +82,7 @@ const TIPO_AJUSTE_LABEL: Record<string, string> = {
   inclusao_procedimento: "Inclusão de exame",
   cancelamento_exame: "Cancelamento / impossibilidade de coleta",
   remocao_exame: "Remoção de exame",
+  remocao_direta: "Remoção de exame pelo laboratório",
   divergencia_dados: "Divergência de dados cadastrais",
   outro: "Outro motivo clínico / técnico",
 };
@@ -613,6 +614,7 @@ export default function AuditLab() {
               >
                 <option value="todos">Todos os status</option>
                 <option value="pendente">Apenas Pendentes de Análise</option>
+                <option value="aplicado">Aplicados pelo Laboratório</option>
                 <option value="aprovado">Aprovados</option>
                 <option value="rejeitado">Rejeitados</option>
               </Select>
@@ -710,14 +712,14 @@ export default function AuditLab() {
                         <td className="px-4 py-3 text-xs">
                           <span
                             className={`rounded-md px-2 py-0.5 font-semibold uppercase text-[10px] ${
-                              p.status === "aprovado"
+                              p.status === "aprovado" || p.status === "aplicado"
                                 ? "bg-emerald-100 text-emerald-800"
                                 : p.status === "rejeitado"
                                 ? "bg-red-100 text-red-700"
                                 : "bg-amber-100 text-amber-800"
                             }`}
                           >
-                            {p.status}
+                            {p.status === "aplicado" ? "Aplicado pelo lab" : p.status}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
