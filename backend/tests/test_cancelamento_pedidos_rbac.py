@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from fastapi.testclient import TestClient
 import pytest
@@ -248,6 +248,19 @@ def test_bloqueia_cancelamento_de_pedido_realizado_concluido_ou_faturado(session
         status="coletado",
         agendado_por="admin",
         unidade_saude_id=1,
+        coletado_em=datetime(2026, 12, 10, 8, 0, 0),
+        coletado_por="Recepção",
+        observacao_laboratorio="",
+    )
+    solic_coletada_com_laudo = SolicitacaoMestre(
+        id=305,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="coletado",
+        agendado_por="admin",
+        unidade_saude_id=1,
+        laudo_arquivo_id=99,
     )
     lab_faturada = LabSolicitacao(
         id=402,
@@ -257,7 +270,7 @@ def test_bloqueia_cancelamento_de_pedido_realizado_concluido_ou_faturado(session
         status="Realizado",
         faturado=True,
     )
-    session.add_all([ex_realizado, fila_coletada, solic_coletada, lab_faturada])
+    session.add_all([ex_realizado, fila_coletada, solic_coletada, solic_coletada_com_laudo, lab_faturada])
     session.commit()
 
     client = _make_client(session, admin)
@@ -265,14 +278,91 @@ def test_bloqueia_cancelamento_de_pedido_realizado_concluido_ou_faturado(session
     assert client.delete("/api/exames/fila-psf/202", params={"motivo": "Tentativa"}).status_code == 400
     assert client.patch("/api/exames/fila-psf/202", json={"status": "cancelado"}).status_code == 400
     assert client.delete("/api/exames/solicitacoes/302", params={"motivo": "Tentativa"}).status_code == 400
-    assert (
-        client.patch(
-            "/api/exames/solicitacoes/302/status",
-            json={"status": "cancelado", "motivo": "Tentativa"},
-        ).status_code
-        == 400
+
+    # "Coletado" ainda sem laudo/resultado pode ser cancelado pela recepção
+    # (o botão Cancelar da tela aparece para esse status), com estorno da vaga.
+    resp_cancel = client.patch(
+        "/api/exames/solicitacoes/302/status",
+        json={
+            "status": "cancelado",
+            "motivo": "paciente_faltou",
+            "observacao": "Paciente não compareceu para a coleta",
+        },
     )
+    assert resp_cancel.status_code == 200, resp_cancel.text
+    session.refresh(solic_coletada)
+    assert solic_coletada.status == "cancelado"
+    assert solic_coletada.coletado_em is None
+    assert solic_coletada.coletado_por == ""
+    assert "Paciente faltou" in (solic_coletada.observacao_laboratorio or "")
+    assert "Paciente não compareceu para a coleta" in (solic_coletada.observacao_laboratorio or "")
+    vaga = session.get(VagaLab, 1)
+    assert vaga.vagas_ocupadas == 1
+    assert vaga.vagas_diretas_ocupadas == 0
+
+    # Se já houver laudo/resultado, o cancelamento continua bloqueado.
+    resp_laudo = client.patch(
+        "/api/exames/solicitacoes/305/status",
+        json={"status": "cancelado", "motivo": "paciente_faltou"},
+    )
+    assert resp_laudo.status_code == 400, resp_laudo.text
+    assert "laudo" in resp_laudo.json()["detail"].lower()
+
     assert client.delete("/api/lab/solicitacoes/402").status_code == 400
+
+
+def test_recepcao_laboratorio_cancela_coletado_sem_laudo_respeitando_laboratorio(session: Session):
+    """Perfil de recepção do laboratório (sem ação explícita no JSON) consegue
+    cancelar pedido 'coletado' do próprio laboratório, mas não de outro."""
+    user_lab1 = _user(
+        50,
+        "lab_labcon",
+        "Recepção - Labcon",
+        "lab_portal,lab_recepcao",
+        "{}",
+        unidade_saude_id=None,
+    )
+    user_lab1.laboratorio_id = 1
+    session.add(user_lab1)
+    session.add(Laboratorio(id=2, nome="OUTRO LAB", ativo=True))
+    proprio = SolicitacaoMestre(
+        id=306,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="coletado",
+        agendado_por="outro",
+        unidade_saude_id=1,
+        coletado_em=datetime(2026, 12, 10, 8, 0, 0),
+        coletado_por="Recepção",
+    )
+    outro_lab = SolicitacaoMestre(
+        id=307,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=2,
+        status="coletado",
+        agendado_por="outro",
+        unidade_saude_id=1,
+    )
+    session.add_all([proprio, outro_lab])
+    session.commit()
+
+    client = _make_client(session, user_lab1)
+    r_outro = client.patch(
+        "/api/exames/solicitacoes/307/status",
+        json={"status": "cancelado", "motivo": "paciente_faltou"},
+    )
+    assert r_outro.status_code == 403, r_outro.text
+
+    r_proprio = client.patch(
+        "/api/exames/solicitacoes/306/status",
+        json={"status": "cancelado", "motivo": "erro_digitacao"},
+    )
+    assert r_proprio.status_code == 200, r_proprio.text
+    session.refresh(proprio)
+    assert proprio.status == "cancelado"
+    assert "Erro de digitação" in (proprio.observacao_laboratorio or "")
 
 
 def test_usuario_com_permissao_explicita_cancela_no_escopo_e_bloqueia_outra_unidade(session: Session):

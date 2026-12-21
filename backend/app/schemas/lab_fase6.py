@@ -1168,6 +1168,7 @@ class SolicMestreTransferirIn(BaseModel):
 class SolicMestreStatusIn(BaseModel):
     status: str = Field(pattern="^(agendado|desativado|cancelado|realizado)$")
     motivo: str = Field(default="", max_length=255)
+    observacao: str = Field(default="", max_length=500)
 
 
 # ---------- BI / Custos de Exames por Paciente ----------

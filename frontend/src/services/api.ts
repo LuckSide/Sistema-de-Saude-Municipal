@@ -4137,7 +4137,7 @@ export const labSolicitacaoTransferir = (
 
 export const labSolicitacaoAlterarStatus = (
   mid: number,
-  p: { status: string; motivo?: string }
+  p: { status: string; motivo?: string; observacao?: string }
 ): Promise<SolicMestre> =>
   api.patch(`/api/exames/solicitacoes/${mid}/status`, p).then((r) => mapMestre(r.data));
 

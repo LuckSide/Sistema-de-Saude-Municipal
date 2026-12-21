@@ -136,7 +136,14 @@ router = APIRouter()
 
 _log = logging.getLogger(__name__)
 
-from app.services.permissoes import need_any_perm, need_perm, pode_cancelar_pedido, tem_acao, tem_tela
+from app.services.permissoes import (
+    STATUS_NAO_CANCELAVEIS,
+    need_any_perm,
+    need_perm,
+    pode_cancelar_pedido,
+    tem_acao,
+    tem_tela,
+)
 
 
 # ---------- Laboratórios (leitura p/ agenda) ----------
@@ -3454,12 +3461,25 @@ def alterar_status_agendamento(
     if not mestre:
         raise HTTPException(404, "Agendamento não encontrado.")
 
+    status_antigo = (mestre.status or "").strip().lower()
     if data.status in ("cancelado", "desativado"):
+        # A recepção do laboratório pode cancelar um pedido "coletado" por
+        # engano/desistência ANTES de existir laudo ou resultado. Depois de
+        # emitido o laudo/resultado, o cancelamento continua bloqueado.
+        status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS
+        if status_antigo in ("coletado", "recepcionado"):
+            if getattr(mestre, "laudo_arquivo_id", None) or getattr(mestre, "resultado_em", None):
+                raise HTTPException(
+                    400,
+                    "Não é permitido cancelar pedido que já possui laudo ou resultado registrado.",
+                )
+            status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS - {"coletado"}
         pode_cancelar_pedido(
             ator,
             mestre,
             telas_gestao=("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao"),
             status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
+            status_nao_cancelaveis=status_nao_cancelaveis,
         )
     else:
         if not bool(getattr(ator, "is_superuser", False)) and not any(
@@ -3471,7 +3491,6 @@ def alterar_status_agendamento(
             if mestre.laboratorio_id != ator.laboratorio_id:
                 raise HTTPException(403, "Acesso não autorizado para solicitações de outro laboratório.")
 
-    status_antigo = mestre.status
     if status_antigo == data.status:
         return enriquecer_mestre(db, mestre)
 
@@ -3500,7 +3519,7 @@ def alterar_status_agendamento(
 
     from sqlalchemy import text
     bucket_status = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
-    if data.status in ("cancelado", "desativado") and status_antigo == "agendado":
+    if data.status in ("cancelado", "desativado") and status_antigo in ("agendado", "coletado", "recepcionado"):
         db.exec(
             text(
                 "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
@@ -3514,11 +3533,14 @@ def alterar_status_agendamento(
                 f"{bucket_status} > 0"
             ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
         )
-        if mestre.origem_fila_id and data.status == "cancelado":
-            fila = db.get(FilaPsf, mestre.origem_fila_id)
-            if fila:
-                fila.status = "cancelado"
-                db.add(fila)
+        if status_antigo in ("coletado", "recepcionado"):
+            mestre.coletado_em = None
+            mestre.coletado_por = ""
+    if mestre.origem_fila_id and data.status == "cancelado":
+        fila = db.get(FilaPsf, mestre.origem_fila_id)
+        if fila:
+            fila.status = "cancelado"
+            db.add(fila)
     elif data.status == "agendado" and status_antigo in ("cancelado", "desativado"):
         db.exec(
             text(
@@ -3529,9 +3551,23 @@ def alterar_status_agendamento(
         )
 
     mestre.status = data.status
-    if data.motivo:
+    motivo_txt = (data.motivo or "").strip()
+    observacao_txt = (getattr(data, "observacao", "") or "").strip()
+    if motivo_txt or observacao_txt:
         usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
-        obs_extra = f"[Status alterado para {data.status} por {usuario_nome}: {data.motivo.strip()}]"
+        if data.status == "cancelado":
+            rotulo_motivo = {
+                "paciente_faltou": "Paciente faltou (não compareceu para a coleta)",
+                "erro_digitacao": "Erro de digitação / agendamento incorreto",
+                "desistencia": "Desistência do paciente",
+                "outro": "Outro motivo administrativo ou clínico",
+            }.get(motivo_txt, motivo_txt)
+        else:
+            rotulo_motivo = motivo_txt
+        detalhe = rotulo_motivo
+        if observacao_txt:
+            detalhe = f"{detalhe} — {observacao_txt}" if detalhe else observacao_txt
+        obs_extra = f"[Status alterado para {data.status} por {usuario_nome}: {detalhe}]"
         anexar_observacao_laboratorio(mestre, obs_extra)
 
     db.add(mestre)
