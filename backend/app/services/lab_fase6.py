@@ -14,7 +14,9 @@ from app.models.lab_fase6 import (
     ItemSolic,
     Laboratorio,
     LabFeriadoBloqueio,
+    LabLoteItem,
     LabPedidoAjuste,
+    LabResultadoArquivo,
     LabTipoMarcacaoDireta,
     LabVagaFila,
     SolicitacaoMestre,
@@ -1691,6 +1693,10 @@ def _resumo_alteracoes_lab(alteracoes: list[dict]) -> str:
             partes.append(
                 f"quantidade de {rotulo}: {alt.get('quantidade_anterior')}→{alt.get('quantidade')}".strip()
             )
+        elif acao == "trocar_paciente":
+            partes.append(
+                str(alt.get("descricao") or "paciente alterado").strip()
+            )
     return "; ".join(partes)
 
 
@@ -1812,6 +1818,10 @@ def pedir_ajuste_laboratorio(
                 justificativa="",
                 usuario_nome=solicitado_por,
                 commit=False,
+                # É uma correção sobre pedido já existente: as listas de exames
+                # e laboratórios permitidos valem para novos lançamentos e não
+                # podem bloquear o acerto do que foi realmente realizado.
+                ignorar_travas_lancamento=True,
             )
         except HTTPException:
             db.rollback()
@@ -1921,6 +1931,7 @@ def analisar_pedido_ajuste(
                     ),
                     usuario_nome=user_nome,
                     commit=False,
+                    ignorar_travas_lancamento=True,
                 )
             except HTTPException:
                 db.rollback()
@@ -1997,6 +2008,8 @@ def consolidar_bpa_laboratorial(db: Session, competencia: str) -> dict:
             ).all()
         )
         for it in itens:
+            if it.status_auditoria == "removido_laboratorio":
+                continue
             proc = db.get(SigtapProcedimento, it.sigtap_id)
             if not proc:
                 continue
@@ -2142,8 +2155,15 @@ def editar_pedido_exames(
     usuario_nome: str = "Operador",
     commit: bool = True,
     usuario_admin: bool = False,
+    ignorar_travas_lancamento: bool = False,
 ) -> dict:
-    """Permite à regulação/operador editar os exames e dados de um pedido agendado."""
+    """Permite à regulação/operador editar os exames e dados de um pedido agendado.
+
+    ``ignorar_travas_lancamento`` é usado em correções de pedidos que já
+    existem (ajuste do laboratório, aprovação da Secretaria e auditoria do
+    laudo): as restrições de exames/laboratório por tipo de marcação direta
+    valem para o lançamento, não para corrigir o que já foi realizado.
+    """
     mestre = db.get(SolicitacaoMestre, solicitacao_id)
     if not mestre:
         raise HTTPException(404, "Solicitação de exames não encontrada.")
@@ -2173,7 +2193,11 @@ def editar_pedido_exames(
     # persiste o ticket e comita somente o alerta (sem alterações parciais).
     alertar_se_limite_atingido = None
     competencia_edicao = ""
-    if getattr(mestre, "tipo_marcacao_direta_id", None) and not mestre.origem_fila_id:
+    if (
+        not ignorar_travas_lancamento
+        and getattr(mestre, "tipo_marcacao_direta_id", None)
+        and not mestre.origem_fila_id
+    ):
         from app.services.marcacao_direta_service import (
             alertar_se_limite_atingido as _alertar_se_limite_atingido,
             competencia_de,
@@ -2274,3 +2298,261 @@ def editar_pedido_exames(
         except Exception:
             db.rollback()
     return enriquecer_mestre(db, mestre)
+
+
+def _resolver_ajustes_pendentes_auditoria(
+    db: Session, solicitacao_id: int, usuario_nome: str, resposta: str
+) -> None:
+    """Encerra ajustes pendentes do laboratório quando a auditoria já resolveu o pedido."""
+    pendentes = list(
+        db.exec(
+            select(LabPedidoAjuste).where(
+                LabPedidoAjuste.solicitacao_id == solicitacao_id,
+                LabPedidoAjuste.status == "pendente",
+            )
+        ).all()
+    )
+    for p in pendentes:
+        p.status = "aprovado"
+        p.resposta_secretaria = (resposta or "")[:1000]
+        p.analisado_por = (usuario_nome or "Auditor da Secretaria")[:120]
+        p.analisado_em = datetime.utcnow()
+        db.add(p)
+
+
+def alterar_exames_auditoria_laudo(
+    db: Session,
+    solicitacao_id: int,
+    itens_finais: list[dict],
+    justificativa: str = "",
+    usuario_nome: str = "Auditor da Secretaria",
+) -> dict:
+    """Permite ao auditor da Secretaria incluir/remover exames do pedido.
+
+    A lista enviada é a composição final do pedido. A alteração é aplicada na
+    hora (recalculando preço dos exames novos), sem as travas de lançamento
+    direto, e registrada em ``LabPedidoAjuste`` (antes/depois + motivo) para
+    aparecer no histórico do pedido. Exames removidos deixam de existir em
+    ``ItemSolic`` e não entram no faturamento; os incluídos passam a ser itens
+    autorizados do pedido.
+    """
+    m = db.get(SolicitacaoMestre, solicitacao_id)
+    if not m:
+        raise HTTPException(404, "Solicitação não encontrada.")
+    if m.status in ("cancelado", "realizado"):
+        raise HTTPException(
+            400,
+            f"Não é possível alterar exames de um pedido com status '{m.status}'.",
+        )
+    if not itens_finais:
+        raise HTTPException(400, "Informe a lista final de exames do pedido.")
+
+    # Valida códigos/quantidades e exige ao menos uma mudança real.
+    mapa_final = _normalizar_itens_finais_ajuste(db, itens_finais)
+    antes = snapshot_itens_pedido(db, solicitacao_id)
+    payload = _montar_payload_ajuste_editado(db, antes, itens_finais, [])
+    if not payload["alteracoes"]:
+        raise HTTPException(400, "Nenhuma alteração nos exames do pedido foi informada.")
+
+    motivo = (justificativa or "").strip() or "Ajuste de exames na auditoria do laudo"
+    try:
+        mestre = editar_pedido_exames(
+            db,
+            solicitacao_id=solicitacao_id,
+            itens_novos=mapa_final,
+            justificativa="",
+            usuario_nome=usuario_nome,
+            commit=False,
+            ignorar_travas_lancamento=True,
+        )
+        db.flush()
+        payload["depois"] = snapshot_itens_pedido(db, solicitacao_id)
+        ajuste = LabPedidoAjuste(
+            solicitacao_id=solicitacao_id,
+            laboratorio_id=m.laboratorio_id,
+            tipo_ajuste="ajuste_auditoria",
+            justificativa=motivo[:1000],
+            itens_propostos=json.dumps(payload, ensure_ascii=False),
+            status="aplicado",
+            solicitado_por=(usuario_nome or "Auditor da Secretaria")[:120],
+            created_at=datetime.utcnow(),
+        )
+        db.add(ajuste)
+        _resolver_ajustes_pendentes_auditoria(
+            db,
+            solicitacao_id,
+            usuario_nome,
+            "Pedido resolvido pela edição de exames na auditoria do laudo.",
+        )
+        ts = datetime.now().strftime("%d/%m/%Y %H:%M")
+        resumo = _resumo_alteracoes_lab(payload["alteracoes"])
+        anexar_observacao_laboratorio(
+            mestre,
+            f"[Auditoria do laudo: exames alterados por {usuario_nome} em {ts}]: "
+            f"{resumo}. Motivo: {motivo}",
+        )
+        db.add(mestre)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500, "Falha ao alterar os exames do pedido na auditoria do laudo."
+        )
+
+    db.refresh(mestre)
+    db.refresh(ajuste)
+    return {
+        "ok": True,
+        "ajuste_id": ajuste.id,
+        "mensagem": (
+            "Exames do pedido atualizados pela auditoria: "
+            f"{resumo}. A alteração ficou registrada no histórico do pedido."
+        ),
+        "itens": payload["depois"],
+        "alteracoes": payload["alteracoes"],
+        "resumo": resumo,
+    }
+
+
+def alterar_paciente_auditoria_laudo(
+    db: Session,
+    solicitacao_id: int,
+    paciente_id: int,
+    justificativa: str = "",
+    usuario_nome: str = "Auditor da Secretaria",
+) -> dict:
+    """Troca o paciente vinculado ao pedido na tela de auditoria do laudo.
+
+    Mantém consistentes os arquivos de laudo e o item de lote (quando houver),
+    registra antes/depois no histórico do pedido e permite reconferir o PDF
+    contra o cadastro correto.
+    """
+    m = db.get(SolicitacaoMestre, solicitacao_id)
+    if not m:
+        raise HTTPException(404, "Solicitação não encontrada.")
+    if m.status in ("cancelado", "realizado"):
+        raise HTTPException(
+            400,
+            f"Não é possível trocar o paciente de um pedido com status '{m.status}'.",
+        )
+    novo = db.get(Paciente, paciente_id)
+    if not novo:
+        raise HTTPException(404, "Paciente informado não encontrado.")
+    if int(m.paciente_id) == int(novo.id):
+        raise HTTPException(400, "O paciente informado já é o paciente deste pedido.")
+
+    anterior = db.get(Paciente, m.paciente_id)
+
+    def _snap(p: Paciente | None) -> dict:
+        if not p:
+            return {"id": None, "nome": "", "cpf": "", "cns": "", "prontuario": ""}
+        return {
+            "id": p.id,
+            "nome": p.nome or "",
+            "cpf": getattr(p, "cpf", "") or "",
+            "cns": getattr(p, "cns", "") or "",
+            "prontuario": getattr(p, "codigo_prontuario", "") or "",
+        }
+
+    snap_ant = _snap(anterior)
+    snap_novo = _snap(novo)
+    motivo = (justificativa or "").strip() or "Correção do paciente que realizou o exame"
+
+    try:
+        m.paciente_id = int(novo.id)
+        db.add(m)
+
+        for arq in db.exec(
+            select(LabResultadoArquivo).where(
+                LabResultadoArquivo.solicitacao_id == solicitacao_id
+            )
+        ).all():
+            arq.paciente_id = int(novo.id)
+            db.add(arq)
+
+        for li in db.exec(
+            select(LabLoteItem).where(
+                LabLoteItem.solicitacao_mestre_id == solicitacao_id
+            )
+        ).all():
+            li.paciente_id = int(novo.id)
+            li.paciente_nome = snap_novo["nome"][:150]
+            li.paciente_cpf = snap_novo["cpf"][:20]
+            li.paciente_prontuario = snap_novo["prontuario"][:30]
+            db.add(li)
+
+        if m.origem_fila_id:
+            fila = db.get(FilaPsf, m.origem_fila_id)
+            if fila and anterior and int(fila.paciente_id) == int(anterior.id):
+                fila.paciente_id = int(novo.id)
+                db.add(fila)
+
+        itens_atuais = snapshot_itens_pedido(db, solicitacao_id)
+        payload = {
+            "versao": 2,
+            "alteracoes": [
+                {
+                    "acao": "trocar_paciente",
+                    "descricao": (
+                        f"Paciente alterado de {snap_ant['nome'] or '—'} "
+                        f"para {snap_novo['nome'] or '—'}"
+                    ),
+                    "paciente_anterior": snap_ant,
+                    "paciente_novo": snap_novo,
+                }
+            ],
+            "antes": itens_atuais,
+            "depois": itens_atuais,
+            "informativos": [],
+        }
+        ajuste = LabPedidoAjuste(
+            solicitacao_id=solicitacao_id,
+            laboratorio_id=m.laboratorio_id,
+            tipo_ajuste="troca_paciente",
+            justificativa=motivo[:1000],
+            itens_propostos=json.dumps(payload, ensure_ascii=False),
+            status="aplicado",
+            solicitado_por=(usuario_nome or "Auditor da Secretaria")[:120],
+            created_at=datetime.utcnow(),
+        )
+        db.add(ajuste)
+        _resolver_ajustes_pendentes_auditoria(
+            db,
+            solicitacao_id,
+            usuario_nome,
+            "Pedido resolvido pela troca de paciente na auditoria do laudo.",
+        )
+        ts = datetime.now().strftime("%d/%m/%Y %H:%M")
+        anexar_observacao_laboratorio(
+            m,
+            f"[Auditoria do laudo: paciente alterado por {usuario_nome} em {ts}]: "
+            f"{snap_ant['nome'] or '—'} -> {snap_novo['nome'] or '—'}. Motivo: {motivo}",
+        )
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            500, "Falha ao alterar o paciente do pedido na auditoria do laudo."
+        )
+
+    db.refresh(m)
+    db.refresh(ajuste)
+    return {
+        "ok": True,
+        "ajuste_id": ajuste.id,
+        "mensagem": (
+            f"Paciente do pedido alterado para {snap_novo['nome']}. "
+            "A alteração ficou registrada no histórico do pedido."
+        ),
+        "paciente_id": novo.id,
+        "paciente_nome": snap_novo["nome"],
+        "paciente_cpf": snap_novo["cpf"],
+        "paciente_cns": snap_novo["cns"],
+        "paciente_prontuario": snap_novo["prontuario"],
+    }

@@ -47,6 +47,9 @@ from app.schemas.lab_fase6 import (
     FilaPsfUpdateIn,
     FeriadosNacionaisIn,
     FeriadosNacionaisOut,
+    LabAuditoriaAlterarExamesIn,
+    LabAuditoriaAlterarPacienteIn,
+    LabAuditoriaExameOut,
     LabAuditoriaItemOut,
     LabCalendarioFilaOut,
     LabConferenciaResultadoOut,
@@ -101,6 +104,8 @@ from app.services.laudo_storage import (
 )
 from app.services.lab_fase6 import (
     agendar_lote_fila,
+    alterar_exames_auditoria_laudo,
+    alterar_paciente_auditoria_laudo,
     anexar_observacao_laboratorio,
     analisar_pedido_ajuste,
     auditar_mestre,
@@ -4347,6 +4352,41 @@ def listar_auditoria_laudos(
     for a in arqs:
         arqs_por_solic.setdefault(a.solicitacao_id, []).append(a)
 
+    itens_rows = (
+        db.exec(
+            select(ItemSolic)
+            .where(ItemSolic.solicitacao_id.in_(solic_ids))
+            .order_by(ItemSolic.id)
+        ).all()
+        if solic_ids
+        else []
+    )
+    proc_ids = {it.sigtap_id for it in itens_rows if it.sigtap_id}
+    procs_aud = (
+        {
+            p.id: p
+            for p in db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.id.in_(proc_ids))
+            ).all()
+        }
+        if proc_ids
+        else {}
+    )
+    itens_por_solic: dict[int, list[LabAuditoriaExameOut]] = {}
+    for it in itens_rows:
+        proc = procs_aud.get(it.sigtap_id)
+        itens_por_solic.setdefault(int(it.solicitacao_id), []).append(
+            LabAuditoriaExameOut(
+                id=it.id,
+                sigtap_id=it.sigtap_id,
+                codigo=(proc.codigo if proc else "") or "",
+                descricao=(proc.descricao if proc else "") or f"Procedimento #{it.sigtap_id}",
+                quantidade=int(it.quantidade or 1),
+                status_auditoria=it.status_auditoria or "",
+                valor_unitario_aplicado=float(it.valor_unitario_aplicado or 0.0),
+            )
+        )
+
     itens_out = []
     termo = q.strip().lower()
 
@@ -4409,6 +4449,7 @@ def listar_auditoria_laudos(
                 justificado_em=just.registrado_em if just else None,
                 parecer_secretaria=just.parecer_secretaria if just else None,
                 unidade_psf=s.unidade_psf or getattr(pac, "unidade_saude_nome", "") or "",
+                itens=itens_por_solic.get(s.id or 0, []),
             )
         )
 
@@ -4534,6 +4575,54 @@ def reconferir_laudo_armazenado(
         "requer_justificativa": res_conf["requer_justificativa"],
         "mensagem": "Conferência refeita com o motor de match atual.",
     }
+
+
+@router.post("/exames/auditoria-laudos/{mid}/exames", response_model=dict)
+def api_alterar_exames_auditoria_laudo(
+    mid: int,
+    dados: LabAuditoriaAlterarExamesIn,
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm(
+            "lab_auditoria_laudos", "lab_audit", "lab", "lab_orcamento", acoes=("editar",)
+        )
+    ),
+):
+    """Auditor da Secretaria inclui/remove exames do pedido directo na auditoria do laudo."""
+    usuario_nome = (
+        getattr(user, "nome", "") or getattr(user, "username", "") or "Auditor da Secretaria"
+    )
+    return alterar_exames_auditoria_laudo(
+        db,
+        solicitacao_id=mid,
+        itens_finais=dados.itens,
+        justificativa=dados.justificativa,
+        usuario_nome=usuario_nome,
+    )
+
+
+@router.post("/exames/auditoria-laudos/{mid}/paciente", response_model=dict)
+def api_alterar_paciente_auditoria_laudo(
+    mid: int,
+    dados: LabAuditoriaAlterarPacienteIn,
+    db: Session = Depends(get_db),
+    user=Depends(
+        need_any_perm(
+            "lab_auditoria_laudos", "lab_audit", "lab", "lab_orcamento", acoes=("editar",)
+        )
+    ),
+):
+    """Auditor da Secretaria corrige o paciente vinculado ao pedido na auditoria do laudo."""
+    usuario_nome = (
+        getattr(user, "nome", "") or getattr(user, "username", "") or "Auditor da Secretaria"
+    )
+    return alterar_paciente_auditoria_laudo(
+        db,
+        solicitacao_id=mid,
+        paciente_id=dados.paciente_id,
+        justificativa=dados.justificativa,
+        usuario_nome=usuario_nome,
+    )
 
 
 @router.post("/exames/auditoria-laudos/{mid}/decisao", response_model=dict)

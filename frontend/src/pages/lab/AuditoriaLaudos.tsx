@@ -10,22 +10,34 @@ import {
   FileText,
   Filter,
   FlaskConical,
+  Plus,
   RefreshCw,
+  Save,
   Search,
   ShieldAlert,
+  Trash2,
   User,
+  UserCog,
   X,
 } from "lucide-react";
 import {
   labAuditoriaLaudosListar,
+  labAuditoriaLaudoAlterarExames,
+  labAuditoriaLaudoAlterarPaciente,
   labAuditoriaLaudoDecidir,
   labAbrirLaudoPdf,
   labFetchLaudoPdfBlob,
   labLaudoPdfUrl,
   labReconferirLaudo,
+  labSigtap,
   msgErroBlob,
+  pagData,
+  tfdBuscarPacientesPec,
+  type LabAuditoriaExame,
   type LabAuditoriaItem,
   type LabReconferencia,
+  type PacientePec,
+  type SigtapProc,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -61,6 +73,70 @@ export default function AuditoriaLaudos() {
   const [processandoDecisao, setProcessandoDecisao] = useState(false);
   const [reconferindoId, setReconferindoId] = useState<number | null>(null);
   const [reprocessandoLote, setReprocessandoLote] = useState(false);
+
+  // Edição dos exames do pedido e do paciente pelo auditor da Secretaria.
+  const [itensEdicao, setItensEdicao] = useState<LabAuditoriaExame[]>([]);
+  const [motivoExames, setMotivoExames] = useState("");
+  const [mostrarBuscaProc, setMostrarBuscaProc] = useState(false);
+  const [buscaProcAud, setBuscaProcAud] = useState("");
+  const [procsAud, setProcsAud] = useState<SigtapProc[]>([]);
+  const [salvandoExames, setSalvandoExames] = useState(false);
+  const [mostrarTrocaPaciente, setMostrarTrocaPaciente] = useState(false);
+  const [buscaPacienteAud, setBuscaPacienteAud] = useState("");
+  const [resultadosPacAud, setResultadosPacAud] = useState<PacientePec[]>([]);
+  const [buscandoPacAud, setBuscandoPacAud] = useState(false);
+  const [motivoPaciente, setMotivoPaciente] = useState("");
+  const [trocandoPaciente, setTrocandoPaciente] = useState(false);
+  const [erroModal, setErroModal] = useState("");
+  const [okModal, setOkModal] = useState("");
+
+  // Busca de exames SIGTAP para incluir no pedido auditado.
+  useEffect(() => {
+    if (!itemSelecionado || !mostrarBuscaProc) return;
+    const termo = buscaProcAud.trim();
+    if (termo.length < 2) {
+      setProcsAud([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      labSigtap(termo, undefined, 1, 20, true)
+        .then((r) => setProcsAud(pagData<SigtapProc>(r)))
+        .catch(() => setProcsAud([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [buscaProcAud, mostrarBuscaProc, itemSelecionado?.solicitacao_id]);
+
+  // Busca de paciente para corrigir o vínculo do pedido auditado.
+  useEffect(() => {
+    if (!itemSelecionado || !mostrarTrocaPaciente) return;
+    const termo = buscaPacienteAud.trim();
+    if (termo.length < 2) {
+      setResultadosPacAud([]);
+      setBuscandoPacAud(false);
+      return;
+    }
+    let ativo = true;
+    setBuscandoPacAud(true);
+    const t = setTimeout(() => {
+      tfdBuscarPacientesPec(termo)
+        .then((r) => {
+          if (!ativo) return;
+          setResultadosPacAud(
+            (r?.resultados || []).filter((p) => p.origem === "local" && p.id != null)
+          );
+        })
+        .catch(() => {
+          if (ativo) setResultadosPacAud([]);
+        })
+        .finally(() => {
+          if (ativo) setBuscandoPacAud(false);
+        });
+    }, 300);
+    return () => {
+      ativo = false;
+      clearTimeout(t);
+    };
+  }, [buscaPacienteAud, mostrarTrocaPaciente, itemSelecionado?.solicitacao_id]);
 
   useEffect(() => {
     let ativo = true;
@@ -129,6 +205,143 @@ export default function AuditoriaLaudos() {
   function abrirAuditoria(item: LabAuditoriaItem) {
     setItemSelecionado(item);
     setParecerAuditor("");
+    setItensEdicao((item.itens || []).map((it) => ({ ...it, quantidade: it.quantidade || 1 })));
+    setMotivoExames("");
+    setMostrarBuscaProc(false);
+    setBuscaProcAud("");
+    setProcsAud([]);
+    setMostrarTrocaPaciente(false);
+    setBuscaPacienteAud("");
+    setResultadosPacAud([]);
+    setMotivoPaciente("");
+    setErroModal("");
+    setOkModal("");
+  }
+
+  function examesMudaram(): boolean {
+    if (!itemSelecionado) return false;
+    const atuais = [...(itemSelecionado.itens || [])]
+      .map((it) => `${it.sigtap_id}:${it.quantidade || 1}`)
+      .sort();
+    const novos = [...itensEdicao]
+      .map((it) => `${it.sigtap_id}:${it.quantidade || 1}`)
+      .sort();
+    return atuais.join("|") !== novos.join("|");
+  }
+
+  function adicionarProcAud(proc: SigtapProc) {
+    setItensEdicao((atual) => {
+      const idx = atual.findIndex((it) => Number(it.sigtap_id) === Number(proc.id));
+      if (idx >= 0) {
+        return atual.map((it, i) =>
+          i === idx ? { ...it, quantidade: Math.min(99, (it.quantidade || 1) + 1) } : it
+        );
+      }
+      return [
+        ...atual,
+        {
+          sigtap_id: proc.id,
+          codigo: proc.codigo,
+          descricao: proc.descricao,
+          quantidade: 1,
+        },
+      ];
+    });
+    setBuscaProcAud("");
+    setProcsAud([]);
+    setMostrarBuscaProc(false);
+  }
+
+  function alterarQuantidadeAud(sigtapId: number, quantidade: number) {
+    const qtd = Math.max(1, Math.min(99, Number.isFinite(quantidade) ? quantidade : 1));
+    setItensEdicao((atual) =>
+      atual.map((it) =>
+        Number(it.sigtap_id) === Number(sigtapId) ? { ...it, quantidade: qtd } : it
+      )
+    );
+  }
+
+  async function salvarExamesAuditoria() {
+    if (!itemSelecionado) return;
+    if (itensEdicao.length === 0) {
+      setErroModal("O pedido deve manter ao menos um exame. Para cancelar o pedido inteiro, use o fluxo de cancelamento.");
+      return;
+    }
+    if (!examesMudaram()) {
+      setErroModal("Nenhuma alteração foi feita na lista de exames.");
+      return;
+    }
+    setSalvandoExames(true);
+    setErroModal("");
+    setOkModal("");
+    try {
+      const res = await labAuditoriaLaudoAlterarExames(itemSelecionado.solicitacao_id, {
+        itens: itensEdicao.map((it) => ({
+          sigtap_id: Number(it.sigtap_id),
+          quantidade: it.quantidade || 1,
+        })),
+        justificativa: motivoExames.trim() || undefined,
+      });
+      const itensAtualizados = (res.itens || []) as LabAuditoriaExame[];
+      const atualizado: LabAuditoriaItem = {
+        ...itemSelecionado,
+        itens: itensAtualizados.map((it) => ({ ...it, quantidade: it.quantidade || 1 })),
+      };
+      setItemSelecionado(atualizado);
+      setItensEdicao(atualizado.itens || []);
+      setLista((prev) =>
+        prev.map((x) => (x.solicitacao_id === atualizado.solicitacao_id ? atualizado : x))
+      );
+      setMotivoExames("");
+      setOkModal(res.mensagem || "Exames do pedido atualizados.");
+      await reconferirLaudo(atualizado);
+    } catch (e: any) {
+      setErroModal(e?.response?.data?.detail || "Não foi possível alterar os exames do pedido.");
+    } finally {
+      setSalvandoExames(false);
+    }
+  }
+
+  async function confirmarTrocaPaciente(p: PacientePec) {
+    if (!itemSelecionado || p.id == null) return;
+    const conf = await confirmar({
+      titulo: "Alterar Paciente do Pedido",
+      descricao: `Confirma alterar o paciente do pedido #${itemSelecionado.solicitacao_id} de ${itemSelecionado.paciente_nome} para ${p.nome}${p.cpf ? ` (CPF ${p.cpf})` : ""}? O laudo passará a ser conferido contra o cadastro desse paciente.`,
+      textoConfirmar: "Sim, Alterar Paciente",
+      variante: "warning",
+    });
+    if (!conf) return;
+    setTrocandoPaciente(true);
+    setErroModal("");
+    setOkModal("");
+    try {
+      const res = await labAuditoriaLaudoAlterarPaciente(itemSelecionado.solicitacao_id, {
+        paciente_id: Number(p.id),
+        justificativa: motivoPaciente.trim() || undefined,
+      });
+      const atualizado: LabAuditoriaItem = {
+        ...itemSelecionado,
+        paciente_id: res.paciente_id,
+        paciente_nome: res.paciente_nome,
+        paciente_cpf: res.paciente_cpf,
+        paciente_cns: res.paciente_cns,
+        paciente_prontuario: res.paciente_prontuario,
+      };
+      setItemSelecionado(atualizado);
+      setLista((prev) =>
+        prev.map((x) => (x.solicitacao_id === atualizado.solicitacao_id ? atualizado : x))
+      );
+      setMostrarTrocaPaciente(false);
+      setBuscaPacienteAud("");
+      setResultadosPacAud([]);
+      setMotivoPaciente("");
+      setOkModal(res.mensagem || "Paciente do pedido atualizado.");
+      await reconferirLaudo(atualizado);
+    } catch (e: any) {
+      setErroModal(e?.response?.data?.detail || "Não foi possível alterar o paciente do pedido.");
+    } finally {
+      setTrocandoPaciente(false);
+    }
   }
 
   async function executarDecisao(acao: "aprovar" | "rejeitar" | "solicitar_reenvio") {
@@ -587,6 +800,37 @@ export default function AuditoriaLaudos() {
             <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Coluna Esquerda: Análise de Dados e Parecer (5 colunas) */}
               <div className="lg:col-span-5 space-y-4 text-xs">
+                {(erroModal || erro) && (
+                  <div className="rounded-xl bg-red-50 p-3 text-xs font-medium text-red-700 border border-red-200 flex items-start justify-between gap-2">
+                    <span>{[erroModal, erro].filter(Boolean).join(" ")}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErroModal("");
+                        setErro("");
+                      }}
+                      className="shrink-0 text-red-500 hover:text-red-800"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+                {(okModal || ok) && (
+                  <div className="rounded-xl bg-teal/10 p-3 text-xs font-medium text-teal border border-teal/20 flex items-start justify-between gap-2">
+                    <span>{[okModal, ok].filter(Boolean).join(" ")}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOkModal("");
+                        setOk("");
+                      }}
+                      className="shrink-0 text-teal hover:opacity-75"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Validação de Identidade do Paciente */}
                 <div
                   className={`p-3.5 rounded-xl border ${
@@ -613,6 +857,95 @@ export default function AuditoriaLaudos() {
                   </p>
                 </div>
 
+                {/* Paciente vinculado ao pedido (com correção pelo auditor) */}
+                <div className="rounded-xl border border-sus-900/10 bg-white p-3.5 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-sus-900/60">
+                        Paciente que realizou o exame
+                      </p>
+                      <p className="font-semibold text-sus-950 break-words">
+                        {itemSelecionado.paciente_nome || "—"}
+                      </p>
+                      <p className="text-[10px] text-ink/55">
+                        CPF: {itemSelecionado.paciente_cpf || "—"} · CNS:{" "}
+                        {itemSelecionado.paciente_cns || "—"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMostrarTrocaPaciente((v) => !v);
+                        setErroModal("");
+                        setOkModal("");
+                      }}
+                      disabled={trocandoPaciente}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2 py-1 text-[10px] font-bold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                    >
+                      <UserCog className="h-3 w-3" />
+                      {mostrarTrocaPaciente ? "Fechar" : "Alterar paciente"}
+                    </button>
+                  </div>
+
+                  {mostrarTrocaPaciente && (
+                    <div className="space-y-2 pt-2 border-t border-sus-900/10">
+                      <p className="text-[10px] text-ink/60">
+                        Busque pelo paciente correto (nome, CPF, CNS ou prontuário). A troca mantém o
+                        laudo e o histórico do pedido e permite reconferir o PDF com o cadastro certo.
+                      </p>
+                      <div className="relative">
+                        <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40 pointer-events-none" />
+                        <Input
+                          value={buscaPacienteAud}
+                          onChange={(e) => setBuscaPacienteAud(e.target.value)}
+                          placeholder="Pesquisar paciente por nome, CPF, CNS ou prontuário…"
+                          className="!pl-8 !h-9 text-xs"
+                        />
+                      </div>
+                      {buscandoPacAud && (
+                        <p className="text-[10px] text-ink/50">Buscando pacientes…</p>
+                      )}
+                      {!buscandoPacAud &&
+                        buscaPacienteAud.trim().length >= 2 &&
+                        resultadosPacAud.length === 0 && (
+                          <p className="text-[10px] text-ink/50">Nenhum paciente local encontrado.</p>
+                        )}
+                      {resultadosPacAud.length > 0 && (
+                        <div className="max-h-40 overflow-y-auto rounded-lg border border-sus-900/10 bg-white divide-y divide-sus-900/5">
+                          {resultadosPacAud.map((p) => (
+                            <button
+                              type="button"
+                              key={p.id ?? p.nome}
+                              onClick={() => void confirmarTrocaPaciente(p)}
+                              disabled={trocandoPaciente}
+                              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-sand/50 disabled:opacity-50"
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium text-sus-950">
+                                  {p.nome}
+                                </span>
+                                <span className="block text-[10px] text-ink/50">
+                                  CPF {p.cpf || "—"} · CNS {p.cns || "—"}
+                                  {p.prontuario ? ` · ${p.prontuario}` : ""}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-[10px] font-bold text-indigo-700">
+                                Selecionar
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <Input
+                        value={motivoPaciente}
+                        onChange={(e) => setMotivoPaciente(e.target.value)}
+                        placeholder="Motivo da troca (ex.: laudo pertence a outro paciente)…"
+                        className="!h-8 text-[11px]"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 {/* Justificativa do Laboratório */}
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-1">
                   <p className="font-bold text-amber-900 flex items-center gap-1">
@@ -626,6 +959,141 @@ export default function AuditoriaLaudos() {
                     <p className="text-[10px] text-amber-800/60 pt-1">
                       Data: {new Date(itemSelecionado.justificado_em).toLocaleString("pt-BR")}
                     </p>
+                  )}
+                </div>
+
+                {/* Exames efetivamente no pedido (o auditor pode incluir/remover) */}
+                <div className="rounded-xl border border-sus-900/10 bg-sand/20 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase text-sus-900/70">
+                        Exames do pedido ({itensEdicao.length})
+                      </p>
+                      <p className="text-[10px] text-ink/55">
+                        Somente estes itens são autorizados e entram no faturamento do laboratório.
+                        Exames adicionais detectados no PDF são apenas informativos.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMostrarBuscaProc((v) => !v);
+                        setErroModal("");
+                        setOkModal("");
+                      }}
+                      disabled={salvandoExames}
+                      className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-teal/40 bg-teal/10 px-2 py-1 text-[10px] font-bold text-teal hover:bg-teal/20 disabled:opacity-50"
+                    >
+                      <Plus className="h-3 w-3" /> Adicionar
+                    </button>
+                  </div>
+
+                  {mostrarBuscaProc && (
+                    <div className="space-y-1">
+                      <div className="relative">
+                        <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40 pointer-events-none" />
+                        <Input
+                          value={buscaProcAud}
+                          onChange={(e) => setBuscaProcAud(e.target.value)}
+                          placeholder="Pesquisar exame por nome ou código SIGTAP…"
+                          className="!pl-8 !h-8 text-xs"
+                        />
+                      </div>
+                      {procsAud.length > 0 && (
+                        <div className="max-h-40 overflow-y-auto rounded-lg border border-sus-900/10 bg-white divide-y divide-sus-900/5">
+                          {procsAud.map((proc) => (
+                            <button
+                              type="button"
+                              key={proc.id}
+                              onClick={() => adicionarProcAud(proc)}
+                              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-sand/50"
+                            >
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium text-sus-950">
+                                  {proc.descricao}
+                                </span>
+                                <span className="block text-[10px] text-ink/50">
+                                  SIGTAP {proc.codigo}
+                                </span>
+                              </span>
+                              <Plus className="h-3.5 w-3.5 shrink-0 text-teal" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    {itensEdicao.map((it) => (
+                      <div
+                        key={it.sigtap_id}
+                        className="flex items-center gap-2 rounded-lg border border-sus-900/10 bg-white px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium text-sus-950 break-words">
+                            {it.codigo || "SIGTAP"} · {it.descricao || "Exame"}
+                          </p>
+                          {it.status_auditoria && (
+                            <p className="text-[10px] text-ink/45">
+                              Item #{it.id ?? "—"} · {it.status_auditoria}
+                            </p>
+                          )}
+                        </div>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={it.quantidade}
+                          onChange={(e) =>
+                            alterarQuantidadeAud(it.sigtap_id, Number(e.target.value))
+                          }
+                          disabled={salvandoExames}
+                          className="w-14 rounded-lg border border-sus-900/15 bg-white px-1.5 py-1 text-center text-xs"
+                          aria-label="Quantidade"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItensEdicao((atual) =>
+                              atual.filter(
+                                (x) => Number(x.sigtap_id) !== Number(it.sigtap_id)
+                              )
+                            )
+                          }
+                          disabled={salvandoExames}
+                          title="Remover exame do pedido"
+                          className="shrink-0 rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                    {itensEdicao.length === 0 && (
+                      <p className="text-[11px] text-red-700">
+                        Nenhum exame no pedido. Inclua ao menos um antes de salvar.
+                      </p>
+                    )}
+                  </div>
+
+                  {examesMudaram() && (
+                    <div className="space-y-1.5 pt-1">
+                      <Input
+                        value={motivoExames}
+                        onChange={(e) => setMotivoExames(e.target.value)}
+                        placeholder="Motivo da alteração (ex.: exame cadastrado errado; era eletroforese de hemoglobina)…"
+                        className="!h-8 text-[11px]"
+                      />
+                      <Button
+                        type="button"
+                        onClick={() => void salvarExamesAuditoria()}
+                        disabled={salvandoExames || itensEdicao.length === 0}
+                        className="w-full !h-8 text-xs font-bold bg-teal hover:bg-teal/90 text-white"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        {salvandoExames ? "Salvando alterações…" : "Salvar alterações nos exames"}
+                      </Button>
+                    </div>
                   )}
                 </div>
 

@@ -74,6 +74,42 @@ def _rodar(descricao: str, texto: str) -> dict:
             "ELETROFORESE DE HEMOGLOBINA\nRESULTADO: padrão normal",
         ),
         (
+            "BACTERIOSCOPIA (GRAM)",
+            "BACTERIOSCOPICO\nData Coleta: 10/12/2026 às 13:11:52\n"
+            "Bacterioscopico: Cocos gram (+).",
+        ),
+        (
+            "DOSAGEM DE PROTEINA C REATIVA",
+            "PCR ULTRA SENSIVEL\nData Coleta: 10/12/2026 às 07:01:14\n"
+            "RESULTADO: 0,74 mg/L",
+        ),
+        (
+            "DOSAGEM DE MICROALBUMINA NA URINA",
+            "MICROALBUMINURIA - AMOSTRA ISOLADA\nData Coleta: 11/12/2026 às 07:03:16\n"
+            "MICROALBUMINÚRIA\nRESULTADO: 25,7 mcg/mg creatinina",
+        ),
+        (
+            "DOSAGEM DE CREATINOFOSFOQUINASE (CPK)",
+            "CREATINO FOSFOQUINASE-CPK\nData Coleta: 04/12/2026 às 07:16:06\n"
+            "RESULTADO: 90 U/L",
+        ),
+        (
+            "ELETROFORESE DE PROTEINAS",
+            "PROTEINOGRAMA\nRESULTADO: Albumina 4,2 g/dL\nGamaglobulina 1,2 g/dL",
+        ),
+        (
+            "ELETROFORESE DE PROTEINAS",
+            "ELETROFORESE DE PROTEINAS SERICAS\nRESULTADO: padrão policlonal",
+        ),
+        (
+            "ELETROFORESE DE LIPOPROTEINAS",
+            "ELETROFORESE DE LIPOPROTEINAS\nRESULTADO: perfil normal",
+        ),
+        (
+            "DOSAGEM DE LIPOPROTEINA A",
+            "LIPOPROTEINA A - Lp(a)\nData Coleta: 04/12/2026\nRESULTADO: 18 mg/dL",
+        ),
+        (
             "DOSAGEM DE BILIRRUBINA TOTAL E FRACOES",
             "Bilirrubinas\nBilirrubina Total ... 0,40 mg/dL\nBilirrubina Direta ... 0,10 mg/dL",
         ),
@@ -353,3 +389,34 @@ def test_exame_faltante_continua_bloqueando_aprovacao(monkeypatch):
     assert resultado["conferencia_limpa"] is False
     assert resultado["status_conferencia"] == "inconsistente"
     assert resultado["requer_justificativa"] is True
+
+
+def test_eletroforese_de_hemoglobina_nao_cumpre_eletroforese_de_proteinas():
+    resultado = _rodar(
+        "ELETROFORESE DE PROTEINAS",
+        "ELETROFORESE DE HEMOGLOBINA\n"
+        "VALORES DE REFERÊNCIA: HEMOGLOBINA A1 SUPERIOR A 95,0%",
+    )
+
+    assert resultado["exames_faltantes"] == ["ELETROFORESE DE PROTEINAS"]
+    assert "ELETROFORESE DE HEMOGLOBINA" in resultado["exames_adicionais"]
+
+
+def test_lipoproteina_a_nao_cumpre_eletroforese_de_lipoproteinas():
+    """Lp(a) é dosagem distinta da eletroforese de lipoproteínas."""
+    resultado = _rodar(
+        "ELETROFORESE DE LIPOPROTEINAS",
+        "LIPOPROTEINA A - Lp(a)\nData Coleta: 04/12/2026\nRESULTADO: 18 mg/dL",
+    )
+
+    assert resultado["exames_faltantes"] == ["ELETROFORESE DE LIPOPROTEINAS"]
+    assert "DOSAGEM DE LIPOPROTEINA A - Lp(a)" in resultado["exames_adicionais"]
+
+
+def test_creatinina_nao_cumpre_dosagem_de_cpk():
+    resultado = _rodar(
+        "DOSAGEM DE CREATINOFOSFOQUINASE (CPK)",
+        "CREATININA\nRESULTADO: 0,9 mg/dL",
+    )
+
+    assert resultado["exames_faltantes"] == ["DOSAGEM DE CREATINOFOSFOQUINASE (CPK)"]

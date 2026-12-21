@@ -4204,6 +4204,16 @@ export type LabConferenciaResultado = {
   detalhes_paciente?: string;
 };
 
+export type LabAuditoriaExame = {
+  id?: number | null;
+  sigtap_id: number;
+  codigo: string;
+  descricao: string;
+  quantidade: number;
+  status_auditoria?: string;
+  valor_unitario_aplicado?: number;
+};
+
 export type LabAuditoriaItem = {
   solicitacao_id: number;
   codigo_solicitacao: string;
@@ -4232,6 +4242,7 @@ export type LabAuditoriaItem = {
   parecer_secretaria?: string | null;
   unidade_psf?: string | null;
   unidade_nome?: string | null;
+  itens?: LabAuditoriaExame[];
 };
 
 export const labUploadLaudo = (
@@ -4310,6 +4321,31 @@ export const labAuditoriaLaudoDecidir = (
   payload: { acao: "aprovar" | "rejeitar" | "solicitar_reenvio"; parecer?: string }
 ): Promise<{ ok: boolean; novo_status: string; mensagem: string }> =>
   api.post(`/api/exames/auditoria-laudos/${mid}/decisao`, payload).then((r) => r.data);
+
+export const labAuditoriaLaudoAlterarExames = (
+  mid: number,
+  payload: { itens: { sigtap_id: number; quantidade: number }[]; justificativa?: string }
+): Promise<{
+  ok: boolean;
+  mensagem: string;
+  itens: LabAuditoriaExame[];
+  alteracoes: Record<string, unknown>[];
+}> =>
+  api.post(`/api/exames/auditoria-laudos/${mid}/exames`, payload).then((r) => r.data);
+
+export const labAuditoriaLaudoAlterarPaciente = (
+  mid: number,
+  payload: { paciente_id: number; justificativa?: string }
+): Promise<{
+  ok: boolean;
+  mensagem: string;
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_cpf: string;
+  paciente_cns: string;
+  paciente_prontuario: string;
+}> =>
+  api.post(`/api/exames/auditoria-laudos/${mid}/paciente`, payload).then((r) => r.data);
 
 export type LabReconferencia = {
   ok: boolean;

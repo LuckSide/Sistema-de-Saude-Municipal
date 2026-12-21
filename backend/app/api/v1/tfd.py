@@ -313,6 +313,7 @@ _PERMS_PACIENTES_LEITURA = (
     "lab_vagas",
     "lab_recepcao",
     "lab_audit",
+    "lab_auditoria_laudos",
     "lab_faturamento",
     "tfd_faturamento",
     "oxigenio_emprestimos",

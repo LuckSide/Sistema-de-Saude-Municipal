@@ -1241,6 +1241,26 @@ class LabDecisaoSecretariaIn(BaseModel):
     parecer: str = Field(default="", max_length=2000)
 
 
+class LabAuditoriaExameOut(BaseModel):
+    id: int | None = None
+    sigtap_id: int
+    codigo: str = ""
+    descricao: str = ""
+    quantidade: int = 1
+    status_auditoria: str = ""
+    valor_unitario_aplicado: float = 0.0
+
+
+class LabAuditoriaAlterarExamesIn(BaseModel):
+    itens: list[dict] = Field(default_factory=list)
+    justificativa: str = Field(default="", max_length=1000)
+
+
+class LabAuditoriaAlterarPacienteIn(BaseModel):
+    paciente_id: int
+    justificativa: str = Field(default="", max_length=1000)
+
+
 class LabAuditoriaItemOut(BaseModel):
     solicitacao_id: int
     codigo_solicitacao: str = ""
@@ -1268,6 +1288,7 @@ class LabAuditoriaItemOut(BaseModel):
     justificado_em: datetime | None = None
     parecer_secretaria: str | None = None
     unidade_psf: str | None = None
+    itens: list[LabAuditoriaExameOut] = Field(default_factory=list)
 
 
 

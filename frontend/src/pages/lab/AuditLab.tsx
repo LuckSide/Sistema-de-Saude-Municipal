@@ -83,6 +83,8 @@ const TIPO_AJUSTE_LABEL: Record<string, string> = {
   cancelamento_exame: "Cancelamento / impossibilidade de coleta",
   remocao_exame: "Remoção de exame",
   remocao_direta: "Remoção de exame pelo laboratório",
+  ajuste_auditoria: "Ajuste de exames pela auditoria",
+  troca_paciente: "Troca de paciente pela auditoria",
   divergencia_dados: "Divergência de dados cadastrais",
   outro: "Outro motivo clínico / técnico",
 };
@@ -719,7 +721,11 @@ export default function AuditLab() {
                                 : "bg-amber-100 text-amber-800"
                             }`}
                           >
-                            {p.status === "aplicado" ? "Aplicado pelo lab" : p.status}
+                            {p.status === "aplicado"
+                              ? (p.tipo_ajuste === "ajuste_auditoria" || p.tipo_ajuste === "troca_paciente"
+                                  ? "Aplicado pela auditoria"
+                                  : "Aplicado pelo lab")
+                              : p.status}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">

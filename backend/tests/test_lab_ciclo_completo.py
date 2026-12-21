@@ -786,6 +786,10 @@ def test_auditoria_lista_e_aprova_laudo_com_pdf_presente(db_session, monkeypatch
     )
     item = next(i for i in itens if i.solicitacao_id == mestre.id)
     assert item.arquivo_disponivel is True
+    assert len(item.itens) == 1
+    assert item.itens[0].sigtap_id == procs[0].id
+    assert item.itens[0].codigo == procs[0].codigo
+    assert item.itens[0].descricao == procs[0].descricao
 
     resposta = decidir_auditoria_laudo(
         mid=mestre.id,

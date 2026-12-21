@@ -935,7 +935,7 @@ export default function RecepcaoLab() {
                   {(item.alteracoes_laboratorio || []).length > 0 && (
                     <div className="mb-2.5 rounded-lg bg-sky-50 border border-sky-200 p-2 space-y-1.5">
                       <p className="text-[10px] font-bold uppercase text-sky-900/80 flex items-center gap-1">
-                        <AlertTriangle className="h-3 w-3" /> Alterações feitas pelo laboratório
+                        <AlertTriangle className="h-3 w-3" /> Alterações no pedido (laboratório / auditoria)
                       </p>
                       {(item.alteracoes_laboratorio || []).map((alt) => (
                         <div key={alt.id} className="text-[11px] text-sky-950">
@@ -952,6 +952,8 @@ export default function RecepcaoLab() {
                                   ? `Removido: ${a.codigo || ""} ${a.descricao || ""}`.trim()
                                   : a.acao === "adicionar"
                                   ? `Incluído: ${a.codigo || ""} ${a.descricao || ""} ×${a.quantidade || 1}`.trim()
+                                  : a.acao === "trocar_paciente"
+                                  ? (a.descricao || "Paciente alterado")
                                   : `Quantidade alterada: ${a.codigo || ""} ${a.descricao || ""} (${a.quantidade_anterior ?? "?"} → ${a.quantidade ?? "?"})`.trim()}
                               </li>
                             ))}

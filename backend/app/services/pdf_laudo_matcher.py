@@ -515,6 +515,40 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         ("ANTIBIOGRAMA",),
     ),
     ConceitoExame(
+        "BACTERIOSCOPIA",
+        ("BACTERIOSCOPIA", "BACTERIOSCOPICO", "COLORACAO DE GRAM"),
+        (
+            "BACTERIOSCOPIA",
+            "BACTERIOSCOPIA (GRAM)",
+            "BACTERIOSCOPIA - GRAM",
+            "BACTERIOSCOPICO",
+            "BACTERIOSCOPICO (GRAM)",
+            "COLORACAO DE GRAM",
+        ),
+        rotulo_adicional="BACTERIOSCOPIA (GRAM)",
+    ),
+    ConceitoExame(
+        "PROTEINA_C_REATIVA",
+        (
+            "PROTEINA C REATIVA",
+            "PROTEINA C ULTRA SENSIVEL",
+            "PROTEINA C ULTRASSENSIVEL",
+            "PCR ULTRA SENSIVEL",
+            "PCR ULTRASSENSIVEL",
+        ),
+        (
+            "PROTEINA C REATIVA",
+            "PROTEINA C REATIVA ULTRA SENSIVEL",
+            "PROTEINA C REATIVA ULTRASSENSIVEL",
+            "PROTEINA C ULTRA SENSIVEL",
+            "PROTEINA C ULTRASSENSIVEL",
+            "PCR ULTRA SENSIVEL",
+            "PCR ULTRASSENSIVEL",
+            "PCR ULTRA - SENSIVEL",
+        ),
+        rotulo_adicional="DOSAGEM DE PROTEÍNA C REATIVA (PCR)",
+    ),
+    ConceitoExame(
         "PARASITOLOGICO",
         ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
         ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
@@ -530,6 +564,24 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         ("PROTEINURIA", "PROTEINAS - DOSAGEM", "PROTEINAS 24 HORAS", "URINA DE 24 HORAS"),
     ),
     ConceitoExame(
+        "MICROALBUMINA_URINA",
+        (
+            "MICROALBUMINA",
+            "MICROALBUMINURIA",
+            "ALBUMINURIA",
+            "RELACAO ALBUMINA/CREATININA",
+        ),
+        (
+            "MICROALBUMINURIA",
+            "MICROALBUMINA",
+            "MICROALBUMINA URINARIA",
+            "ALBUMINURIA",
+            "RELACAO ALBUMINA/CREATININA",
+            "RELACAO ALBUMINA / CREATININA",
+        ),
+        rotulo_adicional="DOSAGEM DE MICROALBUMINA NA URINA",
+    ),
+    ConceitoExame(
         "PROTEINAS_TOTAIS",
         ("PROTEINAS TOTAIS",),
         ("PROTEINAS TOTAIS", "PROTEINA TOTAL"),
@@ -537,12 +589,69 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ConceitoExame(
         "ELETROFORESE_HB",
         ("ELETROFORESE DE HEMOGLOBINA",),
-        ("ELETROFORESE DE HEMOGLOBINA",),
+        ("ELETROFORESE DE HEMOGLOBINA", "ELETROFORESE DE HEMOGLOBINAS"),
+        rotulo_adicional="ELETROFORESE DE HEMOGLOBINA",
     ),
     ConceitoExame(
         "ELETROFORESE_PROTEINAS",
-        ("ELETROFORESE DE PROTEINAS",),
-        ("ELETROFORESE DE PROTEINAS",),
+        (
+            "ELETROFORESE DE PROTEINAS",
+            "ELETROFORESE DE PROTEINA",
+            "ELETROFORESE DE PROTEINAS SERICAS",
+            "PROTEINOGRAMA",
+        ),
+        (
+            "ELETROFORESE DE PROTEINAS",
+            "ELETROFORESE DE PROTEINA",
+            "ELETROFORESE DE PROTEINAS SERICAS",
+            "PROTEINOGRAMA",
+            "PROTEINOGRAMA SERICO",
+        ),
+        rotulo_adicional="ELETROFORESE DE PROTEÍNAS (PROTEINOGRAMA)",
+    ),
+    ConceitoExame(
+        "ELETROFORESE_LIPOPROTEINAS",
+        (
+            "ELETROFORESE DE LIPOPROTEINAS",
+            "ELETROFORESE DE LIPIDEOS",
+            "FENOTIPAGEM DE LIPOPROTEINAS",
+            "LIPIDOGRAMA POR ELETROFORESE",
+        ),
+        (
+            "ELETROFORESE DE LIPOPROTEINAS",
+            "ELETROFORESE DE LIPIDEOS",
+            "FENOTIPAGEM DE LIPOPROTEINAS",
+            "LIPIDOGRAMA POR ELETROFORESE",
+        ),
+        rotulo_adicional="ELETROFORESE DE LIPOPROTEÍNAS",
+    ),
+    ConceitoExame(
+        "LIPOPROTEINA_A",
+        ("LIPOPROTEINA A", "LIPOPROTEINA (A)", "LP(A)"),
+        ("LIPOPROTEINA A", "LIPOPROTEINA (A)", "LP(A)"),
+        rotulo_adicional="DOSAGEM DE LIPOPROTEINA A - Lp(a)",
+    ),
+    # ------------------------------------------------------------------
+    # Enzimas / marcadores musculares
+    # ------------------------------------------------------------------
+    ConceitoExame(
+        "CPK",
+        (
+            "CREATINOFOSFOQUINASE",
+            "CREATINO FOSFOQUINASE",
+            "CREATINA FOSFOQUINASE",
+            "CREATINA QUINASE",
+            "FOSFOQUINASE",
+            "CPK",
+        ),
+        (
+            "CREATINOFOSFOQUINASE",
+            "CREATINO FOSFOQUINASE",
+            "CREATINA FOSFOQUINASE",
+            "CREATINA QUINASE",
+            "CPK",
+        ),
+        rotulo_adicional="DOSAGEM DE CREATINOFOSFOQUINASE (CPK)",
     ),
     # ------------------------------------------------------------------
     # Hormônios / vitaminas / minerais
