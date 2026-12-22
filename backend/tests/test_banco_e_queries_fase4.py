@@ -15,7 +15,7 @@ from app.api.v1.tfd import (
     sugestao_frota,
 )
 from app.db.pec_views import FN_CADSUS
-from app.models.tfd import ExameFila, Paciente, Veiculo, Viagem, ViagemFila
+from app.models.tfd import Destino, ExameFila, Paciente, Veiculo, Viagem, ViagemFila
 from app.models.user import User
 
 
@@ -90,6 +90,42 @@ def test_queries_sargaveis_tfd_compativeis_sqlite():
 
         disp = disponibilidade_frota(data="2026-11-20", saida="07:00", retorno="11:00", ignorar_id=None, db=db, _=ator)
         assert "veiculos" in disp
+
+
+def test_relatorio_frota_estima_km_pelo_destino_cadastrado():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        db.add(Destino(nome_destino="VARGINHA", qtd_desloc_pac=6, qtd_desloc_acomp=6, ativo=True))
+        db.add_all([
+            # Concluída sem odômetro: estima 6 frações x 50 km = 300 km.
+            Viagem(destino="Varginha", data_viagem=date(2026, 11, 10), status="concluida"),
+            # Concluída com odômetro: usa o km real informado.
+            Viagem(
+                destino="Alfenas", data_viagem=date(2026, 11, 11), status="concluida",
+                km_inicial=1000, km_final=1130,
+            ),
+            # Agendada sem odômetro: não entra no km.
+            Viagem(destino="Passos", data_viagem=date(2026, 11, 12), status="agendada"),
+            # Concluída para destino sem fração cadastrada nem padrão: sem km.
+            Viagem(destino="Cidade Inexistente XYZ", data_viagem=date(2026, 11, 13), status="concluida"),
+        ])
+        db.commit()
+
+        rel = _relatorio_frota(db, "2026-11-01", "2026-11-30")
+
+        assert rel["km_real"] == 130
+        assert rel["km_estimado"] == 300
+        assert rel["km_total"] == 430
+        assert rel["viagens_sem_km"] == 1
+        por_destino = {d["destino"]: d for d in rel["por_destino"]}
+        assert por_destino["Varginha"]["km_estimado"] == 300
+        assert por_destino["Varginha"]["km"] == 300
 
 
 def test_cadsus_cns_valido_e_migration_003():

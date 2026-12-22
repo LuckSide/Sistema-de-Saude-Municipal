@@ -537,7 +537,9 @@ export default function TfdFrota() {
                   ["Viagens no período", String(rel.total_viagens)],
                   ["Agendadas", String(rel.por_status.agendada ?? 0)],
                   ["Concluídas", String(rel.por_status.concluida ?? 0)],
-                  ["Km rodados", `${rel.km_total} km`],
+                  ["Km total (real + estimado)", `${rel.km_total} km`],
+                  ["Km estimado por destino", `${rel.km_estimado ?? 0} km`],
+                  ["Km informado (odômetro)", `${rel.km_real ?? 0} km`],
                   ["Ocupação média", `${Math.round(rel.ocupacao_media * 100)}%`],
                   ["Veículo mais usado", rel.mais_usado_veiculo ? `${rel.mais_usado_veiculo.placa} (${rel.mais_usado_veiculo.viagens})` : "—"],
                   ["Motorista mais usado", rel.mais_usado_motorista ? `${rel.mais_usado_motorista.motorista} (${rel.mais_usado_motorista.viagens})` : "—"],
@@ -590,6 +592,39 @@ export default function TfdFrota() {
                     </tbody>
                   </table>
                 </div>
+              </Card>
+              <Card className="overflow-hidden">
+                <p className="border-b border-sus-900/10 bg-sand px-4 py-3 font-display text-sm font-bold text-sus-950">Km por destino</p>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead><tr className="border-b border-sus-900/10 text-xs uppercase text-sus-900/60">
+                      <th className="px-4 py-3">Destino</th><th className="px-4 py-3">Viagens</th><th className="px-4 py-3">Km total</th><th className="px-4 py-3">Km estimado</th>
+                    </tr></thead>
+                    <tbody>
+                      {(rel.por_destino ?? []).map((d) => (
+                        <tr key={d.destino} className="border-b border-sus-900/5 last:border-0">
+                          <td className="px-4 py-2.5 font-semibold">{d.destino}</td>
+                          <td className="px-4 py-2.5">{d.viagens}</td>
+                          <td className="px-4 py-2.5">{d.km} km</td>
+                          <td className="px-4 py-2.5">{d.km_estimado} km</td>
+                        </tr>
+                      ))}
+                      {(rel.por_destino ?? []).length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center text-ink/45">Sem viagens no período.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="border-t border-sus-900/10 px-4 py-2.5 text-[11px] leading-relaxed text-ink/55">
+                  Km estimado: viagens concluídas sem odômetro informado usam as frações de
+                  deslocamento do destino cadastrado (1 fração = 50 km). Destinos sem fração
+                  cadastrada não geram estimativa.
+                  {(rel.viagens_sem_km ?? 0) > 0 && (
+                    <span className="font-semibold text-amber-800">
+                      {" "}
+                      {rel.viagens_sem_km} viagem(ns) concluída(s) sem km informado e sem destino
+                      com fração cadastrada — cadastre a fração em Destinos para estimar.
+                    </span>
+                  )}
+                </p>
               </Card>
             </>
           )}

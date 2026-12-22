@@ -10120,17 +10120,64 @@ def _relatorio_frota(db: Session, de: str | None, ate: str | None) -> dict:
         base = select(Viagem).where(*filtros)
     viagens = list(db.exec(base.order_by(Viagem.data_viagem)).all())
     veiculos = {v.id: v for v in db.exec(select(Veiculo)).all()}
+    # Estimativa de km pelo destino cadastrado: cada fração de deslocamento
+    # corresponde a 50 km do trajeto (qtd_desloc_pac do cadastro de destinos;
+    # quando o destino da viagem não está cadastrado, usa a tabela padrão).
+    from app.services.busca import normalizar_busca
+    from app.services.seed_deslocamento import DESLOCAMENTOS
+
+    fracoes_seed = {
+        normalizar_busca(nome): qtd_pac for nome, _c1, qtd_pac, _c2, _q2 in DESLOCAMENTOS
+    }
+    fracoes_cadastro: dict[str, int] = {}
+    for d in db.exec(select(Destino)).all():
+        if d.qtd_desloc_pac and d.qtd_desloc_pac > 0:
+            fracoes_cadastro[normalizar_busca(d.nome_destino)] = int(d.qtd_desloc_pac)
+
+    def _km_estimado(destino: str) -> int:
+        chave = normalizar_busca(destino or "")
+        qtd = fracoes_cadastro.get(chave) or fracoes_seed.get(chave) or 0
+        return int(qtd) * 50
+
     por_veiculo: dict[int, dict] = {}
     por_motorista: dict[str, dict] = {}
+    por_destino: dict[str, dict] = {}
     totais = {"agendada": 0, "andamento": 0, "concluida": 0, "cancelada": 0}
     km_total = 0
+    km_real_total = 0
+    km_estimado_total = 0
+    viagens_sem_km = 0
     soma_ocup = 0.0
     n_ocup = 0
     for v in viagens:
         st = (v.status or "agendada")
         totais[st] = totais.get(st, 0) + 1
-        km = (v.km_final - v.km_inicial) if (v.km_final and v.km_inicial and v.km_final >= v.km_inicial) else 0
+        km_real = (
+            (v.km_final - v.km_inicial)
+            if (v.km_final and v.km_inicial and v.km_final >= v.km_inicial)
+            else 0
+        )
+        km_est = 0
+        if km_real:
+            km = km_real
+            km_real_total += km_real
+        elif st == "concluida":
+            km_est = _km_estimado(v.destino or "")
+            km = km_est
+            if km_est:
+                km_estimado_total += km_est
+            else:
+                viagens_sem_km += 1
+        else:
+            km = 0
         km_total += km
+        agg_d = por_destino.setdefault(
+            (v.destino or "—").strip() or "—",
+            {"destino": (v.destino or "—").strip() or "—", "viagens": 0, "km": 0, "km_estimado": 0},
+        )
+        agg_d["viagens"] += 1
+        agg_d["km"] += km
+        agg_d["km_estimado"] += km_est
         ocup, cap = _assentos(db, v.id)
         taxa = (ocup / cap) if cap else 0
         if cap:
@@ -10160,14 +10207,19 @@ def _relatorio_frota(db: Session, de: str | None, ate: str | None) -> dict:
         key=lambda x: x["viagens"], reverse=True,
     )
     lista_m = sorted(por_motorista.values(), key=lambda x: x["viagens"], reverse=True)
+    lista_d = sorted(por_destino.values(), key=lambda x: x["km"], reverse=True)
     return {
         "periodo": {"de": de or "", "ate": ate or ""},
         "total_viagens": len(viagens),
         "por_status": totais,
         "km_total": km_total,
+        "km_real": km_real_total,
+        "km_estimado": km_estimado_total,
+        "viagens_sem_km": viagens_sem_km,
         "ocupacao_media": round(soma_ocup / n_ocup, 3) if n_ocup else 0,
         "por_veiculo": lista_v,
         "por_motorista": lista_m,
+        "por_destino": lista_d,
         "mais_usado_veiculo": lista_v[0] if lista_v else None,
         "mais_usado_motorista": lista_m[0] if lista_m else None,
     }

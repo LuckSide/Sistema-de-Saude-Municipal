@@ -70,11 +70,13 @@ import ExportarExcel from "../../components/ExportarExcel";
 import RelatorioLaboratorioFormalPrint from "../../components/RelatorioLaboratorioFormalPrint";
 import MonthPicker from "../../components/MonthPicker";
 import { useAuth } from "../../hooks/useAuth";
+import { useConfirm } from "../../components/ConfirmDialog";
 
 type AbaFaturamento = "contratos" | "espelho" | "fpo" | "bi_pacientes" | "consolidado" | "nominal";
 
 export default function LabFaturamento() {
   const { user } = useAuth();
+  const { confirmar } = useConfirm();
   const [comp, setComp] = useState(() => new Date().toISOString().slice(0, 7));
   const [aba, setAba] = useState<AbaFaturamento>("contratos");
   const [erro, setErro] = useState("");
@@ -212,13 +214,12 @@ export default function LabFaturamento() {
 
   async function recalcularPrecosEspelho() {
     if (!labSelecionadoId || !comp) return;
-    if (
-      !window.confirm(
-        `Deseja recalcular os preços dos exames da competência ${comp} usando o contrato vigente e a tabela SIGTAP da própria competência?`
-      )
-    ) {
-      return;
-    }
+    const conf = await confirmar({
+      titulo: "Recalcular preços da competência",
+      descricao: `Recalcula os preços dos exames da competência ${comp} usando o contrato vigente e a tabela SIGTAP da própria competência?`,
+      textoConfirmar: "Sim, Recalcular",
+    });
+    if (!conf) return;
     setBusy(true);
     setErro("");
     setOk("");
@@ -548,9 +549,12 @@ export default function LabFaturamento() {
       {/* Barra de Título e Controles */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-xl font-bold text-sus-950 flex items-center gap-2">
-            <FileSpreadsheet className="h-5 w-5 text-teal" /> Faturamento de Prestadores
-          </h2>
+          <div className="flex items-center gap-2">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal/10 text-teal border border-teal/20">
+              <FileSpreadsheet className="h-5 w-5" />
+            </span>
+            <h2 className="font-display text-xl font-bold text-sus-950">Faturamento de Prestadores</h2>
+          </div>
           <p className="text-xs text-ink/65">
             Gestão integrada de contratos de prestadores, limites orçamentários, preços pactuados, apuração mensal e exportação SIA/SUS.
           </p>
@@ -581,13 +585,14 @@ export default function LabFaturamento() {
       </div>
 
       {/* Navegação entre Abas */}
-      <div className="flex flex-wrap border-b border-sus-900/15 gap-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-sus-900/10 bg-sand/50 p-1">
         <button
           onClick={() => setAba("contratos")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "contratos"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <Layers className="h-4 w-4" /> Gestão de Contratos & Metas
@@ -595,10 +600,10 @@ export default function LabFaturamento() {
 
         <button
           onClick={() => setAba("espelho")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "espelho"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <FileCheck className="h-4 w-4" /> Espelho do Prestador (Faturamento)
@@ -606,10 +611,10 @@ export default function LabFaturamento() {
 
         <button
           onClick={() => setAba("fpo")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "fpo"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <Building2 className="h-4 w-4" /> Programação FPO & SIA/SUS
@@ -617,10 +622,10 @@ export default function LabFaturamento() {
 
         <button
           onClick={() => setAba("bi_pacientes")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "bi_pacientes"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <Users className="h-4 w-4" /> Auditoria & Gastos por Cidadão
@@ -628,10 +633,10 @@ export default function LabFaturamento() {
 
         <button
           onClick={() => setAba("consolidado")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "consolidado"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <FlaskConical className="h-4 w-4" /> BPA Consolidado
@@ -639,14 +644,15 @@ export default function LabFaturamento() {
 
         <button
           onClick={() => setAba("nominal")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold rounded-t-xl transition-colors ${
+          className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition ${
             aba === "nominal"
-              ? "bg-white border-t border-x border-sus-900/15 text-teal -mb-px shadow-xs"
-              : "text-ink/60 hover:text-sus-950 hover:bg-white/50"
+              ? "bg-sus-900 text-white shadow-xs"
+              : "text-ink/70 hover:bg-white hover:text-sus-950"
           }`}
         >
           <CheckCircle2 className="h-4 w-4" /> Relação Nominal Prontos
         </button>
+        </div>
       </div>
 
       {erro && (
@@ -694,7 +700,7 @@ export default function LabFaturamento() {
                 </p>
                 <p className="text-[11px] text-ink/50 mt-0.5">Verba anual dos contratos</p>
               </div>
-              <div className="p-2.5 bg-emerald-50 text-emerald-600 rounded-xl">
+              <div className="p-2.5 bg-teal/10 text-teal rounded-xl">
                 <DollarSign className="h-5 w-5" />
               </div>
             </Card>
@@ -710,7 +716,7 @@ export default function LabFaturamento() {
                 </p>
                 <p className="text-[11px] text-ink/50 mt-0.5">Execução contratual total</p>
               </div>
-              <div className="p-2.5 bg-blue-50 text-blue-600 rounded-xl">
+              <div className="p-2.5 bg-teal/10 text-teal rounded-xl">
                 <TrendingUp className="h-5 w-5" />
               </div>
             </Card>
@@ -718,7 +724,7 @@ export default function LabFaturamento() {
             <Card className="p-4 border-sus-900/10 shadow-xs flex items-center justify-between">
               <div>
                 <p className="text-[11px] font-bold uppercase text-ink/50">Consumo Mês Vigente</p>
-                <p className="text-xl font-display font-bold text-amber-600 mt-1">
+                <p className="text-xl font-display font-bold text-sus-950 mt-1">
                   {(painelContratos?.valor_gasto_mes_atual_global ?? 0).toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
@@ -732,7 +738,7 @@ export default function LabFaturamento() {
                   em limites mensais
                 </p>
               </div>
-              <div className="p-2.5 bg-amber-50 text-amber-600 rounded-xl">
+              <div className="p-2.5 bg-teal/10 text-teal rounded-xl">
                 <Calendar className="h-5 w-5" />
               </div>
             </Card>
@@ -837,7 +843,7 @@ export default function LabFaturamento() {
                       ? "bg-red-500"
                       : c.limite_mensal_alerta
                         ? "bg-amber-500"
-                        : "bg-emerald-500";
+                        : "bg-teal";
                     const diasRestantes = Math.max(
                       0,
                       Math.ceil(
@@ -1044,7 +1050,7 @@ export default function LabFaturamento() {
                       : "text-ink/65 hover:text-sus-950"
                   }`}
                 >
-                  ✓ Faturamento Final (Apenas Concluídos com PDF)
+                  Faturamento Final (Apenas Concluídos com PDF)
                 </button>
                 <button
                   type="button"
@@ -1055,7 +1061,7 @@ export default function LabFaturamento() {
                       : "text-ink/65 hover:text-sus-950"
                   }`}
                 >
-                  📊 Faturamento Possível (Projeção Total Agendado)
+                  Faturamento Possível (Projeção Total Agendado)
                 </button>
               </div>
             </div>
@@ -1195,23 +1201,23 @@ export default function LabFaturamento() {
                 </div>
 
                 {/* CARD 3: APORTE / COMPLEMENTO MUNICIPAL */}
-                <div className="p-3.5 bg-indigo-50/50 border border-indigo-200 rounded-xl">
+                <div className="p-3.5 bg-sand/50 border border-sus-900/15 rounded-xl">
                   <div className="flex items-center justify-between text-ink/60 text-xs mb-1">
-                    <span className="font-bold text-indigo-900 flex items-center gap-1">
-                      <TrendingUp className="h-3.5 w-3.5 text-indigo-700" /> Complemento Municipal
+                    <span className="font-bold text-sus-900 flex items-center gap-1">
+                      <TrendingUp className="h-3.5 w-3.5 text-teal" /> Complemento Municipal
                     </span>
-                    <span className="font-mono text-[10px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded font-bold">
+                    <span className="font-mono text-[10px] bg-sus-900/10 text-sus-900 px-1.5 py-0.2 rounded font-bold">
                       Prefeitura
                     </span>
                   </div>
-                  <div className="text-xl font-bold font-mono text-indigo-950">
+                  <div className="text-xl font-bold font-mono text-sus-950">
                     {Math.max(
                       0,
                       (Number(relatorioPrestador.valor_total_contrato ?? relatorioPrestador.valor_total) || 0) -
                         (Number(relatorioPrestador.valor_total_sigtap) || 0)
                     ).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
                   </div>
-                  <p className="text-[10px] text-indigo-700/70 mt-1">
+                  <p className="text-[10px] text-teal/70 mt-1">
                     Diferença entre Contrato e Tabela SUS
                   </p>
                 </div>
@@ -1364,7 +1370,7 @@ export default function LabFaturamento() {
                       type="button"
                       disabled={busy}
                       onClick={aprovarFaturamento}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs"
+                      className="bg-teal hover:bg-teal/90 text-white font-bold text-xs"
                     >
                       <CheckCircle2 className="h-4 w-4 mr-1.5" /> Aprovar e Homologar Produção Mensal
                     </Button>
@@ -1596,7 +1602,7 @@ export default function LabFaturamento() {
               type="button"
               onClick={faturarNominal}
               disabled={busy || selNominal.length === 0}
-              className="!h-8 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              className="!h-8 text-xs bg-teal hover:bg-teal/90 text-white font-bold"
             >
               <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Marcar {selNominal.length} como Faturados
             </Button>

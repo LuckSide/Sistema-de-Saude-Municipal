@@ -3,16 +3,11 @@ import { Link } from "react-router-dom";
 import {
   Ambulance,
   ClipboardList,
-  ReceiptText,
   Users,
 } from "lucide-react";
 import { tfdResumo, type ResumoTfd } from "../../services/api";
 import { Card } from "../../components/ui/primitives";
 import MonthPicker from "../../components/MonthPicker";
-
-function brl(v: number) {
-  return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-}
 
 export default function TfdResumo() {
   const [res, setRes] = useState<ResumoTfd | null>(null);
@@ -26,7 +21,6 @@ export default function TfdResumo() {
     { label: "Viagens no mês", valor: res?.viagens_mes ?? "—", icon: Ambulance, to: "/tfd/viagens" },
     { label: "Passageiros", valor: res?.passageiros_mes ?? "—", icon: Users, to: "/tfd/viagens" },
     { label: "Procedimentos aguardando", valor: res?.exames_aguardando ?? "—", icon: ClipboardList, to: "/fila-exames" },
-    { label: "Valor competência", valor: res ? brl(res.valor_competencia) : "—", icon: ReceiptText, to: "/tfd/faturamento" },
   ];
 
   return (
@@ -40,7 +34,7 @@ export default function TfdResumo() {
           </span>
         )}
       </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((c, i) => (
           <Link key={c.label} to={c.to}>
             <Card className={`rise rise-${i + 1} p-5 transition hover:-translate-y-0.5`}>

@@ -57,9 +57,6 @@ def gerar_layout_padrao_para_usuario(user: User) -> list[dict]:
         # Se TFD geral:
         if tem_tela(user, "tfd_pacientes"):
             atalhos_candidatos.append("tfd_pacientes")
-        if tem_tela(user, "tfd_faturamento"):
-            atalhos_candidatos.append("tfd_faturamento")
-
         # Se APS:
         if tem_tela(user, "aps"):
             atalhos_candidatos.append("aps")

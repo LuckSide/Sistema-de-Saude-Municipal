@@ -60,6 +60,13 @@ export default function RecepcaoLab() {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
+  // Aviso ao laboratório após o upload: exames faltantes/extras identificados.
+  const [alertaUpload, setAlertaUpload] = useState<{
+    pedido: string;
+    paciente: string;
+    faltantes: string[];
+    adicionais: string[];
+  } | null>(null);
 
   // Permissões e Perfil
   const isMasterAdmin = !user?.laboratorio_id || user?.is_superuser;
@@ -377,6 +384,7 @@ export default function RecepcaoLab() {
     setProcessandoUpload(true);
     setErro("");
     setOk("");
+    setAlertaUpload(null);
 
     try {
       const resp = await labUploadLaudo(itemUpload.id, arquivosUpload);
@@ -389,17 +397,24 @@ export default function RecepcaoLab() {
 
       const adicionaisLaudo = resp.exames_adicionais ?? resp.conferencia?.exames_adicionais ?? [];
       const notaAdicionais = adicionaisLaudo.length
-        ? ` O laudo também registra ${adicionaisLaudo.length} exame(s) fora do pedido SUS (${adicionaisLaudo.join(", ")}), apenas informativo e sem bloquear a liberação.`
+        ? ` Atenção: o laudo também traz ${adicionaisLaudo.length} exame(s) que não constam do pedido (${adicionaisLaudo.join(", ")}); eles não serão faturados como exames deste pedido. Se algum deveria constar do pedido, solicite à Secretaria a inclusão do exame.`
         : "";
 
       if (resp.novo_status_solicitacao === "realizado" || resp.status_conferencia === "aprovado_automatico" || resp.status_pedido === "realizado") {
-        setOk(`✓ Laudo validado com sucesso!${notaUnificacao} Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.${notaAdicionais}`);
+        setOk(`Laudo validado com sucesso!${notaUnificacao} Exames de ${itemUpload.paciente_nome} conferidos e pedido marcado como REALIZADO.${notaAdicionais}`);
         carregar();
       } else {
-        // Inconsistência detectada: abre o modal de justificativa imediatamente
-        setOk(`Laudo enviado${notaUnificacao}. Inconsistências identificadas necessitam de justificativa técnica do laboratório.`);
+        // Divergência: sem etapa intermediária — o pedido vai direto para a
+        // Auditoria da Secretaria e o laboratório é avisado do que faltou/sobrou.
+        const faltantesLaudo = resp.exames_faltantes ?? resp.conferencia?.exames_faltantes ?? [];
+        setAlertaUpload({
+          pedido: itemUpload.numero_pedido || itemUpload.codigo_solicitacao || `#${itemUpload.id}`,
+          paciente: itemUpload.paciente_nome,
+          faltantes: faltantesLaudo,
+          adicionais: adicionaisLaudo,
+        });
+        setOk(`Laudo recebido${notaUnificacao}. O pedido foi encaminhado para a Auditoria da Secretaria.`);
         carregar();
-        abrirModalJustificativa(itemUpload, resp.conferencia || resp);
       }
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Falha ao processar e conferir o laudo PDF.");
@@ -596,6 +611,39 @@ export default function RecepcaoLab() {
         <div className="rounded-xl bg-teal/10 p-3.5 text-sm font-medium text-teal flex items-center justify-between">
           <span>{ok}</span>
           <button onClick={() => setOk("")} className="text-teal hover:opacity-75">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      {alertaUpload && (
+        <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950">
+          <div className="flex items-start gap-2 text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div className="space-y-1">
+              <p className="font-bold">
+                Laudo recebido — pedido {alertaUpload.pedido} ({alertaUpload.paciente}) enviado
+                para Auditoria da Secretaria
+              </p>
+              {alertaUpload.faltantes.length > 0 && (
+                <p>
+                  <strong>Exames do pedido não localizados no laudo:</strong>{" "}
+                  {alertaUpload.faltantes.join(", ")}.
+                </p>
+              )}
+              {alertaUpload.adicionais.length > 0 && (
+                <p>
+                  <strong>Exames identificados no laudo que não constam do pedido:</strong>{" "}
+                  {alertaUpload.adicionais.join(", ")}. Eles <strong>não serão faturados</strong>{" "}
+                  como exames deste pedido. Se algum deles deveria constar do pedido, solicite à
+                  Secretaria a inclusão do exame antes da aprovação.
+                </p>
+              )}
+              <p className="text-xs text-amber-900/80">
+                A Secretaria vai conferir o PDF e decidir a liberação do pedido.
+              </p>
+            </div>
+          </div>
+          <button onClick={() => setAlertaUpload(null)} className="shrink-0 text-amber-700 hover:text-amber-950">
             <X className="h-4 w-4" />
           </button>
         </div>

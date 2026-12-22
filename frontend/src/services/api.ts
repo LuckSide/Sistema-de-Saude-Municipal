@@ -1610,9 +1610,13 @@ export type RelatorioFrota = {
   total_viagens: number;
   por_status: Record<string, number>;
   km_total: number;
+  km_real?: number;
+  km_estimado?: number;
+  viagens_sem_km?: number;
   ocupacao_media: number;
   por_veiculo: { veiculo_id: number | null; placa: string; modelo: string; viagens: number; km: number; ocupacao_media: number }[];
   por_motorista: { motorista: string; viagens: number; km: number }[];
+  por_destino?: { destino: string; viagens: number; km: number; km_estimado: number }[];
   mais_usado_veiculo: { placa: string; modelo: string; viagens: number; km: number } | null;
   mais_usado_motorista: { motorista: string; viagens: number; km: number } | null;
 };

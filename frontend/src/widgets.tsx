@@ -156,7 +156,7 @@ export const WIDGETS: WidgetDef[] = [
     icone: Building2,
     tipoGrafico: "progresso",
     categoria: "lab",
-    telas: ["tfd_faturamento", "tfd", "cfg_laboratorios"],
+    telas: ["lab_faturamento", "lab", "cfg_laboratorios"],
   },
   {
     id: "apac-resumo",
@@ -201,7 +201,7 @@ export const WIDGETS: WidgetDef[] = [
     icone: ReceiptText,
     tipoGrafico: "kpi",
     categoria: "tfd",
-    telas: ["tfd_faturamento", "tfd"],
+    telas: ["tfd_frota_gestao", "tfd_viagens"],
   },
   {
     id: "painel-aps",

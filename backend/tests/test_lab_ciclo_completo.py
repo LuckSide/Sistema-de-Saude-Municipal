@@ -597,6 +597,71 @@ def test_upload_endpoint_unifica_multiplos_pdfs(db_session, monkeypatch, tmp_pat
     assert Path(arquivo.caminho_storage).exists()
 
 
+def test_upload_divergente_vai_direto_para_auditoria_e_avisa_exames_extras(
+    db_session, monkeypatch, tmp_path
+):
+    """Sem fase intermediária: faltante/extra no laudo -> em_revisao_secretaria.
+
+    O retorno do upload avisa o laboratório quais exames do laudo não constam
+    do pedido (não serão faturados), mesmo quando o pedido não é aprovado.
+    """
+    from starlette.datastructures import UploadFile
+
+    from app.api.v1.lab_fase6 import upload_e_conferir_laudo
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    proc_pedido = next(
+        p for p in db_session.exec(select(SigtapProcedimento)).all()
+        if "VITAMINA D" not in (p.descricao or "").upper()
+    )
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[proc_pedido.id],
+        agendado_por="regulacao",
+        justificativa="Laudo com exame extra fora do pedido",
+    )
+
+    class UsuarioLab:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Laboratório Teste"
+
+    arquivos = [
+        UploadFile(
+            file=io.BytesIO(
+                _pdf_minimo(
+                    f"{pac.nome} VITAMINA D - 25 HIDROXI RESULTADO: 30,0 ng/mL"
+                )
+            ),
+            filename="laudo.pdf",
+        )
+    ]
+
+    resposta = asyncio.run(
+        upload_e_conferir_laudo(
+            mid=mestre.id,
+            arquivo=None,
+            arquivos=arquivos,
+            db=db_session,
+            user=UsuarioLab(),
+        )
+    )
+
+    db_session.refresh(mestre)
+    assert resposta.novo_status_solicitacao == "em_revisao_secretaria"
+    assert mestre.status == "em_revisao_secretaria"
+    assert any("VITAMINA D" in a for a in (resposta.exames_adicionais or []))
+    assert "não serão faturados" in resposta.mensagem
+
+
 def test_auditoria_bloqueia_aprovacao_de_laudo_sem_pdf_e_solicita_reenvio(
     db_session, monkeypatch, tmp_path
 ):

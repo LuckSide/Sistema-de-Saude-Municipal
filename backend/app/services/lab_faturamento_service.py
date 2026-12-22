@@ -134,7 +134,10 @@ def apurar_faturamento_competencia(
             else:
                 total_bruto += subtotal
 
-    total_aprovado = max(0.0, round(total_bruto - total_glosado, 2))
+    # total_bruto já soma apenas itens não glosados; glosados ficam à parte.
+    # Apurado = bruto + glosado; aprovado = bruto (sem subtrair a glosa de novo).
+    total_apurado = round(total_bruto + total_glosado, 2)
+    total_aprovado = max(0.0, round(total_bruto, 2))
 
     if not fechamento:
         fechamento = LabFechamentoFaturamento(
@@ -143,7 +146,7 @@ def apurar_faturamento_competencia(
             competencia=competencia,
             qtd_solicitacoes=len(solics_concluidas),
             qtd_exames=qtd_exames,
-            valor_total_apurado=round(total_bruto, 2),
+            valor_total_apurado=total_apurado,
             valor_total_glosado=round(total_glosado, 2),
             valor_total_aprovado=total_aprovado,
             status="em_apuracao",
@@ -159,7 +162,7 @@ def apurar_faturamento_competencia(
             fechamento.contrato_id = contrato.id if contrato else fechamento.contrato_id
             fechamento.qtd_solicitacoes = len(solics_concluidas)
             fechamento.qtd_exames = qtd_exames
-            fechamento.valor_total_apurado = round(total_bruto, 2)
+            fechamento.valor_total_apurado = total_apurado
             fechamento.valor_total_glosado = round(total_glosado, 2)
             fechamento.valor_total_aprovado = total_aprovado
             fechamento.updated_at = datetime.utcnow()

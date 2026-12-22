@@ -87,7 +87,6 @@ const TfdDestinos = lazyWithRetry(() => import("./pages/tfd/TfdDestinos"));
 const CatalogoExames = lazyWithRetry(() => import("./pages/tfd/CatalogoExames"));
 const TfdFrota = lazyWithRetry(() => import("./pages/tfd/TfdFrota"));
 const TfdMotoristas = lazyWithRetry(() => import("./pages/tfd/TfdMotoristas"));
-const TfdFaturamento = lazyWithRetry(() => import("./pages/tfd/TfdFaturamento"));
 const AlterarSenhaInicial = lazyWithRetry(() => import("./pages/AlterarSenhaInicial"));
 const LabLayout = lazyWithRetry(() => import("./pages/lab/LabLayout"));
 const LabMarcacao = lazyWithRetry(() => import("./pages/lab/LabMarcacao"));
@@ -210,7 +209,7 @@ function LabGuard({ tela, telas, children }: { tela: string; telas?: string[]; c
 
 function TfdRoutes() {
   return (
-    <GuardQualquer telas={["tfd", "tfd_viagens", "tfd_pacientes", "tfd_exames", "tfd_fila_lancamento", "tfd_agenda", "tfd_relatorio_agendados", "tfd_catalogo", "tfd_destinos", "tfd_frota", "tfd_motoristas", "tfd_frota_gestao", "tfd_faturamento"]}>
+    <GuardQualquer telas={["tfd", "tfd_viagens", "tfd_pacientes", "tfd_exames", "tfd_fila_lancamento", "tfd_agenda", "tfd_relatorio_agendados", "tfd_catalogo", "tfd_destinos", "tfd_frota", "tfd_motoristas", "tfd_frota_gestao"]}>
       <TfdLayout />
     </GuardQualquer>
   );
@@ -265,7 +264,6 @@ export default function App() {
                     <Route path="destinos" element={<Guard tela="tfd_destinos"><TfdDestinos /></Guard>} />
                     <Route path="frota" element={<GuardQualquer telas={["tfd_frota", "tfd_frota_gestao"]}><TfdFrota /></GuardQualquer>} />
                     <Route path="motoristas" element={<GuardQualquer telas={["tfd_motoristas", "tfd_frota_gestao"]}><TfdMotoristas /></GuardQualquer>} />
-                    <Route path="faturamento" element={<Guard tela="tfd_faturamento"><TfdFaturamento /></Guard>} />
                   </Route>
 
                   <Route path="/lab" element={<LabRoutes />}>

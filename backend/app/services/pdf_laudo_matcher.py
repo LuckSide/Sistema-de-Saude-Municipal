@@ -1282,8 +1282,11 @@ def executar_conferencia_completa(
     aviso_adicionais = ""
     if adicionais:
         aviso_adicionais = (
-            f" O laudo também traz {len(adicionais)} exame(s) fora do pedido SUS "
-            "(particular), registrados apenas para conferência e sem impacto na liberação."
+            f" Atenção: o laudo também traz {len(adicionais)} exame(s) que não constam "
+            "do pedido SUS e não serão faturados "
+            f"({', '.join(adicionais)}), registrados apenas para conferência e sem impacto "
+            "na liberação. Se algum deles deveria constar do pedido, solicite à Secretaria "
+            "a inclusão do exame antes da conclusão."
         )
 
     if conferencia_limpa:
@@ -1299,12 +1302,16 @@ def executar_conferencia_completa(
         )
     elif not match_paciente:
         status_conf = "inconsistente"
-        mensagem = "Divergência Crítica de Paciente: O laudo anexado não aparenta pertencer ao cidadão informado."
+        mensagem = (
+            "Divergência Crítica de Paciente: O laudo anexado não aparenta pertencer ao cidadão informado."
+            + aviso_adicionais
+        )
     else:
         status_conf = "inconsistente"
         mensagem = (
             f"Inconsistências identificadas no laudo: {len(faltantes)} exame(s) "
-            "faltante(s). Justificativa técnica obrigatória."
+            "faltante(s). O pedido foi encaminhado para a Auditoria da Secretaria."
+            + aviso_adicionais
         )
 
     return {

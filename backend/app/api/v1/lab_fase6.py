@@ -4155,14 +4155,16 @@ async def upload_e_conferir_laudo(
         vincular_laudo_prontuario(db, m, paciente, arquivo_db, usuario_nome)
         novo_status = "realizado"
     else:
-        # Divergência detectada: bloqueia conclusão e requer justificativa do laboratório
-        m.status = "aguardando_conferencia"
-        m.status_auditoria = "inconsistencia_detectada"
+        # Divergência detectada: sem fase intermediária — vai direto para a
+        # fila de Auditoria da Secretaria (o laboratório é avisado dos
+        # exames faltantes/extras no retorno do upload).
+        m.status = "em_revisao_secretaria"
+        m.status_auditoria = "aguardando_revisao_secretaria"
         m.laudo_arquivo_id = arquivo_db.id
         db.add(m)
         db.commit()
         db.refresh(m)
-        novo_status = "aguardando_conferencia"
+        novo_status = "em_revisao_secretaria"
 
     exames_match_out = [
         LabExameItemMatch(**it) for it in res_conf["exames_solicitados_match"]
@@ -4333,9 +4335,16 @@ def listar_auditoria_laudos(
 ):
     """Fila de Auditoria da Secretaria: lista pedidos retidos por inconsistências aguardando parecer da pasta."""
 
+    # Pedidos legados em "aguardando_conferencia" (fase removida) continuam
+    # aparecendo na fila de auditoria até serem decididos.
+    status_q = (
+        [status, "aguardando_conferencia"]
+        if status == "em_revisao_secretaria"
+        else [status]
+    )
     stmt = (
         select(SolicitacaoMestre)
-        .where(SolicitacaoMestre.status == status)
+        .where(SolicitacaoMestre.status.in_(status_q))
         .order_by(SolicitacaoMestre.id.desc())
     )
     solics = list(db.exec(stmt).all())

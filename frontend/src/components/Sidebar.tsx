@@ -146,7 +146,6 @@ const MODULOS_NAV: ModuloNav[] = [
       { to: "/lab/faturamento", label: "Faturamento de Prestadores", icon: ReceiptText, tela: "lab_faturamento" },
       { to: "/lab/orcamento", label: "Orçamento e Liberação de Exames de Sangue", icon: Coins, tela: "lab_orcamento" },
       { to: "/lab/tipos-marcacao", label: "Tipos de Marcação Direta", icon: Wallet, tela: "lab_orcamento" },
-      { to: "/tfd/faturamento", label: "Faturamento e Custos TFD", icon: Landmark, tela: "tfd_faturamento" },
     ],
   },
   {
