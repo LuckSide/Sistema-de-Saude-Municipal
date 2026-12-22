@@ -255,6 +255,12 @@ def _rodar(descricao: str, texto: str) -> dict:
             "LDH - Lactato Desidrogenase\nRESULTADO: 251,30 U/L\nValores Referenciais",
         ),
         (
+            # Nome oficial do SIGTAP (02.02.01.036-8) para a mesma LDH.
+            "DOSAGEM DE DESIDROGENASE LATICA",
+            "LDH - Lactato Desidrogenase\nData de Coleta....................... 14/12/2026 07:34\n"
+            "RESULTADO: 251,30 U/L\nValores Referenciais Adulto: 200- 480",
+        ),
+        (
             "PESQUISA DE ANTICORPOS CONTRA ANTIGENO DE SUPERFICIE DO VIRUS DA HEPATITE B (ANTI-HBS)",
             "ANTI-HBs\nRESULTADO: 15,0 mUI/mL\nVALOR DE REFERÊNCIA:",
         ),
@@ -353,7 +359,16 @@ def test_ldh_fora_do_pedido_e_listado_como_adicional():
     resultado = _rodar("DOSAGEM DE GLICOSE", texto)
 
     assert resultado["exames_faltantes"] == []
-    assert "DOSAGEM DE LACTATO DESIDROGENASE (LDH)" in resultado["exames_adicionais"]
+    assert "DOSAGEM DE DESIDROGENASE LATICA (LDH)" in resultado["exames_adicionais"]
+
+
+def test_dosagem_de_lactato_nao_casa_com_ldh():
+    """Dosagem de lactato (o substrato) é exame distinto da lactato desidrogenase."""
+    texto = "LDH - Lactato Desidrogenase\nRESULTADO: 251,30 U/L"
+
+    resultado = _rodar("DOSAGEM DE LACTATO", texto)
+
+    assert resultado["exames_faltantes"] == ["DOSAGEM DE LACTATO"]
 
 
 def test_exame_pedido_nao_e_listado_como_adicional():

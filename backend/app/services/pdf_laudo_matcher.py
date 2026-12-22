@@ -750,10 +750,24 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         rotulo_adicional="DOSAGEM DE CREATINOFOSFOQUINASE (CPK)",
     ),
     ConceitoExame(
+        # Mesmo exame: o SIGTAP pede "DOSAGEM DE DESIDROGENASE LATICA"
+        # (02.02.01.036-8) e os laboratórios imprimem "LDH - Lactato
+        # Desidrogenase". Não confundir com "DOSAGEM DE LACTATO" (lactato).
         "LDH",
-        ("LACTATO DESIDROGENASE", "LDH"),
-        ("LDH", "LACTATO DESIDROGENASE"),
-        rotulo_adicional="DOSAGEM DE LACTATO DESIDROGENASE (LDH)",
+        ("LACTATO DESIDROGENASE", "DESIDROGENASE LATICA", "LDH"),
+        ("LDH", "LACTATO DESIDROGENASE", "DESIDROGENASE LATICA", "DHL"),
+        rotulo_adicional="DOSAGEM DE DESIDROGENASE LATICA (LDH)",
+    ),
+    ConceitoExame(
+        # Lactato (o substrato) é exame distinto da enzima LDH acima; sem este
+        # conceito, o fallback literal fazia "DOSAGEM DE LACTATO" casar com a
+        # palavra LACTATO dentro de "LACTATO DESIDROGENASE" no laudo.
+        "LACTATO",
+        ("DOSAGEM DE LACTATO",),
+        ("DOSAGEM DE LACTATO", "LACTATO"),
+        rotulo_adicional="DOSAGEM DE LACTATO",
+        excluir_descricoes=("DESIDROGENASE",),
+        contextos_negativos=("DESIDROGENASE",),
     ),
     ConceitoExame(
         "BNP",
