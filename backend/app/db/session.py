@@ -713,6 +713,7 @@ def _init_db_impl() -> None:
         Destino,
         Especialidade,
         ExameFila,
+        ExameObrigatorio,
         Faturamento,
         Motorista,
         Paciente,

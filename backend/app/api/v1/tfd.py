@@ -15,6 +15,7 @@ from app.models.tfd import (
     Destino,
     Especialidade,
     ExameFila,
+    ExameObrigatorio,
     Faturamento,
     Motorista,
     Paciente,
@@ -46,6 +47,11 @@ from app.schemas.tfd import (
     ExameLoteCriarOut,
     ExameLoteIn,
     ExameLoteOut,
+    CandidatoObrigatorioOut,
+    ExameObrigatorioItemOut,
+    ExameObrigatorioStatusIn,
+    ExameObrigatorioVincularIn,
+    ExamesObrigatoriosOut,
     ExameOut,
     ExamePublicoOut,
     ExameUpdateIn,
@@ -90,6 +96,7 @@ from app.schemas.tfd import (
     ImportarViagensWordConfirmIn,
     ImportarViagensWordConfirmOut,
 )
+from app.services import exames_obrigatorios as _ex_obrig
 from app.services.busca import ilike_sem_acento, normalizar_busca, prefixo_sem_acento
 from app.services.tfd import coluna_sem_acento, hoje_str, remover_acentos, resumo_tfd
 from app.services.geradores import (
@@ -3387,6 +3394,9 @@ def _com_posicao(
         ).one() or 1
     )
 
+    # Exames obrigatórios (complementares) da página em lote único
+    obrig_resumo = _ex_obrig.resumo_obrigatorios(db, [e.id for e in itens if e.id])
+
     # Otimização N+1: pré-carrega todos os pacientes da página em lote único
     pacs_map: dict[int, Paciente] = {}
     pac_ids = {e.paciente_id for e in itens if e.paciente_id}
@@ -3445,6 +3455,10 @@ def _com_posicao(
                 paciente_motivo_situacao=mot_cad,
                 paciente_obito_ou_mudanca=eh_obito_ou_mudanca,
                 alerta_situacao=alerta_sit,
+                obrigatorios_total=obrig_resumo.get(e.id, {}).get("obrigatorios_total", 0),
+                obrigatorios_pendentes=obrig_resumo.get(e.id, {}).get("obrigatorios_pendentes", 0),
+                obrigatorios_pendentes_nomes=obrig_resumo.get(e.id, {}).get("obrigatorios_pendentes_nomes", []),
+                pode_agendar=obrig_resumo.get(e.id, {}).get("pode_agendar", True),
                 motivo_cancelamento=e.motivo_remocao or "",
                 cancelado_em=e.removido_em,
                 cancelado_por=e.removido_por or "",
@@ -4985,6 +4999,17 @@ def atualizar_exames_lote(
         validar_acesso_tipo_fila_tfd(db, ator, tipo_fila_nome=data.tipo_fila)
     faltando = [i for i in ids if i not in objs]
     agendando = data.data_agendada is not None
+    # Trava de complementares obrigatórios também no agendamento em lote
+    # (tudo-ou-nada: nenhum pedido com pendência é agendado).
+    if agendando or data.status == "agendado":
+        for _oid in ids:
+            _obj_bloq = objs.get(_oid)
+            if not _obj_bloq:
+                continue
+            _bloqueio = _ex_obrig.mensagem_bloqueio(db, _obj_bloq.id)
+            if _bloqueio:
+                _rotulo = _obj_bloq.numero_pedido or _obj_bloq.codigo_curto or f"#{_obj_bloq.id}"
+                raise HTTPException(400, f"Pedido {_rotulo}: {_bloqueio}")
     if agendando:
         exige_sem_retroativo(ator, data.data_agendada, True)
     mudando_prio = bool(data.prioridade)
@@ -5801,6 +5826,194 @@ def obter_exame(
     return _com_posicao(db, [obj])[0]
 
 
+# ---------- Exames complementares obrigatórios (antes do agendamento) ----------
+def _principal_obrigatorio(db: Session, eid: int) -> ExameFila:
+    obj = db.get(ExameFila, eid)
+    if not obj or not obj.ativo:
+        raise HTTPException(404, "Exame não encontrado")
+    return obj
+
+
+def _montar_obrigatorios_out(db: Session, principal: ExameFila) -> ExamesObrigatoriosOut:
+    itens_db = db.exec(
+        select(ExameObrigatorio)
+        .where(ExameObrigatorio.exame_principal_id == principal.id)
+        .order_by(ExameObrigatorio.id)
+    ).all()
+    pedidos = {}
+    if itens_db:
+        pedidos = {
+            p.id: p
+            for p in db.exec(
+                select(ExameFila).where(
+                    ExameFila.id.in_({i.exame_obrigatorio_id for i in itens_db})
+                )
+            ).all()
+        }
+    itens_out: list[ExameObrigatorioItemOut] = []
+    n_pend = n_real = n_ign = 0
+    for it in itens_db:
+        ped = pedidos.get(it.exame_obrigatorio_id)
+        ef = _ex_obrig.status_efetivo(it.status_item, ped.status if ped else None)
+        if ef == "pendente":
+            n_pend += 1
+        elif ef == "realizado":
+            n_real += 1
+        else:
+            n_ign += 1
+        itens_out.append(
+            ExameObrigatorioItemOut(
+                id=it.id,
+                exame_principal_id=it.exame_principal_id,
+                exame_obrigatorio_id=it.exame_obrigatorio_id,
+                paciente_id=it.paciente_id,
+                status_item=it.status_item,
+                status_efetivo=ef,
+                observacao=it.observacao or "",
+                criado_por=it.criado_por or "",
+                atualizado_por=it.atualizado_por or "",
+                atualizado_em=it.atualizado_em,
+                exame=(ped.exame or "") if ped else "",
+                numero_pedido=((ped.numero_pedido or ped.codigo_curto or "") if ped else ""),
+                tipo_fila=(ped.tipo_fila or "") if ped else "",
+                especialidade=((ped.nome_especialidade or ped.especialidade or "") if ped else ""),
+                codigo_procedimento=(ped.codigo_procedimento or "") if ped else "",
+                status_pedido=(ped.status or "") if ped else "",
+                data_pedido=ped.data_pedido if ped else None,
+                data_agendada=ped.data_agendada if ped else None,
+                resultado=(ped.resultado or "") if ped else "",
+            )
+        )
+    item_por_obrig = {i.exame_obrigatorio_id: i.id for i in itens_db}
+    candidatos = [
+        CandidatoObrigatorioOut(
+            id=c.id,
+            exame=c.exame or "",
+            numero_pedido=c.numero_pedido or c.codigo_curto or "",
+            tipo_fila=c.tipo_fila or "",
+            especialidade=c.nome_especialidade or c.especialidade or "",
+            codigo_procedimento=c.codigo_procedimento or "",
+            status=c.status or "",
+            data_pedido=c.data_pedido,
+            data_agendada=c.data_agendada,
+            ja_adicionado=c.id in item_por_obrig,
+            obrigatorio_item_id=item_por_obrig.get(c.id),
+        )
+        for c in _ex_obrig.candidatos_do_paciente(db, principal)
+    ]
+    return ExamesObrigatoriosOut(
+        exame_principal_id=principal.id,
+        paciente_id=principal.paciente_id,
+        obrigatorios_total=len(itens_out),
+        obrigatorios_pendentes=n_pend,
+        obrigatorios_realizados=n_real,
+        obrigatorios_ignorados=n_ign,
+        pode_agendar=n_pend == 0,
+        itens=itens_out,
+        candidatos=candidatos,
+    )
+
+
+@router.get("/exames/{eid}/obrigatorios", response_model=ExamesObrigatoriosOut)
+def listar_exames_obrigatorios(
+    eid: int,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Complementares obrigatórios do pedido + outros pedidos do paciente
+    (na fila ou aguardando resultado) que podem ser vinculados."""
+    if not (bool(getattr(ator, "is_superuser", False)) or tem_tela(ator, "tfd_exames") or tem_tela(ator, "tfd") or tem_tela(ator, "tfd_medico") or tem_tela(ator, "tfd_fila_lancamento") or tem_tela(ator, "tfd_agenda") or tem_tela(ator, "lab_recepcao")):
+        raise HTTPException(403, "Sem acesso à fila de solicitações")
+    principal = _principal_obrigatorio(db, eid)
+    return _montar_obrigatorios_out(db, principal)
+
+
+@router.post("/exames/{eid}/obrigatorios", response_model=ExamesObrigatoriosOut, status_code=201)
+def vincular_exame_obrigatorio(
+    eid: int,
+    data: ExameObrigatorioVincularIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Vincula outro pedido do mesmo paciente como complementar obrigatório."""
+    _exigir_perm_editar_exame_tfd(ator)
+    principal = _principal_obrigatorio(db, eid)
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=principal.fila_id, tipo_fila_nome=principal.tipo_fila)
+    if data.exame_obrigatorio_id == eid:
+        raise HTTPException(400, "O pedido não pode ser obrigatório dele mesmo.")
+    obrig = db.get(ExameFila, data.exame_obrigatorio_id)
+    if not obrig or not obrig.ativo:
+        raise HTTPException(404, "Pedido complementar não encontrado")
+    if obrig.paciente_id != principal.paciente_id:
+        raise HTTPException(400, "O exame complementar precisa ser de outro pedido do mesmo paciente.")
+    if (obrig.status or "").strip().lower() not in _ex_obrig.STATUS_CANDIDATOS:
+        raise HTTPException(
+            400,
+            f"Pedido complementar com status '{obrig.status}' não pode ser vinculado (use um pedido na fila, agendado, recepcionado ou realizado).",
+        )
+    _ex_obrig.vincular(
+        db,
+        principal=principal,
+        obrigatorio=obrig,
+        ator_nome=(ator.nome or ator.username or "Operador")[:120],
+        observacao=data.observacao or "",
+    )
+    db.refresh(principal)
+    return _montar_obrigatorios_out(db, principal)
+
+
+@router.patch("/exames/{eid}/obrigatorios/{oid}/status", response_model=ExamesObrigatoriosOut)
+def marcar_status_exame_obrigatorio(
+    eid: int,
+    oid: int,
+    data: ExameObrigatorioStatusIn,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Marca um complementar como realizado, ignorado ou volta a pendente."""
+    _exigir_perm_editar_exame_tfd(ator)
+    principal = _principal_obrigatorio(db, eid)
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=principal.fila_id, tipo_fila_nome=principal.tipo_fila)
+    item = db.get(ExameObrigatorio, oid)
+    if not item or item.exame_principal_id != eid:
+        raise HTTPException(404, "Exame complementar não encontrado neste pedido")
+    _ex_obrig.marcar_status(
+        db,
+        item,
+        data.status,
+        (ator.nome or ator.username or "Operador")[:120],
+        data.observacao,
+    )
+    db.refresh(principal)
+    return _montar_obrigatorios_out(db, principal)
+
+
+@router.delete("/exames/{eid}/obrigatorios/{oid}", response_model=ExamesObrigatoriosOut)
+def remover_exame_obrigatorio(
+    eid: int,
+    oid: int,
+    db: Session = Depends(get_db),
+    ator: User = Depends(get_current_user),
+):
+    """Desvincula o complementar (não exclui o pedido complementar)."""
+    _exigir_perm_editar_exame_tfd(ator)
+    principal = _principal_obrigatorio(db, eid)
+    from app.services.users import validar_acesso_tipo_fila_tfd
+
+    validar_acesso_tipo_fila_tfd(db, ator, fila_id=principal.fila_id, tipo_fila_nome=principal.tipo_fila)
+    item = db.get(ExameObrigatorio, oid)
+    if not item or item.exame_principal_id != eid:
+        raise HTTPException(404, "Exame complementar não encontrado neste pedido")
+    db.delete(item)
+    db.commit()
+    db.refresh(principal)
+    return _montar_obrigatorios_out(db, principal)
+
+
 @router.put("/exames/{eid}/prioridade", response_model=ExameOut)
 def alterar_prioridade(
     eid: int, data: PrioridadeIn, db: Session = Depends(get_db), ator: User = Depends(get_current_user)
@@ -5850,6 +6063,8 @@ def atualizar_exame(
             tipo_fila_nome=getattr(data, "tipo_fila", None),
         )
     token_atual = obj.public_token
+    paciente_antigo = obj.paciente_id
+    status_antigo_exame = (obj.status or "").strip().lower()
     data_antiga = obj.data_agendada
     exige_sem_retroativo(ator, data.data_pedido, data.data_pedido != obj.data_pedido)
     # Troca de prioridade: só o médico envolvido, com justificativa >= 12.
@@ -5908,6 +6123,15 @@ def atualizar_exame(
     )
     if novo_agendamento:
         exige_sem_retroativo(ator, data.data_agendada, True)
+    # Trava de exames complementares obrigatórios: com pendência, não agenda.
+    agendando_agora = novo_agendamento or (
+        data.status == "agendado"
+        and status_antigo_exame not in ("agendado", "recepcionado", "realizado")
+    )
+    if agendando_agora:
+        bloqueio = _ex_obrig.mensagem_bloqueio(db, obj.id)
+        if bloqueio:
+            raise HTTPException(400, bloqueio)
     if obj.data_agendada and obj.status in ("aguardando",):
         obj.status = "agendado"
     if novo_agendamento:
@@ -5960,6 +6184,12 @@ def atualizar_exame(
             }, ensure_ascii=False)[:2000],
             timestamp=agora,
         ))
+    # Troca de paciente invalida os complementares (eram do paciente anterior).
+    if paciente_antigo != obj.paciente_id:
+        for vinculo in db.exec(
+            select(ExameObrigatorio).where(ExameObrigatorio.exame_principal_id == obj.id)
+        ).all():
+            db.delete(vinculo)
     db.add(obj)
     db.commit()
     db.refresh(obj)
@@ -5974,6 +6204,7 @@ def atualizar_exame(
 
     rank = _rank_por_grupo(db)
     pos, _, rotulo = rank.get(obj.id, (None, None, ""))
+    _res_obrig = _ex_obrig.resumo_obrigatorios(db, [obj.id]).get(obj.id, {})
     return ExameOut(
         **obj.model_dump(),
         paciente_nome=pac.nome if pac else "",
@@ -5990,6 +6221,10 @@ def atualizar_exame(
         motivo_cancelamento=obj.motivo_remocao or "",
         cancelado_em=obj.removido_em,
         cancelado_por=obj.removido_por or "",
+        obrigatorios_total=_res_obrig.get("obrigatorios_total", 0),
+        obrigatorios_pendentes=_res_obrig.get("obrigatorios_pendentes", 0),
+        obrigatorios_pendentes_nomes=_res_obrig.get("obrigatorios_pendentes_nomes", []),
+        pode_agendar=_res_obrig.get("pode_agendar", True),
         posicao=pos,
         grupo_fila=rotulo or "",
     )
@@ -6173,6 +6408,9 @@ def definir_status_atendimento(
         # Desfazer falta: só quem está "faltou" volta para agendado.
         if (obj.status or "") != "faltou":
             raise HTTPException(400, f"Só uma falta lançada pode ser desfeita (atual: {obj.status or '—'}).")
+        _bloqueio = _ex_obrig.mensagem_bloqueio(db, obj.id)
+        if _bloqueio:
+            raise HTTPException(400, _bloqueio)
     elif (obj.status or "") not in ("agendado", "recepcionado"):
         raise HTTPException(400, f"Só agendados/recepcionados mudam de status (atual: {obj.status or '—'}).")
     if alvo in ("realizado", "faltou"):

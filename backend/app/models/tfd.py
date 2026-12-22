@@ -350,6 +350,41 @@ class ExameFila(SQLModel, table=True):
     )
 
 
+class ExameObrigatorio(SQLModel, table=True):
+    """Exame/pedido complementar obrigatório antes do agendamento do pedido principal.
+
+    Liga dois pedidos do mesmo paciente em ``tfd_exames_fila``: o principal
+    (``exame_principal_id`` — ex.: a consulta) e o complementar
+    (``exame_obrigatorio_id`` — ex.: o exame de imagem/lab necessário).
+    ``status_item`` é a marcação manual (pendente|realizado|ignorado);
+    quando o pedido complementar está ``realizado``, vale como concluído
+    mesmo sem marcação manual (ver services/exames_obrigatorios.py).
+    """
+
+    __tablename__ = "tfd_exames_obrigatorios"
+    __table_args__ = (
+        UniqueConstraint(
+            "exame_principal_id",
+            "exame_obrigatorio_id",
+            name="uq_tfd_exames_obrigatorios_par",
+        ),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    exame_principal_id: int = Field(foreign_key="tfd_exames_fila.id", index=True)
+    exame_obrigatorio_id: int = Field(foreign_key="tfd_exames_fila.id", index=True)
+    paciente_id: int = Field(foreign_key="tfd_pacientes.id", index=True)
+    status_item: str = Field(default="pendente", max_length=20, index=True)  # pendente|realizado|ignorado
+    observacao: str = Field(default="", max_length=500)
+    criado_por: str = Field(default="", max_length=120)
+    atualizado_por: str = Field(default="", max_length=120)
+    criado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False)),
+    )
+    atualizado_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
+
+
 # ---------- Catálogo dinâmico e-SUS (Tipos / Procedimentos / Especialidades) ----------
 class TipoFila(SQLModel, table=True):
     __tablename__ = "tfd_tipos_fila"

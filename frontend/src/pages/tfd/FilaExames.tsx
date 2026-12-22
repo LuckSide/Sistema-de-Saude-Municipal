@@ -55,6 +55,7 @@ import JustificativaCancelamentoModal, {
 } from "../../components/JustificativaCancelamentoModal";
 import Paginacao from "../../components/Paginacao";
 import ExportarExcel from "../../components/ExportarExcel";
+import ExamesObrigatorios from "../../components/tfd/ExamesObrigatorios";
 import PerfilPaciente from "../../components/PerfilPaciente";
 import SituacaoPacienteBadge, { normalizarSituacao } from "../../components/SituacaoPacienteBadge";
 import BotaoWhatsApp from "../../components/BotaoWhatsApp";
@@ -1458,6 +1459,14 @@ export default function FilaExames() {
       setErro("Agendamento exige profissional executante e unidade de atendimento.");
       return;
     }
+    // Exames complementares obrigatórios pendentes travam o agendamento.
+    if (novoAgendamento && original && (original.obrigatorios_pendentes ?? 0) > 0) {
+      const nomes = (original.obrigatorios_pendentes_nomes || []).join("; ");
+      setErro(
+        `Agendamento bloqueado: ${original.obrigatorios_pendentes} exame(s) complementar(es) obrigatório(s) ainda não concluído(s)${nomes ? `: ${nomes}` : ""}. Marque como realizado ou ignorado na seção 7 para liberar.`
+      );
+      return;
+    }
     setSalvando(true);
     // Compat legado: especialidade espelha tipo_fila / nome especialidade.
     const espFinal = (form.nome_especialidade || form.especialidade || form.tipo_fila || "").trim();
@@ -1593,6 +1602,9 @@ export default function FilaExames() {
     }
   }
 
+  const selecionadosBloqueadosObrigatorios = lista.filter(
+    (x) => sel.includes(x.id) && (x.obrigatorios_pendentes ?? 0) > 0
+  );
   const exameEmEdicao = editId ? lista.find((x) => x.id === editId) : undefined;
   const podeEditarPrio = !editId || podeAlterarPrioridade(exameEmEdicao?.medico_id);
   const prioAlterada = !!exameEmEdicao && form.prioridade !== exameEmEdicao.prioridade;
@@ -2158,6 +2170,23 @@ export default function FilaExames() {
                       {e.paciente_motivo_situacao ? ` — ${e.paciente_motivo_situacao}` : ""}
                     </p>
                   ) : null}
+                  {(e.obrigatorios_total ?? 0) > 0 && (e.obrigatorios_pendentes ?? 0) > 0 ? (
+                    <p
+                      className="mt-1 inline-flex max-w-[280px] items-center gap-1 rounded-md border border-amber-300 bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-950"
+                      title={`Exames complementares obrigatórios pendentes: ${(e.obrigatorios_pendentes_nomes || []).join("; ") || "—"}. Marque como realizado ou ignorado ao abrir/editar o pedido para liberar o agendamento.`}
+                    >
+                      <AlertTriangle className="h-3 w-3 shrink-0" />
+                      {e.obrigatorios_pendentes} exame(s) obrigatório(s) pendente(s) — não pode agendar
+                    </p>
+                  ) : (e.obrigatorios_total ?? 0) > 0 ? (
+                    <p
+                      className="mt-1 inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-900"
+                      title="Todos os exames complementares obrigatórios foram concluídos ou ignorados."
+                    >
+                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                      Liberado p/ agendar (obrigatórios concluídos)
+                    </p>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3"><div className="flex items-center justify-end gap-1">
                   <BotaoWhatsApp exameId={e.id} exame={e} variante="compacto" />
@@ -2306,6 +2335,19 @@ export default function FilaExames() {
                     </label>
                   </div>
                   <p className="text-xs text-ink/55">Status muda para <b>agendado</b>. Campos vazios mantêm valor atual.</p>
+                  {selecionadosBloqueadosObrigatorios.length > 0 && (
+                    <p className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                      <span>
+                        {selecionadosBloqueadosObrigatorios.length} pedido(s) selecionado(s) têm exame(s)
+                        complementar(es) obrigatório(s) pendente(s) e não poderão ser agendados:{" "}
+                        {selecionadosBloqueadosObrigatorios
+                          .map((e) => `${e.numero_pedido || `#${e.id}`} (${(e.obrigatorios_pendentes_nomes || []).join(", ") || `${e.obrigatorios_pendentes} pendente(s)`})`)
+                          .join("; ")}
+                        . Abra o pedido, marque como realizado/ignorado e agende individualmente.
+                      </span>
+                    </p>
+                  )}
                 </>
               )}
               {loteModal === "status" && (
@@ -3084,6 +3126,15 @@ export default function FilaExames() {
                     </div>
                   </div>
                 </section>
+
+                {/* 7. Exames complementares obrigatórios (só na edição) */}
+                {editId && (
+                  <ExamesObrigatorios
+                    exameId={editId}
+                    titulo="7. Exames complementares obrigatórios"
+                    onAlterou={() => { void carregar(); }}
+                  />
+                )}
               </div>
 
               {/* Coluna direita: procedimento (mesmo fluxo da nova solicitação) */}
@@ -3528,6 +3579,11 @@ export default function FilaExames() {
                 )}
                 <p className="mt-2 break-all text-[11px] text-ink/40" title="Registro completo (legado)">{detalhe.exame}</p>
               </div>
+              <ExamesObrigatorios
+                exameId={detalhe.id}
+                titulo="Exames complementares obrigatórios"
+                onAlterou={() => { void carregar(); }}
+              />
               <div className="rounded-2xl border border-teal/25 bg-teal/5 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-sus-900/60">Médico solicitante / atendente</p>

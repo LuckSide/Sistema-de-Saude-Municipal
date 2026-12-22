@@ -1425,6 +1425,61 @@ export type Exame = {
   cancelado_em?: string | null;
   cancelado_por?: string;
   ativo?: boolean;
+  // Exames complementares obrigatórios vinculados antes do agendamento
+  obrigatorios_total?: number;
+  obrigatorios_pendentes?: number;
+  obrigatorios_pendentes_nomes?: string[];
+  pode_agendar?: boolean;
+};
+
+export type ExameObrigatorioStatus = "pendente" | "realizado" | "ignorado";
+
+export type ExameObrigatorioItem = {
+  id: number;
+  exame_principal_id: number;
+  exame_obrigatorio_id: number;
+  paciente_id: number;
+  status_item: ExameObrigatorioStatus;
+  status_efetivo: ExameObrigatorioStatus;
+  observacao?: string;
+  criado_por?: string;
+  atualizado_por?: string;
+  atualizado_em?: string | null;
+  exame: string;
+  numero_pedido?: string;
+  tipo_fila?: string;
+  especialidade?: string;
+  codigo_procedimento?: string;
+  status_pedido?: string;
+  data_pedido?: string | null;
+  data_agendada?: string | null;
+  resultado?: string;
+};
+
+export type CandidatoObrigatorio = {
+  id: number;
+  exame: string;
+  numero_pedido?: string;
+  tipo_fila?: string;
+  especialidade?: string;
+  codigo_procedimento?: string;
+  status: string;
+  data_pedido?: string | null;
+  data_agendada?: string | null;
+  ja_adicionado?: boolean;
+  obrigatorio_item_id?: number | null;
+};
+
+export type ExamesObrigatorios = {
+  exame_principal_id: number;
+  paciente_id: number;
+  obrigatorios_total: number;
+  obrigatorios_pendentes: number;
+  obrigatorios_realizados: number;
+  obrigatorios_ignorados: number;
+  pode_agendar: boolean;
+  itens: ExameObrigatorioItem[];
+  candidatos: CandidatoObrigatorio[];
 };
 
 export type ExamePublico = {
@@ -2066,6 +2121,25 @@ export const tfdExcluirExame = (id: number, motivo?: string) =>
   api.delete(`/api/tfd/exames/${id}`, { params: motivo ? { motivo } : undefined });
 export const tfdReativarExame = (id: number) =>
   api.post<Exame>(`/api/tfd/exames/${id}/reativar`).then((r) => r.data);
+export const tfdExamesObrigatorios = (id: number) =>
+  api.get<ExamesObrigatorios>(`/api/tfd/exames/${id}/obrigatorios`).then((r) => r.data);
+export const tfdVincularExameObrigatorio = (id: number, exame_obrigatorio_id: number, observacao?: string) =>
+  api
+    .post<ExamesObrigatorios>(`/api/tfd/exames/${id}/obrigatorios`, {
+      exame_obrigatorio_id,
+      observacao: observacao || "",
+    })
+    .then((r) => r.data);
+export const tfdMarcarExameObrigatorio = (
+  id: number,
+  itemId: number,
+  p: { status: ExameObrigatorioStatus; observacao?: string | null }
+) =>
+  api
+    .patch<ExamesObrigatorios>(`/api/tfd/exames/${id}/obrigatorios/${itemId}/status`, p)
+    .then((r) => r.data);
+export const tfdRemoverExameObrigatorio = (id: number, itemId: number) =>
+  api.delete<ExamesObrigatorios>(`/api/tfd/exames/${id}/obrigatorios/${itemId}`).then((r) => r.data);
 export type CatalogoProc = {
   exame: string;
   nome_procedimento?: string;

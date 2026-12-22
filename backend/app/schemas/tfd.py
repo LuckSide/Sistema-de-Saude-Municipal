@@ -605,6 +605,70 @@ class ExameOut(ExameBase):
     paciente_motivo_situacao: str = ""
     paciente_obito_ou_mudanca: bool = False
     alerta_situacao: str = ""
+    # Exames complementares obrigatórios vinculados (antes do agendamento)
+    obrigatorios_total: int = 0
+    obrigatorios_pendentes: int = 0
+    obrigatorios_pendentes_nomes: list[str] = []
+    pode_agendar: bool = True
+
+
+class ExameObrigatorioVincularIn(BaseModel):
+    exame_obrigatorio_id: int
+    observacao: str = Field(default="", max_length=500)
+
+
+class ExameObrigatorioStatusIn(BaseModel):
+    status: str = Field(pattern="^(pendente|realizado|ignorado)$")
+    observacao: str | None = Field(default=None, max_length=500)
+
+
+class ExameObrigatorioItemOut(BaseModel):
+    id: int
+    exame_principal_id: int
+    exame_obrigatorio_id: int
+    paciente_id: int
+    status_item: str  # marcação manual: pendente|realizado|ignorado
+    status_efetivo: str  # efetivo (considera pedido realizado): pendente|realizado|ignorado
+    observacao: str = ""
+    criado_por: str = ""
+    atualizado_por: str = ""
+    atualizado_em: datetime | None = None
+    # Snapshot do pedido complementar
+    exame: str = ""
+    numero_pedido: str = ""
+    tipo_fila: str = ""
+    especialidade: str = ""
+    codigo_procedimento: str = ""
+    status_pedido: str = ""
+    data_pedido: date | None = None
+    data_agendada: date | None = None
+    resultado: str = ""
+
+
+class CandidatoObrigatorioOut(BaseModel):
+    id: int
+    exame: str = ""
+    numero_pedido: str = ""
+    tipo_fila: str = ""
+    especialidade: str = ""
+    codigo_procedimento: str = ""
+    status: str = ""
+    data_pedido: date | None = None
+    data_agendada: date | None = None
+    ja_adicionado: bool = False
+    obrigatorio_item_id: int | None = None
+
+
+class ExamesObrigatoriosOut(BaseModel):
+    exame_principal_id: int
+    paciente_id: int
+    obrigatorios_total: int = 0
+    obrigatorios_pendentes: int = 0
+    obrigatorios_realizados: int = 0
+    obrigatorios_ignorados: int = 0
+    pode_agendar: bool = True
+    itens: list[ExameObrigatorioItemOut] = []
+    candidatos: list[CandidatoObrigatorioOut] = []
 
 
 class PedidoInelegivelItem(BaseModel):
