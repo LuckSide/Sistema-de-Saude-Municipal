@@ -1,183 +1,65 @@
 """Ordem de Circulação de Veículos e Prestação de Contas de Viagem (.docx).
 
-Gera o documento oficial a partir dos dados da viagem, no layout do modelo
-usado pela Secretaria: cabeçalho de identificação do município (definido nas
-configurações da instalação, nunca embutido no código), até 3 blocos de
-viagem (viagem dobrada), despesas de viagem com vistos/empenho e relação de
-passageiros agrupada por viagem.
+Reproduz o modelo oficial da Secretaria como uma ÚNICA tabela (8 colunas,
+células mescladas, alturas fixas e sombreamentos do modelo original):
+
+- Linha 0: identificação do município (prefeitura/estado) + título + brasão
+  flutuante. Os dados vêm das Configurações da instalação, nunca do código.
+- Linhas 1-14: motorista/departamento e 3 blocos de viagem (viagem dobrada).
+- Linhas 15-26: despesas de viagem, vistos/conferência e empenhos.
+- Linhas 27-43: intercorrências e relação de passageiros por viagem.
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import re
 from io import BytesIO
 
 from docx import Document
-from docx.enum.section import WD_ORIENT
-from docx.enum.table import WD_ALIGN_VERTICAL
-from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Cm, Pt
+from docx.shared import Emu, Pt, Twips
 
 MAX_VIAGENS = 3
-LINHAS_POR_VIAGEM = 5
 TITULO = "ORDEM DE CIRCULAÇÃO DE VEÍCULOS E PRESTAÇÃO DE CONTAS DE VIAGEM"
 
-# Rótulos das despesas, na ordem do modelo oficial.
-DESPESAS = [
-    ("DIÁRIA DO MOTORISTA – ALIMENTAÇÃO (PLANEJADA)", True),
-    ("COMPLEMENTAÇÃO DE DIÁRIA – ALIMENTAÇÃO (EXTRAORDINÁRIA)", True),
-    ("HOSPEDAGEM", True),
-    ("COMBUSTÍVEL", True),
-    ("PEÇAS", True),
-    ("SERVIÇOS", True),
-    ("TÁXI / ÔNIBUS / PEDÁGIO", True),
-    ("OUTROS", True),
+# Grade do modelo oficial (twips): 8 colunas.
+GRID = [457, 2135, 2125, 1971, 2135, 90, 871, 1356]
+LARGURA_TOTAL = sum(GRID)  # 11140
+
+# Alturas das linhas do modelo (twips).
+ALTURAS = [
+    739, 378,  # cabeçalho, motorista
+    275, 271, 168, 93, 283,        # bloco 1 (5 linhas)
+    275, 221, 166, 378,            # bloco 2 (4 linhas)
+    275, 221, 166, 377,            # bloco 3 (4 linhas)
+    378, 338, 338, 338, 338, 338, 338,  # despesas cabeçalho + 6
+    257, 30, 224, 30, 365,         # táxi, outros, total
+    217, 211,  # intercorrências, título passageiros
+    317,       # cabeçalho passageiros
 ]
 
 UF_PARA_ESTADO = {
-    "AC": "ACRE",
-    "AL": "ALAGOAS",
-    "AP": "AMAPÁ",
-    "AM": "AMAZONAS",
-    "BA": "BAHIA",
-    "CE": "CEARÁ",
-    "DF": "DISTRITO FEDERAL",
-    "ES": "ESPÍRITO SANTO",
-    "GO": "GOIÁS",
-    "MA": "MARANHÃO",
-    "MT": "MATO GROSSO",
-    "MS": "MATO GROSSO DO SUL",
-    "MG": "MINAS GERAIS",
-    "PA": "PARÁ",
-    "PB": "PARAÍBA",
-    "PR": "PARANÁ",
-    "PE": "PERNAMBUCO",
-    "PI": "PIAUÍ",
-    "RJ": "RIO DE JANEIRO",
-    "RN": "RIO GRANDE DO NORTE",
-    "RS": "RIO GRANDE DO SUL",
-    "RO": "RONDÔNIA",
-    "RR": "RORAIMA",
-    "SC": "SANTA CATARINA",
-    "SP": "SÃO PAULO",
-    "SE": "SERGIPE",
-    "TO": "TOCANTINS",
+    "AC": "ACRE", "AL": "ALAGOAS", "AP": "AMAPÁ", "AM": "AMAZONAS", "BA": "BAHIA",
+    "CE": "CEARÁ", "DF": "DISTRITO FEDERAL", "ES": "ESPÍRITO SANTO", "GO": "GOIÁS",
+    "MA": "MARANHÃO", "MT": "MATO GROSSO", "MS": "MATO GROSSO DO SUL",
+    "MG": "MINAS GERAIS", "PA": "PARÁ", "PB": "PARAÍBA", "PR": "PARANÁ",
+    "PE": "PERNAMBUCO", "PI": "PIAUÍ", "RJ": "RIO DE JANEIRO",
+    "RN": "RIO GRANDE DO NORTE", "RS": "RIO GRANDE DO SUL", "RO": "RONDÔNIA",
+    "RR": "RORAIMA", "SC": "SANTA CATARINA", "SP": "SÃO PAULO",
+    "SE": "SERGIPE", "TO": "TOCANTINS",
 }
 
-
-# ---------------------------------------------------------------------------
-# Utilidades de tabela/estilo
-# ---------------------------------------------------------------------------
-def _borda(tab, tamanho: int = 6) -> None:
-    tbl_pr = tab._tbl.tblPr
-    bordas = OxmlElement("w:tblBorders")
-    for nome in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        el = OxmlElement(f"w:{nome}")
-        el.set(qn("w:val"), "single")
-        el.set(qn("w:sz"), str(tamanho))
-        el.set(qn("w:space"), "0")
-        el.set(qn("w:color"), "000000")
-        bordas.append(el)
-    tbl_pr.append(bordas)
-
-
-def _sem_borda(tab) -> None:
-    tbl_pr = tab._tbl.tblPr
-    bordas = OxmlElement("w:tblBorders")
-    for nome in ("top", "left", "bottom", "right", "insideH", "insideV"):
-        el = OxmlElement(f"w:{nome}")
-        el.set(qn("w:val"), "nil")
-        bordas.append(el)
-    tbl_pr.append(bordas)
-
-
-def _larguras(tab, larguras_cm: list[float]) -> None:
-    tab.autofit = False
-    tab.allow_autofit = False
-    for i, larg in enumerate(larguras_cm):
-        if i >= len(tab.columns):
-            break
-        for cel in tab.columns[i].cells:
-            cel.width = Cm(larg)
-
-
-def _centralizar(tab) -> None:
-    tbl_pr = tab._tbl.tblPr
-    jc = tbl_pr.find(qn("w:jc"))
-    if jc is None:
-        jc = OxmlElement("w:jc")
-        tbl_pr.append(jc)
-    jc.set(qn("w:val"), "center")
-
-
-def _altura(linha, cm: float) -> None:
-    tr_pr = linha._tr.get_or_add_trPr()
-    h = OxmlElement("w:trHeight")
-    h.set(qn("w:val"), str(int(cm * 567)))
-    h.set(qn("w:hRule"), "atLeast")
-    tr_pr.append(h)
-
-
-def _vertical(cel) -> None:
-    """Texto rotacionado (de baixo para cima), como a coluna VIAGEM do modelo."""
-    tc_pr = cel._tc.get_or_add_tcPr()
-    direcao = OxmlElement("w:textDirection")
-    direcao.set(qn("w:val"), "btLr")
-    tc_pr.append(direcao)
-    cel.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-
-
-def _celula(cel, texto: str, *, negrito=False, centralizar=False, tamanho=8,
-            alinhamento=WD_ALIGN_PARAGRAPH.LEFT):
-    cel.text = ""
-    p = cel.paragraphs[0]
-    p.paragraph_format.space_before = Pt(0)
-    p.paragraph_format.space_after = Pt(0)
-    p.paragraph_format.line_spacing = 1.0
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER if centralizar else alinhamento
-    run = p.add_run(texto or "")
-    run.font.size = Pt(tamanho)
-    run.bold = negrito
-    cel.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    return cel
-
-
-def _rotulo_valor(cel, rotulo: str, valor: str, *, tamanho=8) -> None:
-    """Célula com rótulo em negrito e valor ao lado (ex.: 'DATA SAÍDA: 01/12/2026')."""
-    cel.text = ""
-    p = cel.paragraphs[0]
-    p.paragraph_format.space_before = Pt(0)
-    p.paragraph_format.space_after = Pt(0)
-    p.paragraph_format.line_spacing = 1.0
-    r1 = p.add_run(f"{rotulo} ")
-    r1.bold = True
-    r1.font.size = Pt(tamanho)
-    r2 = p.add_run(valor or "")
-    r2.font.size = Pt(tamanho)
-    cel.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-
-
-def _titulo(doc, texto: str, tamanho=12, negrito=True):
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.space_before = Pt(0)
-    p.paragraph_format.space_after = Pt(2)
-    r = p.add_run(texto)
-    r.bold = negrito
-    r.font.size = Pt(tamanho)
-    return p
-
-
-def _data_br(iso: str) -> str:
-    s = (iso or "")[:10]
-    return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" if len(s) == 10 and s[4] == "-" else (iso or "")
-
-
-def _nasc_br(iso: str) -> str:
-    return _data_br(iso) if (iso or "").strip() else ""
+DESPESAS = [
+    ("DIÁRIA DO MOTORISTA – ALIMENTAÇÃO (PLANEJADA)", "MOTORISTA / FAVORECIDO"),
+    ("COMPLEMENTAÇÃO DE DIÁRIA – ALIMENTAÇÃO (EXTRAORDINÁRIA)", "ASS./ MATRÍCULA:"),
+    ("HOSPEDAGEM", "CHEFE DO DEPARTAMENTO:"),
+    ("COMBUSTÍVEL", "ASS./ MATRÍCULA:"),
+    ("PEÇAS", "SECRETÁRIA MUNICIPAL"),
+    ("SERVIÇOS", "ASS./ MATRÍCULA:"),
+]
 
 
 def _decodificar_imagem(fonte: str) -> bytes | None:
@@ -193,7 +75,7 @@ def _decodificar_imagem(fonte: str) -> bytes | None:
         except (binascii.Error, ValueError):
             return None
     if fonte.startswith(("http://", "https://")):
-        return None  # download feito pelo chamador (sem rede aqui)
+        return None
     try:
         with open(fonte, "rb") as fh:
             return fh.read()
@@ -201,257 +83,670 @@ def _decodificar_imagem(fonte: str) -> bytes | None:
         return None
 
 
-def _cabecalho(doc, dados: dict) -> None:
-    """Faixa de identificação: brasão + prefeitura/estado + título do documento."""
-    mostrar = bool(dados.get("mostrar_cabecalho", True))
-    prefeitura = (dados.get("prefeitura") or "").strip()
-    uf = (dados.get("uf") or "").strip().upper()
-    estado = (dados.get("estado") or UF_PARA_ESTADO.get(uf, "") or uf).strip()
-    brasao = dados.get("brasao_bytes") if dados.get("mostrar_brasao", True) else None
-
-    if mostrar and (prefeitura or estado or brasao):
-        tab = doc.add_table(rows=1, cols=2)
-        tab.alignment = 1
-        _borda(tab, 4)
-        _larguras(tab, [2.3, 16.7])
-        cel_logo, cel_txt = tab.rows[0].cells
-        if brasao:
-            try:
-                p = cel_logo.paragraphs[0]
-                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                p.add_run().add_picture(BytesIO(brasao), width=Cm(1.7))
-            except Exception:
-                _celula(cel_logo, "", tamanho=8)
-        else:
-            _celula(cel_logo, "", tamanho=8)
-        cel_txt.text = ""
-        linhas = []
-        if prefeitura:
-            linhas.append((prefeitura.upper(), 10, True))
-        if estado:
-            linhas.append((f"ESTADO DE {estado}".upper(), 9, True))
-        linhas.append((TITULO, 11, True))
-        for i, (texto, tam, negrito) in enumerate(linhas):
-            p = cel_txt.paragraphs[0] if i == 0 else cel_txt.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.paragraph_format.space_before = Pt(0)
-            p.paragraph_format.space_after = Pt(1)
-            r = p.add_run(texto)
-            r.bold = negrito
-            r.font.size = Pt(tam)
-        cel_txt.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    else:
-        _titulo(doc, TITULO, tamanho=11)
+def _data_br(iso: str) -> str:
+    s = (iso or "")[:10]
+    return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" if len(s) == 10 and s[4] == "-" else (iso or "")
 
 
-def _linha_motorista(doc, motorista: str, departamento: str) -> None:
-    tab = doc.add_table(rows=1, cols=2)
-    _borda(tab, 4)
-    _larguras(tab, [10.5, 8.5])
-    _rotulo_valor(tab.rows[0].cells[0], "MOTORISTA/FAVORECIDO:", motorista)
-    _rotulo_valor(tab.rows[0].cells[1], "DEPARTAMENTO:", departamento)
-    _altura(tab.rows[0], 0.62)
+def _nasc_br(iso: str) -> str:
+    return _data_br(iso) if (iso or "").strip() else ""
 
 
-def _bloco_viagem(doc, indice: int, v: dict) -> None:
-    """Bloco de uma viagem: cabeçalho do veículo/destino e horários/km."""
-    tab = doc.add_table(rows=3, cols=9)
-    _borda(tab, 4)
-    _centralizar(tab)
-    _larguras(tab, [1.05, 1.5, 3.0, 1.25, 2.05, 1.3, 1.6, 1.4, 2.15])
+# ---------------------------------------------------------------------------
+# Construção XML das células/linhas da tabela
+# ---------------------------------------------------------------------------
+def _tc(
+    span: int,
+    width: int,
+    text: str = "",
+    *,
+    vmerge: str | None = None,
+    shade: str | None = None,
+    valign: str | None = None,
+    align: str | None = None,
+    bold: bool = True,
+    size: int = 13,
+    font: str | None = None,
+    spacing: int | None = None,
+    bottom_border: int | None = None,
+    center_vertical: bool = True,
+):
+    tc = OxmlElement("w:tc")
+    tc_pr = OxmlElement("w:tcPr")
+    tc_w = OxmlElement("w:tcW")
+    tc_w.set(qn("w:w"), str(width))
+    tc_w.set(qn("w:type"), "dxa")
+    tc_pr.append(tc_w)
+    if span > 1:
+        gs = OxmlElement("w:gridSpan")
+        gs.set(qn("w:val"), str(span))
+        tc_pr.append(gs)
+    if vmerge == "restart":
+        vm = OxmlElement("w:vMerge")
+        vm.set(qn("w:val"), "restart")
+        tc_pr.append(vm)
+    elif vmerge == "continue":
+        vm = OxmlElement("w:vMerge")
+        tc_pr.append(vm)
+    if bottom_border:
+        borders = OxmlElement("w:tcBorders")
+        bottom = OxmlElement("w:bottom")
+        bottom.set(qn("w:val"), "single")
+        bottom.set(qn("w:sz"), str(bottom_border))
+        bottom.set(qn("w:space"), "0")
+        bottom.set(qn("w:color"), "000000")
+        borders.append(bottom)
+        tc_pr.append(borders)
+    if shade:
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:color"), "auto")
+        shd.set(qn("w:fill"), shade)
+        tc_pr.append(shd)
+    if valign or center_vertical:
+        va = OxmlElement("w:vAlign")
+        va.set(qn("w:val"), valign or "center")
+        tc_pr.append(va)
+    tc.append(tc_pr)
 
-    # Coluna "VIAGEM n" ocupa as 3 linhas.
-    cel_viagem = tab.cell(0, 0).merge(tab.cell(2, 0))
-    _celula(cel_viagem, f"VIAGEM {indice}", negrito=True, centralizar=True, tamanho=8)
-    _vertical(cel_viagem)
-
-    def par(linha: int, col_a: int, col_b: int, rotulo: str, valor: str) -> None:
-        """Célula única com rótulo + valor (como as caixas do modelo)."""
-        cel = tab.cell(linha, col_a).merge(tab.cell(linha, col_b))
-        _rotulo_valor(cel, rotulo, valor)
-
-    # Linha 1: veículo / placa / destino
-    par(0, 1, 2, "VEÍCULO:", v.get("veiculo", ""))
-    par(0, 3, 4, "PLACA:", v.get("placa", ""))
-    par(0, 5, 8, "DESTINO:", v.get("destino", ""))
-
-    # Linha 2: saída
-    par(1, 1, 2, "DATA SAÍDA:", _data_br(v.get("data_saida", "")))
-    par(1, 3, 4, "HORA SAÍDA:", v.get("hora_saida", ""))
-    par(1, 5, 6, "KM INICIAL:", v.get("km_inicial", ""))
-    par(1, 7, 8, "HORAS VIAGEM:", v.get("horas_viagem", ""))
-
-    # Linha 3: retorno
-    par(2, 1, 2, "DATA RETORNO:", _data_br(v.get("data_retorno", "")))
-    par(2, 3, 4, "HORA RETORNO:", v.get("hora_retorno", ""))
-    par(2, 5, 6, "KM FINAL:", v.get("km_final", ""))
-    par(2, 7, 8, "KM RODADO:", v.get("km_rodado", ""))
-
-    for linha in tab.rows:
-        _altura(linha, 0.52)
-
-
-def _despesas_e_vistos(doc, motorista: str) -> None:
-    """Despesas de viagem à esquerda e vistos/empenho à direita (como no modelo)."""
-    externa = doc.add_table(rows=1, cols=2)
-    externa.autofit = False
-    externa.allow_autofit = False
-    _larguras(externa, [11.6, 7.4])
-    cel_esq, cel_dir = externa.rows[0].cells
-
-    # --- Despesas (tabela aninhada) ---
-    cel_esq.text = ""
-    cab = cel_esq.paragraphs[0]
-    cab.paragraph_format.space_after = Pt(1)
-    r = cab.add_run("DESPESAS DE VIAGEM")
-    r.bold = True
-    r.font.size = Pt(8)
-    obs = cel_esq.add_paragraph()
-    obs.paragraph_format.space_after = Pt(1)
-    r = obs.add_run("(OBS: DOCUMENTO FISCAL ELETRÔNICO DAS DESPESAS)")
-    r.font.size = Pt(6)
-
-    tab_desp = cel_esq.add_table(rows=1 + len(DESPESAS) + 1, cols=3)
-    _borda(tab_desp, 4)
-    _larguras(tab_desp, [6.7, 2.2, 2.7])
-    _celula(tab_desp.rows[0].cells[0], "DESPESA", negrito=True, tamanho=7)
-    _celula(tab_desp.rows[0].cells[1], "R$", negrito=True, centralizar=True, tamanho=7)
-    _celula(tab_desp.rows[0].cells[2], "VISTOS", negrito=True, centralizar=True, tamanho=7)
-    for i, (rotulo, _) in enumerate(DESPESAS, start=1):
-        _celula(tab_desp.rows[i].cells[0], rotulo, tamanho=6)
-        _celula(tab_desp.rows[i].cells[1], "", centralizar=True, tamanho=6)
-        _celula(tab_desp.rows[i].cells[2], "", centralizar=True, tamanho=6)
-        _altura(tab_desp.rows[i], 0.5)
-    ultima = tab_desp.rows[len(DESPESAS) + 1]
-    _celula(ultima.cells[0], "TOTAL DAS DESPESAS", negrito=True, tamanho=7)
-    _celula(ultima.cells[1], "R$", negrito=True, centralizar=True, tamanho=7)
-    _celula(ultima.cells[2], "", centralizar=True, tamanho=7)
-
-    # --- Vistos e conferência (tabela aninhada) ---
-    cel_dir.text = ""
-    p = cel_dir.paragraphs[0]
-    p.paragraph_format.space_after = Pt(1)
-    r = p.add_run("VISTOS E CONFERÊNCIA")
-    r.bold = True
-    r.font.size = Pt(8)
-
-    linhas = [
-        ("MOTORISTA / FAVORECIDO", motorista or ""),
-        ("ASS./MATRÍCULA:", ""),
-        ("CHEFE DO DEPARTAMENTO:", ""),
-        ("ASS./MATRÍCULA:", ""),
-        ("SECRETÁRIA MUNICIPAL", ""),
-        ("ASS./MATRÍCULA:", ""),
-    ]
-    tab_vistos = cel_dir.add_table(rows=len(linhas) + 4, cols=3)
-    _borda(tab_vistos, 4)
-    _larguras(tab_vistos, [3.5, 2.0, 1.9])
-    for i, (rotulo, valor) in enumerate(linhas):
-        _celula(tab_vistos.rows[i].cells[0], rotulo, negrito=rotulo.endswith(":") or rotulo.isupper(), tamanho=6)
-        merge = tab_vistos.rows[i].cells[1].merge(tab_vistos.rows[i].cells[2])
-        _celula(merge, valor, tamanho=6)
-    for j in range(4):
-        linha = tab_vistos.rows[len(linhas) + j]
-        _celula(linha.cells[0], "EMPENHO Nº:", negrito=True, tamanho=6)
-        _celula(linha.cells[1], "", tamanho=6)
-        _celula(linha.cells[2], "OP:", negrito=True, tamanho=6)
-        _altura(linha, 0.45)
-
-    _sem_borda(externa)
+    p = OxmlElement("w:p")
+    p_pr = OxmlElement("w:pPr")
+    if align:
+        jc = OxmlElement("w:jc")
+        jc.set(qn("w:val"), align)
+        p_pr.append(jc)
+    p.append(p_pr)
+    if text:
+        r = OxmlElement("w:r")
+        r_pr = OxmlElement("w:rPr")
+        if font:
+            rf = OxmlElement("w:rFonts")
+            rf.set(qn("w:ascii"), font)
+            rf.set(qn("w:hAnsi"), font)
+            r_pr.append(rf)
+        if bold:
+            r_pr.append(OxmlElement("w:b"))
+        if spacing:
+            sp = OxmlElement("w:spacing")
+            sp.set(qn("w:val"), str(spacing))
+            r_pr.append(sp)
+        sz = OxmlElement("w:sz")
+        sz.set(qn("w:val"), str(size))
+        r_pr.append(sz)
+        szcs = OxmlElement("w:szCs")
+        szcs.set(qn("w:val"), str(size))
+        r_pr.append(szcs)
+        r.append(r_pr)
+        t = OxmlElement("w:t")
+        t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        t.text = text
+        r.append(t)
+        p.append(r)
+    tc.append(p)
+    return tc
 
 
-def _intercorrencias(doc) -> None:
-    p = doc.add_paragraph()
-    p.paragraph_format.space_before = Pt(2)
-    p.paragraph_format.space_after = Pt(2)
-    r = p.add_run("(  ) Sem intercorrências        "
-                  "(  ) Houve alteração do planejamento / urgência / OUTROS - VERIFICAR VERSO")
-    r.font.size = Pt(7)
+def _tr(height: int, cells: list) -> object:
+    tr = OxmlElement("w:tr")
+    tr_pr = OxmlElement("w:trPr")
+    h = OxmlElement("w:trHeight")
+    h.set(qn("w:val"), str(height))
+    tr_pr.append(h)
+    tr.append(tr_pr)
+    for cell in cells:
+        tr.append(cell)
+    return tr
 
 
-def _passageiros(doc, passageiros: list[dict], n_viagens: int) -> None:
-    n_viagens = max(1, min(MAX_VIAGENS, n_viagens))
-    total_linhas = n_viagens * LINHAS_POR_VIAGEM
-    tab = doc.add_table(rows=2 + total_linhas, cols=6)
-    _borda(tab, 4)
-    _centralizar(tab)
-    _larguras(tab, [1.5, 5.6, 4.2, 3.4, 1.6, 3.0])
+def _largura(start_col: int, span: int) -> int:
+    return sum(GRID[start_col : start_col + span])
 
-    titulo = tab.cell(0, 0).merge(tab.cell(0, 5))
-    _celula(
-        titulo,
-        "RELAÇÃO DE PASSAGEIROS — ACESSO RESTRITO (DADOS PESSOAIS)",
-        negrito=True,
-        centralizar=True,
-        tamanho=8,
-    )
 
-    cabecalhos = [
-        "Nº VIAGEM",
-        "PASSAGEIRO",
-        "FINALIDADE / TRATAMENTO",
-        "UNIDADE",
-        "HORÁRIO",
-        "CIDADE",
-    ]
-    for i, texto in enumerate(cabecalhos):
-        _celula(tab.rows[1].cells[i], texto, negrito=True, centralizar=True, tamanho=7)
-
-    por_viagem: dict[int, list[dict]] = {}
-    for ps in passageiros:
-        idx = int(ps.get("viagem_indice") or 1)
-        if 1 <= idx <= n_viagens:
-            por_viagem.setdefault(idx, []).append(ps)
-
-    for viagem_idx in range(1, n_viagens + 1):
-        base = 2 + (viagem_idx - 1) * LINHAS_POR_VIAGEM
-        lista = por_viagem.get(viagem_idx, [])
-        for pos in range(LINHAS_POR_VIAGEM):
-            linha = tab.rows[base + pos]
-            _celula(
-                linha.cells[0],
-                f"{viagem_idx:02d}" if pos == 0 else "",
-                negrito=pos == 0,
-                centralizar=True,
-                tamanho=7,
+def _linha_simples(
+    specs: list[tuple[int, str]],
+    *,
+    height: int,
+    bold: bool = True,
+    size: int = 13,
+    shade: str | None = None,
+    align_by: dict[int, str] | None = None,
+    vmerge: list[str | None] | None = None,
+    text_size_by: dict[int, int] | None = None,
+    font: str | None = None,
+    spacing: int | None = None,
+):
+    """Monta uma linha a partir de [(span, texto), ...] preenchendo a grade."""
+    cells = []
+    col = 0
+    for i, (span, text) in enumerate(specs):
+        cells.append(
+            _tc(
+                span,
+                _largura(col, span),
+                text,
+                vmerge=(vmerge[i] if vmerge else None),
+                shade=shade,
+                align=(align_by or {}).get(i),
+                bold=bold,
+                size=(text_size_by or {}).get(i, size),
+                font=font,
+                spacing=spacing,
             )
-            if pos < len(lista):
-                ps = lista[pos]
-                trat = (ps.get("tratamento") or "").strip()
-                obs = (ps.get("observacoes") or "").strip()
-                import re as _re
-
-                obs = _re.sub(r"(?i)obs\s*:?\s*acompanhante do paciente", "", obs).strip()
-                finalidade = f"{trat} - Obs.: {obs}" if obs else trat
-                valores = [
-                    ps.get("paciente_nome", ""),
-                    finalidade,
-                    ps.get("unidade", ""),
-                    ps.get("hora_consulta", ""),
-                    ps.get("cidade", ""),
-                ]
-            else:
-                valores = ["", "", "", "", ""]
-            for i, valor in enumerate(valores, start=1):
-                _celula(linha.cells[i], valor, tamanho=7, centralizar=(i == 4))
-            _altura(linha, 0.42)
+        )
+        col += span
+    return _tr(height, cells)
 
 
+# ---------------------------------------------------------------------------
+# Cabeçalho com brasão flutuante
+# ---------------------------------------------------------------------------
+def _anexar_brasao_flutuante(paragrafo, doc, brasao: bytes) -> None:
+    """Insere o brasão ancorado à esquerda, atrás do texto (como no modelo)."""
+    try:
+        # Dimensões do modelo oficial (brasão levemente achatado como no Word).
+        inline = doc.part.new_pic_inline(
+            BytesIO(brasao), width=Emu(513715), height=Emu(509270)
+        )
+    except Exception:
+        return
+    children = list(inline)
+    extent = None
+    effect = None
+    rest = []
+    for ch in children:
+        tag = ch.tag.split("}")[-1]
+        if tag == "extent":
+            extent = ch
+        elif tag == "effectExtent":
+            effect = ch
+        else:
+            rest.append(ch)
+
+    anchor = OxmlElement("wp:anchor")
+    for k, v in (
+        ("distT", "0"), ("distB", "0"), ("distL", "0"), ("distR", "0"),
+        ("simplePos", "0"), ("relativeHeight", "487212544"), ("behindDoc", "1"),
+        ("locked", "0"), ("layoutInCell", "1"), ("allowOverlap", "1"),
+    ):
+        anchor.set(k, v)
+
+    simple_pos = OxmlElement("wp:simplePos")
+    simple_pos.set("x", "0")
+    simple_pos.set("y", "0")
+    anchor.append(simple_pos)
+
+    pos_h = OxmlElement("wp:positionH")
+    pos_h.set("relativeFrom", "column")
+    off_h = OxmlElement("wp:posOffset")
+    off_h.text = "146304"
+    pos_h.append(off_h)
+    anchor.append(pos_h)
+
+    pos_v = OxmlElement("wp:positionV")
+    pos_v.set("relativeFrom", "paragraph")
+    off_v = OxmlElement("wp:posOffset")
+    off_v.text = "-235002"
+    pos_v.append(off_v)
+    anchor.append(pos_v)
+
+    if extent is not None:
+        anchor.append(extent)
+    if effect is not None:
+        anchor.append(effect)
+    else:
+        eff = OxmlElement("wp:effectExtent")
+        for k in ("l", "t", "r", "b"):
+            eff.set(k, "0")
+        anchor.append(eff)
+    anchor.append(OxmlElement("wp:wrapNone"))
+    for ch in rest:
+        anchor.append(ch)
+
+    drawing = OxmlElement("w:drawing")
+    drawing.append(anchor)
+    run = OxmlElement("w:r")
+    run.append(drawing)
+    paragrafo.append(run)
+
+
+def _run_props(*, bold=True, size=24, font=None, spacing=None):
+    r_pr = OxmlElement("w:rPr")
+    if font:
+        rf = OxmlElement("w:rFonts")
+        rf.set(qn("w:ascii"), font)
+        rf.set(qn("w:hAnsi"), font)
+        r_pr.append(rf)
+    if bold:
+        r_pr.append(OxmlElement("w:b"))
+    if spacing:
+        sp = OxmlElement("w:spacing")
+        sp.set(qn("w:val"), str(spacing))
+        r_pr.append(sp)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(size))
+    r_pr.append(sz)
+    szcs = OxmlElement("w:szCs")
+    szcs.set(qn("w:val"), str(size))
+    r_pr.append(szcs)
+    return r_pr
+
+
+def _run_xml(text: str, *, bold=True, size=24, font=None, spacing=None):
+    r = OxmlElement("w:r")
+    r.append(_run_props(bold=bold, size=size, font=font, spacing=spacing))
+    t = OxmlElement("w:t")
+    t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    t.text = text
+    r.append(t)
+    return r
+
+
+# ---------------------------------------------------------------------------
+# Geração do documento
+# ---------------------------------------------------------------------------
 def _configurar_pagina(doc) -> None:
     for secao in doc.sections:
-        secao.orientation = WD_ORIENT.PORTRAIT
-        secao.page_width = Cm(21.0)
-        secao.page_height = Cm(29.7)
-        secao.top_margin = Cm(0.9)
-        secao.bottom_margin = Cm(0.8)
-        secao.left_margin = Cm(0.9)
-        secao.right_margin = Cm(0.9)
-
+        secao.page_width = Twips(11910)
+        secao.page_height = Twips(16840)
+        secao.top_margin = Twips(280)
+        secao.bottom_margin = Twips(280)
+        secao.left_margin = Twips(283)
+        secao.right_margin = Twips(283)
     estilo = doc.styles["Normal"]
-    estilo.font.name = "Arial"
-    estilo.font.size = Pt(8)
-    estilo.paragraph_format.space_after = Pt(0)
     estilo.paragraph_format.space_before = Pt(0)
+    estilo.paragraph_format.space_after = Pt(0)
+
+
+def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
+                   viagens: list[dict], passageiros: list[dict]):
+    tbl = OxmlElement("w:tbl")
+    tbl_pr = OxmlElement("w:tblPr")
+    tbl_style = OxmlElement("w:tblStyle")
+    tbl_style.set(qn("w:val"), "TableNormal")
+    tbl_pr.append(tbl_style)
+    tbl_w = OxmlElement("w:tblW")
+    tbl_w.set(qn("w:w"), "0")
+    tbl_w.set(qn("w:type"), "auto")
+    tbl_pr.append(tbl_w)
+    tbl_ind = OxmlElement("w:tblInd")
+    tbl_ind.set(qn("w:w"), "83")
+    tbl_ind.set(qn("w:type"), "dxa")
+    tbl_pr.append(tbl_ind)
+    bordas = OxmlElement("w:tblBorders")
+    for nome in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{nome}")
+        el.set(qn("w:val"), "single")
+        el.set(qn("w:sz"), "12")
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), "000000")
+        bordas.append(el)
+    tbl_pr.append(bordas)
+    layout = OxmlElement("w:tblLayout")
+    layout.set(qn("w:type"), "fixed")
+    tbl_pr.append(layout)
+    tbl.append(tbl_pr)
+
+    grid = OxmlElement("w:tblGrid")
+    for w in GRID:
+        gc = OxmlElement("w:gridCol")
+        gc.set(qn("w:w"), str(w))
+        grid.append(gc)
+    tbl.append(grid)
+
+    mostrar = bool(cabecalho.get("mostrar_cabecalho", True))
+    prefeitura = (cabecalho.get("prefeitura") or "").strip()
+    uf = (cabecalho.get("uf") or "").strip().upper()
+    estado = (cabecalho.get("estado") or UF_PARA_ESTADO.get(uf, "") or uf).strip()
+    brasao = cabecalho.get("brasao_bytes") if cabecalho.get("mostrar_brasao", True) else None
+
+    # ---- Linha 0: cabeçalho --------------------------------------------
+    tc0 = _tc(8, LARGURA_TOTAL, "", bottom_border=6, align="center", size=24)
+    # Remove o parágrafo vazio criado por _tc e monta os parágrafos do modelo.
+    for p in list(tc0.findall(qn("w:p"))):
+        tc0.remove(p)
+
+    p1 = OxmlElement("w:p")
+    p1_pr = OxmlElement("w:pPr")
+    tabs = OxmlElement("w:tabs")
+    tab = OxmlElement("w:tab")
+    tab.set(qn("w:val"), "left")
+    tab.set(qn("w:pos"), "4738")
+    tabs.append(tab)
+    p1_pr.append(tabs)
+    spacing_el = OxmlElement("w:spacing")
+    spacing_el.set(qn("w:before"), "93")
+    p1_pr.append(spacing_el)
+    jc = OxmlElement("w:jc")
+    jc.set(qn("w:val"), "center")
+    p1_pr.append(jc)
+    p1_pr.append(_run_props(bold=True, size=24))
+    p1.append(p1_pr)
+    if mostrar and (prefeitura or estado):
+        if prefeitura:
+            p1.append(_run_xml(prefeitura.upper(), size=24))
+            if estado:
+                r_tab = OxmlElement("w:r")
+                r_tab.append(_run_props(size=24))
+                r_tab.append(OxmlElement("w:tab"))
+                p1.append(r_tab)
+        if estado:
+            p1.append(_run_xml(f"ESTADO DE {estado}".upper(), size=24))
+    tc0.append(p1)
+
+    p2 = OxmlElement("w:p")
+    p2_pr = OxmlElement("w:pPr")
+    sp2 = OxmlElement("w:spacing")
+    sp2.set(qn("w:before"), "96")
+    p2_pr.append(sp2)
+    jc2 = OxmlElement("w:jc")
+    jc2.set(qn("w:val"), "center")
+    p2_pr.append(jc2)
+    p2_pr.append(_run_props(bold=True, size=24))
+    p2.append(p2_pr)
+    if mostrar and brasao:
+        _anexar_brasao_flutuante(p2, doc, brasao)
+    p2.append(_run_xml(TITULO, size=24))
+    tc0.append(p2)
+    tbl.append(_tr(ALTURAS[0], [tc0]))
+
+    # ---- Linha 1: motorista / departamento ------------------------------
+    tbl.append(
+        _linha_simples(
+            [
+                (3, f"MOTORISTA/FAVORECIDO: {motorista}".rstrip()),
+                (1, ""),
+                (4, f"DEPARTAMENTO: {departamento}".rstrip()),
+            ],
+            height=ALTURAS[1],
+            spacing=-2,
+        )
+    )
+
+    # ---- Blocos de viagem (linhas 2-14) ---------------------------------
+    blocos = list(viagens)[:MAX_VIAGENS]
+    while len(blocos) < MAX_VIAGENS:
+        blocos.append({})
+
+    v1, v2, v3 = blocos
+
+    def bloco1(v: dict):
+        linhas = [
+            _linha_simples(
+                [
+                    (1, "V I1 A"),
+                    (1, f"VEÍCULO:  {v.get('veiculo', '')}".rstrip()),
+                    (1, ""),
+                    (1, f"PLACA: {v.get('placa', '')}".rstrip()),
+                    (4, f"DESTINO: {v.get('destino', '')}".rstrip()),
+                ],
+                height=ALTURAS[2],
+                vmerge=["restart", "none", "none", "none", "none"],
+                align_by={0: "right"},
+                text_size_by={0: 12},
+                spacing=-2,
+            ),
+            _linha_simples(
+                [
+                    (1, ""),
+                    (1, f"DATA SAÍDA:  {_data_br(v.get('data_saida', ''))}".rstrip()),
+                    (1, f"HORA SAÍDA: {v.get('hora_saida', '')}".rstrip()),
+                    (1, f"KM INICIAL: {v.get('km_inicial', '')}".rstrip()),
+                    (1, ""),
+                    (3, f"HORAS VIAGEM: {v.get('horas_viagem', '')}".rstrip()),
+                ],
+                height=ALTURAS[3],
+                vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
+                spacing=-2,
+            ),
+            _linha_simples(
+                [(1, "ª GE"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                height=ALTURAS[4],
+                vmerge=["restart", "continue", "continue", "continue", "continue", "continue"],
+                align_by={0: "center"},
+                text_size_by={0: 17},
+                spacing=-2,
+            ),
+            _linha_simples(
+                [
+                    (1, ""),
+                    (1, f"DATA RETORNO:  {_data_br(v.get('data_retorno', ''))}".rstrip()),
+                    (1, f"HORA RETORNO: {v.get('hora_retorno', '')}".rstrip()),
+                    (1, f"KM FINAL: {v.get('km_final', '')}".rstrip()),
+                    (1, ""),
+                    (3, f"KM RODADO: {v.get('km_rodado', '')}".rstrip()),
+                ],
+                height=ALTURAS[5],
+                vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
+                spacing=-2,
+            ),
+            _linha_simples(
+                [(1, "M"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                height=ALTURAS[6],
+                vmerge=["none", "continue", "continue", "continue", "continue", "continue"],
+                text_size_by={0: 12},
+                spacing=-2,
+            ),
+        ]
+        return linhas
+
+    def bloco_curto(v: dict, numero: int, alturas: list[int]):
+        linhas = [
+            _linha_simples(
+                [
+                    (1, f"V I{numero} A"),
+                    (1, f"VEÍCULO:  {v.get('veiculo', '')}".rstrip()),
+                    (1, ""),
+                    (1, f"PLACA: {v.get('placa', '')}".rstrip()),
+                    (1, f"DESTINO: {v.get('destino', '')}".rstrip()),
+                    (3, ""),
+                ],
+                height=alturas[0],
+                vmerge=["restart", "none", "none", "none", "none", "none"],
+                align_by={0: "right"},
+                text_size_by={0: 12},
+                spacing=-2,
+            ),
+            _linha_simples(
+                [
+                    (1, ""),
+                    (1, f"DATA SAÍDA: {_data_br(v.get('data_saida', ''))}".rstrip()),
+                    (1, f"HORA SAÍDA: {v.get('hora_saida', '')}".rstrip()),
+                    (1, f"KM INICIAL: {v.get('km_inicial', '')}".rstrip()),
+                    (1, ""),
+                    (3, f"HORAS VIAGEM: {v.get('horas_viagem', '')}".rstrip()),
+                ],
+                height=alturas[1],
+                vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
+                spacing=-2,
+            ),
+            _linha_simples(
+                [(1, "ª G E M"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                height=alturas[2],
+                vmerge=["restart", "continue", "continue", "continue", "continue", "continue"],
+                align_by={0: "center"},
+                text_size_by={0: 17},
+                spacing=-2,
+            ),
+            _linha_simples(
+                [
+                    (1, ""),
+                    (1, f"DATA RETORNO: {_data_br(v.get('data_retorno', ''))}".rstrip()),
+                    (1, f"HORA RETORNO: {v.get('hora_retorno', '')}".rstrip()),
+                    (1, f"KM FINAL: {v.get('km_final', '')}".rstrip()),
+                    (1, ""),
+                    (3, f"KM RODADO: {v.get('km_rodado', '')}".rstrip()),
+                ],
+                height=alturas[3],
+                vmerge=["continue", "none", "none", "none", "none", "none"],
+                spacing=-2,
+            ),
+        ]
+        return linhas
+
+    for tr in bloco1(v1):
+        tbl.append(tr)
+    for tr in bloco_curto(v2, 2, ALTURAS[7:11]):
+        tbl.append(tr)
+    for tr in bloco_curto(v3, 3, ALTURAS[11:15]):
+        tbl.append(tr)
+
+    # ---- Despesas / vistos (linhas 15-26) --------------------------------
+    tbl.append(
+        _linha_simples(
+            [
+                (4, "DESPESAS DE VIAGEM (OBS: DOCUMENTO FISCAL ELETRÔNICO DAS DESPESAS)"),
+                (4, "VISTOS E CONFERÊNCIA"),
+            ],
+            height=ALTURAS[15],
+            shade="E8E8E8",
+            size=17,
+            align_by={0: "center"},
+        )
+    )
+    for i, (despesa, visto) in enumerate(DESPESAS):
+        tbl.append(
+            _linha_simples(
+                [(3, despesa), (1, "R$"), (4, visto)],
+                height=ALTURAS[16 + i],
+            )
+        )
+    tbl.append(
+        _linha_simples(
+            [
+                (3, "TÁXI / ÔNIBUS / PEDÁGIO"),
+                (1, "R$"),
+                (2, "EMPENHO Nº:"),
+                (2, "OP:"),
+            ],
+            height=ALTURAS[22],
+            vmerge=["restart", "restart", "none", "none"],
+        )
+    )
+    tbl.append(
+        _linha_simples(
+            [(3, ""), (1, ""), (2, "EMPENHO Nº."), (2, "OP:")],
+            height=ALTURAS[23],
+            vmerge=["continue", "continue", "none", "none"],
+        )
+    )
+    tbl.append(
+        _linha_simples(
+            [(3, "OUTROS"), (1, "R$"), (2, "EMPENHO Nº:"), (2, "OP:")],
+            height=ALTURAS[24],
+            vmerge=["restart", "restart", "none", "none"],
+        )
+    )
+    tbl.append(
+        _linha_simples(
+            [(3, ""), (1, ""), (2, "EMPENHO Nº."), (2, "OP:")],
+            height=ALTURAS[25],
+            vmerge=["continue", "continue", "none", "none"],
+        )
+    )
+    # TOTAL DAS DESPESAS: o "R$" tem sombreamento próprio no modelo.
+    tbl.append(
+        _tr(
+            ALTURAS[26],
+            [
+                _tc(3, _largura(0, 3), "TOTAL DAS DESPESAS"),
+                _tc(1, _largura(3, 1), "R$", shade="D8D8D8"),
+                _tc(2, _largura(4, 2), "EMPENHO Nº."),
+                _tc(2, _largura(6, 2), "OP:"),
+            ],
+        )
+    )
+
+    # ---- Intercorrências e relação de passageiros ------------------------
+    tc_int = _tc(
+        8,
+        LARGURA_TOTAL,
+        "(  ) Sem intercorrências        (   ) Houve alteração do planejamento / urgência / OUTROS - VERIFICAR VERSO",
+        bold=False,
+        size=17,
+        align="left",
+    )
+    tbl.append(_tr(ALTURAS[27], [tc_int]))
+
+    tc_titulo = _tc(
+        8,
+        LARGURA_TOTAL,
+        "RELAÇÃO DE PASSAGEIROS — ACESSO RESTRITO (DADOS PESSOAIS)",
+        shade="E8E8E8",
+        align="center",
+        size=13,
+    )
+    tbl.append(_tr(ALTURAS[28], [tc_titulo]))
+
+    tbl.append(
+        _linha_simples(
+            [
+                (1, "Nº VIAGEM"),
+                (2, "PASSAGEIRO"),
+                (1, "FINALIDADE / TRATAMENTO"),
+                (1, "UNIDADE"),
+                (2, "HORÁRIO"),
+                (1, "CIDADE"),
+            ],
+            height=ALTURAS[29],
+            shade="F2F2F2",
+            align_by={0: "center", 1: "center", 4: "right"},
+            text_size_by={0: 11},
+        )
+    )
+
+    por_viagem: dict[int, list[dict]] = {}
+    for ps in passageiros or []:
+        idx = int(ps.get("viagem_indice") or 1)
+        if 1 <= idx <= MAX_VIAGENS:
+            por_viagem.setdefault(idx, []).append(ps)
+
+    def linha_passageiro(numero: str, ps: dict | None, height: int):
+        valores = [numero, "", "", "", "", ""]
+        if ps is not None:
+            trat = (ps.get("tratamento") or "").strip()
+            obs = (ps.get("observacoes") or "").strip()
+            obs = re.sub(r"(?i)obs\s*:?\s*acompanhante do paciente", "", obs).strip()
+            finalidade = f"{trat} - Obs.: {obs}" if obs else trat
+            valores[1] = ps.get("paciente_nome", "") or ""
+            valores[2] = finalidade
+            valores[3] = ps.get("unidade", "") or ""
+            valores[4] = ps.get("hora_consulta", "") or ""
+            valores[5] = ps.get("cidade", "") or ""
+        cells = []
+        col = 0
+        for i, (span, valor) in enumerate(zip([1, 2, 1, 1, 2, 1], valores)):
+            cells.append(
+                _tc(
+                    span,
+                    _largura(col, span),
+                    valor,
+                    bold=False,
+                    size=14,
+                    font="Times New Roman",
+                    align="left",
+                    center_vertical=False,
+                )
+            )
+            col += span
+        return _tr(height, cells)
+
+    # O modelo reserva 5 linhas para a viagem 01, 5 para a 02 e 4 para a 03.
+    alturas_grupo = {
+        1: [370, 392, 392, 392, 392],
+        2: [392, 392, 392, 392, 392],
+        3: [392, 392, 392, 385],
+    }
+    for viagem_idx in range(1, MAX_VIAGENS + 1):
+        lista = por_viagem.get(viagem_idx, [])
+        base = alturas_grupo[viagem_idx]
+        total_linhas = max(len(base), len(lista))
+        for pos in range(total_linhas):
+            altura = base[pos] if pos < len(base) else 392
+            numero = f"{viagem_idx:02d}" if pos == 0 else ""
+            ps = lista[pos] if pos < len(lista) else None
+            tbl.append(linha_passageiro(numero, ps, altura))
+
+    return tbl
 
 
 def gerar_ordem(
@@ -462,31 +757,32 @@ def gerar_ordem(
     viagens: list[dict] | None = None,
     passageiros: list[dict] | None = None,
 ) -> bytes:
-    """Gera o .docx da Ordem de Circulação.
+    """Gera o .docx da Ordem de Circulação no modelo oficial (tabela única).
 
     ``cabecalho``: prefeitura, uf, estado, brasao_bytes, mostrar_cabecalho,
-    mostrar_brasao. Sem ele (ou vazio), o documento sai sem identificação
-    municipal — nada de dados do município ficam embutidos no código.
-    ``viagens``: até 3 blocos, cada um com veiculo/placa/destino/datas/km.
-    ``passageiros``: itens com ``viagem_indice`` (1..3) para agrupar na
-    relação de passageiros.
+    mostrar_brasao. Sem ele, o documento sai sem identificação municipal.
+    ``viagens``: até 3 blocos (viagem dobrada); ``passageiros``: itens com
+    ``viagem_indice`` (1..3) para agrupar na relação de passageiros.
     """
-    dados_cab = dict(cabecalho or {})
-    lista_viagens = list(viagens or [])[:MAX_VIAGENS]
-    if not lista_viagens:
-        lista_viagens = [{}]
-
     doc = Document()
     _configurar_pagina(doc)
-    _cabecalho(doc, dados_cab)
-    _linha_motorista(doc, motorista, departamento)
+    # Remove o parágrafo vazio inicial criado pelo template padrão.
+    for p in list(doc.element.body.findall(qn("w:p"))):
+        doc.element.body.remove(p)
 
-    for i, v in enumerate(lista_viagens, start=1):
-        _bloco_viagem(doc, i, v)
-
-    _despesas_e_vistos(doc, motorista)
-    _intercorrencias(doc)
-    _passageiros(doc, list(passageiros or []), len(lista_viagens))
+    dados_cab = dict(cabecalho or {})
+    tbl = _montar_tabela(
+        doc,
+        cabecalho=dados_cab,
+        motorista=motorista or "",
+        departamento=departamento or "",
+        viagens=list(viagens or []),
+        passageiros=list(passageiros or []),
+    )
+    doc.element.body.append(tbl)
+    # Parágrafo final mínimo (Word exige parágrafo após a tabela).
+    p_fim = OxmlElement("w:p")
+    doc.element.body.append(p_fim)
 
     buf = BytesIO()
     doc.save(buf)

@@ -90,21 +90,25 @@ def test_gerar_ordem_tres_blocos_e_passageiros_agrupados():
     xml = _texto_docx(blob)
     assert "PREFEITURA MUNICIPAL DE CIDADE TESTE" in xml.upper()
     assert "ESTADO DE MINAS GERAIS" in xml.upper()
-    assert "VIAGEM 1" in xml and "VIAGEM 2" in xml and "VIAGEM 3" in xml
+    # Blocos verticais do modelo (V I1 A / V I2 A / V I3 A) e destinos
+    assert "V I1 A" in xml and "V I2 A" in xml and "V I3 A" in xml
+    assert "PASSOS" in xml and "ALFENAS" in xml and "VARGINHA" in xml
     assert "CIDADEXYZ" not in xml
 
     doc = Document(BytesIO(blob))
-    tbl_pax = doc.tables[-1]
-    # 1 linha de título + 1 de cabeçalho + 3 viagens x 5 linhas
-    assert len(tbl_pax.rows) == 2 + 15
-    numeros = [r.cells[0].text.strip() for r in tbl_pax.rows[2:]]
+    # Uma única tabela (modelo oficial): 44 linhas (29 fixas + 5 + 5 + 4 passageiros)
+    assert len(doc.tables) == 1
+    tbl = doc.tables[0]
+    assert len(tbl.rows) == 44
+    # Relação de passageiros começa na linha 30 (índice 0)
+    numeros = [tbl.rows[i].cells[0].text.strip() for i in range(30, 44)]
     grupos = [n for n in numeros if n]
     assert grupos == ["01", "02", "03"]
-    nomes = [r.cells[1].text.strip() for r in tbl_pax.rows[2:]]
-    assert "MARIA" in nomes and "JOAO" in nomes
-    # Primeira linha da viagem 2 traz o passageiro da viagem 2
-    idx_viagem2 = numeros.index("02")
-    assert tbl_pax.rows[2 + idx_viagem2].cells[1].text.strip() == "JOAO"
+    assert tbl.rows[30].cells[1].text.strip() == "MARIA"
+    assert tbl.rows[30].cells[3].text.strip() == "Cardiologia"
+    # A linha "02" abre o grupo da segunda viagem, com o passageiro JOAO
+    idx_02 = numeros.index("02")
+    assert tbl.rows[30 + idx_02].cells[1].text.strip() == "JOAO"
 
 
 def test_gerar_ordem_sem_cabecalho_nao_imprime_municipio():
@@ -247,7 +251,9 @@ def test_ordem_de_viagem_dobrada_agrupa_blocos_e_usa_configuracao(session: Sessi
     assert "PREFEITURA MUNICIPAL DE CIDADE TESTE" in xml
     assert "ESTADO DE MINAS GERAIS" in xml
     assert "PASSOS" in xml and "ALFENAS" in xml
-    assert "VIAGEM 2" in xml
+    # Bloco 2 preenchido (bloco 3 fica em branco no modelo)
+    assert "V I2 A" in xml
+    assert "V I3 A" in xml
 
 
 def test_brasao_fica_no_servidor_e_entra_no_docx(session: Session, monkeypatch, tmp_path):

@@ -146,9 +146,11 @@ def test_ficha_viagem_uma_pessoa_por_linha_e_acompanhante_abaixo(session: Sessio
         ],
     )
     doc = Document(BytesIO(blob_docx))
-    tbl_pax = doc.tables[-1]
-    nomes = [r.cells[1].text.strip() for r in tbl_pax.rows[2:5]]
-    trat_obs = [r.cells[2].text.strip() for r in tbl_pax.rows[2:5]]
+    assert len(doc.tables) == 1
+    tbl_pax = doc.tables[0]
+    # Relação de passageiros: linhas 30-32 (primeiro grupo, viagem 01)
+    nomes = [tbl_pax.rows[i].cells[1].text.strip() for i in range(30, 33)]
+    trat_obs = [tbl_pax.rows[i].cells[3].text.strip() for i in range(30, 33)]
 
     assert nomes == ["Maria Oliveira", "João Oliveira", "Carlos Souza"]
     assert "Acompanhante de" not in nomes[1]
