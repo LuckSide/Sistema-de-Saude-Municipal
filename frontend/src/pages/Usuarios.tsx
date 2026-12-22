@@ -3,14 +3,18 @@ import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   BookmarkPlus,
+  Building2,
   Copy,
+  FlaskConical,
   KeyRound,
   Link2,
   Lock,
   Pencil,
   Plus,
   Search,
+  Settings2,
   ShieldCheck,
+  Stethoscope,
   Tags,
   Trash2,
   UserCheck,
@@ -217,6 +221,50 @@ function usuarioParaPaciente(u: Usuario): Paciente | null {
     acs_nome: "",
     observacoes: "",
   };
+}
+
+/** Interruptor liga/desliga no padrão dos demais cadastros do sistema. */
+function ToggleRow({
+  checked,
+  onChange,
+  label,
+  hint,
+  isSuperuserToggle = false,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  isSuperuserToggle?: boolean;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5">
+      <span className="relative mt-0.5 inline-flex shrink-0">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+          className="peer sr-only"
+        />
+        <span
+          className={cn(
+            "block h-5 w-9 rounded-full transition",
+            checked ? (isSuperuserToggle ? "bg-sus-900" : "bg-teal") : "bg-sus-900/20"
+          )}
+        />
+        <span
+          className={cn(
+            "absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all",
+            checked && "translate-x-4"
+          )}
+        />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-xs font-semibold text-sus-950">{label}</span>
+        {hint && <span className="mt-0.5 block text-[11px] leading-snug text-ink/55">{hint}</span>}
+      </span>
+    </label>
+  );
 }
 
 export default function Usuarios() {
@@ -1371,12 +1419,12 @@ export default function Usuarios() {
                       <div className="flex flex-wrap gap-1.5">
                         {unidadeNome && (
                           <span className="inline-flex items-center rounded-md bg-teal/10 px-2 py-0.5 text-[11px] font-semibold text-teal">
-                            🏥 {unidadeNome}
+                            <Building2 className="h-3 w-3 shrink-0" /> {unidadeNome}
                           </span>
                         )}
                         {(u.unidades_autorizadas_nomes?.length ?? 0) > 0 && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={(u.unidades_autorizadas_nomes ?? []).join(", ")}
                           >
                             <Lock className="h-3 w-3" />
@@ -1385,17 +1433,17 @@ export default function Usuarios() {
                         )}
                         {labNome && (
                           <span className="inline-flex items-center rounded-md border border-purple-200 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">
-                            🧪 {labNome}
+                            <FlaskConical className="h-3 w-3 shrink-0" /> {labNome}
                           </span>
                         )}
                         {u.medico_id && (
                           <span className="inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-                            🩺 {medicoNome || `Profissional #${u.medico_id}`}
+                            <Stethoscope className="h-3 w-3 shrink-0" /> {medicoNome || `Profissional #${u.medico_id}`}
                           </span>
                         )}
                         {u.restringir_medicos_especificos && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={medicosEspNomes.join(", ") || "Profissionais autorizados"}
                           >
                             <Lock className="h-3 w-3" />
@@ -1404,7 +1452,7 @@ export default function Usuarios() {
                         )}
                         {u.restringir_cbos && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={(u.cbos_bloqueados ?? []).join(", ") || "CBOs bloqueados"}
                           >
                             <Lock className="h-3 w-3" />
@@ -1413,7 +1461,7 @@ export default function Usuarios() {
                         )}
                         {u.restringir_tipos_marcacao_direta && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={tiposEspNomes.join(", ") || "Tipos de marcação direta autorizados"}
                           >
                             <Lock className="h-3 w-3" />
@@ -1422,7 +1470,7 @@ export default function Usuarios() {
                         )}
                         {u.restringir_tipos_fila_tfd && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={(u.tipos_fila_tfd_nomes ?? []).join(", ") || "Filas TFD autorizadas"}
                           >
                             <Lock className="h-3 w-3" />
@@ -1431,7 +1479,7 @@ export default function Usuarios() {
                         )}
                         {u.restringir_tipos_fila_lab && (
                           <span
-                            className="inline-flex items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-semibold text-cyan-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-sus-900/10 bg-sand px-2 py-0.5 text-[11px] font-semibold text-sus-900"
                             title={(u.tipos_fila_lab_nomes ?? []).join(", ") || "Filas Lab autorizadas"}
                           >
                             <Lock className="h-3 w-3" />
@@ -1566,21 +1614,47 @@ export default function Usuarios() {
               className="relative my-auto flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-sus-900/10 animate-in zoom-in-95 duration-150"
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Cabeçalho fixo do modal */}
-              <div className="flex items-center justify-between gap-3 border-b border-sus-900/10 bg-sand/40 px-6 py-4 shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="rounded-xl bg-teal/15 p-2 text-teal">
-                  <UserCog className="h-5 w-5" />
+              {/* Cabeçalho fixo do modal — mesmo padrão do Modal compartilhado */}
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-sus-900/10 bg-sand/30 px-4 py-4 sm:px-6 sm:py-5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div
+                  className={cn(
+                    "grid h-11 w-11 shrink-0 place-items-center rounded-full font-display text-base font-extrabold",
+                    editId && form.is_superuser
+                      ? "bg-sus-900 text-white"
+                      : editId && !form.is_active
+                      ? "bg-slate-200 text-slate-600"
+                      : "bg-teal/15 text-teal"
+                  )}
+                  aria-hidden="true"
+                >
+                  {(editUserObj?.nome || form.nome || editUserObj?.username || form.username || "U")
+                    .trim()
+                    .slice(0, 1)
+                    .toUpperCase()}
                 </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold text-sus-950">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-lg font-bold text-sus-950">
+                      {editId
+                        ? `Editar conta · ${editUserObj?.username || `#${editId}`}`
+                        : "Novo Usuário do Sistema"}
+                    </h2>
+                    {editId && (
+                      <>
+                        <Badge variant={form.is_active ? "success" : "danger"}>
+                          {form.is_active ? "Ativa" : "Inativa"}
+                        </Badge>
+                        {form.is_superuser && <Badge variant="outline">★ Superuser</Badge>}
+                        <Badge variant="outline">
+                          {form.paciente_id ? "Pessoa vinculada" : "Sem vínculo"}
+                        </Badge>
+                      </>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-ink/60">
                     {editId
-                      ? `Editar conta · ${editUserObj?.username || `#${editId}`}`
-                      : "Novo Usuário do Sistema"}
-                  </h2>
-                  <p className="text-xs text-ink/55">
-                    {editId
-                      ? "Atualize os dados da conta, vínculo com morador cadastrado e permissões de acesso."
+                      ? "Atualize os dados da conta, o vínculo com o morador cadastrado e as permissões de acesso."
                       : "Busque a pessoa cadastrada no município, configure a lotação e defina as permissões por tela."}
                   </p>
                 </div>
@@ -1594,16 +1668,17 @@ export default function Usuarios() {
               </button>
             </div>
 
-            {/* Barra de abas do modal */}
-            <div className="flex flex-wrap items-center gap-1.5 border-b border-sus-900/10 bg-white px-6 py-2.5 shrink-0">
+            {/* Barra de abas do modal — segmented control, mesmo padrão da página */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-sus-900/10 bg-white px-4 py-2.5 shrink-0 sm:px-6">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-sus-900/10 bg-sand/50 p-1">
               <button
                 type="button"
                 onClick={() => setAbaModal("dados")}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition",
                   abaModal === "dados"
                     ? "bg-sus-900 text-white shadow-xs"
-                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                    : "text-ink/70 hover:bg-white hover:text-sus-950"
                 )}
               >
                 <UserCheck className="h-4 w-4" />
@@ -1613,10 +1688,10 @@ export default function Usuarios() {
                 type="button"
                 onClick={() => setAbaModal("modulos")}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition",
                   abaModal === "modulos"
                     ? "bg-sus-900 text-white shadow-xs"
-                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                    : "text-ink/70 hover:bg-white hover:text-sus-950"
                 )}
               >
                 <ShieldCheck className="h-4 w-4" />
@@ -1636,10 +1711,10 @@ export default function Usuarios() {
                 type="button"
                 onClick={() => setAbaModal("restricoes")}
                 className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition",
+                  "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition",
                   abaModal === "restricoes"
                     ? "bg-sus-900 text-white shadow-xs"
-                    : "text-ink/70 hover:bg-sand/70 hover:text-sus-950"
+                    : "text-ink/70 hover:bg-white hover:text-sus-950"
                 )}
               >
                 <Lock className="h-4 w-4" />
@@ -1657,10 +1732,41 @@ export default function Usuarios() {
                   </span>
                 )}
               </button>
+              </div>
+            </div>
+
+            {/* Faixa-resumo da conta (contexto em todas as abas) */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-b border-sus-900/10 bg-sand/30 px-4 py-2.5 text-xs text-ink/70 shrink-0 sm:px-6">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <UserCheck className="h-3.5 w-3.5 shrink-0 text-teal" />
+                <b className="font-semibold text-sus-950">Pessoa:</b>
+                <span className="truncate">
+                  {pacienteVinculado?.nome || (form.paciente_id ? `Pessoa #${form.paciente_id}` : "Sem vínculo")}
+                </span>
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-teal" />
+                <b className="font-semibold text-sus-950">Lotação:</b>
+                <span className="truncate">
+                  {form.restringir_psf_unidade_medico
+                    ? `${form.unidades_autorizadas_ids.length} unidade(s) autorizada(s)`
+                    : unidades.find((u) => String(u.id) === form.unidade_saude_id)?.nome || "Secretaria Central"}
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-teal" />
+                <b className="font-semibold text-sus-950">Módulos:</b>
+                {form.is_superuser ? "Acesso total" : `${form.telas.length} tela(s)`}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-teal" />
+                <b className="font-semibold text-sus-950">Restrições:</b>
+                {qtdRestricoesAtivas} ativa(s)
+              </span>
             </div>
 
             {/* Corpo rolável organizado por abas */}
-            <div className="flex-1 overflow-y-auto p-6">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
               {abaModal === "dados" && (
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
@@ -1848,51 +1954,36 @@ export default function Usuarios() {
                     </div>
 
                     <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
-                      <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                      <p className="flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wide text-sus-900/70">
+                        <Settings2 className="h-4 w-4 text-teal" />
                         Configurações da Conta
                       </p>
-                      <div className="flex flex-wrap items-center gap-4">
-                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                          <input
-                            type="checkbox"
-                            checked={form.permite_retroativo}
-                            onChange={(e) => setForm({ ...form, permite_retroativo: e.target.checked })}
-                            className="h-4 w-4 accent-teal"
-                          />
-                          Lançamentos retroativos
-                        </label>
-                        <label
-                          className="flex cursor-pointer items-center gap-2 text-sm text-ink"
-                          title="Permite editar e excluir lançamentos feitos por outros usuários ou outras unidades de saúde"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={form.gerenciar_lancamentos_terceiros}
-                            onChange={(e) =>
-                              setForm({ ...form, gerenciar_lancamentos_terceiros: e.target.checked })
-                            }
-                            className="h-4 w-4 accent-teal"
-                          />
-                          Editar/excluir lançamentos de terceiros
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                          <input
-                            type="checkbox"
-                            checked={form.is_superuser}
-                            onChange={(e) => setForm({ ...form, is_superuser: e.target.checked })}
-                            className="h-4 w-4 accent-sus-900"
-                          />
-                          Superuser
-                        </label>
-                        <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
-                          <input
-                            type="checkbox"
-                            checked={form.is_active}
-                            onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-                            className="h-4 w-4 accent-teal"
-                          />
-                          Conta ativa
-                        </label>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <ToggleRow
+                          checked={form.is_active}
+                          onChange={(v) => setForm({ ...form, is_active: v })}
+                          label="Conta ativa"
+                          hint="Desativar bloqueia o login sem excluir a conta."
+                        />
+                        <ToggleRow
+                          checked={form.is_superuser}
+                          isSuperuserToggle
+                          onChange={(v) => setForm({ ...form, is_superuser: v })}
+                          label="Superuser"
+                          hint="Acesso total a todas as telas e ações."
+                        />
+                        <ToggleRow
+                          checked={form.permite_retroativo}
+                          onChange={(v) => setForm({ ...form, permite_retroativo: v })}
+                          label="Lançamentos retroativos"
+                          hint="Permite gravar e editar registros com datas passadas."
+                        />
+                        <ToggleRow
+                          checked={form.gerenciar_lancamentos_terceiros}
+                          onChange={(v) => setForm({ ...form, gerenciar_lancamentos_terceiros: v })}
+                          label="Editar/excluir lançamentos de terceiros"
+                          hint="Permite alterar registros de outros usuários/unidades."
+                        />
                       </div>
                     </div>
                   </div>
@@ -1976,13 +2067,13 @@ export default function Usuarios() {
               {abaModal === "restricoes" && (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                   {/* Card 1: Unidade/PSF e Médicos Específicos (controles independentes) */}
-                  <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-indigo-950">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
                       Unidade / PSF & Profissionais Autorizados
                     </p>
 
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-2">
-                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                    <div className="rounded-xl border border-sus-900/10 bg-white p-3 space-y-2">
+                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                         <input
                           type="checkbox"
                           checked={form.restringir_psf_unidade_medico}
@@ -2004,7 +2095,7 @@ export default function Usuarios() {
                         />
                         <span>Bloquear lançamentos para apenas os PSF / Unidades selecionados</span>
                       </label>
-                      <p className="pl-6 text-[11px] text-amber-900/80">
+                      <p className="pl-6 text-[11px] text-ink/60">
                         Quando ativo, o usuário enxerga e lança apenas pelas unidades/PSFs liberados abaixo.
                       </p>
                       {form.restringir_psf_unidade_medico && (
@@ -2022,7 +2113,7 @@ export default function Usuarios() {
                     </div>
 
                     <div className="space-y-2 pt-1">
-                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-indigo-950">
+                      <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                         <input
                           type="checkbox"
                           checked={form.restringir_medicos_especificos}
@@ -2039,7 +2130,7 @@ export default function Usuarios() {
                         />
                         <span>Restringir lançamentos aos profissionais selecionados</span>
                       </label>
-                      <p className="pl-6 text-[11px] text-indigo-900/80">
+                      <p className="pl-6 text-[11px] text-ink/60">
                         Quando ativo, apenas os profissionais abaixo podem lançar (inclusive profissionais
                         de outras unidades). Pode ser combinado com a trava de unidade.
                       </p>
@@ -2056,11 +2147,11 @@ export default function Usuarios() {
                   </div>
 
                   {/* Card 2: Bloqueio por CBO */}
-                  <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-rose-950">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
                       Bloqueio por CBO
                     </p>
-                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-rose-950">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                       <input
                         type="checkbox"
                         checked={form.restringir_cbos}
@@ -2077,7 +2168,7 @@ export default function Usuarios() {
                       />
                       <span>Bloquear lançamentos com CBOs específicos</span>
                     </label>
-                    <p className="pl-6 text-[11px] text-rose-900/80">
+                    <p className="pl-6 text-[11px] text-ink/60">
                       Profissionais com os CBOs selecionados ficam impedidos de lançar TFD, fila de
                       sangue e marcação direta. Não afeta superusuários.
                     </p>
@@ -2110,11 +2201,11 @@ export default function Usuarios() {
                   </div>
 
                   {/* Card 3: Tipos de Marcação Direta */}
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-emerald-950">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
                       Tipos de Marcação Direta (Laboratório)
                     </p>
-                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-emerald-950">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                       <input
                         type="checkbox"
                         checked={form.restringir_tipos_marcacao_direta}
@@ -2131,7 +2222,7 @@ export default function Usuarios() {
                       />
                       <span>Restringir marcação direta somente aos tipos selecionados</span>
                     </label>
-                    <p className="pl-6 text-[11px] text-emerald-900/80">
+                    <p className="pl-6 text-[11px] text-ink/60">
                       Quando desmarcado, todos os tipos de marcação direta permanecem liberados.
                       {!mostraRestricaoTipos && " (Sem telas de marcação direta selecionadas no momento.)"}
                     </p>
@@ -2156,11 +2247,11 @@ export default function Usuarios() {
                   </div>
 
                   {/* Card 4: Filas de Procedimentos / TFD */}
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-amber-950">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
                       Filas de Procedimentos / TFD
                     </p>
-                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-amber-950">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                       <input
                         type="checkbox"
                         checked={form.restringir_tipos_fila_tfd}
@@ -2175,7 +2266,7 @@ export default function Usuarios() {
                       />
                       <span>Restringir filas de procedimentos/TFD somente às selecionadas</span>
                     </label>
-                    <p className="pl-6 text-[11px] text-amber-900/80">
+                    <p className="pl-6 text-[11px] text-ink/60">
                       Limita visualização, agendamento e liberação apenas às filas escolhidas (ex: Mamografia, Ultrassonografia). Vazio = acesso irrestrito.
                     </p>
                     {tiposFilaTfd.length === 0 ? (
@@ -2199,11 +2290,11 @@ export default function Usuarios() {
                   </div>
 
                   {/* Card 5: Filas de Exames de Sangue / Laboratório */}
-                  <div className="rounded-2xl border border-cyan-200 bg-cyan-50/40 p-4 space-y-3">
-                    <p className="font-display text-xs font-bold uppercase tracking-wide text-cyan-950">
+                  <div className="rounded-2xl border border-sus-900/10 bg-sand/20 p-4 space-y-3">
+                    <p className="font-display text-xs font-bold uppercase tracking-wide text-sus-950">
                       Filas de Exames de Sangue / Laboratório
                     </p>
-                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-cyan-950">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs font-semibold text-sus-950">
                       <input
                         type="checkbox"
                         checked={form.restringir_tipos_fila_lab}
@@ -2218,7 +2309,7 @@ export default function Usuarios() {
                       />
                       <span>Restringir filas de exames de sangue/lab somente às selecionadas</span>
                     </label>
-                    <p className="pl-6 text-[11px] text-cyan-900/80">
+                    <p className="pl-6 text-[11px] text-ink/60">
                       Limita visualização, agendamento e liberação em lote apenas às filas laboratoriais escolhidas. Vazio = acesso irrestrito.
                     </p>
                     {tiposFilaLab.length === 0 ? (
@@ -2247,11 +2338,16 @@ export default function Usuarios() {
             {/* Rodapé fixo do modal */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sus-900/10 bg-sand/30 px-6 py-4 shrink-0">
               <div className="min-w-0 flex-1">
-                {erroModal && (
+                {erroModal ? (
                   <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
                     {erroModal}
                   </p>
-                )}
+                ) : modalDirty ? (
+                  <p className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-950">
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                    Alterações não salvas
+                  </p>
+                ) : null}
               </div>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" onClick={() => modalBackdrop.fecharProtegido()} disabled={salvando}>
