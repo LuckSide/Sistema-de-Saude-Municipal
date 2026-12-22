@@ -30,9 +30,66 @@ from app.services.permissoes import need_any_perm, need_perm
 router = APIRouter()
 
 URL_MARCA_RE = re.compile(
-    r"^(https://[^\s\"'<>]+|data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+)$",
+    r"^(https://[^\s\"'<>]+|data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+|/api/settings/brasao)$",
     re.IGNORECASE,
 )
+
+# Brasão/marca enviado pelo gestor: fica no volume de armazenamento do
+# servidor (nunca no repositório do código).
+BRASAO_URL_LOCAL = "/api/settings/brasao"
+BRASAO_MAX_BYTES = 3 * 1024 * 1024
+BRASAO_EXTS = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif"}
+
+
+def _brasa_dir() -> Path:
+    from app.services.laudo_storage import STORAGE_BASE_DIR
+
+    d = STORAGE_BASE_DIR.parent / "marca"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _brasa_arquivo() -> Path | None:
+    d = _brasa_dir()
+    for ext in BRASAO_EXTS:
+        arq = d / f"brasao{ext}"
+        if arq.is_file():
+            return arq
+    return None
+
+
+def _salvar_brasao_bytes(conteudo: bytes, filename: str) -> tuple[Path, str]:
+    import os
+
+    ext = Path(filename or "").suffix.lower()
+    if ext not in BRASAO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Envie a imagem do brasão em PNG, JPG ou GIF.",
+        )
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="Arquivo vazio.")
+    if len(conteudo) > BRASAO_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Imagem muito grande (máximo 3 MB).")
+    assinaturas = {
+        ".png": b"\x89PNG\r\n\x1a\n",
+        ".jpg": b"\xff\xd8",
+        ".jpeg": b"\xff\xd8",
+        ".gif": b"GIF8",
+    }
+    if not conteudo.startswith(assinaturas[ext]):
+        raise HTTPException(status_code=400, detail="O arquivo não parece ser uma imagem válida.")
+    d = _brasa_dir()
+    for outro in BRASAO_EXTS:
+        alvo = d / f"brasao{outro}"
+        if alvo.is_file() and outro != ext:
+            try:
+                os.remove(alvo)
+            except OSError:
+                pass
+    destino = d / f"brasao{ext}"
+    destino.write_bytes(conteudo)
+    return destino, BRASAO_EXTS[ext]
 
 
 def validar_url_marca(v: str, campo: str) -> str:
@@ -73,6 +130,10 @@ class SettingsOut(BaseModel):
     cnes_lab_padrao: str = "2172909"
     cns_responsavel_lab: str = "700508575563459"
     cbo_responsavel_lab: str = "223415"
+    ordem_cabecalho_ativo: bool = True
+    ordem_prefeitura: str = ""
+    ordem_departamento: str = ""
+    ordem_brasao_ativo: bool = True
 
 
 class SettingsIn(BaseModel):
@@ -95,6 +156,11 @@ class SettingsIn(BaseModel):
     cnes_lab_padrao: str = Field(default="2172909", max_length=7)
     cns_responsavel_lab: str = Field(default="700508575563459", max_length=15)
     cbo_responsavel_lab: str = Field(default="223415", max_length=6)
+    # Ordem de Circulação: None = preserva o valor atual (clientes antigos).
+    ordem_cabecalho_ativo: bool | None = None
+    ordem_prefeitura: str | None = Field(default=None, max_length=120)
+    ordem_departamento: str | None = Field(default=None, max_length=120)
+    ordem_brasao_ativo: bool | None = None
 
 
 def get_settings(db: Session) -> SystemSettings:
@@ -128,12 +194,67 @@ def to_out(s: SystemSettings) -> SettingsOut:
         cnes_lab_padrao=getattr(s, "cnes_lab_padrao", None) or "2172909",
         cns_responsavel_lab=getattr(s, "cns_responsavel_lab", None) or "700508575563459",
         cbo_responsavel_lab=getattr(s, "cbo_responsavel_lab", None) or "223415",
+        ordem_cabecalho_ativo=bool(getattr(s, "ordem_cabecalho_ativo", True)),
+        ordem_prefeitura=getattr(s, "ordem_prefeitura", "") or "",
+        ordem_departamento=getattr(s, "ordem_departamento", "") or "",
+        ordem_brasao_ativo=bool(getattr(s, "ordem_brasao_ativo", True)),
     )
 
 
 @router.get("/settings", response_model=SettingsOut)
 def ler_settings(db: Session = Depends(get_db), _=Depends(get_user_ok)):
     return to_out(get_settings(db))
+
+
+@router.get("/settings/brasao")
+def obter_brasao_servidor():
+    """Devolve a imagem do brasão salva no servidor (pública, como a marca)."""
+    from fastapi.responses import FileResponse
+
+    arq = _brasa_arquivo()
+    if arq is None:
+        raise HTTPException(status_code=404, detail="Brasão não configurado.")
+    media = BRASAO_EXTS.get(arq.suffix.lower(), "image/png")
+    return FileResponse(arq, media_type=media, headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/settings/brasao", response_model=SettingsOut)
+async def enviar_brasao_servidor(
+    arquivo: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _: User = Depends(need_perm("cfg_geral", "editar")),
+):
+    """Salva o brasão no armazenamento do servidor e o vincula às configurações."""
+    conteudo = await arquivo.read()
+    _salvar_brasao_bytes(conteudo, arquivo.filename or "")
+    s = get_settings(db)
+    s.brasao_url = BRASAO_URL_LOCAL
+    db.add(s)
+    db.commit()
+    db.refresh(s)
+    return to_out(s)
+
+
+@router.delete("/settings/brasao", response_model=SettingsOut)
+def remover_brasao_servidor(
+    db: Session = Depends(get_db),
+    _: User = Depends(need_perm("cfg_geral", "editar")),
+):
+    import os
+
+    arq = _brasa_arquivo()
+    if arq is not None:
+        try:
+            os.remove(arq)
+        except OSError:
+            pass
+    s = get_settings(db)
+    if (s.brasao_url or "").strip() == BRASAO_URL_LOCAL:
+        s.brasao_url = ""
+        db.add(s)
+        db.commit()
+        db.refresh(s)
+    return to_out(s)
 
 
 @router.get("/settings/public", response_model=SettingsPublicOut)
@@ -186,6 +307,14 @@ def salvar_settings(
         s.cnes_lab_padrao = so_nums(data.cnes_lab_padrao)[:7] or "2172909"
         s.cns_responsavel_lab = so_nums(data.cns_responsavel_lab)[:15] or "700508575563459"
         s.cbo_responsavel_lab = so_nums(data.cbo_responsavel_lab)[:6] or "223415"
+        if data.ordem_cabecalho_ativo is not None:
+            s.ordem_cabecalho_ativo = bool(data.ordem_cabecalho_ativo)
+        if data.ordem_brasao_ativo is not None:
+            s.ordem_brasao_ativo = bool(data.ordem_brasao_ativo)
+        if data.ordem_prefeitura is not None:
+            s.ordem_prefeitura = data.ordem_prefeitura.strip()[:120]
+        if data.ordem_departamento is not None:
+            s.ordem_departamento = data.ordem_departamento.strip()[:120]
 
         if len(s.cidade) < 2:
             raise HTTPException(status_code=400, detail="Cidade inválida")

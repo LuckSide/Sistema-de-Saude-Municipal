@@ -287,6 +287,10 @@ class ViagemIn(BaseModel):
     finalidade: str = Field(default="consulta", max_length=30)
     ponto_saida: str = Field(default="Prefeitura Municipal de Guapé", max_length=150)
     observacoes: str = Field(default="", max_length=500)
+    viagem_dobrada: bool = False
+    # Confirmação explícita de sobreposição de agenda (viagem dobrada).
+    # Sem ela, motorista/veículo já alocado no mesmo horário retorna 409.
+    confirmar_sobreposicao: bool = False
 
 
 class ViagemOut(ViagemIn):

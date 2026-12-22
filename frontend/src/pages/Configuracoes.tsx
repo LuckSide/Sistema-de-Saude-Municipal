@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Archive,
+  Bus,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -89,6 +90,8 @@ import {
   savePec,
   saveRnds,
   saveSettings,
+  uploadSettingsBrasao,
+  deleteSettingsBrasao,
   sincronizarCnesOnline,
   sincronizarPecPacientes,
   testarPec,
@@ -277,6 +280,12 @@ function AbaGeral() {
   const [subtitulo, setSubtitulo] = useState("Secretaria Municipal");
   const [brasao, setBrasao] = useState("");
   const [icone, setIcone] = useState("");
+  const [enviandoBrasao, setEnviandoBrasao] = useState(false);
+  // Ordem de Circulação de Veículos: identidade do documento impresso
+  const [ordemCabecalhoAtivo, setOrdemCabecalhoAtivo] = useState(true);
+  const [ordemBrasaoAtivo, setOrdemBrasaoAtivo] = useState(true);
+  const [ordemPrefeitura, setOrdemPrefeitura] = useState("");
+  const [ordemDepartamento, setOrdemDepartamento] = useState("");
 
   // Parâmetros Institucionais BPA / SIA (DATASUS)
   const [codigoIbge, setCodigoIbge] = useState("312810");
@@ -340,6 +349,10 @@ function AbaGeral() {
         setSubtitulo((s.subtitulo || "").trim() || "Secretaria Municipal");
         setBrasao((s.brasao_url || "").trim());
         setIcone((s.icone_url || "").trim());
+        setOrdemCabecalhoAtivo(s.ordem_cabecalho_ativo !== false);
+        setOrdemBrasaoAtivo(s.ordem_brasao_ativo !== false);
+        setOrdemPrefeitura((s.ordem_prefeitura || "").trim());
+        setOrdemDepartamento((s.ordem_departamento || "").trim());
         setCodigoIbge(ibgeCarregado);
         setIbgeSalvo(ibgeCarregado);
         setCepPadrao((s.cep_padrao || "").trim() || "37177000");
@@ -382,6 +395,10 @@ function AbaGeral() {
         subtitulo: subtitulo.trim() || "Secretaria Municipal",
         brasao_url: brasao.trim(),
         icone_url: icone.trim(),
+        ordem_cabecalho_ativo: ordemCabecalhoAtivo,
+        ordem_brasao_ativo: ordemBrasaoAtivo,
+        ordem_prefeitura: ordemPrefeitura.trim(),
+        ordem_departamento: ordemDepartamento.trim(),
         codigo_ibge: codigoIbge.replace(/\D/g, "").slice(0, 7) || "312810",
         cep_padrao: cepPadrao.replace(/\D/g, "").slice(0, 8) || "37177000",
         cnpj_orgao_gestor: cnpjOrgaoGestor.replace(/\D/g, "").slice(0, 14) || "18239616000185",
@@ -403,6 +420,10 @@ function AbaGeral() {
       setSubtitulo(s.subtitulo);
       setBrasao(s.brasao_url || "");
       setIcone(s.icone_url || "");
+      setOrdemCabecalhoAtivo(s.ordem_cabecalho_ativo !== false);
+      setOrdemBrasaoAtivo(s.ordem_brasao_ativo !== false);
+      setOrdemPrefeitura((s.ordem_prefeitura || "").trim());
+      setOrdemDepartamento((s.ordem_departamento || "").trim());
       setCodigoIbge(ibgeAtualizado);
       setIbgeSalvo(ibgeAtualizado);
       setCepPadrao(s.cep_padrao || "37177000");
@@ -580,9 +601,65 @@ function AbaGeral() {
             Use URL https://… ou data:image/…. Vazio mantém o padrão.
           </p>
           <div className="space-y-3">
+            <div className="rounded-xl border border-sus-900/10 bg-sand/40 p-3">
+              <Label>Enviar imagem do brasão (fica no servidor, não no código)</Label>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif"
+                  onChange={async (e) => {
+                    const arq = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!arq) return;
+                    setErro("");
+                    setOk("");
+                    setEnviandoBrasao(true);
+                    try {
+                      const s = await uploadSettingsBrasao(arq);
+                      setBrasao(s.brasao_url || "");
+                      setOk("Brasão enviado para o servidor.");
+                    } catch (err: unknown) {
+                      const d = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
+                      setErro(typeof d === "string" ? d : "Falha ao enviar o brasão.");
+                    } finally {
+                      setEnviandoBrasao(false);
+                    }
+                  }}
+                  disabled={enviandoBrasao}
+                  className="text-xs"
+                />
+                {brasao.trim() === "/api/settings/brasao" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={enviandoBrasao}
+                    onClick={async () => {
+                      setErro("");
+                      setOk("");
+                      setEnviandoBrasao(true);
+                      try {
+                        await deleteSettingsBrasao();
+                        setBrasao("");
+                        setOk("Brasão removido do servidor.");
+                      } catch {
+                        setErro("Falha ao remover o brasão.");
+                      } finally {
+                        setEnviandoBrasao(false);
+                      }
+                    }}
+                    className="text-xs"
+                  >
+                    Remover brasão
+                  </Button>
+                )}
+              </div>
+              <p className="mt-1.5 text-[11px] text-ink/55">
+                PNG, JPG ou GIF até 3 MB. Também pode informar uma URL https abaixo.
+              </p>
+            </div>
             <div>
               <Label>URL do brasão / logo</Label>
-              <Input value={brasao} onChange={(e) => setBrasao(e.target.value)} placeholder="https://…" autoComplete="off" />
+              <Input value={brasao} onChange={(e) => setBrasao(e.target.value)} placeholder="https://… ou /api/settings/brasao" autoComplete="off" />
             </div>
             <div>
               <Label>URL do ícone (favicon)</Label>
@@ -595,6 +672,75 @@ function AbaGeral() {
                 <span className="text-xs text-ink/55">Prévia — salva junto com as configurações abaixo.</span>
               </div>
             )}
+          </div>
+        </Card>
+
+        <Card className="p-6">
+          <p className="mb-1 flex items-center gap-2 font-display text-base font-bold text-sus-950">
+            <Bus className="h-5 w-5" /> Ordem de Circulação de Veículos
+          </p>
+          <p className="mb-4 text-xs text-ink/55">
+            Identificação impressa (ou baixada em Word) na Ordem de Circulação de cada viagem.
+            Fica salva no banco do sistema — não faz parte do código do aplicativo. Desligue o
+            cabeçalho para imprimir a ordem sem identificação do município.
+          </p>
+          <div className="space-y-3">
+            <label className="flex items-start gap-2.5 rounded-xl border border-sus-900/10 bg-sand/40 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ordemCabecalhoAtivo}
+                onChange={(e) => setOrdemCabecalhoAtivo(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="block text-xs font-bold text-sus-950">
+                  Imprimir cabeçalho do município (prefeitura e estado)
+                </span>
+                <span className="mt-0.5 block text-[11px] text-ink/60">
+                  Usa o nome da prefeitura abaixo e o estado da UF configurada acima.
+                </span>
+              </span>
+            </label>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div>
+                <Label>Nome da prefeitura</Label>
+                <Input
+                  value={ordemPrefeitura}
+                  onChange={(e) => setOrdemPrefeitura(e.target.value)}
+                  placeholder={`Prefeitura Municipal de ${cidade || "…"}`}
+                  maxLength={120}
+                />
+                <p className="mt-1 text-[11px] text-ink/55">
+                  Em branco usa “Prefeitura Municipal de {cidade || "…"}”.
+                </p>
+              </div>
+              <div>
+                <Label>Departamento padrão</Label>
+                <Input
+                  value={ordemDepartamento}
+                  onChange={(e) => setOrdemDepartamento(e.target.value)}
+                  placeholder="Ex.: Secretaria Municipal de Saúde"
+                  maxLength={120}
+                />
+                <p className="mt-1 text-[11px] text-ink/55">
+                  Usado quando a viagem não define o próprio departamento.
+                </p>
+              </div>
+            </div>
+            <label className="flex items-start gap-2.5 rounded-xl border border-sus-900/10 bg-sand/40 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={ordemBrasaoAtivo}
+                onChange={(e) => setOrdemBrasaoAtivo(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="block text-xs font-bold text-sus-950">Incluir brasão no cabeçalho</span>
+                <span className="mt-0.5 block text-[11px] text-ink/60">
+                  Usa a imagem do campo “URL do brasão / logo” acima.
+                </span>
+              </span>
+            </label>
           </div>
         </Card>
 

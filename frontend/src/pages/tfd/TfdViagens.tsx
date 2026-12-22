@@ -40,6 +40,7 @@ import MonthPicker from "../../components/MonthPicker";
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
 import ViagensRecorrentesModal from "../../components/ViagensRecorrentesModal";
 import { copiarTextoClipboard } from "../../utils/clipboard";
+import { salvarViagemComConfirmacao } from "../../utils/viagemConflito";
 
 const STATUS = ["agendada", "andamento", "concluida", "cancelada"];
 
@@ -326,8 +327,19 @@ export default function TfdViagens() {
       adiantamento: Number(String(form.adiantamento).replace(",", ".")) || 0,
     };
     try {
-      if (editId) await tfdAtualizarViagem(editId, payload);
-      else await tfdCriarViagem(payload);
+      const alvoId = editId;
+      const salvo = await salvarViagemComConfirmacao(
+        confirmar,
+        (extra) =>
+          alvoId
+            ? tfdAtualizarViagem(alvoId, { ...payload, ...(extra ?? {}) })
+            : tfdCriarViagem({ ...payload, ...(extra ?? {}) }),
+        "Erro ao salvar viagem.",
+      );
+      if (!salvo.ok) {
+        if (!salvo.engano) setErro(salvo.mensagem);
+        return;
+      }
       const unidadeSalva = form.unidade.trim();
       if (unidadeSalva) {
         setHistoricoUnidades((prev) =>
@@ -337,11 +349,17 @@ export default function TfdViagens() {
         );
       }
       fecharModal();
-      setOk(editId ? "Viagem atualizada." : "Viagem criada.");
+      setOk(
+        salvo.dobrada
+          ? "Viagem dobrada confirmada: as duas saídas sairão juntas na Ordem de Circulação."
+          : editId
+            ? "Viagem atualizada."
+            : "Viagem criada.",
+      );
       await carregar();
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao salvar viagem.";
-      setErro(msg);
+      setErro(typeof msg === "string" ? msg : "Erro ao salvar viagem.");
     }
   }
 

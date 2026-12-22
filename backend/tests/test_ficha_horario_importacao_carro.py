@@ -94,69 +94,76 @@ def test_ficha_viagem_uma_pessoa_por_linha_e_acompanhante_abaixo(session: Sessio
 
     # Verifica também o gerador DOCX diretamente (mesma lista 1-pessoa-por-linha)
     blob_docx = gerar_ordem(
-        veiculo_modelo="Spin",
-        placa="ABC1234",
-        destino="PASSOS",
+        cabecalho={"prefeitura": "Prefeitura Municipal de Teste", "uf": "MG"},
         motorista="José",
         departamento="Saúde",
-        data_saida="2026-12-01",
-        hora_saida="05:00",
-        km_inicial="100",
-        data_retorno="",
-        hora_retorno="14:00",
-        km_final="",
-        adiantamento="",
+        viagens=[
+            {
+                "veiculo": "Spin",
+                "placa": "ABC1234",
+                "destino": "PASSOS",
+                "data_saida": "2026-12-01",
+                "hora_saida": "05:00",
+                "km_inicial": "100",
+                "data_retorno": "",
+                "hora_retorno": "14:00",
+                "km_final": "",
+                "km_rodado": "",
+                "horas_viagem": "9h00min",
+            }
+        ],
         passageiros=[
             {
+                "viagem_indice": 1,
                 "paciente_nome": "Maria Oliveira",
                 "paciente_nascimento": "1980-05-10",
                 "tratamento": "Cardiologia",
                 "observacoes": "Levar exames",
                 "unidade": "Hospital Passos",
                 "hora_consulta": "08:00",
+                "cidade": "PASSOS",
             },
             {
+                "viagem_indice": 1,
                 "paciente_nome": "João Oliveira",
                 "paciente_nascimento": "1978-03-20",
                 "tratamento": "Acompanhante",
                 "observacoes": "Acompanhante de Maria Oliveira",
                 "unidade": "Hospital Passos",
                 "hora_consulta": "08:00",
+                "cidade": "PASSOS",
             },
             {
+                "viagem_indice": 1,
                 "paciente_nome": "Carlos Souza",
                 "paciente_nascimento": "1990-01-15",
                 "tratamento": "Oftalmologia",
                 "observacoes": "",
                 "unidade": "Clínica Olhos",
                 "hora_consulta": "09:30",
+                "cidade": "PASSOS",
             },
         ],
     )
     doc = Document(BytesIO(blob_docx))
     tbl_pax = doc.tables[-1]
-    nomes = [r.cells[1].text.strip() for r in tbl_pax.rows[1:4]]
-    trat_obs = [r.cells[3].text.strip() for r in tbl_pax.rows[1:4]]
-    nasc = [r.cells[2].text.strip() for r in tbl_pax.rows[1:4]]
+    nomes = [r.cells[1].text.strip() for r in tbl_pax.rows[2:5]]
+    trat_obs = [r.cells[2].text.strip() for r in tbl_pax.rows[2:5]]
 
     assert nomes == ["Maria Oliveira", "João Oliveira", "Carlos Souza"]
     assert "Acompanhante de" not in nomes[1]
     assert "Acompanhante de Maria Oliveira" in trat_obs[1]
-    assert nasc[1] == "20/03/1978"
 
-    # E garante que o endpoint ODT/DOCX preenche igualmente cada linha com 1 pessoa só
+    # E garante que o endpoint DOCX preenche igualmente cada linha com 1 pessoa só
     from zipfile import ZipFile
 
-    if resp.body[:2] == b"PK":
-        with ZipFile(BytesIO(resp.body)) as zf:
-            if "content.xml" in zf.namelist():
-                xml_txt = zf.read("content.xml").decode("utf-8", errors="ignore")
-                assert "João Oliveira (Acompanhante de" not in xml_txt
-                assert "Obs.: Acompanhante de Maria Oliveira" in xml_txt
-            elif "word/document.xml" in zf.namelist():
-                xml_txt = zf.read("word/document.xml").decode("utf-8", errors="ignore")
-                assert "João Oliveira (Acompanhante de" not in xml_txt
-                assert "Acompanhante de Maria Oliveira" in xml_txt
+    with ZipFile(BytesIO(resp.body)) as zf:
+        assert "word/document.xml" in zf.namelist()
+        xml_txt = zf.read("word/document.xml").decode("utf-8", errors="ignore")
+    assert "João Oliveira (Acompanhante de" not in xml_txt
+    assert "Acompanhante de Maria Oliveira" in xml_txt
+    # Sem SystemSettings configurado, nada de identidade municipal embutida no código.
+    assert "GUAPÉ" not in xml_txt.upper()
 
 
 def test_horario_automatico_ao_criar_e_gerar_viagem_automaticamente(session: Session):

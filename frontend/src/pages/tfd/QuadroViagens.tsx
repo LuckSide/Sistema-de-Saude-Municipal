@@ -56,9 +56,11 @@ import {
   tfdTrocarVeiculoViagem,
   tfdUnidadesHistoricoViagens,
   tfdOrdemCirculacaoBlob,
+  tfdOrdemCirculacaoDados,
   fetchQuadroFiltros,
   saveQuadroFiltros,
   pagData,
+  type OrdemCirculacaoDados,
   type Destino,
   type DiaDestino,
   type DiaSemana,
@@ -85,6 +87,7 @@ import BuscaPacienteAutocomplete from "../../components/BuscaPacienteAutocomplet
 import ImportarViagensWordModal from "../../components/ImportarViagensWordModal";
 import ViagensRecorrentesModal from "../../components/ViagensRecorrentesModal";
 import { copiarTextoClipboard } from "../../utils/clipboard";
+import { salvarViagemComConfirmacao } from "../../utils/viagemConflito";
 
 function hojeISO(): string {
   return new Date().toISOString().slice(0, 10);
@@ -284,6 +287,23 @@ export default function QuadroViagens() {
   } | null>(null);
   const [enviandoWa, setEnviandoWa] = useState(false);
   const [visualizarOrdem, setVisualizarOrdem] = useState<DiaViagem | null>(null);
+  const [ordemDados, setOrdemDados] = useState<OrdemCirculacaoDados | null>(null);
+  const [ordemCarregando, setOrdemCarregando] = useState(false);
+  const [ordemErro, setOrdemErro] = useState("");
+
+  async function abrirOrdem(v: DiaViagem) {
+    setVisualizarOrdem(v);
+    setOrdemDados(null);
+    setOrdemErro("");
+    setOrdemCarregando(true);
+    try {
+      setOrdemDados(await tfdOrdemCirculacaoDados(v.id));
+    } catch {
+      setOrdemErro("Não foi possível carregar os dados da Ordem de Circulação.");
+    } finally {
+      setOrdemCarregando(false);
+    }
+  }
   const [orgViagem, setOrgViagem] = useState<{
     modo: "criar" | "vincular";
     viagemId?: number;
@@ -854,16 +874,27 @@ export default function QuadroViagens() {
       const horaSaida = novoVeiculo.hora || "05:00";
       const horaRetorno = novoVeiculo.retorno || retornoAutomatico(horaSaida);
       const mid = /^\d+$/.test(novoVeiculo.motorista_id) ? Number(novoVeiculo.motorista_id) : null;
-      const criado = await tfdCriarViagem({
-        destino: destTrim,
-        data_viagem: data,
-        hora_saida: horaSaida,
-        hora_retorno: horaRetorno,
-        veiculo_id: novoVeiculo.veiculo_id ? Number(novoVeiculo.veiculo_id) : null,
-        motorista_id: mid,
-        motorista: novoVeiculo.motorista,
-        status: "agendada",
-      });
+      const salvo = await salvarViagemComConfirmacao(confirmar, (extra) =>
+        tfdCriarViagem({
+          destino: destTrim,
+          data_viagem: data,
+          hora_saida: horaSaida,
+          hora_retorno: horaRetorno,
+          veiculo_id: novoVeiculo.veiculo_id ? Number(novoVeiculo.veiculo_id) : null,
+          motorista_id: mid,
+          motorista: novoVeiculo.motorista,
+          status: "agendada",
+          ...(extra ?? {}),
+        }),
+      );
+      if (!salvo.ok) {
+        if (!salvo.engano) setErro(salvo.mensagem);
+        return;
+      }
+      const criado = salvo.valor;
+      if (salvo.dobrada) {
+        setOk("Viagem dobrada confirmada: as duas saídas sairão juntas na Ordem de Circulação.");
+      }
       setAlocandoEm(null);
       setNovoVeiculo({ veiculo_id: "", motorista: "", motorista_id: "", hora: "", retorno: "" });
       await recarregar();
@@ -1021,38 +1052,59 @@ export default function QuadroViagens() {
       let vidAlvo = orgViagem.viagemId;
 
       if (orgViagem.modo === "criar" || !vidAlvo) {
-        const criada = await tfdCriarViagem({
-          destino: orgViagem.destino.trim().toUpperCase(),
-          data_viagem: orgViagem.data_viagem,
-          hora_saida: horaSaida,
-          hora_retorno: horaRetorno,
-          veiculo_id: orgViagem.veiculo_id ? Number(orgViagem.veiculo_id) : null,
-          motorista_id: mid,
-          motorista: orgViagem.motorista,
-          observacoes: orgViagem.observacoes,
-          status: "agendada",
-        });
-        vidAlvo = criada.id;
+        const salvo = await salvarViagemComConfirmacao(confirmar, (extra) =>
+          tfdCriarViagem({
+            destino: orgViagem.destino.trim().toUpperCase(),
+            data_viagem: orgViagem.data_viagem,
+            hora_saida: horaSaida,
+            hora_retorno: horaRetorno,
+            veiculo_id: orgViagem.veiculo_id ? Number(orgViagem.veiculo_id) : null,
+            motorista_id: mid,
+            motorista: orgViagem.motorista,
+            observacoes: orgViagem.observacoes,
+            status: "agendada",
+            ...(extra ?? {}),
+          }),
+        );
+        if (!salvo.ok) {
+          if (!salvo.engano) setErro(salvo.mensagem);
+          return;
+        }
+        vidAlvo = salvo.valor.id;
+        if (salvo.dobrada) {
+          setOk("Viagem dobrada confirmada: as duas saídas sairão juntas na Ordem de Circulação.");
+        }
       } else {
-        const full = await tfdObterViagem(vidAlvo);
-        await tfdAtualizarViagem(vidAlvo, {
-          destino: orgViagem.destino.trim().toUpperCase(),
-          unidade: full.unidade,
-          data_viagem: orgViagem.data_viagem,
-          hora_saida: horaSaida,
-          hora_retorno: horaRetorno,
-          veiculo_id: orgViagem.veiculo_id ? Number(orgViagem.veiculo_id) : null,
-          motorista_id: mid,
-          motorista: orgViagem.motorista,
-          departamento: full.departamento,
-          data_retorno: full.data_retorno,
-          km_inicial: full.km_inicial,
-          km_final: full.km_final,
-          adiantamento: full.adiantamento,
-          status: full.status,
-          finalidade: full.finalidade,
-          observacoes: orgViagem.observacoes,
-        });
+        const alvoId = vidAlvo;
+        const full = await tfdObterViagem(alvoId);
+        const salvo = await salvarViagemComConfirmacao(confirmar, (extra) =>
+          tfdAtualizarViagem(alvoId, {
+            destino: orgViagem.destino.trim().toUpperCase(),
+            unidade: full.unidade,
+            data_viagem: orgViagem.data_viagem,
+            hora_saida: horaSaida,
+            hora_retorno: horaRetorno,
+            veiculo_id: orgViagem.veiculo_id ? Number(orgViagem.veiculo_id) : null,
+            motorista_id: mid,
+            motorista: orgViagem.motorista,
+            departamento: full.departamento,
+            data_retorno: full.data_retorno,
+            km_inicial: full.km_inicial,
+            km_final: full.km_final,
+            adiantamento: full.adiantamento,
+            status: full.status,
+            finalidade: full.finalidade,
+            observacoes: orgViagem.observacoes,
+            ...(extra ?? {}),
+          }),
+        );
+        if (!salvo.ok) {
+          if (!salvo.engano) setErro(salvo.mensagem);
+          return;
+        }
+        if (salvo.dobrada) {
+          setOk("Viagem dobrada confirmada: as duas saídas sairão juntas na Ordem de Circulação.");
+        }
       }
 
       let alocados = 0;
@@ -1573,30 +1625,40 @@ export default function QuadroViagens() {
     try {
       const full = await tfdObterViagem(editViagem.id);
       const mid = /^\d+$/.test(formViagem.motorista_id) ? Number(formViagem.motorista_id) : null;
-      await tfdAtualizarViagem(editViagem.id, {
-        destino: formViagem.destino.trim().toUpperCase(),
-        unidade: full.unidade,
-        data_viagem: formViagem.data_viagem,
-        hora_saida: formViagem.hora_saida,
-        hora_retorno: formViagem.hora_retorno || retornoAutomatico(formViagem.hora_saida || "05:00"),
-        veiculo_id: full.veiculo_id,
-        motorista_id: mid,
-        motorista: formViagem.motorista,
-        departamento: full.departamento,
-        data_retorno: full.data_retorno,
-        km_inicial: full.km_inicial,
-        km_final: full.km_final,
-        adiantamento: full.adiantamento,
-        status: formViagem.status || full.status,
-        finalidade: full.finalidade,
-        observacoes: formViagem.observacoes,
-      });
+      const salvo = await salvarViagemComConfirmacao(
+        confirmar,
+        (extra) =>
+          tfdAtualizarViagem(editViagem.id, {
+            destino: formViagem.destino.trim().toUpperCase(),
+            unidade: full.unidade,
+            data_viagem: formViagem.data_viagem,
+            hora_saida: formViagem.hora_saida,
+            hora_retorno: formViagem.hora_retorno || retornoAutomatico(formViagem.hora_saida || "05:00"),
+            veiculo_id: full.veiculo_id,
+            motorista_id: mid,
+            motorista: formViagem.motorista,
+            departamento: full.departamento,
+            data_retorno: full.data_retorno,
+            km_inicial: full.km_inicial,
+            km_final: full.km_final,
+            adiantamento: full.adiantamento,
+            status: formViagem.status || full.status,
+            finalidade: full.finalidade,
+            observacoes: formViagem.observacoes,
+            ...(extra ?? {}),
+          }),
+        "Erro ao atualizar viagem.",
+      );
+      if (!salvo.ok) {
+        if (!salvo.engano) setErro(salvo.mensagem);
+        return;
+      }
       setEditViagem(null);
-      setOk("Viagem atualizada.");
+      setOk(salvo.dobrada ? "Viagem atualizada como viagem dobrada." : "Viagem atualizada.");
       await recarregar();
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao atualizar viagem.";
-      setErro(msg);
+      setErro(typeof msg === "string" ? msg : "Erro ao atualizar viagem.");
     }
   }
 
@@ -1620,18 +1682,31 @@ export default function QuadroViagens() {
     setErro("");
     try {
       const mid = /^\d+$/.test(trocaMotoristaId) ? Number(trocaMotoristaId) : null;
-      await tfdTrocarVeiculoViagem(
-        trocaVeiculo.id,
-        trocaVeiculoId ? Number(trocaVeiculoId) : null,
-        trocaMotorista,
-        mid,
+      const salvo = await salvarViagemComConfirmacao(
+        confirmar,
+        (extra) => {
+          const payload: Record<string, unknown> = {};
+          if (extra?.confirmar_sobreposicao) payload.confirmar_sobreposicao = true;
+          return tfdTrocarVeiculoViagem(
+            trocaVeiculo.id,
+            trocaVeiculoId ? Number(trocaVeiculoId) : null,
+            trocaMotorista,
+            mid,
+            payload,
+          );
+        },
+        "Erro ao trocar veículo.",
       );
+      if (!salvo.ok) {
+        if (!salvo.engano) setErro(salvo.mensagem);
+        return;
+      }
       setTrocaVeiculo(null);
-      setOk("Veículo atualizado.");
+      setOk(salvo.dobrada ? "Veículo atualizado como viagem dobrada." : "Veículo atualizado.");
       await recarregar();
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao trocar veículo.";
-      setErro(msg);
+      setErro(typeof msg === "string" ? msg : "Erro ao trocar veículo.");
     }
   }
 
@@ -2323,7 +2398,7 @@ export default function QuadroViagens() {
                                     type="button"
                                     onClick={(ev) => {
                                       ev.stopPropagation();
-                                      setVisualizarOrdem(v);
+                                      void abrirOrdem(v);
                                     }}
                                     className="inline-flex min-h-[30px] items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-sus-900/10 px-2.5 py-1 text-[10px] font-bold text-sus-900 transition hover:bg-sus-900/15"
                                     title="Imprimir ordem de circulação"
@@ -3140,7 +3215,7 @@ export default function QuadroViagens() {
                     {podeVerPacientes && (
                       <button
                         type="button"
-                        onClick={() => { const alvo = editViagem; void sairDaViagem(() => setVisualizarOrdem(alvo)); }}
+                        onClick={() => { const alvo = editViagem; void sairDaViagem(() => abrirOrdem(alvo)); }}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-sus-900/10 px-3 py-2 text-xs font-bold text-sus-900 hover:bg-sus-900/15"
                         title="Imprimir ordem de circulação"
                       >
@@ -3458,7 +3533,7 @@ export default function QuadroViagens() {
         >
           <div
             id="ordem-print"
-            className="mx-auto my-4 w-full max-w-4xl rounded-2xl bg-white p-6 shadow-2xl print:my-0 print:max-w-none print:rounded-none print:p-0 print:shadow-none"
+            className="mx-auto my-4 w-full max-w-[210mm] rounded-2xl bg-white p-6 shadow-2xl print:my-0 print:max-w-none print:rounded-none print:p-0 print:shadow-none"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Barra de ações - escondida na impressão */}
@@ -3466,16 +3541,22 @@ export default function QuadroViagens() {
               <div className="flex items-center gap-2">
                 <Printer className="h-5 w-5 text-sus-900" />
                 <h3 className="font-display text-base font-bold text-sus-950">
-                  Ordem de Circulação de Veículo
+                  Ordem de Circulação de Veículos
                 </h3>
                 <span className="rounded-full bg-teal/10 px-2.5 py-0.5 text-xs font-semibold text-teal">
                   {visualizarOrdem.destino} · {fmtDia(visualizarOrdem.data_viagem)}
                 </span>
+                {(ordemDados?.viagens.length ?? 0) > 1 && (
+                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                    Viagem dobrada · {ordemDados?.viagens.length} blocos
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-sus-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-sus-800 shadow-sm"
+                  disabled={!ordemDados}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sus-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-sus-800 shadow-sm disabled:opacity-50"
                   title="Imprimir documento oficial"
                 >
                   <Printer className="h-4 w-4" />
@@ -3499,212 +3580,292 @@ export default function QuadroViagens() {
               </div>
             </div>
 
-            {/* Documento oficial formatado — página única, colunas fixas e bordas uniformes */}
-            <div className="ordem-documento font-sans text-black leading-tight">
-              {/* Cabeçalho */}
-              <div className="mb-2.5 text-center">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-black">
-                  Prefeitura Municipal de Guapé · Secretaria Municipal de Saúde
-                </p>
-                <h2 className="mt-1 text-xs font-extrabold uppercase tracking-tight md:text-sm">
-                  Ordem de Circulação de Veículos e Prestação de Contas de Viagem
-                </h2>
-              </div>
+            {ordemCarregando && (
+              <p className="py-10 text-center text-sm text-ink/60">Carregando a ordem de circulação…</p>
+            )}
+            {ordemErro && (
+              <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{ordemErro}</p>
+            )}
 
-              {/* Tabela de Dados do Veículo e Viagem */}
-              <table className="ordem-tabela mb-2.5 text-[10px] md:text-[11px]">
-                <colgroup>
-                  <col style={{ width: "18%" }} />
-                  <col style={{ width: "32%" }} />
-                  <col style={{ width: "16%" }} />
-                  <col style={{ width: "34%" }} />
-                </colgroup>
-                <tbody>
-                  <tr>
-                    <td className="ordem-rotulo">VEÍCULO</td>
-                    <td>{visualizarOrdem.veiculo_modelo || "—"}</td>
-                    <td className="ordem-rotulo">PLACA</td>
-                    <td className="font-semibold">{visualizarOrdem.veiculo_placa || "—"}</td>
-                  </tr>
-                  <tr>
-                    <td className="ordem-rotulo">DESTINO</td>
-                    <td className="break-words">{visualizarOrdem.destino || "—"}</td>
-                    <td className="ordem-rotulo">DEPARTAMENTO</td>
-                    <td className="break-words">{visualizarOrdem.unidade || "Saúde"}</td>
-                  </tr>
-                  <tr>
-                    <td className="ordem-rotulo">MOTORISTA/FAVORECIDO</td>
-                    <td colSpan={3} className="break-words font-semibold">{visualizarOrdem.motorista || "—"}</td>
-                  </tr>
-                  <tr>
-                    <td className="ordem-rotulo">Data saída</td>
-                    <td>{fmtDia(visualizarOrdem.data_viagem)}</td>
-                    <td className="ordem-rotulo">Hora saída</td>
-                    <td>{visualizarOrdem.hora_saida || "—"}</td>
-                  </tr>
-                  <tr>
-                    <td className="ordem-rotulo">Data retorno</td>
-                    <td>{fmtDia(visualizarOrdem.data_viagem)}</td>
-                    <td className="ordem-rotulo">Hora retorno</td>
-                    <td>{visualizarOrdem.hora_retorno || "—"}</td>
-                  </tr>
-                  <tr>
-                    <td className="ordem-rotulo">Km inicial</td>
-                    <td>__________</td>
-                    <td className="ordem-rotulo">Km final</td>
-                    <td>__________</td>
-                  </tr>
-                </tbody>
-              </table>
-
-              {/* Despesas de Viagem */}
-              <div className="mb-2.5">
-                <p className="mb-1 text-[11px] font-bold uppercase tracking-wide">Despesas de Viagem</p>
-                <table className="ordem-tabela text-[10px] md:text-[11px]">
-                  <colgroup>
-                    <col style={{ width: "52%" }} />
-                    <col style={{ width: "24%" }} />
-                    <col style={{ width: "24%" }} />
-                  </colgroup>
-                  <thead>
-                    <tr>
-                      <th className="text-left">Despesa</th>
-                      <th className="text-center">Valor (R$)</th>
-                      <th className="text-center">Vistos</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {["Alimentação", "Hospedagem", "Combustível", "Peças", "Serviços", "Pedágio / Ônibus / Outros"].map((item) => (
-                      <tr key={item} className="ordem-linha-despesa">
-                        <td>{item}</td>
-                        <td className="text-center"></td>
-                        <td className="text-center"></td>
-                      </tr>
-                    ))}
-                    <tr className="ordem-total">
-                      <td>TOTAL</td>
-                      <td className="text-center">R$</td>
-                      <td></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Assinaturas */}
-              <div className="ordem-assinaturas mb-3 grid grid-cols-2 gap-6 text-[10px]">
-                <div className="border-t border-black pt-1 text-center">
-                  <p className="font-bold">Favorecido / Motorista</p>
-                </div>
-                <div className="border-t border-black pt-1 text-center">
-                  <p className="font-bold">Chefe do Departamento</p>
-                </div>
-              </div>
-
-              {/* Relação de Passageiros — impressão em página única (sem quebra forçada) */}
-              {(() => {
-                type LinhaFicha = {
-                  nome: string;
-                  nascimento: string | null;
-                  tratamento: string;
-                  observacoes: string;
-                  unidade: string;
-                  hora_consulta: string;
-                };
-                const linhasFicha: LinhaFicha[] = [];
-                for (const p of visualizarOrdem.passageiros ?? []) {
-                  const pacNome = (p.paciente_nome || "").trim() || "Paciente";
-                  linhasFicha.push({
-                    nome: pacNome,
-                    nascimento: p.paciente_nascimento ?? null,
-                    tratamento: p.tratamento || "",
-                    observacoes: p.observacoes || "",
-                    unidade: p.unidade || "",
-                    hora_consulta: p.hora_consulta || "",
-                  });
-                  const acomp = (p.acompanhante_nome || p.acompanhante || "").trim();
-                  if (acomp) {
-                    linhasFicha.push({
-                      nome: acomp,
-                      nascimento: p.acompanhante_nascimento ?? null,
-                      tratamento: "Acompanhante",
-                      // O texto "Obs.: acompanhante do paciente" foi removido
-                      // do layout oficial; o vínculo já aparece em "Tratamento".
-                      observacoes: "",
-                      unidade: p.unidade || "",
-                      hora_consulta: p.hora_consulta || "",
-                    });
-                  }
-                }
-                return (
-                  <>
-                    <div className="mb-1.5 text-center">
-                      <h3 className="text-xs font-extrabold uppercase tracking-tight md:text-sm">
-                        Relação de Passageiros
-                      </h3>
-                      <p className="text-[10px] text-gray-600">
-                        {linhasFicha.length} pessoa(s) na relação · {visualizarOrdem.destino}
-                      </p>
-                    </div>
-
-                    <table className={`ordem-tabela ordem-passageiros text-[10px] md:text-[11px] ${linhasFicha.length > 30 ? "ordem-passageiros-compacta" : ""}`}>
-                      <colgroup>
-                        <col style={{ width: "5%" }} />
-                        <col style={{ width: "23%" }} />
-                        <col style={{ width: "10%" }} />
-                        <col style={{ width: "30%" }} />
-                        <col style={{ width: "18%" }} />
-                        <col style={{ width: "7%" }} />
-                        <col style={{ width: "7%" }} />
-                      </colgroup>
-                      <thead>
-                        <tr>
-                          <th className="text-center nowrap-cell">Nº</th>
-                          <th className="text-left">Passageiro</th>
-                          <th className="text-center nowrap-cell">Data Nasc.</th>
-                          <th className="text-left">Tratamento / Observação</th>
-                          <th className="text-left">Unidade</th>
-                          <th className="text-center nowrap-cell">Horário</th>
-                          <th className="text-left">Cidade</th>
-                        </tr>
-                      </thead>
+            {ordemDados && (() => {
+              const cab = ordemDados.cabecalho;
+              const ufParaEstado: Record<string, string> = {
+                AC: "Acre", AL: "Alagoas", AP: "Amapá", AM: "Amazonas", BA: "Bahia", CE: "Ceará",
+                DF: "Distrito Federal", ES: "Espírito Santo", GO: "Goiás", MA: "Maranhão",
+                MT: "Mato Grosso", MS: "Mato Grosso do Sul", MG: "Minas Gerais", PA: "Pará",
+                PB: "Paraíba", PR: "Paraná", PE: "Pernambuco", PI: "Piauí", RJ: "Rio de Janeiro",
+                RN: "Rio Grande do Norte", RS: "Rio Grande do Sul", RO: "Rondônia", RR: "Roraima",
+                SC: "Santa Catarina", SP: "São Paulo", SE: "Sergipe", TO: "Tocantins",
+              };
+              const estado = ufParaEstado[cab.uf] || cab.uf;
+              const viagens = ordemDados.viagens;
+              const linhasPorViagem = Math.max(1, ordemDados.linhas_por_viagem || 5);
+              const porViagem = new Map<number, typeof ordemDados.passageiros>();
+              for (const ps of ordemDados.passageiros) {
+                const arr = porViagem.get(ps.viagem_indice) ?? [];
+                arr.push(ps);
+                porViagem.set(ps.viagem_indice, arr);
+              }
+              const fmtData = (iso: string) => (iso && iso.length >= 10 ? fmtDia(iso) : "");
+              const despesas = [
+                "DIÁRIA DO MOTORISTA – ALIMENTAÇÃO (PLANEJADA)",
+                "COMPLEMENTAÇÃO DE DIÁRIA – ALIMENTAÇÃO (EXTRAORDINÁRIA)",
+                "HOSPEDAGEM",
+                "COMBUSTÍVEL",
+                "PEÇAS",
+                "SERVIÇOS",
+                "TÁXI / ÔNIBUS / PEDÁGIO",
+                "OUTROS",
+              ];
+              return (
+                <div className="ordem-documento font-sans text-[8px] leading-tight text-black">
+                  {/* Cabeçalho de identificação (definido nas configurações da instalação) */}
+                  {cab.mostrar_cabecalho && (cab.prefeitura || estado || (cab.mostrar_brasao && cab.brasao_url)) ? (
+                    <table className="ordem-tabela mb-1">
                       <tbody>
-                        {/* Linhas preenchidas (1 pessoa por linha) + completadas até 15 para impressão equilibrada */}
-                        {Array.from({ length: Math.max(15, linhasFicha.length) }).map((_, idx) => {
-                          const linha = linhasFicha[idx];
-                          const obsLimpa = (linha?.observacoes || "")
-                            .replace(/obs\s*:?\s*acompanhante do paciente/gi, "")
-                            .trim();
-                          const tratObs = linha
-                            ? [linha.tratamento, obsLimpa ? `Obs.: ${obsLimpa}` : ""].filter(Boolean).join(" - ")
-                            : "";
-                          return (
-                            <tr key={idx} className="ordem-linha-passageiro">
-                              <td className="text-center font-bold nowrap-cell">
-                                {String(idx + 1).padStart(2, "0")}
-                              </td>
-                              <td className="text-left">
-                                {linha ? <span className="font-semibold">{linha.nome}</span> : ""}
-                              </td>
-                              <td className="text-center nowrap-cell">
-                                {linha ? fmtNasc(linha.nascimento) : ""}
-                              </td>
-                              <td className="text-left">{tratObs}</td>
-                              <td className="text-left">{linha?.unidade || ""}</td>
-                              <td className="text-center font-semibold nowrap-cell">
-                                {linha?.hora_consulta || ""}
-                              </td>
-                              <td className="text-left">
-                                {linha ? (visualizarOrdem.destino || "") : ""}
-                              </td>
-                            </tr>
-                          );
-                        })}
+                        <tr>
+                          <td className="text-center align-middle" style={{ width: "13%" }}>
+                            {cab.mostrar_brasao && cab.brasao_url ? (
+                              <img
+                                src={cab.brasao_url}
+                                alt="Brasão"
+                                className="mx-auto h-14 w-14 object-contain"
+                              />
+                            ) : null}
+                          </td>
+                          <td className="text-center align-middle">
+                            {cab.prefeitura && (
+                              <p className="text-[10px] font-bold uppercase">{cab.prefeitura}</p>
+                            )}
+                            {(estado || cab.uf) && (
+                              <p className="text-[9px] font-bold uppercase">
+                                Estado de {estado || cab.uf}
+                              </p>
+                            )}
+                            <p className="text-[10px] font-extrabold uppercase">
+                              Ordem de Circulação de Veículos e Prestação de Contas de Viagem
+                            </p>
+                          </td>
+                        </tr>
                       </tbody>
                     </table>
-                  </>
-                );
-              })()}
-            </div>
+                  ) : (
+                    <p className="mb-1 text-center text-[10px] font-extrabold uppercase">
+                      Ordem de Circulação de Veículos e Prestação de Contas de Viagem
+                    </p>
+                  )}
+
+                  {/* Motorista / departamento */}
+                  <table className="ordem-tabela mb-1">
+                    <tbody>
+                      <tr>
+                        <td style={{ width: "55%" }}>
+                          <span className="ordem-rotulo mr-1">MOTORISTA/FAVORECIDO:</span>
+                          {ordemDados.motorista || ""}
+                        </td>
+                        <td>
+                          <span className="ordem-rotulo mr-1">DEPARTAMENTO:</span>
+                          {ordemDados.departamento || ""}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {/* Blocos de viagem (até 3 — viagem dobrada) */}
+                  {viagens.map((v) => (
+                    <table key={v.viagem_id} className="ordem-tabela mb-1">
+                      <tbody>
+                        <tr>
+                          <td
+                            rowSpan={3}
+                            className="ordem-rotulo text-center align-middle"
+                            style={{ width: "7%" }}
+                          >
+                            <span className="inline-block text-[8px] font-bold">VIAGEM {v.indice}</span>
+                          </td>
+                          <td style={{ width: "36%" }}>
+                            <span className="ordem-rotulo mr-1">VEÍCULO:</span>
+                            {v.veiculo || ""}
+                          </td>
+                          <td style={{ width: "19%" }}>
+                            <span className="ordem-rotulo mr-1">PLACA:</span>
+                            {v.placa || ""}
+                          </td>
+                          <td>
+                            <span className="ordem-rotulo mr-1">DESTINO:</span>
+                            {v.destino || ""}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <span className="ordem-rotulo mr-1">DATA SAÍDA:</span>
+                            {fmtData(v.data_saida)}
+                          </td>
+                          <td>
+                            <span className="ordem-rotulo mr-1">HORA SAÍDA:</span>
+                            {v.hora_saida || ""}
+                          </td>
+                          <td colSpan={2}>
+                            <span className="ordem-rotulo mr-1">KM INICIAL:</span>
+                            {v.km_inicial || ""}
+                            <span className="ordem-rotulo ml-4 mr-1">HORAS VIAGEM:</span>
+                            {v.horas_viagem || ""}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <span className="ordem-rotulo mr-1">DATA RETORNO:</span>
+                            {fmtData(v.data_retorno)}
+                          </td>
+                          <td>
+                            <span className="ordem-rotulo mr-1">HORA RETORNO:</span>
+                            {v.hora_retorno || ""}
+                          </td>
+                          <td colSpan={2}>
+                            <span className="ordem-rotulo mr-1">KM FINAL:</span>
+                            {v.km_final || ""}
+                            <span className="ordem-rotulo ml-4 mr-1">KM RODADO:</span>
+                            {v.km_rodado || ""}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  ))}
+
+                  {/* Despesas de viagem + vistos/empenho lado a lado */}
+                  <table className="mb-1 w-full border-collapse" style={{ tableLayout: "fixed" }}>
+                    <tbody>
+                      <tr>
+                        <td className="w-[61%] pr-1 align-top">
+                          <p className="mb-0.5 text-[8px] font-bold uppercase">Despesas de Viagem</p>
+                          <p className="mb-1 text-[6px] uppercase">
+                            (Obs: documento fiscal eletrônico das despesas)
+                          </p>
+                          <table className="ordem-tabela">
+                            <thead>
+                              <tr>
+                                <th className="text-left">Despesa</th>
+                                <th className="text-center" style={{ width: "18%" }}>R$</th>
+                                <th className="text-center" style={{ width: "22%" }}>Vistos</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {despesas.map((d) => (
+                                <tr key={d} className="ordem-linha-despesa">
+                                  <td className="text-[7px]">{d}</td>
+                                  <td className="text-center"></td>
+                                  <td className="text-center"></td>
+                                </tr>
+                              ))}
+                              <tr className="ordem-total">
+                                <td className="text-[7px]">TOTAL DAS DESPESAS</td>
+                                <td className="text-center">R$</td>
+                                <td className="text-center"></td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </td>
+                        <td className="w-[39%] pl-1 align-top">
+                          <p className="mb-0.5 text-[8px] font-bold uppercase">Vistos e Conferência</p>
+                          <table className="ordem-tabela">
+                            <tbody>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">MOTORISTA / FAVORECIDO</td>
+                                <td className="text-[7px]">{ordemDados.motorista || ""}</td>
+                              </tr>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">ASS./MATRÍCULA:</td>
+                                <td></td>
+                              </tr>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">CHEFE DO DEPARTAMENTO:</td>
+                                <td></td>
+                              </tr>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">ASS./MATRÍCULA:</td>
+                                <td></td>
+                              </tr>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">SECRETÁRIA MUNICIPAL</td>
+                                <td></td>
+                              </tr>
+                              <tr>
+                                <td className="ordem-rotulo text-[7px]">ASS./MATRÍCULA:</td>
+                                <td></td>
+                              </tr>
+                              {[0, 1, 2, 3].map((i) => (
+                                <tr key={i} className="ordem-linha-despesa">
+                                  <td className="ordem-rotulo text-[7px]">EMPENHO Nº:</td>
+                                  <td className="text-[7px]">OP:</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  <p className="mb-1 text-[7px]">
+                    ( &nbsp; ) Sem intercorrências &nbsp;&nbsp;&nbsp;
+                    ( &nbsp; ) Houve alteração do planejamento / urgência / OUTROS - VERIFICAR VERSO
+                  </p>
+
+                  {/* Relação de passageiros agrupada por viagem */}
+                  <table className="ordem-tabela ordem-passageiros">
+                    <colgroup>
+                      <col style={{ width: "8%" }} />
+                      <col style={{ width: "29%" }} />
+                      <col style={{ width: "23%" }} />
+                      <col style={{ width: "18%" }} />
+                      <col style={{ width: "9%" }} />
+                      <col style={{ width: "13%" }} />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th colSpan={6} className="text-center text-[8px] font-bold uppercase">
+                          Relação de Passageiros — Acesso restrito (dados pessoais)
+                        </th>
+                      </tr>
+                      <tr>
+                        <th className="text-center">Nº VIAGEM</th>
+                        <th className="text-left">Passageiro</th>
+                        <th className="text-left">Finalidade / Tratamento</th>
+                        <th className="text-left">Unidade</th>
+                        <th className="text-center">Horário</th>
+                        <th className="text-left">Cidade</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {viagens.flatMap((v) => {
+                        const lista = porViagem.get(v.indice) ?? [];
+                        return Array.from({ length: Math.max(linhasPorViagem, lista.length) }).map((_, pos) => {
+                          const ps = lista[pos];
+                          const obsLimpa = (ps?.observacoes || "")
+                            .replace(/obs\s*:?\s*acompanhante do paciente/gi, "")
+                            .trim();
+                          const finalidade = ps
+                            ? [ps.tratamento, obsLimpa ? `Obs.: ${obsLimpa}` : ""].filter(Boolean).join(" - ")
+                            : "";
+                          return (
+                            <tr key={`${v.indice}-${pos}`} className="ordem-linha-passageiro">
+                              <td className="text-center font-bold">
+                                {pos === 0 ? String(v.indice).padStart(2, "0") : ""}
+                              </td>
+                              <td>{ps?.paciente_nome || ""}</td>
+                              <td>{finalidade}</td>
+                              <td>{ps?.unidade || ""}</td>
+                              <td className="text-center">{ps?.hora_consulta || ""}</td>
+                              <td>{ps ? ps.cidade || v.destino || "" : ""}</td>
+                            </tr>
+                          );
+                        });
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
         </div>,
         document.body

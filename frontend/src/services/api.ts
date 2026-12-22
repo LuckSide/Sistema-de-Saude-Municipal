@@ -472,6 +472,10 @@ export type SystemSettings = {
   cnes_lab_padrao?: string;
   cns_responsavel_lab?: string;
   cbo_responsavel_lab?: string;
+  ordem_cabecalho_ativo?: boolean;
+  ordem_prefeitura?: string;
+  ordem_departamento?: string;
+  ordem_brasao_ativo?: boolean;
 };
 export const fetchSettingsPublic = () =>
   api.get<SystemSettings>("/api/settings/public").then((r) => r.data);
@@ -506,6 +510,13 @@ export const fetchSettings = () =>
   api.get<SystemSettings>("/api/settings").then((r) => r.data);
 export const saveSettings = (p: SystemSettings) =>
   api.put<SystemSettings>("/api/settings", p).then((r) => r.data);
+export const uploadSettingsBrasao = (arquivo: File) => {
+  const fd = new FormData();
+  fd.append("arquivo", arquivo);
+  return api.post<SystemSettings>("/api/settings/brasao", fd).then((r) => r.data);
+};
+export const deleteSettingsBrasao = () =>
+  api.delete<SystemSettings>("/api/settings/brasao").then((r) => r.data);
 
 export type CnesSyncResumo = {
   ok: boolean;
@@ -1110,6 +1121,7 @@ export type Viagem = {
   status: string;
   finalidade: string;
   observacoes: string;
+  viagem_dobrada?: boolean;
   passageiros: number;
   veiculo_placa: string;
   veiculo_modelo?: string;
@@ -1349,6 +1361,81 @@ export const tfdOrdemCirculacaoBlob = async (id: number): Promise<{ url: string;
 };
 export const tfdOrdemCirculacao = (id: number) =>
   api.get<Blob>(`/api/tfd/viagens/${id}/ordem-circulacao`, { responseType: "blob" }).then((r) => r.data);
+
+export type OrdemCirculacaoBloco = {
+  viagem_id: number;
+  indice: number;
+  veiculo: string;
+  placa: string;
+  destino: string;
+  data_saida: string;
+  hora_saida: string;
+  km_inicial: string;
+  data_retorno: string;
+  hora_retorno: string;
+  km_final: string;
+  km_rodado: string;
+  horas_viagem: string;
+  dobrada: boolean;
+};
+
+export type OrdemCirculacaoPassageiro = {
+  viagem_indice: number;
+  paciente_nome: string;
+  paciente_nascimento: string;
+  tratamento: string;
+  unidade: string;
+  hora_consulta: string;
+  observacoes: string;
+  cidade: string;
+};
+
+export type OrdemCirculacaoDados = {
+  cabecalho: {
+    prefeitura: string;
+    uf: string;
+    brasao_url: string;
+    mostrar_cabecalho: boolean;
+    mostrar_brasao: boolean;
+  };
+  motorista: string;
+  departamento: string;
+  viagens: OrdemCirculacaoBloco[];
+  passageiros: OrdemCirculacaoPassageiro[];
+  linhas_por_viagem: number;
+};
+
+export const tfdOrdemCirculacaoDados = (id: number) =>
+  api.get<OrdemCirculacaoDados>(`/api/tfd/viagens/${id}/ordem-circulacao/dados`).then((r) => r.data);
+
+// ---------- Conflito de agenda (viagem dobrada) ----------
+export type ConflitoAgendaViagem = {
+  codigo: "conflito_agenda";
+  mensagem: string;
+  veiculo: { tipo: string; id: number; destino: string; hora_saida: string; hora_retorno: string; motorista: string } | null;
+  motorista: { tipo: string; id: number; destino: string; hora_saida: string; hora_retorno: string; motorista: string } | null;
+  pode_confirmar_dobrada: boolean;
+};
+
+/** Detecta o 409 de conflito de agenda devolvido ao salvar viagem. */
+export function conflitoAgendaDeErro(erro: unknown): ConflitoAgendaViagem | null {
+  const detalhe = (erro as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  if (!detalhe || typeof detalhe !== "object") return null;
+  const d = detalhe as Partial<ConflitoAgendaViagem>;
+  return d.codigo === "conflito_agenda" ? (d as ConflitoAgendaViagem) : null;
+}
+
+/** Mensagem legível de qualquer erro de API (detail pode ser string ou objeto). */
+export function mensagemErroApi(erro: unknown, fallback: string): string {
+  const detalhe = (erro as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+  if (typeof detalhe === "string" && detalhe.trim()) return detalhe;
+  if (detalhe && typeof detalhe === "object") {
+    const d = detalhe as { mensagem?: string; detail?: string };
+    if (d.mensagem) return d.mensagem;
+    if (d.detail) return d.detail;
+  }
+  return fallback;
+}
 
 export type Exame = {
   id: number;
@@ -1658,8 +1745,16 @@ export const tfdViagens = (params?: { status?: string; mes?: string; ano?: strin
   api.get<Pagina<Viagem> | Viagem[]>("/api/tfd/viagens", { params }).then((r) => r.data);
 export const tfdObterViagem = (id: number) =>
   api.get<Viagem>(`/api/tfd/viagens/${id}`).then((r) => r.data);
-export const tfdTrocarVeiculoViagem = (id: number, veiculo_id: number | null, motorista?: string, motorista_id?: number | null) =>
-  api.patch<Viagem>(`/api/tfd/viagens/${id}/veiculo`, { veiculo_id, motorista, motorista_id }).then((r) => r.data);
+export const tfdTrocarVeiculoViagem = (
+  id: number,
+  veiculo_id: number | null,
+  motorista?: string,
+  motorista_id?: number | null,
+  extra?: Record<string, unknown>,
+) =>
+  api
+    .patch<Viagem>(`/api/tfd/viagens/${id}/veiculo`, { veiculo_id, motorista, motorista_id, ...(extra ?? {}) })
+    .then((r) => r.data);
 export const tfdCriarViagem = (p: Record<string, unknown>) =>
   api.post<Viagem>("/api/tfd/viagens", p).then((r) => r.data);
 export const tfdAtualizarViagem = (id: number, p: Record<string, unknown>) =>

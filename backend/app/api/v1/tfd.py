@@ -1955,8 +1955,12 @@ def criar_viagem(
             dados["hora_retorno"] = ret_auto
     elif not (dados.get("hora_retorno") or "").strip():
         dados["hora_retorno"] = _somar_horas_hhmm(dados["hora_saida"], 9)
+    confirmou = bool(getattr(data, "confirmar_sobreposicao", False))
     _exigir_sem_conflito(db, data.data_viagem, dados["hora_saida"], dados["hora_retorno"],
-                         data.veiculo_id, mid, mnome)
+                         data.veiculo_id, mid, mnome, permitir_sobreposicao=confirmou)
+    dados.pop("confirmar_sobreposicao", None)
+    if confirmou:
+        dados["viagem_dobrada"] = True
     obj = Viagem(**{**dados, "motorista_id": mid, "motorista": mnome})
     db.add(obj)
     db.commit()
@@ -2044,9 +2048,18 @@ def atualizar_viagem(
     exige_permissao_viagem_passada(ator, data.data_viagem)
     exige_sem_retroativo(ator, data.data_viagem, data.data_viagem != obj.data_viagem)
     mid, mnome = _resolver_motorista(db, data.motorista_id, data.motorista)
+    confirmou = bool(getattr(data, "confirmar_sobreposicao", False))
     _exigir_sem_conflito(db, data.data_viagem, data.hora_saida, data.hora_retorno,
-                         data.veiculo_id, mid, mnome, ignorar_id=vid)
-    for k, v in data.model_dump().items():
+                         data.veiculo_id, mid, mnome, ignorar_id=vid,
+                         permitir_sobreposicao=confirmou)
+    campos = data.model_dump()
+    campos.pop("confirmar_sobreposicao", None)
+    if confirmou:
+        campos["viagem_dobrada"] = True
+    elif "viagem_dobrada" not in data.model_fields_set:
+        # Edição comum não desmarca uma viagem dobrada já confirmada.
+        campos.pop("viagem_dobrada", None)
+    for k, v in campos.items():
         setattr(obj, k, v)
     obj.motorista_id = mid
     obj.motorista = mnome
@@ -2098,9 +2111,13 @@ def trocar_veiculo_viagem(
         obj.motorista = str((data or {}).get("motorista") or "")[:120]
         if not obj.motorista:
             obj.motorista_id = None
+    confirmou = bool((data or {}).get("confirmar_sobreposicao"))
     _exigir_sem_conflito(db, obj.data_viagem, obj.hora_saida, obj.hora_retorno,
                          obj.veiculo_id, getattr(obj, "motorista_id", None),
-                         obj.motorista, ignorar_id=vid)
+                         obj.motorista, ignorar_id=vid,
+                         permitir_sobreposicao=confirmou)
+    if confirmou:
+        obj.viagem_dobrada = True
     db.add(obj)
     db.flush()
     # Valida capacidade após a troca (assentos ocupados vs novo veículo).
@@ -9588,9 +9605,28 @@ def _conflitos_viagem(db, data_viagem, saida: str, retorno: str,
     return conflito_veiculo, conflito_motorista
 
 
+def _detalhe_conflito(v: Viagem, tipo: str) -> dict:
+    return {
+        "tipo": tipo,
+        "id": v.id,
+        "destino": v.destino or "",
+        "hora_saida": v.hora_saida or "",
+        "hora_retorno": v.hora_retorno or "",
+        "motorista": v.motorista or "",
+    }
+
+
 def _exigir_sem_conflito(db, data_viagem, saida: str, retorno: str,
                          veiculo_id, motorista_id, motorista_nome: str,
-                         ignorar_id: int | None = None) -> None:
+                         ignorar_id: int | None = None,
+                         permitir_sobreposicao: bool = False) -> None:
+    """Valida a agenda do veículo/motorista.
+
+    Conflito de agenda vira HTTP 409 com ``codigo="conflito_agenda"``: o
+    operador confirma se foi engano (cancela) ou viagem dobrada (o motorista
+    volta e sai de novo). Com ``permitir_sobreposicao`` a sobreposição é
+    aceita e a viagem é gravada como dobrada.
+    """
     if veiculo_id:
         veh = db.get(Veiculo, int(veiculo_id))
         if veh and ((veh.status or "") == "manutencao" or not veh.ativo):
@@ -9603,20 +9639,42 @@ def _exigir_sem_conflito(db, data_viagem, saida: str, retorno: str,
                 )
     cv, cm = _conflitos_viagem(db, data_viagem, saida, retorno, veiculo_id,
                                motorista_id, motorista_nome, ignorar_id)
+    if cv is None and cm is None:
+        return
+    if permitir_sobreposicao:
+        return
+
+    quem = (motorista_nome or "").strip() or (cm.motorista if cm else "") or "motorista"
+    partes: list[str] = []
     if cv is not None:
-        raise HTTPException(
-            400,
-            f"Veículo indisponível: já alocado na {_nome_viagem(cv.destino, cv.hora_saida, cv.id)} "
+        partes.append(
+            f"o veículo já está na {_nome_viagem(cv.destino, cv.hora_saida, cv.id)} "
             f"({(cv.hora_saida or '').strip() or 's/ horário'}"
-            f"→{(cv.hora_retorno or '').strip() or 's/ retorno'}) no mesmo dia/horário.",
+            f"→{(cv.hora_retorno or '').strip() or 's/ retorno'})"
         )
     if cm is not None:
-        quem = (motorista_nome or "").strip() or (cm.motorista or "").strip() or "motorista"
-        raise HTTPException(
-            400,
-            f"Motorista indisponível: {quem} já alocado na "
-            f"{_nome_viagem(cm.destino, cm.hora_saida, cm.id)} no mesmo dia/horário.",
+        partes.append(
+            f"{quem} já está na {_nome_viagem(cm.destino, cm.hora_saida, cm.id)} "
+            f"({(cm.hora_saida or '').strip() or 's/ horário'}"
+            f"→{(cm.hora_retorno or '').strip() or 's/ retorno'})"
         )
+    mensagem = (
+        "Já existe viagem neste dia/horário com o mesmo "
+        + ("veículo e motorista" if cv is not None and cm is not None else ("veículo" if cv is not None else "motorista"))
+        + ": "
+        + "; ".join(partes)
+        + ". Foi engano ou é uma viagem dobrada?"
+    )
+    raise HTTPException(
+        409,
+        detail={
+            "codigo": "conflito_agenda",
+            "mensagem": mensagem,
+            "veiculo": _detalhe_conflito(cv, "veiculo") if cv is not None else None,
+            "motorista": _detalhe_conflito(cm, "motorista") if cm is not None else None,
+            "pode_confirmar_dobrada": True,
+        },
+    )
 
 
 def _nome_viagem(destino: str, hora_saida: str, vid: int | None = None) -> str:
@@ -10364,115 +10422,231 @@ def obter_viagem(
     return ViagemOut(**obj.model_dump(), passageiros=n or 0, veiculo_placa=placa, veiculo_modelo=modelo)
 
 
+def _horas_entre(saida: str, retorno: str) -> str:
+    """Diferença HH:MM -> 'Xh YYmin' (vazio quando não dá para calcular)."""
+    m1, m2 = _minutos(saida), _minutos(retorno)
+    if m1 is None or m2 is None:
+        return ""
+    dif = m2 - m1
+    if dif <= 0:
+        dif += 24 * 60
+    h, m = divmod(dif, 60)
+    return f"{h}h{m:02d}min"
+
+
+def _viagens_da_ordem(db: Session, alvo: Viagem) -> list[Viagem]:
+    """Viagens que dividem a mesma ordem: mesmo motorista e/ou veículo no dia.
+
+    É o caso da viagem dobrada (o motorista volta e sai de novo). A própria
+    viagem sempre entra; o limite de 3 blocos é do modelo oficial.
+    """
+    if not alvo.data_viagem:
+        return [alvo]
+    nome_alvo = _norm_nome(alvo.motorista)
+    grupo: list[Viagem] = []
+    for v in db.exec(
+        select(Viagem)
+        .where(Viagem.data_viagem == alvo.data_viagem)
+        .order_by(Viagem.hora_saida, Viagem.id)
+    ).all():
+        if v.id == alvo.id:
+            grupo.append(v)
+            continue
+        if (v.status or "") == "cancelada":
+            continue
+        mesmo_veiculo = bool(
+            alvo.veiculo_id and v.veiculo_id and int(v.veiculo_id) == int(alvo.veiculo_id)
+        )
+        mesmo_motorista = bool(
+            alvo.motorista_id
+            and getattr(v, "motorista_id", None)
+            and int(v.motorista_id) == int(alvo.motorista_id)
+        ) or bool(nome_alvo and _norm_nome(v.motorista) == nome_alvo)
+        if mesmo_veiculo or mesmo_motorista:
+            grupo.append(v)
+    grupo.sort(key=lambda x: ((x.hora_saida or "99:99"), x.id or 0))
+    if alvo not in grupo:
+        grupo.insert(0, alvo)
+    if len(grupo) > 3:
+        # Garante a viagem pedida dentro dos 3 blocos do modelo.
+        if alvo in grupo[:3]:
+            grupo = grupo[:3]
+        else:
+            grupo = grupo[:2] + [alvo]
+            grupo.sort(key=lambda x: ((x.hora_saida or "99:99"), x.id or 0))
+    return grupo
+
+
+def _brasao_para_docx(url: str) -> bytes | None:
+    """Bytes do brasão configurado (data: URL, arquivo local ou https)."""
+    from app.services.ordem_circulacao import _decodificar_imagem
+
+    bruto = (url or "").strip()
+    if not bruto:
+        return None
+    if bruto == "/api/settings/brasao":
+        from app.api.v1.settings import _brasa_arquivo
+
+        arq = _brasa_arquivo()
+        if arq is None:
+            return None
+        try:
+            return arq.read_bytes()
+        except OSError:
+            return None
+    if not bruto.startswith(("http://", "https://")):
+        return _decodificar_imagem(bruto)
+    try:
+        import urllib.request
+
+        with urllib.request.urlopen(bruto, timeout=5) as resp:  # noqa: S310
+            dados = resp.read(3 * 1024 * 1024)
+        return dados or None
+    except Exception:
+        return None
+
+
+def _dados_ordem_circulacao(db: Session, v: Viagem) -> dict:
+    """Monta cabeçalho, blocos de viagem e passageiros da Ordem de Circulação.
+
+    Reaproveitado pelo .docx e pela pré-visualização/impressão na tela.
+    """
+    from app.models.settings import SystemSettings
+
+    cfg = db.exec(select(SystemSettings).order_by(SystemSettings.id)).first()
+    cidade = (getattr(cfg, "cidade", "") or "").strip()
+    uf = (getattr(cfg, "uf", "") or "").strip().upper()
+    prefeitura = (getattr(cfg, "ordem_prefeitura", "") or "").strip()
+    if not prefeitura and cidade:
+        prefeitura = f"Prefeitura Municipal de {cidade}"
+    mostrar_cabecalho = bool(getattr(cfg, "ordem_cabecalho_ativo", True))
+    mostrar_brasao = bool(getattr(cfg, "ordem_brasao_ativo", True))
+
+    grupo = _viagens_da_ordem(db, v)
+    veiculos = {
+        veh.id: veh
+        for veh in (db.get(Veiculo, x.veiculo_id) for x in grupo if x.veiculo_id)
+        if veh is not None
+    }
+    blocos: list[dict] = []
+    passageiros: list[dict] = []
+    for indice, viagem in enumerate(grupo, start=1):
+        veh = veiculos.get(viagem.veiculo_id) if viagem.veiculo_id else None
+        km_rodado = (
+            str(viagem.km_final - viagem.km_inicial)
+            if viagem.km_final and viagem.km_inicial and viagem.km_final >= viagem.km_inicial
+            else ""
+        )
+        blocos.append({
+            "viagem_id": viagem.id,
+            "indice": indice,
+            "veiculo": veh.modelo if veh else "",
+            "placa": veh.placa if veh else "",
+            "destino": viagem.destino or "",
+            "data_saida": viagem.data_viagem.isoformat() if viagem.data_viagem else "",
+            "hora_saida": viagem.hora_saida or "",
+            "km_inicial": str(viagem.km_inicial or ""),
+            "data_retorno": viagem.data_retorno.isoformat() if viagem.data_retorno else "",
+            "hora_retorno": viagem.hora_retorno or "",
+            "km_final": str(viagem.km_final or ""),
+            "km_rodado": km_rodado,
+            "horas_viagem": _horas_entre(viagem.hora_saida or "", viagem.hora_retorno or ""),
+            "dobrada": bool(getattr(viagem, "viagem_dobrada", False)),
+        })
+        itens = [_passageiro_out(db, p) for p in db.exec(
+            select(ViagemPaciente)
+            .where(ViagemPaciente.viagem_id == viagem.id)
+            .order_by(ViagemPaciente.id)
+        ).all()]
+        for p in itens:
+            base = {
+                "viagem_indice": indice,
+                "paciente_nome": p.get("paciente_nome", ""),
+                "paciente_nascimento": (p.get("paciente_nascimento") or "")[:10],
+                "tratamento": p.get("tratamento", ""),
+                "unidade": p.get("unidade", ""),
+                "hora_consulta": p.get("hora_consulta", ""),
+                "observacoes": (p.get("observacoes") or "").strip(),
+                "cidade": viagem.destino or "",
+            }
+            passageiros.append(base)
+            acomp = (p.get("acompanhante_nome") or p.get("acompanhante") or "").strip()
+            if acomp:
+                # 1 pessoa por linha: acompanhante na linha logo abaixo.
+                passageiros.append({
+                    **base,
+                    "paciente_nome": acomp,
+                    "paciente_nascimento": (p.get("acompanhante_nascimento") or "")[:10],
+                    "tratamento": "Acompanhante",
+                    "observacoes": f"Acompanhante de {base['paciente_nome'].strip() or 'Paciente'}",
+                })
+
+    departamento = (v.departamento or "").strip() or (getattr(cfg, "ordem_departamento", "") or "")
+    return {
+        "cabecalho": {
+            "prefeitura": prefeitura,
+            "uf": uf,
+            "brasao_url": (getattr(cfg, "brasao_url", "") or "") if mostrar_brasao else "",
+            "mostrar_cabecalho": mostrar_cabecalho,
+            "mostrar_brasao": mostrar_brasao,
+        },
+        "motorista": v.motorista or "",
+        "departamento": departamento,
+        "viagens": blocos,
+        "passageiros": passageiros,
+        "linhas_por_viagem": 5,
+    }
+
+
+@router.get("/viagens/{vid}/ordem-circulacao/dados", response_model=dict)
+def ordem_circulacao_dados(
+    vid: int,
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_viagens")),
+):
+    """Dados da Ordem de Circulação (pré-visualização e impressão na tela)."""
+    _ = ator
+    v = db.get(Viagem, vid)
+    if not v:
+        raise HTTPException(404, "Viagem não encontrada")
+    return _dados_ordem_circulacao(db, v)
+
+
 @router.get("/viagens/{vid}/ordem-circulacao")
 def ordem_circulacao(
     vid: int,
     db: Session = Depends(get_db),
     ator: User = Depends(need_perm("tfd_viagens")),
 ):
-    """Ordem de Circulação de Veículos no padrão do município.
+    """Ordem de Circulação de Veículos no modelo oficial da Secretaria (.docx).
 
-    Usa o modelo original (.odt) preenchendo só os campos; sem o modelo,
-    gera .docx equivalente.
+    Cabeçalho de identificação definido nas configurações da instalação,
+    até 3 blocos de viagem (viagem dobrada) e relação de passageiros
+    agrupada por viagem.
     """
     from fastapi import Response
+
+    from app.services.ordem_circulacao import gerar_ordem
 
     _ = ator
     v = db.get(Viagem, vid)
     if not v:
         raise HTTPException(404, "Viagem não encontrada")
-    veh = db.get(Veiculo, v.veiculo_id) if v.veiculo_id else None
-    passageiros = [_passageiro_out(db, p) for p in db.exec(
-        select(ViagemPaciente).where(ViagemPaciente.viagem_id == vid).order_by(ViagemPaciente.id)).all()]
-    dados = {
-        "veiculo": veh.modelo if veh else "",
-        "placa": veh.placa if veh else "",
-        "destino": v.destino or "",
-        "motorista": v.motorista or "",
-        "departamento": v.departamento or "",
-        "data_saida": v.data_viagem.isoformat() if v.data_viagem else "",
-        "hora_saida": v.hora_saida or "",
-        "km_inicial": str(v.km_inicial or ""),
-        "data_retorno": v.data_retorno.isoformat() if v.data_retorno else "",
-        "hora_retorno": v.hora_retorno or "",
-        "km_final": str(v.km_final or ""),
-        "adiantamento": (
-            f"{float(v.adiantamento or 0):.2f}".replace(".", ",") if v.adiantamento else ""
-        ),
-        "horas_viagem": "",
-        "km_rodados": (
-            str(v.km_final - v.km_inicial)
-            if v.km_final and v.km_inicial and v.km_final >= v.km_inicial else ""
-        ),
-    }
-    lista_base = [{
-        "paciente_nome": p.get("paciente_nome", ""),
-        "paciente_nascimento": (p.get("paciente_nascimento") or "")[:10],
-        "tratamento": p.get("tratamento", ""),
-        "unidade": p.get("unidade", ""),
-        "hora_consulta": p.get("hora_consulta", ""),
-        "observacoes": (p.get("observacoes") or "").strip(),
-        "acompanhante": (p.get("acompanhante_nome") or p.get("acompanhante") or "").strip(),
-        "acompanhante_nascimento": (p.get("acompanhante_nascimento") or "")[:10],
-    } for p in passageiros]
-    # 1 pessoa por linha: paciente na linha acima, acompanhante na linha logo abaixo com observação explícita.
-    lista: list[dict] = []
-    for item in lista_base:
-        pac_nome = item.get("paciente_nome", "").strip() or "Paciente"
-        lista.append(item)
-        acomp = (item.get("acompanhante") or "").strip()
-        if acomp:
-            obs_acomp = f"Acompanhante de {pac_nome}"
-            lista.append({
-                "paciente_nome": acomp,
-                "paciente_nascimento": item.get("acompanhante_nascimento") or "",
-                "tratamento": "Acompanhante",
-                "unidade": item.get("unidade", ""),
-                "hora_consulta": item.get("hora_consulta", ""),
-                "observacoes": obs_acomp,
-                "acompanhante": "",
-            })
 
-    import os as _os
-
-    from app.services.preencher_odt import MODELO as _MODELO, preencher_ordem as _preencher
-
-    placa = (veh.placa if veh else "splaca").replace("/", "-")
-    if _os.path.exists(_MODELO):
-        blob = _preencher(dados, lista)
-        return Response(
-            content=blob,
-            media_type="application/vnd.oasis.opendocument.text",
-            headers={
-                "Content-Disposition": f'attachment; filename="ordem_circulacao_{placa}_{v.data_viagem}.odt"',
-                "Cache-Control": "no-store",
-            },
-        )
-    from app.services.ordem_circulacao import gerar_ordem
+    dados = _dados_ordem_circulacao(db, v)
+    cabecalho = dict(dados["cabecalho"])
+    if cabecalho.get("mostrar_brasao"):
+        cabecalho["brasao_bytes"] = _brasao_para_docx(cabecalho.get("brasao_url", ""))
 
     blob = gerar_ordem(
-        veiculo_modelo=dados["veiculo"],
-        placa=dados["placa"],
-        destino=dados["destino"],
+        cabecalho=cabecalho,
         motorista=dados["motorista"],
         departamento=dados["departamento"],
-        data_saida=dados["data_saida"],
-        hora_saida=dados["hora_saida"],
-        data_retorno=dados["data_retorno"],
-        hora_retorno=dados["hora_retorno"],
-        km_inicial=v.km_inicial or 0,
-        km_final=v.km_final or 0,
-        adiantamento=float(v.adiantamento or 0),
-        passageiros=[{
-            "paciente_nome": x["paciente_nome"],
-            "paciente_nascimento": x["paciente_nascimento"],
-            "tratamento": x["tratamento"],
-            "unidade": x["unidade"],
-            "hora_consulta": x["hora_consulta"],
-            "observacoes": x.get("observacoes", ""),
-            "acompanhante": x.get("acompanhante", ""),
-        } for x in lista],
+        viagens=dados["viagens"],
+        passageiros=dados["passageiros"],
     )
+    placa = (dados["viagens"][0].get("placa") or "veiculo") if dados["viagens"] else "veiculo"
+    placa = placa.replace("/", "-")
     return Response(
         content=blob,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

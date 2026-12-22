@@ -1568,6 +1568,11 @@ def _init_db_impl() -> None:
                 conn.execute(text("ALTER TABLE tfd_viagens ADD COLUMN ponto_saida VARCHAR(150) DEFAULT 'Prefeitura Municipal de Guapé' NOT NULL"))
             except Exception:
                 pass
+        if "viagem_dobrada" not in cols_via2:
+            try:
+                conn.execute(text("ALTER TABLE tfd_viagens ADD COLUMN viagem_dobrada BOOLEAN DEFAULT FALSE NOT NULL"))
+            except Exception:
+                pass
         # Auditoria: payload completo do diff (TEXT p/ Raw Payload na íntegra)
         try:
             cols_al = [c["name"] for c in inspect(conn).get_columns("audit_logs")]
@@ -1588,6 +1593,18 @@ def _init_db_impl() -> None:
                 try:
                     tipo_ddl = "TEXT DEFAULT '{}' NOT NULL" if "json" in col else ("TEXT DEFAULT '' NOT NULL" if col == "exames_habilitados_sigtap" else "VARCHAR(500) DEFAULT '' NOT NULL")
                     conn.execute(text(f"ALTER TABLE system_settings ADD COLUMN {col} {tipo_ddl}"))
+                except Exception:
+                    pass
+        # Ordem de Circulação: identidade do documento definida por instalação.
+        for col, ddl in {
+            "ordem_cabecalho_ativo": "BOOLEAN DEFAULT TRUE NOT NULL",
+            "ordem_brasao_ativo": "BOOLEAN DEFAULT TRUE NOT NULL",
+            "ordem_prefeitura": "VARCHAR(120) DEFAULT '' NOT NULL",
+            "ordem_departamento": "VARCHAR(120) DEFAULT '' NOT NULL",
+        }.items():
+            if col not in cols_st:
+                try:
+                    conn.execute(text(f"ALTER TABLE system_settings ADD COLUMN {col} {ddl}"))
                 except Exception:
                     pass
         # Profissionais: Unidades de Saúde vinculadas

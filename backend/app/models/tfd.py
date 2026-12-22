@@ -157,6 +157,9 @@ class Viagem(SQLModel, table=True):
         default="Prefeitura Municipal de Guapé", max_length=150
     )
     observacoes: str = Field(default="", max_length=500)
+    # Viagem dobrada: mesmo motorista/veículo sai de novo no mesmo dia após
+    # retornar. A sobreposição foi confirmada pelo operador (não é engano).
+    viagem_dobrada: bool = Field(default=False, index=True)
     criado_por: str = Field(default="", max_length=120)
     created_at: datetime = Field(
         default_factory=datetime.utcnow,

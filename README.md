@@ -471,8 +471,7 @@ O arquivo `.env` na raiz controla as configurações centrais do sistema:
 │           ├── 📄 whatsapp_reminder_worker.py # Worker de disparo diário de lembretes
 │           ├── 📄 backup_crypto.py    # Criptografia simétrica com chave derivada (AES-GCM)
 │           ├── 📄 backup_service.py   # Extração e restauração de dumps JSON compactados
-│           ├── 📄 ordem_circulacao.py # Geração da Ordem de Viagem oficial em Word (.docx)
-│           ├── 📄 preencher_odt.py    # Preenchimento de modelo aberto ODT
+│           ├── 📄 ordem_circulacao.py # Ordem de Circulação oficial em Word (.docx), cabeçalho das configurações
 │           ├── 📄 export_xlsx.py      # Exportador universal de relatórios em Excel estilizado
 │           └── 📄 validacoes.py       # Validadores de CPF, CNS, CNH, CRM, CNES e emails
 │
