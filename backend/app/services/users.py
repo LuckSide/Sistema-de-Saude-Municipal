@@ -328,6 +328,17 @@ def _is_tipo_fila_lab(tf) -> bool:
     return str(getattr(tf, "tipo_fila", "") or "").strip().upper() == "EXAME_LABORATORIAL"
 
 
+def _is_tipo_fila_marcacao_direta(tf) -> bool:
+    # Espelhos em tfd_tipos_fila dos tipos de marcação direta do laboratório
+    # (ex.: SECRETARIA, Pré-Natal, CAPS). Não são filas TFD nem de lab:
+    # a restrição deles vive em usuarios_tipos_marcacao_direta.
+    return str(getattr(tf, "tipo_fila", "") or "").strip().upper() == "MARCACAO_DIRETA"
+
+
+def _is_tipo_fila_tfd(tf) -> bool:
+    return not _is_tipo_fila_lab(tf) and not _is_tipo_fila_marcacao_direta(tf)
+
+
 def ids_tipos_fila_usuario(
     db: Session, usuario_id: int | None, categoria: str | None = None
 ) -> list[int]:
@@ -352,7 +363,7 @@ def ids_tipos_fila_usuario(
         if categoria == "lab":
             return sorted({int(t.id) for t in tipos if t.id and _is_tipo_fila_lab(t)})
         if categoria == "tfd":
-            return sorted({int(t.id) for t in tipos if t.id and not _is_tipo_fila_lab(t)})
+            return sorted({int(t.id) for t in tipos if t.id and _is_tipo_fila_tfd(t)})
         return ids_brutos
     except Exception:
         return []
@@ -492,9 +503,9 @@ def _validar_tipos_fila_ids(
         if invalidos:
             raise ValueError("tipo de fila selecionado não pertence a exames de laboratório")
     elif categoria == "tfd":
-        invalidos = [i for i in limpos if _is_tipo_fila_lab(existentes[i])]
+        invalidos = [i for i in limpos if not _is_tipo_fila_tfd(existentes[i])]
         if invalidos:
-            raise ValueError("tipo de fila selecionado pertence a laboratório e não a procedimentos/TFD")
+            raise ValueError("tipo de fila selecionado pertence a laboratório/marcação direta e não a procedimentos/TFD")
     return limpos
 
 
@@ -527,7 +538,7 @@ def _sincronizar_tipos_fila_usuario(
             {
                 int(v.tipo_fila_id)
                 for v in atuais
-                if v.tipo_fila_id in tipos_map and not _is_tipo_fila_lab(tipos_map[v.tipo_fila_id])
+                if v.tipo_fila_id in tipos_map and _is_tipo_fila_tfd(tipos_map[v.tipo_fila_id])
             }
         )
     )
@@ -1096,7 +1107,7 @@ def users_to_out(users: list[User], db: Session) -> list[dict]:
         ids_cbos = cbos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         ids_tipos = tipos_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
         raw_filas = filas_raw_por_usuario.get(int(u.id), []) if getattr(u, "id", None) else []
-        ids_fila_tfd = sorted({fid for fid in raw_filas if fid in filas_obj_map and not _is_tipo_fila_lab(filas_obj_map[fid])})
+        ids_fila_tfd = sorted({fid for fid in raw_filas if fid in filas_obj_map and _is_tipo_fila_tfd(filas_obj_map[fid])})
         ids_fila_lab = sorted({fid for fid in raw_filas if fid in filas_obj_map and _is_tipo_fila_lab(filas_obj_map[fid])})
         out_list.append(
             _montar_user_out(

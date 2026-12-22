@@ -93,13 +93,16 @@ export default function PainelMedico() {
     }
     for (const tf of tiposCadastrados) {
       if (!tf.ativo) continue;
+      if ((tf.tipo_fila || "").trim().toUpperCase() === "MARCACAO_DIRETA") continue;
       const nome = (tf.nome || "").trim();
       if (!nome) continue;
       const k = norm(nome);
       const c = contagens.get(k);
       mapa.set(k, {
         value: c?.value || nome,
-        label: c?.label || (tf.codigo ? `${tf.codigo} · ${nome}` : nome),
+        label:
+          c?.label ||
+          (tf.codigo && norm(tf.codigo) !== k ? `${tf.codigo} · ${nome}` : nome),
         keywords: `${tf.codigo || ""} ${nome} ${tf.sinonimos || ""}`.trim(),
       });
     }

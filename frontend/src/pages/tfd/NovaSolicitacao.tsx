@@ -113,6 +113,9 @@ type PacienteComUnidade = Paciente & {
 
 function ehFilaLaboratorio(tf: TipoFila): boolean {
   if ((tf.tipo_fila || "").trim().toUpperCase() === "EXAME_LABORATORIAL") return true;
+  // Espelhos de marcação direta (SECRETARIA, Pré-Natal, CAPS) também não são
+  // tipos de serviço TFD: vivem no fluxo laboratorial.
+  if ((tf.tipo_fila || "").trim().toUpperCase() === "MARCACAO_DIRETA") return true;
   const nomeNorm = normalizarTexto(tf.nome || "").trim().toUpperCase();
   return (
     nomeNorm.startsWith("EX. LAB.") ||

@@ -597,11 +597,21 @@ export default function FilaPsf() {
   const opcoesFiltroFilas = useMemo<ComboOption[]>(() => {
     return [
       { value: "", label: "🩸 Todas as Filas de Sangue / Laboratório", sub: "Sem restrição de fila" },
-      ...filasLab.map((f) => ({
-        value: String(f.id),
-        label: `${f.codigo ? `[${f.codigo}] ` : ""}${f.nome}`,
-        sub: `Fila Oficial (${f.tipo_fila})`,
-      })),
+      ...filasLab.map((f) => {
+        const norm = (s: string) =>
+          s
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/_/g, " ")
+            .trim()
+            .toUpperCase();
+        const cod = (f.codigo || "").trim();
+        return {
+          value: String(f.id),
+          label: cod && norm(cod) !== norm(f.nome || "") ? `[${cod}] ${f.nome}` : f.nome,
+          sub: `Fila Oficial (${f.tipo_fila})`,
+        };
+      }),
     ];
   }, [filasLab]);
 

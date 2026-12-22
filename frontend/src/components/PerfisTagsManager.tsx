@@ -524,7 +524,11 @@ export default function PerfisTagsManager({ onAlterado }: PerfisTagsManagerProps
   );
 
   const tiposFilaTfd = useMemo(
-    () => tiposFila.filter((t) => (t.tipo_fila || "").toUpperCase() !== "EXAME_LABORATORIAL"),
+    () =>
+      tiposFila.filter((t) => {
+        const c = (t.tipo_fila || "").toUpperCase();
+        return c !== "EXAME_LABORATORIAL" && c !== "MARCACAO_DIRETA";
+      }),
     [tiposFila]
   );
   const tiposFilaLab = useMemo(

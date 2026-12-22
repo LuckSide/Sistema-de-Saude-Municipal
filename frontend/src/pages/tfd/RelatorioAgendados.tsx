@@ -353,7 +353,15 @@ export default function RelatorioAgendados() {
   useEffect(() => {
     fetchUnidadesSaude().then((u) => setUnidades(u.filter((x) => x.ativo))).catch(() => {});
     fetchMedicos().then((m) => setMedicos(m.filter((x) => x.ativo))).catch(() => {});
-    tfdTipos().then((t) => setTiposFila(pagData<TipoFila>(t).filter((x) => x.ativo))).catch(() => {});
+    tfdTipos()
+      .then((t) =>
+        setTiposFila(
+          pagData<TipoFila>(t).filter(
+            (x) => x.ativo && (x.tipo_fila || "").toUpperCase() !== "MARCACAO_DIRETA"
+          )
+        )
+      )
+      .catch(() => {});
     tfdCatalogoExames().then((c) => setCatalogoProcs(c || [])).catch(() => {});
   }, []);
 

@@ -10,7 +10,7 @@ from app.main import app
 from app.models.cadastros_saude import Medico, UnidadeSaude
 from app.models.lab_fase6 import FilaPsf, Laboratorio
 from app.models.tfd import ExameFila, Paciente, TipoFila
-from app.models.user import User
+from app.models.user import User, UsuarioTipoFila
 
 
 @pytest.fixture(name="session")
@@ -425,3 +425,51 @@ def test_restricao_fila_lab_listagem_e_bloqueio_403(session: Session):
         assert res_patch_ok.status_code == 200
     finally:
         app.dependency_overrides.clear()
+
+
+def test_marcacao_direta_nao_e_tipo_tfd(session: Session):
+    """Espelhos MARCACAO_DIRETA (SECRETARIA/Pré-Natal) não são filas TFD.
+
+    Eles existem em tfd_tipos_fila apenas como espelho dos tipos de
+    marcação direta do laboratório; a restrição deles é outra tabela.
+    """
+    from app.services.users import (
+        _validar_tipos_fila_ids,
+        ids_tipos_fila_usuario,
+        tipos_fila_tfd_autorizados_usuario,
+    )
+
+    session.add(
+        TipoFila(
+            id=99,
+            codigo="SECRETARIA",
+            nome="SECRETARIA",
+            tipo_fila="MARCACAO_DIRETA",
+            ativo=True,
+        )
+    )
+    restrito = User(
+        id=50,
+        username="op.restrito.md",
+        password_hash="hash",
+        nome="Op Restrito MD",
+        is_superuser=False,
+        is_active=True,
+        must_change_password=False,
+        restringir_tipos_fila_tfd=True,
+    )
+    session.add_all(
+        [
+            restrito,
+            UsuarioTipoFila(usuario_id=50, tipo_fila_id=1),
+            UsuarioTipoFila(usuario_id=50, tipo_fila_id=99),
+        ]
+    )
+    session.commit()
+
+    assert ids_tipos_fila_usuario(session, 50, "tfd") == [1]
+    assert tipos_fila_tfd_autorizados_usuario(session, restrito) == {1}
+
+    with pytest.raises(ValueError):
+        _validar_tipos_fila_ids(session, [99], categoria="tfd")
+    assert _validar_tipos_fila_ids(session, [1], categoria="tfd") == [1]

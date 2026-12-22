@@ -902,7 +902,13 @@ export default function Usuarios() {
   );
 
   const tiposFilaTfd = useMemo(
-    () => tiposFila.filter((t) => (t.tipo_fila || "").toUpperCase() !== "EXAME_LABORATORIAL"),
+    () =>
+      tiposFila.filter((t) => {
+        const c = (t.tipo_fila || "").toUpperCase();
+        // Espelhos de marcação direta (SECRETARIA, Pré-Natal, CAPS) não são
+        // filas TFD: a restrição deles é o card de Marcação Direta abaixo.
+        return c !== "EXAME_LABORATORIAL" && c !== "MARCACAO_DIRETA";
+      }),
     [tiposFila]
   );
   const tiposFilaLab = useMemo(

@@ -992,7 +992,13 @@ export default function FilaExames() {
       const contagem = contagensPorNome.get(k);
       mapa.set(k, {
         value: contagem?.value || nome,
-        label: contagem?.label || (tf.codigo ? `${tf.codigo} · ${nome}` : nome),
+        label:
+          contagem?.label ||
+          (tf.codigo &&
+          removerAcentos(tf.codigo).trim().toUpperCase() !==
+            removerAcentos(nome).trim().toUpperCase()
+            ? `${tf.codigo} · ${nome}`
+            : nome),
         keywords: `${tf.codigo || ""} ${nome} ${tf.sinonimos || ""}`.trim(),
       });
     }
@@ -1034,7 +1040,12 @@ export default function FilaExames() {
     tfdTipos({ ativos: true, limit: 500 })
       .then((r) =>
         setTiposCadastrados(
-          pagData<TipoFila>(r).filter((t) => t.ativo && t.tipo_fila !== "EXAME_LABORATORIAL")
+          pagData<TipoFila>(r).filter(
+            (t) =>
+              t.ativo &&
+              (t.tipo_fila || "").toUpperCase() !== "EXAME_LABORATORIAL" &&
+              (t.tipo_fila || "").toUpperCase() !== "MARCACAO_DIRETA"
+          )
         )
       )
       .catch(() => setTiposCadastrados([]));
