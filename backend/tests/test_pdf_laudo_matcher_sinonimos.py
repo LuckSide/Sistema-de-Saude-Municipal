@@ -230,6 +230,38 @@ def _rodar(descricao: str, texto: str) -> dict:
             "DOSAGEM DE GLICOSE",
             "GLICOSE JEJUM\nResultado: 100 mg/dL\nVALOR DE REFERÊNCIA: 70 - 99 mg/dL",
         ),
+        # --- Títulos dos laudos 148768/148823 (Medlabor) e 148955/148962/149025
+        # (Labcon + Hermes Pardini) ---
+        (
+            "PESQUISA DE ANTICORPOS IGG CONTRA O VIRUS DA RUBEOLA",
+            "RUBEOLA IgG\nRESULTADO.........: 21,2 UI/ml\nVALOR DE REFERÊNCIA:",
+        ),
+        (
+            "PESQUISA DE ANTICORPOS IGM CONTRA O VIRUS DA RUBEOLA",
+            "RUBÉOLA IgM, ANTICORPOS ANTI\nRESULTADO: ÍNDICE 0,13\nVALOR DE REFERÊNCIA:",
+        ),
+        (
+            "PESQUISA DE ANTICORPOS ANTI-HCV",
+            "HCV, ANTI\nMATERIAL: SORO MÉTODO: IMUNOCROMATOGRAFIA\n"
+            "RESULTADO........: NEGATIVO.\nVALOR DE REFERÊNCIA: NEGATIVO.",
+        ),
+        (
+            "DOSAGEM DE PEPTIDEO NATRIURETICO TIPO B (BNP)",
+            "BNP - PEPTÍDEO NATRIURÉTICO TIPO\nData Coleta: 04/12/2026 às 07:16:09\n"
+            "MATERIAL: SORO MÉTODO: ELETROQUIMIOLUMINESCÊNCIA\nRESULTADO: 52 pg/mL",
+        ),
+        (
+            "DOSAGEM DE LACTATO DESIDROGENASE",
+            "LDH - Lactato Desidrogenase\nRESULTADO: 251,30 U/L\nValores Referenciais",
+        ),
+        (
+            "PESQUISA DE ANTICORPOS CONTRA ANTIGENO DE SUPERFICIE DO VIRUS DA HEPATITE B (ANTI-HBS)",
+            "ANTI-HBs\nRESULTADO: 15,0 mUI/mL\nVALOR DE REFERÊNCIA:",
+        ),
+        (
+            "PESQUISA DE ANTICORPOS ANTI-HTLV-1 + HTLV-2 PARA POPULAÇÃO GERAL (EXCETO GESTANTE, PARCEIRO OU PARCERIA)",
+            "HTLV I E II, ANTICORPOS ANTI - PESQ\nRESULTADO: NÃO REAGENTE",
+        ),
     ],
 )
 def test_reconhece_nomenclaturas_reais_dos_laudos(descricao: str, texto: str):
@@ -282,6 +314,46 @@ def test_sorologia_igg_nao_casa_com_pagina_igm():
     resultado = _rodar("PESQUISA DE ANTICORPOS IGG ANTITOXOPLASMA", texto)
 
     assert resultado["exames_faltantes"] == ["PESQUISA DE ANTICORPOS IGG ANTITOXOPLASMA"]
+
+
+def test_rubeola_igg_nao_casa_com_pagina_igm():
+    texto = (
+        "RUBEOLA IgM\nRESULTADO: ÍNDICE........: 0,19\n"
+        "VALOR DE REFERÊNCIA: NEGATIVO : INDICE MENOR QUE 1,20"
+    )
+
+    resultado = _rodar("PESQUISA DE ANTICORPOS IGG CONTRA O VIRUS DA RUBEOLA", texto)
+
+    assert resultado["exames_faltantes"] == [
+        "PESQUISA DE ANTICORPOS IGG CONTRA O VIRUS DA RUBEOLA"
+    ]
+
+
+def test_anti_hbs_nao_casa_com_pagina_hbsag():
+    """HBsAg e anti-HBs são exames distintos; a página HBsAg não supre o anti-HBs."""
+    texto = "HBsAg\nRESULTADO........: NEGATIVO.\nVALOR DE REFERÊNCIA: NEGATIVO."
+
+    resultado = _rodar(
+        "PESQUISA DE ANTICORPOS CONTRA ANTIGENO DE SUPERFICIE DO VIRUS DA HEPATITE B (ANTI-HBS)",
+        texto,
+    )
+
+    assert resultado["exames_faltantes"] == [
+        "PESQUISA DE ANTICORPOS CONTRA ANTIGENO DE SUPERFICIE DO VIRUS DA HEPATITE B (ANTI-HBS)"
+    ]
+    assert "PESQUISA DE ANTICORPOS ANTI-HBS" not in resultado["exames_adicionais"]
+
+
+def test_ldh_fora_do_pedido_e_listado_como_adicional():
+    texto = (
+        "GLICOSE\nRESULTADO: 90 mg/dL\n"
+        "LDH - Lactato Desidrogenase\nRESULTADO: 251,30 U/L"
+    )
+
+    resultado = _rodar("DOSAGEM DE GLICOSE", texto)
+
+    assert resultado["exames_faltantes"] == []
+    assert "DOSAGEM DE LACTATO DESIDROGENASE (LDH)" in resultado["exames_adicionais"]
 
 
 def test_exame_pedido_nao_e_listado_como_adicional():

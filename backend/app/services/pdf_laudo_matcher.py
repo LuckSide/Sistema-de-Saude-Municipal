@@ -749,6 +749,23 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
         ),
         rotulo_adicional="DOSAGEM DE CREATINOFOSFOQUINASE (CPK)",
     ),
+    ConceitoExame(
+        "LDH",
+        ("LACTATO DESIDROGENASE", "LDH"),
+        ("LDH", "LACTATO DESIDROGENASE"),
+        rotulo_adicional="DOSAGEM DE LACTATO DESIDROGENASE (LDH)",
+    ),
+    ConceitoExame(
+        "BNP",
+        ("PEPTIDEO NATRIURETICO", "BNP"),
+        (
+            "BNP - PEPTIDEO NATRIURETICO",
+            "PEPTIDEO NATRIURETICO TIPO B",
+            "PEPTIDEO NATRIURETICO",
+            "BNP",
+        ),
+        rotulo_adicional="DOSAGEM DE PEPTÍDEO NATRIURÉTICO (BNP)",
+    ),
     # ------------------------------------------------------------------
     # Hormônios / vitaminas / minerais
     # ------------------------------------------------------------------
@@ -908,13 +925,31 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ),
     ConceitoExame(
         "HEPATITE_B",
-        ("HEPATITE B", "HBSAG", "ANTI-HBS"),
-        ("HEPATITE B", "HBSAG", "ANTI-HBS"),
+        ("HEPATITE B", "HBSAG"),
+        ("HEPATITE B", "HBSAG"),
+        # Anti-HBs é exame distinto do HBsAg: a descrição anti-HBs não pode
+        # ser satisfeita pela página "HBsAg" do laudo (conceito abaixo).
+        excluir_descricoes=("ANTI-HBS", "ANTI HBS"),
+    ),
+    ConceitoExame(
+        "ANTI_HBS",
+        ("ANTI-HBS", "ANTI HBS"),
+        ("ANTI-HBS", "ANTI HBS"),
+        rotulo_adicional="PESQUISA DE ANTICORPOS ANTI-HBS",
     ),
     ConceitoExame(
         "HEPATITE_C",
         ("HEPATITE C", "ANTI-HCV", "HCV"),
-        ("HEPATITE C", "ANTI-HCV"),
+        # Medlabor intitula a página "HCV, ANTI" (ordem invertida); Hermes
+        # usa "HCV, ANTI" como título e "ANTI-HCV" no resultado.
+        ("HEPATITE C", "ANTI-HCV", "HCV ANTI", "HCV"),
+    ),
+    ConceitoExame(
+        "RUBEOLA",
+        ("RUBEOLA", "ANTIRUBEOLA"),
+        ("RUBEOLA", "ANTIRUBEOLA"),
+        qualificadores=("IGG", "IGM"),
+        rotulo_adicional="SOROLOGIA RUBÉOLA (IGG/IGM)",
     ),
     ConceitoExame(
         "TOXOPLASMOSE",
