@@ -297,43 +297,46 @@ def _tc_vertical(paragrafos: list | None, *, vmerge: str | None,
     return tc
 
 
+def _para_letra(letra: str, *, line: int | None = None, before: int | None = None,
+                ind_left: int = 282, jc: str | None = None, ind_right: int | None = None,
+                ind_hanging: int | None = None):
+    return _para_vertical(
+        [(letra, {"spacing": -10})],
+        jc=jc,
+        before=before,
+        line=line,
+        line_rule=("exact" if line else None),
+        ind_left=ind_left,
+        ind_right=ind_right,
+        ind_hanging=ind_hanging,
+    )
+
+
 def _celulas_verticais_bloco1(numero: int) -> list:
-    """Coluna VIAGEM do bloco 1: segmentos [2-3], [4-5] e [6], como no modelo."""
+    """Coluna '1ª VIAGEM' do bloco 1: letras empilhadas nos segmentos do modelo.
+
+    Leitura de cima para baixo: 1ª / V / I (segmento A), A / G (segmento B),
+    E / M (segmento C).
+    """
     digito = str(numero)
     seg_a = [
         _para_vertical(
-            [("V", {"spacing": -10}), (" ", {"spacing": 40}), ("I", {"spacing": -10})],
-            jc="right", before=101, line=160, line_rule="atLeast",
-            ind_left=316, ind_right=68, ind_hanging=24,
-        ),
-        _para_vertical(
             [
                 (digito, {"size": 17, "position": 1}),
-                (" ", {"size": 17, "spacing": 44, "position": 1}),
-                ("A", {"spacing": -10}),
+                ("\u00aa", {"size": 17, "position": -3}),
             ],
-            line=172, line_rule="exact", ind_left=102,
+            before=60, line=172, line_rule="exact", ind_left=102,
         ),
+        _para_letra("V", line=160, ind_left=316, ind_right=68, ind_hanging=24, jc="right"),
+        _para_letra("I", line=160, ind_left=316, ind_right=68, ind_hanging=24, jc="right"),
     ]
     seg_b = [
-        _para_vertical(
-            [
-                ("\u00aa", {"size": 17, "position": -3}),
-                (" ", {"size": 17, "spacing": 53, "position": -3}),
-                ("G", {"spacing": -10}),
-            ],
-            line=178, line_rule="exact", ind_left=119,
-        ),
-        _para_vertical(
-            [("E", {"spacing": -10})],
-            line=107, line_rule="exact", ind_left=292,
-        ),
+        _para_letra("A", line=178, ind_left=119),
+        _para_letra("G", line=107, ind_left=292),
     ]
     seg_c = [
-        _para_vertical(
-            [("M", {"spacing": -10})],
-            before=27, ind_left=282,
-        ),
+        _para_letra("E", before=27, ind_left=282),
+        _para_letra("M", ind_left=282),
     ]
     return [
         _tc_vertical(seg_a, vmerge="restart", top_single=True, bottom_single=False),
@@ -345,28 +348,25 @@ def _celulas_verticais_bloco1(numero: int) -> list:
 
 
 def _celulas_verticais_bloco_curto(numero: int) -> list:
-    """Coluna VIAGEM dos blocos 2/3: segmentos [1-2] e [3-4], como no modelo."""
+    """Coluna '2ª/3ª VIAGEM': número e V/I no segmento de cima; A/G/E/M abaixo."""
     digito = str(numero)
     seg_a = [
         _para_vertical(
-            [("V", {"spacing": -10}), (" ", {"spacing": 40}), ("I", {"spacing": -10})],
-            jc="right", before=68, line=160, line_rule="atLeast",
-            ind_left=316, ind_right=68, ind_hanging=24,
-        ),
-        _para_vertical(
             [
                 (digito, {"size": 17, "position": 1}),
-                (" ", {"size": 17, "spacing": 44, "position": 1}),
-                ("A", {"spacing": -10}),
+                ("\u00aa", {"size": 17, "position": -3}),
             ],
-            line=156, line_rule="exact", ind_left=102,
+            before=40, line=156, line_rule="exact", ind_left=102,
         ),
+        _para_letra("V", line=160, ind_left=316, ind_right=68, ind_hanging=24, jc="right"),
+        _para_letra("I", line=160, ind_left=316, ind_right=68, ind_hanging=24, jc="right"),
     ]
     seg_b = [
         _para_vertical(
             [
-                ("\u00aa ", {"size": 17, "position": -3}),
-                ("G", {"size": 12}),
+                ("A", {"spacing": -10}),
+                (" ", {"spacing": 40}),
+                ("G", {"spacing": -10}),
                 (" ", {"spacing": 40}),
                 ("E", {"spacing": -10}),
                 (" ", {"spacing": 40}),

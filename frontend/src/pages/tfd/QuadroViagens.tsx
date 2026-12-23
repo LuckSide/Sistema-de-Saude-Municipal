@@ -3683,9 +3683,9 @@ export default function QuadroViagens() {
                           >
                             {/* Escrita vertical como no modelo oficial: uma letra por linha */}
                             <span className="flex flex-col items-center text-[8px] font-bold leading-[1.15]">
+                              <span className="text-[10px] leading-tight">{v.indice}ª</span>
                               <span>V</span>
                               <span>I</span>
-                              <span className="text-[10px] leading-tight">{v.indice}ª</span>
                               <span>A</span>
                               <span>G</span>
                               <span>E</span>

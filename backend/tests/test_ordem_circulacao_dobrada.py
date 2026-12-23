@@ -90,9 +90,11 @@ def test_gerar_ordem_tres_blocos_e_passageiros_agrupados():
     xml = _texto_docx(blob)
     assert "PREFEITURA MUNICIPAL DE CIDADE TESTE" in xml.upper()
     assert "ESTADO DE MINAS GERAIS" in xml.upper()
-    # Blocos verticais do modelo: letras empilhadas em parágrafos separados
+    # Coluna vertical: leitura "1ª VIAGEM", "2ª VIAGEM", "3ª VIAGEM" de cima para baixo
     assert xml.count(">V</w:t>") == 3 and xml.count(">I</w:t>") == 3
     assert ">1</w:t>" in xml and ">2</w:t>" in xml and ">3</w:t>" in xml
+    ordem = [xml.index(">1</w:t>"), xml.index(">V</w:t>"), xml.index(">I</w:t>"), xml.index(">A</w:t>")]
+    assert ordem == sorted(ordem)
     assert "PASSOS" in xml and "ALFENAS" in xml and "VARGINHA" in xml
     assert "CIDADEXYZ" not in xml
 
