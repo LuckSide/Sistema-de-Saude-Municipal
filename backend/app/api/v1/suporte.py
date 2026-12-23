@@ -78,6 +78,23 @@ def criar_ticket(
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
+
+    # Acende o sino dos administradores com o novo chamado.
+    try:
+        from app.services.notificacoes_service import notificar_ticket_aberto
+
+        notificar_ticket_aberto(
+            db,
+            ticket_id=ticket.id or 0,
+            usuario_nome=ticket.usuario_nome,
+            tipo_ticket=ticket.tipo,
+            descricao=ticket.descricao,
+            pagina_url=ticket.pagina_url,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+
     return ticket
 
 
@@ -157,4 +174,25 @@ def atualizar_status_ticket(
     db.add(ticket)
     db.commit()
     db.refresh(ticket)
+
+    # Leva a resposta/andamento para o sino de quem abriu o chamado.
+    # Só notifica quando há resposta escrita ou quando o chamado é concluído,
+    # para não encher o sino a cada simples mudança de status.
+    resposta_escrita = bool((data.resposta_admin or "").strip())
+    if resposta_escrita or ticket.status == "resolvido":
+        try:
+            from app.services.notificacoes_service import notificar_ticket_resposta
+
+            notificar_ticket_resposta(
+                db,
+                ticket_id=ticket.id or 0,
+                usuario_id=ticket.usuario_id,
+                status=ticket.status,
+                resposta=(ticket.resposta_admin or ""),
+                admin_nome=admin.nome or admin.username,
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+
     return ticket

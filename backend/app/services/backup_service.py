@@ -107,6 +107,7 @@ from app.models.producao_ambulatorial import (
 )
 from app.models.settings import SystemSettings
 from app.models.suporte import TicketSuporte
+from app.models.notificacoes import Notificacao
 from app.models.tfd import (
     Destino,
     Especialidade,
@@ -242,6 +243,7 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     ProducaoGrupo,
     ProducaoGrupoPaciente,
     TicketSuporte,
+    Notificacao,
     LabFeriadoBloqueio,
     LabContrato,
     LabContratoPrecoCustomizado,

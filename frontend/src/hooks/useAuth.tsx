@@ -78,6 +78,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    // O aviso de notificações deve reaparecer no próximo login deste usuário.
+    try {
+      for (const chave of Object.keys(sessionStorage)) {
+        if (chave.startsWith("guape:notif:aviso:")) sessionStorage.removeItem(chave);
+      }
+    } catch {
+      /* armazenamento indisponível */
+    }
     definirTokenMemoria(null);
     setUser(null);
     window.location.href = "/login";

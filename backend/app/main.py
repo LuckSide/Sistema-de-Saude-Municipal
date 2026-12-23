@@ -29,6 +29,7 @@ from app.api.v1.tfd import router as tfd_router
 from app.api.v1.update import router as update_router
 from app.api.v1.users import router as users_router
 from app.api.v1.suporte import router as suporte_router
+from app.api.v1.notificacoes import router as notificacoes_router
 from app.api.v1.whatsapp import router as whatsapp_router
 from app.core.config import settings
 from app.core.audit import AuditMiddleware
@@ -180,6 +181,7 @@ app.include_router(settings_router, prefix="/api", tags=["settings"])
 app.include_router(update_router, prefix="/api/update", tags=["update"])
 app.include_router(backup_router, prefix="/api/backup", tags=["backup"])
 app.include_router(suporte_router, prefix="/api/suporte", tags=["suporte"])
+app.include_router(notificacoes_router, prefix="/api", tags=["notificacoes"])
 app.include_router(whatsapp_router, prefix="/api", tags=["whatsapp"])
 app.include_router(gerenciamento_dados_router, prefix="/api/v1/gerenciamento-dados", tags=["gerenciamento_dados"])
 app.include_router(gerenciamento_dados_router, prefix="/api/gerenciamento-dados", tags=["gerenciamento_dados"])

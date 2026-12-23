@@ -783,6 +783,7 @@ def _init_db_impl() -> None:
         FarmaciaLinkPublico,
     )
     from app.models.suporte import TicketSuporte  # noqa: F401
+    from app.models.notificacoes import Notificacao  # noqa: F401
     from app.models.producao_ambulatorial import (  # noqa: F401
         ProducaoAmbulatorial,
         ProducaoGrupo,
@@ -811,6 +812,8 @@ def _init_db_impl() -> None:
                 ProducaoGrupo.__table__.create(conn, checkfirst=True)
             if "producao_grupo_pacientes" not in insp.get_table_names():
                 ProducaoGrupoPaciente.__table__.create(conn, checkfirst=True)
+            if "notificacoes" not in insp.get_table_names():
+                Notificacao.__table__.create(conn, checkfirst=True)
         except Exception:
             pass
 

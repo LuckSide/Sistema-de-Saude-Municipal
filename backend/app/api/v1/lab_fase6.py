@@ -3787,6 +3787,29 @@ def responder_ajuste(
         user_nome=user.nome or user.username,
         itens_finais=data.itens_finais,
     )
+
+    # Avisa o laboratório no sino do sistema (não bloqueia a análise).
+    try:
+        from app.services.notificacoes_service import notificar_ajuste_pedido
+
+        mestre = db.get(SolicitacaoMestre, ajuste.solicitacao_id)
+        paciente = db.get(Paciente, mestre.paciente_id) if mestre else None
+        lab = db.get(Laboratorio, ajuste.laboratorio_id) if ajuste.laboratorio_id else None
+        notificar_ajuste_pedido(
+            db,
+            solicitacao_id=ajuste.solicitacao_id,
+            laboratorio_id=ajuste.laboratorio_id,
+            paciente_nome=paciente.nome if paciente else "",
+            laboratorio_nome=lab.nome if lab else "",
+            aprovado=data.aprovado,
+            resposta=data.resposta or "",
+            analista=user.nome or user.username,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        _log.warning("Falha ao notificar o laboratório sobre o ajuste %s", aid, exc_info=True)
+
     return _pedido_ajuste_out(db, ajuste)
 
 
@@ -4608,6 +4631,43 @@ def reconferir_laudo_armazenado(
             vincular_laudo_prontuario(db, m, paciente, arq, usuario_nome)
             db.refresh(m)
             finalizado = True
+            # O laboratório também acompanha a liberação automática no sino.
+            try:
+                from app.services.notificacoes_service import notificar_decisao_laudo
+
+                lab = db.get(Laboratorio, m.laboratorio_id) if m.laboratorio_id else None
+                procs = {
+                    p.id: p
+                    for p in db.exec(
+                        select(SigtapProcedimento).where(
+                            SigtapProcedimento.id.in_(
+                                [it.sigtap_id for it in itens if it.sigtap_id]
+                            )
+                        )
+                    ).all()
+                } if itens else {}
+                notificar_decisao_laudo(
+                    db,
+                    solicitacao_id=m.id or mid,
+                    laboratorio_id=m.laboratorio_id,
+                    paciente_nome=paciente.nome if paciente else "",
+                    paciente_cpf=(getattr(paciente, "cpf", "") or "") if paciente else "",
+                    laboratorio_nome=(lab.nome if lab else m.laboratorio_nome_snapshot or ""),
+                    acao="aprovar",
+                    parecer=(
+                        "Conferência automática: o PDF enviado contém todos os exames do "
+                        "pedido e o paciente foi identificado. Liberação sem pendências."
+                    ),
+                    auditor=usuario_nome,
+                    exames=[procs[it.sigtap_id].descricao for it in itens if it.sigtap_id in procs],
+                    data_agendada=m.data_agendada.isoformat() if m.data_agendada else "",
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                _log.warning(
+                    "Falha ao notificar liberação automática do laudo %s", mid, exc_info=True
+                )
 
     return {
         "ok": True,
@@ -4706,6 +4766,47 @@ def decidir_auditoria_laudo(
     paciente = db.get(Paciente, m.paciente_id)
     usuario_nome = getattr(user, "nome", "") or getattr(user, "username", "") or "Auditor da Secretaria"
 
+    # Notificação ao laboratório sobre a decisão (sino do sistema). Falha aqui
+    # nunca pode impedir a decisão em si.
+    def _notificar(acao: str, parecer: str) -> None:
+        try:
+            from app.models.lab_exames import SigtapProcedimento
+            from app.services.notificacoes_service import notificar_decisao_laudo
+
+            lab = db.get(Laboratorio, m.laboratorio_id) if m.laboratorio_id else None
+            itens = db.exec(
+                select(ItemSolic).where(ItemSolic.solicitacao_id == m.id)
+            ).all()
+            procs = {
+                p.id: p
+                for p in (
+                    db.exec(
+                        select(SigtapProcedimento).where(
+                            SigtapProcedimento.id.in_([i.sigtap_id for i in itens if i.sigtap_id])
+                        )
+                    ).all()
+                    if itens
+                    else []
+                )
+            }
+            notificar_decisao_laudo(
+                db,
+                solicitacao_id=m.id or mid,
+                laboratorio_id=m.laboratorio_id,
+                paciente_nome=paciente.nome if paciente else "",
+                paciente_cpf=(getattr(paciente, "cpf", "") or "") if paciente else "",
+                laboratorio_nome=(lab.nome if lab else m.laboratorio_nome_snapshot or ""),
+                acao=acao,
+                parecer=parecer,
+                auditor=usuario_nome,
+                exames=[procs[i.sigtap_id].descricao for i in itens if i.sigtap_id in procs],
+                data_agendada=m.data_agendada.isoformat() if m.data_agendada else "",
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            _log.warning("Falha ao notificar o laboratório sobre o laudo %s", mid, exc_info=True)
+
     if dados.acao == "aprovar":
         if not arq:
             raise HTTPException(400, "Arquivo de laudo não localizado para homologação.")
@@ -4731,6 +4832,7 @@ def decidir_auditoria_laudo(
         m.status_auditoria = "aprovado_secretaria"
         db.add(m)
         db.commit()
+        _notificar("aprovar", dados.parecer.strip())
         return {
             "ok": True,
             "novo_status": "realizado",
@@ -4757,6 +4859,7 @@ def decidir_auditoria_laudo(
             db.add(just)
         db.add(m)
         db.commit()
+        _notificar(dados.acao, parecer)
         mensagem = (
             "Reenvio de laudo solicitado ao laboratório. O pedido retornou para a fila de coleta e o laboratório poderá anexar um novo PDF."
             if dados.acao == "solicitar_reenvio"

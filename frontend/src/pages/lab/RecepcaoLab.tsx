@@ -78,6 +78,15 @@ export default function RecepcaoLab() {
   const [dataFiltro, setDataFiltro] = useState<string>(qInicial ? "" : hojeISO());
   const [termoBusca, setTermoBusca] = useState(qInicial);
 
+  // Links de notificação abrem o pedido por ?q=<número>: se a tela já estiver
+  // montada (ex.: clique em outra notificação), sincroniza a busca.
+  const qParam = (searchParams.get("q") || "").trim();
+  useEffect(() => {
+    if (!qParam) return;
+    setTermoBusca(qParam);
+    setDataFiltro("");
+  }, [qParam]);
+
   // Carrega lista de laboratórios caso seja administrador
   useEffect(() => {
     if (isMasterAdmin) {

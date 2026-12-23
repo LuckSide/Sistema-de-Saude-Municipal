@@ -3,6 +3,7 @@ import { lazyWithRetry } from "./utils/lazyWithRetry";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import type { ReactElement } from "react";
 import { AuthProvider, useAuth } from "./hooks/useAuth";
+import { NotificacoesProvider } from "./hooks/useNotificacoes";
 import { UndoToastProvider } from "./components/UndoToast";
 import { ConfirmDialogProvider } from "./components/ConfirmDialog";
 import { useCidadeDinamica } from "./hooks/useCidade";
@@ -226,8 +227,9 @@ function LabRoutes() {
 export default function App() {
   return (
     <AuthProvider>
-      <UndoToastProvider>
-        <ConfirmDialogProvider>
+      <NotificacoesProvider>
+        <UndoToastProvider>
+          <ConfirmDialogProvider>
           <AplicaCidade />
           <BrowserRouter>
             <Suspense fallback={<PageLoader />}>
@@ -318,7 +320,8 @@ export default function App() {
           </Suspense>
         </BrowserRouter>
         </ConfirmDialogProvider>
-      </UndoToastProvider>
+        </UndoToastProvider>
+      </NotificacoesProvider>
     </AuthProvider>
   );
 }

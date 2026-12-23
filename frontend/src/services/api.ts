@@ -6783,6 +6783,87 @@ export const atualizarStatusTicket = (
 ): Promise<TicketSuporte> =>
   api.patch<TicketSuporte>(`/api/suporte/tickets/${ticketId}/status`, payload).then((r) => r.data);
 
+// ==================== NOTIFICAÇÕES (SINO) ====================
+
+export interface NotificacaoSistema {
+  id: number;
+  tipo: string;
+  titulo: string;
+  mensagem: string;
+  dados: Record<string, unknown>;
+  link: string;
+  remetente_nome: string;
+  lida: boolean;
+  criado_em: string;
+  lida_em?: string | null;
+  arquivada_em?: string | null;
+}
+
+export interface NotificacoesResumo {
+  nao_lidas: number;
+  caixa: number;
+  historico: number;
+}
+
+export interface NotificacaoDestinatario {
+  id: number;
+  nome: string;
+  username: string;
+  laboratorio_id?: number | null;
+  laboratorio_nome: string;
+  is_superuser: boolean;
+  is_active: boolean;
+}
+
+export interface NotificacaoLaboratorioDestino {
+  id: number;
+  nome: string;
+  total_usuarios: number;
+}
+
+export interface NotificacaoDestinatarios {
+  usuarios: NotificacaoDestinatario[];
+  laboratorios: NotificacaoLaboratorioDestino[];
+}
+
+export interface EnviarNotificacaoInput {
+  titulo: string;
+  mensagem: string;
+  todos?: boolean;
+  usuarios_ids?: number[];
+  grupos?: string[];
+  laboratorios_ids?: number[];
+}
+
+export const listarNotificacoes = (
+  aba: "caixa" | "historico",
+  limit = 100
+): Promise<NotificacaoSistema[]> =>
+  api.get<NotificacaoSistema[]>("/api/notificacoes", { params: { aba, limit } }).then((r) => r.data);
+
+export const resumoNotificacoes = (): Promise<NotificacoesResumo> =>
+  api.get<NotificacoesResumo>("/api/notificacoes/resumo").then((r) => r.data);
+
+export const marcarNotificacaoLida = (id: number): Promise<NotificacaoSistema> =>
+  api.post<NotificacaoSistema>(`/api/notificacoes/${id}/lida`).then((r) => r.data);
+
+export const marcarTodasNotificacoesLidas = (): Promise<NotificacoesResumo> =>
+  api.post<NotificacoesResumo>("/api/notificacoes/marcar-todas-lidas").then((r) => r.data);
+
+export const limparNotificacoes = (): Promise<NotificacoesResumo> =>
+  api.post<NotificacoesResumo>("/api/notificacoes/limpar").then((r) => r.data);
+
+export const limparHistoricoNotificacoes = (): Promise<NotificacoesResumo> =>
+  api.post<NotificacoesResumo>("/api/notificacoes/historico/limpar").then((r) => r.data);
+
+export const listarDestinatariosNotificacao = (): Promise<NotificacaoDestinatarios> =>
+  api.get<NotificacaoDestinatarios>("/api/notificacoes/destinatarios").then((r) => r.data);
+
+export const enviarNotificacao = (
+  payload: EnviarNotificacaoInput
+): Promise<{ ok: boolean; total: number; mensagem: string }> =>
+  api.post("/api/notificacoes/enviar", payload).then((r) => r.data);
+
 // ==================== FATURAMENTO BPA (SIA/SUS) UNIFICADO ====================
 
 export interface BpaItemResumo {

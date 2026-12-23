@@ -4,6 +4,8 @@ import { Cross, Menu, X } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
 import Sidebar, { SidebarConteudo } from "./Sidebar";
 import BotaoAjudaFlutuante from "./BotaoAjudaFlutuante";
+import AvisoNotificacoes from "./notificacoes/AvisoNotificacoes";
+import PainelNotificacoes from "./notificacoes/PainelNotificacoes";
 
 export function Protected({ children }: { children: ReactNode }) {
   const { user, loading, precisaTrocarSenha } = useAuth();
@@ -96,6 +98,8 @@ export function Shell({ children, estreito }: { children?: ReactNode; estreito?:
         </main>
       </div>
       <BotaoAjudaFlutuante />
+      <AvisoNotificacoes />
+      <PainelNotificacoes />
     </div>
   );
 }

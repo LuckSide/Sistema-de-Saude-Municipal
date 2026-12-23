@@ -54,6 +54,7 @@ import { useAuth } from "../hooks/useAuth";
 import { useCidadeDinamica, nomeCidade } from "../hooks/useCidade";
 import { cn } from "./ui/primitives";
 import TrocarSenhaModal from "./TrocarSenhaModal";
+import SinoNotificacoes from "./notificacoes/SinoNotificacoes";
 
 interface SubItem {
   to: string;
@@ -502,6 +503,7 @@ export function SidebarConteudo({
             >
               {(user?.nome || user?.username || "?").slice(0, 1).toUpperCase()}
             </div>
+            <SinoNotificacoes compacto />
             <button
               onClick={logout}
               title="Sair do sistema"
@@ -527,7 +529,8 @@ export function SidebarConteudo({
                 </p>
               </div>
             </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <div className="mt-2.5 grid grid-cols-[36px_1fr_1fr] gap-2">
+              <SinoNotificacoes />
               <button
                 onClick={() => setSenhaAberta(true)}
                 className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-teal px-2 py-1.5 text-xs font-bold text-sus-950 transition hover:brightness-110"
