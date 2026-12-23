@@ -1267,6 +1267,7 @@ def perfil_paciente(
                 motivo_cancelamento=e.motivo_remocao or "",
                 cancelado_em=e.removido_em,
                 cancelado_por=e.removido_por or "",
+                link_destino=f"/fila-exames?registro={e.id}&q={e.id}",
             )
         )
 
@@ -1320,13 +1321,14 @@ def perfil_paciente(
                     total_fila_geral=None,
                     status=st_unificado,
                     status_rotulo="Na Fila" if st_unificado == "aguardando" else ("Agendado" if st_unificado == "agendado" else st_unificado.capitalize()),
-                    data_agendada=None,
-                    hora_agendada="",
+                    data_agendada=fp.data_agendada,
+                    hora_agendada=fp.hora_agendada or "",
                     medico_nome=fp.medico_solicitante or "",
                     unidade_nome=fp.unidade_psf or "Laboratório Municipal",
-                    resultado="",
-                    realizado_em=None,
+                    resultado="Realizado" if st == "realizado" else "",
+                    realizado_em=fp.data_agendada if st in ("realizado", "coletado") else None,
                     motivo_cancelamento=(fp.motivo_cancelamento or fp.observacoes or "") if st == "cancelado" else "",
+                    link_destino=f"/lab/fila?q={fp.id}",
                 )
             )
     except Exception:
@@ -1341,7 +1343,7 @@ def perfil_paciente(
             db.exec(
                 select(SolicitacaoMestre)
                 .where(SolicitacaoMestre.paciente_id.in_(ids_relacionados))
-                .order_by(SolicitacaoMestre.created_at.desc(), SolicitacaoMestre.id.desc())
+                .order_by(SolicitacaoMestre.data_agendada.desc(), SolicitacaoMestre.id.desc())
             ).all()
         )
         mestre_ids = [sm.id for sm in mestres if sm.id is not None]
@@ -1376,15 +1378,29 @@ def perfil_paciente(
             if len(nomes) > 5:
                 desc_mestres += f" (+{len(nomes) - 5} exames)"
 
-            dt_pedido_sm = sm.created_at.date() if getattr(sm, "created_at", None) else sm.data_agendada
-            realizado_d = sm.data_agendada if st == "realizado" else None
+            dt_pedido_sm = sm.data_agendada
+            realizado_d = None
+            if st == "realizado":
+                realizado_d = (
+                    sm.resultado_em.date()
+                    if getattr(sm, "resultado_em", None)
+                    else (sm.coletado_em.date() if getattr(sm, "coletado_em", None) else sm.data_agendada)
+                )
+            rotulo_st = {
+                "realizado": "Realizado",
+                "recepcionado": "Recepcionado",
+                "coletado": "Coletado",
+                "em_revisao_secretaria": "Em Auditoria",
+                "cancelado": "Cancelado",
+            }.get(st, "Agendado")
+            tem_laudo = bool(getattr(sm, "laudo_arquivo_id", None))
             demanda.append(
                 DemandaItemOut(
                     id=sm.id or 0,
                     exame=desc_mestres[:120],
                     especialidade="Análises Clínicas / Laboratório",
                     nome_especialidade="Laboratório Municipal",
-                    tipo_fila="EXAMES DE LABORATÓRIO",
+                    tipo_fila="EXAMES DE SANGUE (LABORATÓRIO)",
                     prioridade="rotina",
                     classificacao_risco=_risco_rotulo("rotina"),
                     data_pedido=dt_pedido_sm,
@@ -1394,14 +1410,16 @@ def perfil_paciente(
                     posicao_fila_geral=None,
                     total_fila_geral=None,
                     status=st_unificado,
-                    status_rotulo="Realizado" if st == "realizado" else ("Em Auditoria" if st == "em_revisao_secretaria" else ("Coletado" if st == "coletado" else "Agendado")),
+                    status_rotulo=rotulo_st,
                     data_agendada=sm.data_agendada,
                     hora_agendada=sm.hora_agendada or "",
                     medico_nome=sm.medico_solicitante or "",
                     unidade_nome=getattr(sm, "laboratorio_nome_snapshot", "") or sm.unidade_psf or "Laboratório",
-                    resultado="Laudo Validado (PDF Oficial Anexo)" if (st == "realizado" or sm.laudo_arquivo_id) else "",
+                    resultado="Laudo Oficial (PDF)" if tem_laudo else ("Realizado" if st == "realizado" else ""),
+                    tem_laudo=tem_laudo,
                     realizado_em=realizado_d,
                     motivo_cancelamento=(sm.observacao_laboratorio or "") if st == "cancelado" else "",
+                    link_destino=f"/lab/recepcao?q={sm.id}",
                 )
             )
     except Exception:
@@ -7580,7 +7598,7 @@ def gerar_dados_comprovante_tfd(db: Session, exame: ExameFila) -> dict:
         "preparo_instrucoes": prep_itens,
         "orientacoes_gerais": orient_gerais,
         "emitido_em": datetime.utcnow().strftime("%d/%m/%Y %H:%M"),
-        "agendado_por": getattr(exame, "recepcionado_por", "") or "Regulação Municipal",
+        "agendado_por": getattr(exame, "criado_por", "") or getattr(exame, "recepcionado_por", "") or "Regulação Municipal",
         "qr_code_url": qr_url,
     }
 

@@ -99,7 +99,7 @@ const MODULOS_NAV: ModuloNav[] = [
       { to: "/tfd/solicitacoes/nova", label: "Nova Solicitação", icon: PlusCircle, tela: "tfd_fila_lancamento", ou: ["tfd_exames"] },
       { to: "/fila-exames", label: "Fila de Espera", icon: ListOrdered, tela: "tfd_exames" },
       { to: "/tfd/agendamentos", label: "Agenda e Recepção", icon: CalendarDays, tela: "tfd_agenda" },
-      { to: "/tfd/relatorio-agendados", label: "Relatório de Agendados", icon: BarChart3, tela: "tfd_relatorio_agendados" },
+      { to: "/tfd/relatorio-agendados", label: "Relatório de Solicitações", icon: BarChart3, tela: "tfd_relatorio_agendados" },
       { to: "/painel-medico", label: "Regulação Médica", icon: Stethoscope, tela: "tfd_medico" },
     ],
   },

@@ -2600,7 +2600,7 @@ def agendar_fila_lote(
         data_agendada=data.data_agendada,
         hora_agendada=data.hora_agendada,
         sigtap_ids=data.sigtap_ids,
-        agendado_por=user.username,
+        agendado_por=(user.nome or user.username or "")[:120],
         instrucoes_transporte=data.instrucoes_transporte,
     )
     if data.enviar_whatsapp:
@@ -3186,7 +3186,7 @@ def criar_mestre(
         laboratorio_id=data.laboratorio_id,
         sigtap_ids=None,
         origem_fila_id=data.origem_fila_id,
-        agendado_por=user.username,
+        agendado_por=(user.nome or user.username or "")[:120],
         itens=totais,
         medico_id=mid_mestre_eff,
         medico_solicitante=mnome_mestre_eff or data.medico_solicitante,

@@ -132,10 +132,10 @@ export default function PerfilPaciente({
 
   const historico = useMemo(() => perfil?.historico ?? [], [perfil]);
 
-  const abrirExame = (id: number, tipoFila?: string) => {
-    const url = tipoFila && (tipoFila.includes("PSF") || tipoFila.includes("SANGUE"))
+  const abrirExame = (id: number, tipoFila?: string, link?: string) => {
+    const url = (link || "").trim() || (tipoFila && (tipoFila.includes("PSF") || tipoFila.includes("SANGUE"))
       ? `/lab/fila?q=${id}`
-      : `/fila-exames?registro=${id}&q=${id}`;
+      : `/fila-exames?registro=${id}&q=${id}`);
     window.open(url, "_blank", "noopener,noreferrer");
   };
 
@@ -587,7 +587,7 @@ export default function PerfilPaciente({
                               {ordenados.map((d) => (
                                 <tr
                                   key={d.id}
-                                  onClick={() => abrirExame(d.id, d.tipo_fila)}
+                                  onClick={() => abrirExame(d.id, d.tipo_fila, d.link_destino)}
                                   className="group cursor-pointer border-b border-sus-900/5 transition-colors last:border-0 hover:bg-teal/10"
                                   title="Clique para abrir e gerenciar na Fila de Exames"
                                 >
@@ -640,7 +640,7 @@ export default function PerfilPaciente({
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        abrirExame(d.id, d.tipo_fila);
+                                        abrirExame(d.id, d.tipo_fila, d.link_destino);
                                       }}
                                       className="inline-flex items-center gap-1 rounded-lg border border-sus-900/15 bg-white px-2 py-1 text-[11px] font-bold text-sus-900 shadow-2xs transition-colors hover:bg-sus-900 hover:text-white"
                                       title="Abrir solicitação na fila"
@@ -693,7 +693,7 @@ export default function PerfilPaciente({
                             {itens.map((d) => (
                               <tr
                                 key={d.id}
-                                onClick={() => abrirExame(d.id, d.tipo_fila)}
+                                onClick={() => abrirExame(d.id, d.tipo_fila, d.link_destino)}
                                 className="group cursor-pointer border-b border-sus-900/5 transition-colors last:border-0 hover:bg-teal/10"
                                 title="Clique para visualizar e gerenciar esta solicitação na Fila de Exames"
                               >
@@ -732,7 +732,7 @@ export default function PerfilPaciente({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      abrirExame(d.id, d.tipo_fila);
+                                      abrirExame(d.id, d.tipo_fila, d.link_destino);
                                     }}
                                     className="inline-flex items-center gap-1.5 rounded-lg border border-sus-900/15 bg-white px-2.5 py-1 text-[11px] font-bold text-sus-900 shadow-2xs transition-colors hover:bg-sus-900 hover:text-white"
                                     title="Abrir solicitação na fila"
@@ -822,7 +822,7 @@ export default function PerfilPaciente({
                               <div className="flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => abrirExame(d.id, d.tipo_fila)}
+                                  onClick={() => abrirExame(d.id, d.tipo_fila, d.link_destino)}
                                   className="inline-flex items-center gap-1 rounded-lg border border-sus-900/15 bg-white px-2 py-1 text-[11px] font-bold text-sus-900 hover:bg-sus-900 hover:text-white"
                                   title="Abrir os dados do pedido"
                                 >
@@ -902,7 +902,7 @@ export default function PerfilPaciente({
                           return (
                             <tr
                               key={d.id}
-                              onClick={() => abrirExame(d.id, d.tipo_fila)}
+                              onClick={() => abrirExame(d.id, d.tipo_fila, d.link_destino)}
                               className="group cursor-pointer border-b border-sus-900/5 transition-colors last:border-0 hover:bg-emerald-50/50"
                               title="Clique para abrir detalhes do registro"
                             >
@@ -949,12 +949,12 @@ export default function PerfilPaciente({
                               </td>
                               <td className="px-3 py-2.5 text-ink/70">
                                 <div className="flex flex-col gap-1 items-start">
-                                  {d.resultado && (
+                                  {d.resultado && d.resultado !== "Realizado" && (
                                     <span className="font-medium text-emerald-900 bg-emerald-50 px-1.5 py-0.5 rounded text-[11px]">
                                       {d.resultado}
                                     </span>
                                   )}
-                                  {((d.status || "").toLowerCase() === "realizado" || d.resultado) ? (
+                                  {d.tem_laudo ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -977,7 +977,7 @@ export default function PerfilPaciente({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    abrirExame(d.id, d.tipo_fila);
+                                    abrirExame(d.id, d.tipo_fila, d.link_destino);
                                   }}
                                   className="inline-flex items-center gap-1 rounded-lg border border-sus-900/15 bg-white px-2 py-1 text-[11px] font-bold text-sus-900 shadow-2xs transition-colors hover:bg-sus-900 hover:text-white"
                                   title="Ver detalhes da solicitação"

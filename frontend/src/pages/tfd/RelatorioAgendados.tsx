@@ -206,6 +206,8 @@ export default function RelatorioAgendados() {
 
   async function imprimirRelatorio() {
     // Imprime TODOS os registros dos filtros (não só a página atual de 100).
+    setErro("");
+    setItensPrint(null);
     try {
       const res = await tfdRelatorioAgendados({
         data_de: dataDe || undefined,
@@ -222,14 +224,17 @@ export default function RelatorioAgendados() {
         limit: 10000,
       });
       setItensPrint(res.itens);
+      setTotal(res.total);
+      setMetricas(res.metricas);
     } catch {
-      setItensPrint(null);
+      setErro("Falha ao carregar todos os registros para impressão. Tente novamente.");
+      return;
     }
     window.setTimeout(() => {
       const ok = printDocumentIsolated(printRef.current, {
       title: `Relatorio_Solicitacoes_TFD_${dataDe || "geral"}_${dataAte || "geral"}`,
       extraCss: `
-        @page { size: A4 portrait; margin: 10mm; }
+        @page { size: A4 landscape; margin: 7mm 8mm; }
         #relatorio-tfd-print { display: block !important; width: 100% !important; }
         #relatorio-tfd-print table { table-layout: fixed !important; width: 100% !important; }
         #relatorio-tfd-print th, #relatorio-tfd-print td {
@@ -241,7 +246,7 @@ export default function RelatorioAgendados() {
       `,
       });
       if (!ok) window.print();
-    }, 80);
+    }, 120);
   }
 
   // Filtros de período (padrão: mês corrente)
@@ -343,6 +348,8 @@ export default function RelatorioAgendados() {
   const [itens, setItens] = useState<ItemAgendadoRelatorio[]>([]);
   const [itensPrint, setItensPrint] = useState<ItemAgendadoRelatorio[] | null>(null);
   const printItens = itensPrint ?? itens;
+  const unidadeNome = unidades.find((u) => String(u.id) === unidadeId)?.nome || "";
+  const medicoNome = medicos.find((m) => String(m.id) === medicoId)?.nome || "";
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
@@ -494,7 +501,7 @@ export default function RelatorioAgendados() {
             variant="outline"
             onClick={imprimirRelatorio}
             className="text-xs flex items-center gap-1.5 shadow-xs"
-            title="Imprime somente o relatório formal em A4 vertical (retrato), sem cortar os dados"
+            title="Imprime somente os registros dos filtros ativos, em A4 horizontal (paisagem)"
           >
             <Printer className="h-4 w-4" /> Imprimir Relatório
           </Button>
@@ -1026,34 +1033,40 @@ export default function RelatorioAgendados() {
         )}
       </Card>
 
-      {/* Documento formal para impressão em A4 vertical (retrato).
-          Textos quebram em vez de truncar; cabeçalho se repete a cada página. */}
+      {/* Documento formal para impressão em A4 horizontal (paisagem).
+          Usa exatamente os filtros aplicados na tela; o cabeçalho se repete a
+          cada página e as linhas têm separadores para leitura uniforme. */}
       <div
         ref={printRef}
         id="relatorio-tfd-print"
         className="hidden print:block"
-        style={{ fontFamily: "Georgia, 'Times New Roman', serif", color: "#111", background: "#fff" }}
+        style={{ fontFamily: "Georgia, 'Times New Roman', serif", color: "#111", background: "#fff", fontSize: 9 }}
       >
-        <div style={{ textAlign: "center", borderBottom: "2px solid #111", paddingBottom: 8, marginBottom: 10 }}>
-          <p style={{ fontSize: 9, letterSpacing: 1, margin: 0 }}>REPÚBLICA FEDERATIVA DO BRASIL · SISTEMA ÚNICO DE SAÚDE</p>
-          <h1 style={{ fontSize: 17, margin: "4px 0 2px", textTransform: "uppercase" }}>
+        <div style={{ textAlign: "center", borderBottom: "1.5px solid #111", paddingBottom: 4, marginBottom: 6 }}>
+          <p style={{ fontSize: 7.5, letterSpacing: 0.8, margin: 0 }}>REPÚBLICA FEDERATIVA DO BRASIL · SISTEMA ÚNICO DE SAÚDE</p>
+          <h1 style={{ fontSize: 13, margin: "2px 0 1px", textTransform: "uppercase" }}>
             Prefeitura Municipal de Guapé — Secretaria Municipal de Saúde
           </h1>
-          <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
-            Relatório de Solicitações Lançadas no TFD — Fila de Espera e Agendados
+          <p style={{ fontSize: 11, fontWeight: 700, margin: 0 }}>
+            Relatório de Solicitações — Fila de Espera e Agendados
           </p>
-          <p style={{ fontSize: 10, margin: "6px 0 0" }}>
+          <p style={{ fontSize: 8, margin: "3px 0 0" }}>
             Período: <strong>{dataDe ? dataDe.split("-").reverse().join("/") : "—"}</strong> a{" "}
             <strong>{dataAte ? dataAte.split("-").reverse().join("/") : "—"}</strong>
             {" · "}Escopo: <strong>{escopo === "fila" ? "Fila de espera" : escopo === "agendados" ? "Agendados" : "Fila + Agendados"}</strong>
             {segmentacao ? <> · Segmentação: <strong>{segmentacao === "consultas" ? "Consultas especializadas" : "Exames especializados"}</strong></> : null}
             {tipoFila ? <> · Serviço: <strong>{tipoFila}</strong></> : null}
+            {unidadeNome ? <> · Unidade: <strong>{unidadeNome}</strong></> : null}
+            {medicoNome ? <> · Profissional: <strong>{medicoNome}</strong></> : null}
+            {statusFiltro ? <> · Situação: <strong>{STATUS_ROTULOS[statusFiltro]?.label || statusFiltro}</strong></> : null}
+            {procedimentoFiltro ? <> · Procedimento: <strong>{procedimentoFiltro}</strong></> : null}
+            {pedidoFisicoFiltro ? <> · Pedido físico: <strong>{pedidoFisicoFiltro === "recebido" ? "já no TFD" : "ainda no PSF"}</strong></> : null}
             {" · "}Emissão: {new Date().toLocaleDateString("pt-BR")} às {new Date().toLocaleTimeString("pt-BR")}
-            {" · "}{total} registro(s) no período
+            {" · "}{total} registro(s)
           </p>
         </div>
 
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 10, marginBottom: 12 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 8, marginBottom: 5 }}>
           <tbody>
             <tr>
               {[
@@ -1064,75 +1077,92 @@ export default function RelatorioAgendados() {
                 ["Faltaram", metricas.faltaram],
                 ["Cancelados", metricas.cancelados],
               ].map(([rotulo, valor]) => (
-                <td key={String(rotulo)} style={{ border: "1px solid #444", padding: "4px 6px", textAlign: "center" }}>
-                  <div style={{ fontSize: 8, textTransform: "uppercase", letterSpacing: 0.5 }}>{rotulo}</div>
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>{valor}</div>
+                <td key={String(rotulo)} style={{ border: "1px solid #999", padding: "2px 4px", textAlign: "center" }}>
+                  <div style={{ fontSize: 7, textTransform: "uppercase", letterSpacing: 0.3 }}>{rotulo}</div>
+                  <div style={{ fontSize: 11, fontWeight: 700 }}>{valor}</div>
                 </td>
               ))}
             </tr>
           </tbody>
         </table>
-        <p style={{ fontSize: 9.5, margin: "0 0 10px" }}>
+        <p style={{ fontSize: 8, margin: "0 0 5px" }}>
           Comparecimento: <strong>{metricas.taxa_comparecimento}%</strong> · Absenteísmo:{" "}
           <strong>{metricas.taxa_absenteismo}%</strong>
           {" · "}Pedido físico já no TFD: <strong>{metricas.pedido_fisico_recebidos ?? 0}</strong>
           {" · "}Ainda no PSF: <strong>{metricas.pedido_fisico_pendentes ?? 0}</strong>
         </p>
 
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 9.5, lineHeight: 1.25 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 8, lineHeight: 1.15, tableLayout: "fixed" }}>
+          <colgroup>
+            <col style={{ width: "4%" }} />
+            <col style={{ width: "19%" }} />
+            <col style={{ width: "31%" }} />
+            <col style={{ width: "17%" }} />
+            <col style={{ width: "14%" }} />
+            <col style={{ width: "15%" }} />
+          </colgroup>
           <thead>
             <tr>
               <th style={PRINT_TH}>Nº</th>
               <th style={PRINT_TH}>Paciente</th>
-              <th style={PRINT_TH}>Procedimento / Especialidade · CBO</th>
-              <th style={PRINT_TH}>Unidade solicitante · Profissional</th>
-              <th style={PRINT_TH}>Pedido / Agendamento</th>
+              <th style={PRINT_TH}>Procedimento · Especialidade / CBO</th>
+              <th style={PRINT_TH}>Unidade · Profissional</th>
+              <th style={PRINT_TH}>Pedido / Agenda</th>
               <th style={PRINT_TH}>Situação · Lançado por</th>
             </tr>
           </thead>
           <tbody>
-            {printItens.map((it, idx) => (
-              <tr key={it.id}>
-                <td style={PRINT_TD}>{idx + 1}</td>
-                <td style={PRINT_TD}>
-                  <strong>{it.paciente_nome}</strong>
-                  {it.paciente_cpf ? <div style={{ fontSize: 8.5 }}>CPF: {it.paciente_cpf}</div> : null}
-                  {it.paciente_cns ? <div style={{ fontSize: 8.5 }}>CNS: {it.paciente_cns}</div> : null}
-                  {it.codigo_curto ? <div style={{ fontSize: 8.5 }}>Pedido: {it.codigo_curto}</div> : null}
-                </td>
-                <td style={PRINT_TD}>
-                  <div>{it.exame || "—"}</div>
-                  <div style={{ fontSize: 8.5 }}>
-                    {it.tipo_fila ? `Serviço: ${it.tipo_fila}` : ""}
-                    {it.codigo_procedimento ? ` · SIGTAP ${it.codigo_procedimento}` : ""}
-                  </div>
-                  <div>
-                    <strong>{it.nome_especialidade || it.especialidade || "—"}</strong>
-                    {" · CBO "}
-                    <strong>{it.codigo_especialidade || "não informado"}</strong>
-                  </div>
-                </td>
-                <td style={PRINT_TD}>
-                  <div>{it.unidade_nome || "—"}</div>
-                  <div style={{ fontSize: 8.5 }}>{it.medico_nome || "—"}</div>
-                </td>
-                <td style={PRINT_TD}>
-                  <div>Pedido: {it.data_pedido ? it.data_pedido.split("-").reverse().join("/") : "—"}</div>
-                  <div>
-                    Agenda: {it.data_agendada ? it.data_agendada.split("-").reverse().join("/") : "—"}
-                    {it.hora_agendada ? ` · ${it.hora_agendada}` : ""}
-                  </div>
-                </td>
-                <td style={PRINT_TD}>
-                  <div><strong>{(STATUS_ROTULOS[it.status]?.label || it.status || "—")}</strong></div>
-                  <div style={{ fontSize: 8.5 }}>{it.criado_por || "Importação / Sistema"}</div>
-                  {it.resultado ? <div style={{ fontSize: 8.5 }}>Desfecho: {it.resultado}</div> : null}
-                </td>
-              </tr>
-            ))}
+            {printItens.map((it, idx) => {
+              const pedidoFmt = fmtDataHora(it.data_pedido) || "—";
+              const agendaFmt = fmtDataHora(it.data_agendada) || "—";
+              return (
+                <tr key={it.id}>
+                  <td style={PRINT_TD}>{idx + 1}</td>
+                  <td style={PRINT_TD}>
+                    <strong>{it.paciente_nome}</strong>
+                    {(it.paciente_cpf || it.paciente_cns) && (
+                      <div style={{ fontSize: 7.5 }}>
+                        {it.paciente_cpf ? `CPF ${it.paciente_cpf}` : ""}
+                        {it.paciente_cpf && it.paciente_cns ? " · " : ""}
+                        {it.paciente_cns ? `CNS ${it.paciente_cns}` : ""}
+                      </div>
+                    )}
+                  </td>
+                  <td style={PRINT_TD}>
+                    <div>{it.exame || "—"}</div>
+                    <div style={{ fontSize: 7.5 }}>
+                      {[it.tipo_fila, it.codigo_procedimento ? `SIGTAP ${it.codigo_procedimento}` : ""]
+                        .filter(Boolean)
+                        .join(" · ") || "—"}
+                    </div>
+                    <div style={{ fontSize: 7.5 }}>
+                      {[it.nome_especialidade || it.especialidade, it.codigo_especialidade ? `CBO ${it.codigo_especialidade}` : ""]
+                        .filter(Boolean)
+                        .join(" · ") || "—"}
+                    </div>
+                  </td>
+                  <td style={PRINT_TD}>
+                    <div>{it.unidade_nome || "—"}</div>
+                    <div style={{ fontSize: 7.5 }}>{it.medico_nome || "—"}</div>
+                  </td>
+                  <td style={PRINT_TD}>
+                    <div>Pedido {pedidoFmt}</div>
+                    <div style={{ fontSize: 7.5 }}>
+                      Agenda {agendaFmt}
+                      {it.hora_agendada ? ` · ${it.hora_agendada}` : ""}
+                    </div>
+                  </td>
+                  <td style={PRINT_TD}>
+                    <div><strong>{STATUS_ROTULOS[it.status]?.label || it.status || "—"}</strong></div>
+                    <div style={{ fontSize: 7.5 }}>por {it.criado_por || "Importação / Sistema"}</div>
+                    {it.resultado ? <div style={{ fontSize: 7.5 }}>{it.resultado}</div> : null}
+                  </td>
+                </tr>
+              );
+            })}
             {printItens.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ ...PRINT_TD, textAlign: "center", padding: 14 }}>
+                <td colSpan={6} style={{ ...PRINT_TD, textAlign: "center", padding: 12 }}>
                   Nenhum registro encontrado para os filtros selecionados.
                 </td>
               </tr>
@@ -1140,7 +1170,7 @@ export default function RelatorioAgendados() {
           </tbody>
         </table>
 
-        <p style={{ fontSize: 8.5, marginTop: 12, borderTop: "1px solid #444", paddingTop: 6 }}>
+        <p style={{ fontSize: 7.5, marginTop: 8, borderTop: "1px solid #444", paddingTop: 4 }}>
           Documento gerado pelo Sistema Municipal de Regulação de Saúde de Guapé em{" "}
           {new Date().toLocaleDateString("pt-BR")} às {new Date().toLocaleTimeString("pt-BR")}. Conferir a
           especialidade e o CBO de cada lançamento antes do agendamento; correções devem ser feitas pelo
@@ -1376,18 +1406,19 @@ export default function RelatorioAgendados() {
 }
 
 const PRINT_TH: React.CSSProperties = {
-  border: "1px solid #444",
-  background: "#e8e8e8",
-  padding: "5px 6px",
+  borderTop: "1.2px solid #333",
+  borderBottom: "1.2px solid #333",
+  background: "#ececec",
+  padding: "3px 4px",
   textAlign: "left",
-  fontSize: 9,
+  fontSize: 7.5,
   textTransform: "uppercase",
-  letterSpacing: 0.4,
+  letterSpacing: 0.3,
 };
 
 const PRINT_TD: React.CSSProperties = {
-  border: "1px solid #888",
-  padding: "4px 6px",
+  borderBottom: "1px solid #bbb",
+  padding: "2.5px 4px",
   verticalAlign: "top",
   overflowWrap: "anywhere",
 };

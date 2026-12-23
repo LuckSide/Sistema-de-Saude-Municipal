@@ -1013,7 +1013,7 @@ def gerar_comprovante_agendamento(db: Session, mestre_id: int) -> dict:
         "preparo_instrucoes": [] if (eh_cancelado or eh_realizado) else prep,
         "orientacoes_gerais": [] if (eh_cancelado or eh_realizado) else orient,
         "emitido_em": datetime.utcnow().strftime("%d/%m/%Y %H:%M"),
-        "agendado_por": m.agendado_por,
+        "agendado_por": (m.agendado_por or "").strip() or "Não informado",
         "exige_preparo": not (eh_cancelado or eh_realizado),
     }
 

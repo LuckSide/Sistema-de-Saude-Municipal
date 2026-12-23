@@ -174,6 +174,18 @@ export default function ComprovanteExameDocumento({
                     <span className="text-ink/60">Emitido em: </span>
                     <span className="font-semibold">{formatarDataHoraBR(comprovante.emitido_em)}</span>
                   </div>
+                  {comprovante.agendado_por ? (
+                    <div>
+                      <span className="text-ink/60">
+                        {isInclusaoFila
+                          ? "Incluído na fila por: "
+                          : isCancelado
+                          ? "Responsável pelo pedido: "
+                          : "Agendado por: "}
+                      </span>
+                      <span className="font-semibold">{comprovante.agendado_por}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 

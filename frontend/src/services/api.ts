@@ -1066,9 +1066,11 @@ export type DemandaItem = {
   unidade_nome?: string;
   resultado?: string;
   realizado_em?: string | null;
+  tem_laudo?: boolean;
   motivo_cancelamento?: string;
   cancelado_em?: string | null;
   cancelado_por?: string;
+  link_destino?: string;
 };
 
 export type PacientePerfil = {

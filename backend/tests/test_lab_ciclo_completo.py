@@ -154,6 +154,7 @@ def test_fluxo_completo_fila_agendamento_comprovante_e_coleta(db_session):
     assert comprovante["paciente_cpf"] == pac.cpf
     assert comprovante["hora_agendada"] == "07:30"
     assert comprovante["laboratorio_nome"] == lab.nome
+    assert comprovante["agendado_por"] == "coord_regulacao"
     assert len(comprovante["itens"]) == 3
     assert "8 a 12 horas" in comprovante["jejum_horas"]
     assert len(comprovante["preparo_instrucoes"]) >= 3

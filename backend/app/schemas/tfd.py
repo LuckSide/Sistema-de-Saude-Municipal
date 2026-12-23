@@ -142,10 +142,15 @@ class DemandaItemOut(BaseModel):
     unidade_nome: str = ""
     resultado: str = ""
     realizado_em: date | None = None
+    # Laudo oficial em PDF disponível no laboratório (botão de download).
+    tem_laudo: bool = False
     # Cancelamento/remoção: preservado para exibir o motivo na demanda reprimida
     motivo_cancelamento: str = ""
     cancelado_em: datetime | None = None
     cancelado_por: str = ""
+    # Rota da tela que abre este registro (TFD ou laboratório). Evita que um
+    # pedido de sangue abra a fila do TFD com um id que pertence ao laboratório.
+    link_destino: str = ""
 
 
 class PacientePerfilOut(BaseModel):
