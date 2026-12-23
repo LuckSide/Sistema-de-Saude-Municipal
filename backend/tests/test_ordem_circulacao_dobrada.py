@@ -90,8 +90,9 @@ def test_gerar_ordem_tres_blocos_e_passageiros_agrupados():
     xml = _texto_docx(blob)
     assert "PREFEITURA MUNICIPAL DE CIDADE TESTE" in xml.upper()
     assert "ESTADO DE MINAS GERAIS" in xml.upper()
-    # Blocos verticais do modelo (V I1 A / V I2 A / V I3 A) e destinos
-    assert "V I1 A" in xml and "V I2 A" in xml and "V I3 A" in xml
+    # Blocos verticais do modelo: letras empilhadas em parágrafos separados
+    assert xml.count(">V</w:t>") == 3 and xml.count(">I</w:t>") == 3
+    assert ">1</w:t>" in xml and ">2</w:t>" in xml and ">3</w:t>" in xml
     assert "PASSOS" in xml and "ALFENAS" in xml and "VARGINHA" in xml
     assert "CIDADEXYZ" not in xml
 
@@ -251,9 +252,8 @@ def test_ordem_de_viagem_dobrada_agrupa_blocos_e_usa_configuracao(session: Sessi
     assert "PREFEITURA MUNICIPAL DE CIDADE TESTE" in xml
     assert "ESTADO DE MINAS GERAIS" in xml
     assert "PASSOS" in xml and "ALFENAS" in xml
-    # Bloco 2 preenchido (bloco 3 fica em branco no modelo)
-    assert "V I2 A" in xml
-    assert "V I3 A" in xml
+    # Blocos 2 e 3 verticais presentes no documento (3 blocos do modelo)
+    assert ">2</W:T>" in xml and ">3</W:T>" in xml
 
 
 def test_brasao_fica_no_servidor_e_entra_no_docx(session: Session, monkeypatch, tmp_path):

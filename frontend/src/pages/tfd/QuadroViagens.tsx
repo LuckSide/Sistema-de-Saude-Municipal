@@ -3681,7 +3681,16 @@ export default function QuadroViagens() {
                             className="ordem-rotulo text-center align-middle"
                             style={{ width: "7%" }}
                           >
-                            <span className="inline-block text-[8px] font-bold">VIAGEM {v.indice}</span>
+                            {/* Escrita vertical como no modelo oficial: uma letra por linha */}
+                            <span className="flex flex-col items-center text-[8px] font-bold leading-[1.15]">
+                              <span>V</span>
+                              <span>I</span>
+                              <span className="text-[10px] leading-tight">{v.indice}ª</span>
+                              <span>A</span>
+                              <span>G</span>
+                              <span>E</span>
+                              <span>M</span>
+                            </span>
                           </td>
                           <td style={{ width: "36%" }}>
                             <span className="ordem-rotulo mr-1">VEÍCULO:</span>

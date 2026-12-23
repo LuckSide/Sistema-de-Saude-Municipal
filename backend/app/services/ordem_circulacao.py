@@ -186,6 +186,204 @@ def _tc(
     return tc
 
 
+def _para_vertical(
+    runs: list[tuple[str, dict]],
+    *,
+    jc: str | None = None,
+    before: int | None = None,
+    line: int | None = None,
+    line_rule: str | None = None,
+    ind_left: int | None = None,
+    ind_right: int | None = None,
+    ind_hanging: int | None = None,
+):
+    """Parágrafo da célula vertical VIAGEM, com recuos/espaçamentos do modelo."""
+    par = OxmlElement("w:p")
+    p_pr = OxmlElement("w:pPr")
+    if before is not None or line is not None:
+        spacing = OxmlElement("w:spacing")
+        if before is not None:
+            spacing.set(qn("w:before"), str(before))
+        if line is not None:
+            spacing.set(qn("w:line"), str(line))
+        if line_rule:
+            spacing.set(qn("w:lineRule"), line_rule)
+        p_pr.append(spacing)
+    if ind_left is not None or ind_right is not None or ind_hanging is not None:
+        ind = OxmlElement("w:ind")
+        if ind_left is not None:
+            ind.set(qn("w:left"), str(ind_left))
+        if ind_right is not None:
+            ind.set(qn("w:right"), str(ind_right))
+        if ind_hanging is not None:
+            ind.set(qn("w:hanging"), str(ind_hanging))
+        p_pr.append(ind)
+    if jc:
+        jc_el = OxmlElement("w:jc")
+        jc_el.set(qn("w:val"), jc)
+        p_pr.append(jc_el)
+    p_pr.append(_run_props(bold=True, size=12))
+    par.append(p_pr)
+    for texto, opts in runs:
+        par.append(_run_xml_vertical(texto, **opts))
+    return par
+
+
+def _run_xml_vertical(texto: str, *, size: int = 12, spacing: int | None = None,
+                      position: int | None = None):
+    r = OxmlElement("w:r")
+    r_pr = OxmlElement("w:rPr")
+    r_pr.append(OxmlElement("w:b"))
+    if spacing is not None:
+        sp = OxmlElement("w:spacing")
+        sp.set(qn("w:val"), str(spacing))
+        r_pr.append(sp)
+    if position is not None:
+        pos = OxmlElement("w:position")
+        pos.set(qn("w:val"), str(position))
+        r_pr.append(pos)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), str(size))
+    r_pr.append(sz)
+    r.append(r_pr)
+    t = OxmlElement("w:t")
+    t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    t.text = texto
+    r.append(t)
+    return r
+
+
+def _tc_vertical(paragrafos: list | None, *, vmerge: str | None,
+                 top_single: bool, bottom_single: bool):
+    """Célula da coluna VIAGEM (457 twips) com as bordas do modelo."""
+    tc = OxmlElement("w:tc")
+    tc_pr = OxmlElement("w:tcPr")
+    tc_w = OxmlElement("w:tcW")
+    tc_w.set(qn("w:w"), str(GRID[0]))
+    tc_w.set(qn("w:type"), "dxa")
+    tc_pr.append(tc_w)
+    if vmerge == "restart":
+        vm = OxmlElement("w:vMerge")
+        vm.set(qn("w:val"), "restart")
+        tc_pr.append(vm)
+    elif vmerge == "continue":
+        tc_pr.append(OxmlElement("w:vMerge"))
+    borders = OxmlElement("w:tcBorders")
+    for nome, single in (("top", top_single), ("bottom", bottom_single)):
+        el = OxmlElement(f"w:{nome}")
+        if single:
+            el.set(qn("w:val"), "single")
+            el.set(qn("w:sz"), "6")
+            el.set(qn("w:space"), "0")
+            el.set(qn("w:color"), "000000")
+        else:
+            el.set(qn("w:val"), "nil")
+        borders.append(el)
+    right = OxmlElement("w:right")
+    right.set(qn("w:val"), "nil")
+    borders.append(right)
+    tc_pr.append(borders)
+    tc.append(tc_pr)
+    if paragrafos:
+        for par in paragrafos:
+            tc.append(par)
+    else:
+        # Célula de continuação vazia (parágrafo mínimo, como no modelo).
+        par = OxmlElement("w:p")
+        p_pr = OxmlElement("w:pPr")
+        p_pr.append(_run_props(bold=False, size=2))
+        par.append(p_pr)
+        tc.append(par)
+    return tc
+
+
+def _celulas_verticais_bloco1(numero: int) -> list:
+    """Coluna VIAGEM do bloco 1: segmentos [2-3], [4-5] e [6], como no modelo."""
+    digito = str(numero)
+    seg_a = [
+        _para_vertical(
+            [("V", {"spacing": -10}), (" ", {"spacing": 40}), ("I", {"spacing": -10})],
+            jc="right", before=101, line=160, line_rule="atLeast",
+            ind_left=316, ind_right=68, ind_hanging=24,
+        ),
+        _para_vertical(
+            [
+                (digito, {"size": 17, "position": 1}),
+                (" ", {"size": 17, "spacing": 44, "position": 1}),
+                ("A", {"spacing": -10}),
+            ],
+            line=172, line_rule="exact", ind_left=102,
+        ),
+    ]
+    seg_b = [
+        _para_vertical(
+            [
+                ("\u00aa", {"size": 17, "position": -3}),
+                (" ", {"size": 17, "spacing": 53, "position": -3}),
+                ("G", {"spacing": -10}),
+            ],
+            line=178, line_rule="exact", ind_left=119,
+        ),
+        _para_vertical(
+            [("E", {"spacing": -10})],
+            line=107, line_rule="exact", ind_left=292,
+        ),
+    ]
+    seg_c = [
+        _para_vertical(
+            [("M", {"spacing": -10})],
+            before=27, ind_left=282,
+        ),
+    ]
+    return [
+        _tc_vertical(seg_a, vmerge="restart", top_single=True, bottom_single=False),
+        _tc_vertical(None, vmerge="continue", top_single=False, bottom_single=False),
+        _tc_vertical(seg_b, vmerge="restart", top_single=False, bottom_single=False),
+        _tc_vertical(None, vmerge="continue", top_single=False, bottom_single=False),
+        _tc_vertical(seg_c, vmerge=None, top_single=False, bottom_single=True),
+    ]
+
+
+def _celulas_verticais_bloco_curto(numero: int) -> list:
+    """Coluna VIAGEM dos blocos 2/3: segmentos [1-2] e [3-4], como no modelo."""
+    digito = str(numero)
+    seg_a = [
+        _para_vertical(
+            [("V", {"spacing": -10}), (" ", {"spacing": 40}), ("I", {"spacing": -10})],
+            jc="right", before=68, line=160, line_rule="atLeast",
+            ind_left=316, ind_right=68, ind_hanging=24,
+        ),
+        _para_vertical(
+            [
+                (digito, {"size": 17, "position": 1}),
+                (" ", {"size": 17, "spacing": 44, "position": 1}),
+                ("A", {"spacing": -10}),
+            ],
+            line=156, line_rule="exact", ind_left=102,
+        ),
+    ]
+    seg_b = [
+        _para_vertical(
+            [
+                ("\u00aa ", {"size": 17, "position": -3}),
+                ("G", {"size": 12}),
+                (" ", {"spacing": 40}),
+                ("E", {"spacing": -10}),
+                (" ", {"spacing": 40}),
+                ("M", {"spacing": -10}),
+            ],
+            jc="both", before=2, line=166, line_rule="exact",
+            ind_left=282, ind_right=58, ind_hanging=164,
+        ),
+    ]
+    return [
+        _tc_vertical(seg_a, vmerge="restart", top_single=True, bottom_single=False),
+        _tc_vertical(None, vmerge="continue", top_single=False, bottom_single=False),
+        _tc_vertical(seg_b, vmerge="restart", top_single=False, bottom_single=True),
+        _tc_vertical(None, vmerge="continue", top_single=False, bottom_single=True),
+    ]
+
+
 def _tr(height: int, cells: list) -> object:
     tr = OxmlElement("w:tr")
     tr_pr = OxmlElement("w:trPr")
@@ -214,11 +412,16 @@ def _linha_simples(
     text_size_by: dict[int, int] | None = None,
     font: str | None = None,
     spacing: int | None = None,
+    first_cell=None,
 ):
     """Monta uma linha a partir de [(span, texto), ...] preenchendo a grade."""
     cells = []
     col = 0
     for i, (span, text) in enumerate(specs):
+        if i == 0 and first_cell is not None:
+            cells.append(first_cell)
+            col += span
+            continue
         cells.append(
             _tc(
                 span,
@@ -470,6 +673,7 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
     v1, v2, v3 = blocos
 
     def bloco1(v: dict):
+        col0 = _celulas_verticais_bloco1(1)
         linhas = [
             _linha_simples(
                 [
@@ -481,9 +685,9 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 ],
                 height=ALTURAS[2],
                 vmerge=["restart", "none", "none", "none", "none"],
-                align_by={0: "right"},
                 text_size_by={0: 12},
                 spacing=-2,
+                first_cell=col0[0],
             ),
             _linha_simples(
                 [
@@ -497,14 +701,14 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 height=ALTURAS[3],
                 vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
                 spacing=-2,
+                first_cell=col0[1],
             ),
             _linha_simples(
-                [(1, "ª GE"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                [(1, ""), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
                 height=ALTURAS[4],
                 vmerge=["restart", "continue", "continue", "continue", "continue", "continue"],
-                align_by={0: "center"},
-                text_size_by={0: 17},
                 spacing=-2,
+                first_cell=col0[2],
             ),
             _linha_simples(
                 [
@@ -518,18 +722,20 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 height=ALTURAS[5],
                 vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
                 spacing=-2,
+                first_cell=col0[3],
             ),
             _linha_simples(
-                [(1, "M"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                [(1, ""), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
                 height=ALTURAS[6],
                 vmerge=["none", "continue", "continue", "continue", "continue", "continue"],
-                text_size_by={0: 12},
                 spacing=-2,
+                first_cell=col0[4],
             ),
         ]
         return linhas
 
     def bloco_curto(v: dict, numero: int, alturas: list[int]):
+        col0 = _celulas_verticais_bloco_curto(numero)
         linhas = [
             _linha_simples(
                 [
@@ -542,9 +748,9 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 ],
                 height=alturas[0],
                 vmerge=["restart", "none", "none", "none", "none", "none"],
-                align_by={0: "right"},
                 text_size_by={0: 12},
                 spacing=-2,
+                first_cell=col0[0],
             ),
             _linha_simples(
                 [
@@ -558,14 +764,14 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 height=alturas[1],
                 vmerge=["continue", "restart", "restart", "restart", "restart", "restart"],
                 spacing=-2,
+                first_cell=col0[1],
             ),
             _linha_simples(
-                [(1, "ª G E M"), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
+                [(1, ""), (1, ""), (1, ""), (1, ""), (1, ""), (3, "")],
                 height=alturas[2],
                 vmerge=["restart", "continue", "continue", "continue", "continue", "continue"],
-                align_by={0: "center"},
-                text_size_by={0: 17},
                 spacing=-2,
+                first_cell=col0[2],
             ),
             _linha_simples(
                 [
@@ -579,6 +785,7 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
                 height=alturas[3],
                 vmerge=["continue", "none", "none", "none", "none", "none"],
                 spacing=-2,
+                first_cell=col0[3],
             ),
         ]
         return linhas
