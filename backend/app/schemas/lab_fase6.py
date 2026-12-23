@@ -1202,6 +1202,15 @@ class PacienteGastosGeraisItemOut(BaseModel):
     ultimo_exame_data: date | None = None
 
 
+class PacienteGastoDiaOut(BaseModel):
+    """Total investido em exames laboratoriais em um dia (laudos chegam por dia)."""
+
+    data: date
+    qtd_exames: int
+    qtd_pacientes: int
+    total_gasto: float
+
+
 # ==============================================================================
 # SCHEMAS: CONFERÊNCIA AUTOMATIZADA DE LAUDOS VIA PDF (SUBAGENTE 2)
 # ==============================================================================

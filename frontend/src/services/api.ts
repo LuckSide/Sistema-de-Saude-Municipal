@@ -6478,8 +6478,24 @@ export type PacienteGastosGeraisItem = {
   ultimo_exame_data?: string | null;
 };
 
-export const labBiGastosRanking = (q = "", page = 1, limit = 50) =>
-  api.get<PacienteGastosGeraisItem[]>("/api/lab/bi/gastos-pacientes", { params: { q, page, limit } }).then((r) => r.data);
+export type PacienteGastoDia = {
+  data: string;
+  qtd_exames: number;
+  qtd_pacientes: number;
+  total_gasto: number;
+};
+
+export const labBiGastosRanking = (q = "", page = 1, limit = 50, data?: string) =>
+  api
+    .get<PacienteGastosGeraisItem[]>("/api/lab/bi/gastos-pacientes", {
+      params: data ? { q, page, limit, data } : { q, page, limit },
+    })
+    .then((r) => r.data);
+
+export const labBiGastosPorDia = (q = "", limite = 120) =>
+  api
+    .get<PacienteGastoDia[]>("/api/lab/bi/gastos-por-dia", { params: { q, limite } })
+    .then((r) => r.data);
 
 export const labBiGastosPaciente = (pacienteId: number) =>
   api.get<PacienteGastosResumo>(`/api/lab/bi/pacientes/${pacienteId}/gastos`).then((r) => r.data);

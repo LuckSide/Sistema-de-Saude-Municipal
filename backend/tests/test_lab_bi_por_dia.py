@@ -1,0 +1,109 @@
+"""Testes da auditoria de gastos por cidadão separada por dia.
+
+Os laudos voltam do laboratório em lotes diários; a tela precisa permitir
+conferir os cidadãos de um dia específico e ver os totais por dia.
+"""
+
+from datetime import date
+
+import pytest
+from sqlmodel import Session, SQLModel, create_engine
+
+from app.models.lab_exames import SigtapProcedimento
+from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
+from app.models.tfd import Paciente
+from app.services.lab_bi_service import (
+    listar_gastos_por_dia,
+    listar_ranking_gastos_pacientes,
+)
+
+
+@pytest.fixture(name="session")
+def session_fixture():
+    engine = create_engine("sqlite:///:memory:")
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        lab = Laboratorio(id=1, nome="Pro Análise", ativo=True)
+        p1 = Paciente(id=1, nome="Ana Souza", cpf="11122233344", cns="700000000000001")
+        p2 = Paciente(id=2, nome="Bruno Lima", cpf="55566677788", cns="700000000000002")
+        proc = SigtapProcedimento(
+            id=1, codigo="0202010473", descricao="HEMOGRAMA COMPLETO", valor_sa=4.11
+        )
+        db.add_all([lab, p1, p2, proc])
+        db.commit()
+
+        def pedido(pac_id: int, dia: date, valor: float) -> None:
+            m = SolicitacaoMestre(
+                paciente_id=pac_id,
+                data_agendada=dia,
+                laboratorio_id=1,
+                status="realizado",
+            )
+            db.add(m)
+            db.commit()
+            db.refresh(m)
+            db.add(
+                ItemSolic(
+                    solicitacao_id=m.id,
+                    sigtap_id=1,
+                    quantidade=1,
+                    valor_unitario_aplicado=valor,
+                )
+            )
+            db.commit()
+
+        # Ana: dois exames em 20/12 (dois pedidos) e um em 21/12.
+        pedido(1, date(2026, 12, 20), 10.0)
+        pedido(1, date(2026, 12, 20), 5.0)
+        pedido(1, date(2026, 12, 21), 7.0)
+        # Bruno: um exame em 20/12.
+        pedido(2, date(2026, 12, 20), 3.0)
+
+        yield db
+
+
+def test_ranking_sem_filtro_agrega_todos_os_dias(session):
+    ranking = listar_ranking_gastos_pacientes(session)
+    por_nome = {r.paciente_nome: r for r in ranking}
+    assert por_nome["Ana Souza"].qtd_exames == 3
+    assert por_nome["Ana Souza"].total_gasto == pytest.approx(22.0)
+    assert por_nome["Bruno Lima"].qtd_exames == 1
+    assert por_nome["Bruno Lima"].total_gasto == pytest.approx(3.0)
+
+
+def test_ranking_filtrado_por_dia_separa_os_cidadaos_do_lote(session):
+    ranking = listar_ranking_gastos_pacientes(session, data=date(2026, 12, 20))
+    por_nome = {r.paciente_nome: r for r in ranking}
+    assert set(por_nome) == {"Ana Souza", "Bruno Lima"}
+    assert por_nome["Ana Souza"].qtd_exames == 2
+    assert por_nome["Ana Souza"].total_gasto == pytest.approx(15.0)
+    assert por_nome["Bruno Lima"].qtd_exames == 1
+    assert por_nome["Bruno Lima"].total_gasto == pytest.approx(3.0)
+
+    # No dia 21 só a Ana aparece.
+    ranking_21 = listar_ranking_gastos_pacientes(session, data=date(2026, 12, 21))
+    assert [r.paciente_nome for r in ranking_21] == ["Ana Souza"]
+    assert ranking_21[0].total_gasto == pytest.approx(7.0)
+
+
+def test_gastos_por_dia_lista_os_lotes_do_mais_recente_para_o_antigo(session):
+    dias = listar_gastos_por_dia(session)
+    assert [d.data for d in dias] == [date(2026, 12, 21), date(2026, 12, 20)]
+
+    dia_20 = dias[1]
+    assert dia_20.qtd_exames == 3
+    assert dia_20.qtd_pacientes == 2
+    assert dia_20.total_gasto == pytest.approx(18.0)
+
+    dia_21 = dias[0]
+    assert dia_21.qtd_exames == 1
+    assert dia_21.qtd_pacientes == 1
+    assert dia_21.total_gasto == pytest.approx(7.0)
+
+
+def test_gastos_por_dia_filtra_pelo_paciente_buscado(session):
+    dias = listar_gastos_por_dia(session, q="Bruno")
+    assert len(dias) == 1
+    assert dias[0].data == date(2026, 12, 20)
+    assert dias[0].qtd_exames == 1
+    assert dias[0].qtd_pacientes == 1

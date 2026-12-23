@@ -1,5 +1,6 @@
 """Serviço de Business Intelligence (BI) e Auditoria Financeira de Exames por Paciente."""
 
+from datetime import date
 from typing import Any
 from fastapi import HTTPException
 from sqlalchemy import text
@@ -9,6 +10,7 @@ from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import ItemSolic, Laboratorio, SolicitacaoMestre
 from app.models.tfd import Paciente
 from app.schemas.lab_fase6 import (
+    PacienteGastoDiaOut,
     PacienteGastoItemOut,
     PacienteGastosGeraisItemOut,
     PacienteGastosResumoOut,
@@ -78,8 +80,13 @@ def listar_ranking_gastos_pacientes(
     q: str = "",
     limit: int = 50,
     offset: int = 0,
+    data: date | None = None,
 ) -> list[PacienteGastosGeraisItemOut]:
-    """Retorna lista agregada dos pacientes com maior volume de recursos consumidos em exames."""
+    """Retorna lista agregada dos pacientes com maior volume de recursos consumidos em exames.
+
+    Com ``data``, considera apenas os exames daquele dia — os laudos retornam do
+    laboratório separados por dia, então a conferência também é feita por dia.
+    """
     stmt = (
         select(
             Paciente.id.label("paciente_id"),
@@ -110,6 +117,9 @@ def listar_ranking_gastos_pacientes(
         termo = f"%{q.strip()}%"
         stmt = stmt.where(or_(Paciente.nome.ilike(termo), Paciente.cpf.ilike(termo)))
 
+    if data is not None:
+        stmt = stmt.where(SolicitacaoMestre.data_agendada == data)
+
     stmt = stmt.limit(limit).offset(offset)
     linhas = db.exec(stmt).all()
 
@@ -127,3 +137,54 @@ def listar_ranking_gastos_pacientes(
             )
         )
     return saida
+
+
+def listar_gastos_por_dia(
+    db: Session,
+    q: str = "",
+    limite: int = 120,
+) -> list[PacienteGastoDiaOut]:
+    """Totais por dia de atendimento, do mais recente para o mais antigo.
+
+    Ajuda a conferir os laudos na mesma separação em que o laboratório devolve
+    (um lote por dia), mostrando quantidade de exames, pacientes e valor.
+    """
+    stmt = (
+        select(
+            SolicitacaoMestre.data_agendada.label("data"),
+            func.count(ItemSolic.id).label("qtd_exames"),
+            func.count(func.distinct(SolicitacaoMestre.paciente_id)).label("qtd_pacientes"),
+            func.coalesce(
+                func.sum(
+                    func.coalesce(ItemSolic.valor_unitario_aplicado, SigtapProcedimento.valor_sa, 0.0)
+                ),
+                0.0,
+            ).label("total_gasto"),
+        )
+        .select_from(Paciente)
+        .join(SolicitacaoMestre, SolicitacaoMestre.paciente_id == Paciente.id)
+        .join(ItemSolic, ItemSolic.solicitacao_id == SolicitacaoMestre.id)
+        .join(SigtapProcedimento, ItemSolic.sigtap_id == SigtapProcedimento.id, isouter=True)
+        .where(
+            SolicitacaoMestre.status != "cancelado",
+            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),  # noqa: E712
+        )
+        .group_by(SolicitacaoMestre.data_agendada)
+        .order_by(SolicitacaoMestre.data_agendada.desc())
+        .limit(limite)
+    )
+
+    if q and q.strip():
+        termo = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Paciente.nome.ilike(termo), Paciente.cpf.ilike(termo)))
+
+    return [
+        PacienteGastoDiaOut(
+            data=r.data,
+            qtd_exames=int(r.qtd_exames or 0),
+            qtd_pacientes=int(r.qtd_pacientes or 0),
+            total_gasto=round(float(r.total_gasto or 0.0), 2),
+        )
+        for r in db.exec(stmt).all()
+        if r.data is not None
+    ]

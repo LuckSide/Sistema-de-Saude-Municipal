@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import {
   labBiGastosPaciente,
+  labBiGastosPorDia,
   labBiGastosRanking,
   labBpaConsolidado,
   labBpaExportarCsv,
@@ -60,6 +61,7 @@ import {
   type LabFPO,
   type Laboratorio,
   type LabSol,
+  type PacienteGastoDia,
   type PacienteGastosGeraisItem,
   type PacienteGastosResumo,
   type SigtapProc,
@@ -73,6 +75,43 @@ import { useAuth } from "../../hooks/useAuth";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 type AbaFaturamento = "contratos" | "espelho" | "fpo" | "bi_pacientes" | "consolidado" | "nominal";
+
+/** "2026-12-20" -> "20/12/2026" (sem deslocamento de fuso). */
+function formatarDataCurta(iso: string): string {
+  const [ano, mes, dia] = (iso || "").split("-");
+  return dia && mes && ano ? `${dia}/${mes}/${ano}` : iso;
+}
+
+/** "2026-12-20" -> "sáb, 20/12". */
+function formatarDiaSemana(iso: string): string {
+  try {
+    return new Date(`${iso}T12:00:00`).toLocaleDateString("pt-BR", {
+      weekday: "short",
+      day: "2-digit",
+      month: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
+/** Agrupa os itens do extrato por dia, do mais recente para o mais antigo. */
+function agruparGastosPorDia(itens: PacienteGastosResumo["itens"]) {
+  const mapa = new Map<string, PacienteGastosResumo["itens"]>();
+  for (const it of itens || []) {
+    const dia = it.data_agendada;
+    const lista = mapa.get(dia) || [];
+    lista.push(it);
+    mapa.set(dia, lista);
+  }
+  return Array.from(mapa.entries())
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .map(([dia, lista]) => ({
+      dia,
+      itens: lista,
+      total: lista.reduce((s, i) => s + i.valor_unitario, 0),
+    }));
+}
 
 export default function LabFaturamento() {
   const { user } = useAuth();
@@ -136,6 +175,10 @@ export default function LabFaturamento() {
   // ABA 4: BI DE GASTOS POR PACIENTE
   const [buscaPacienteBi, setBuscaPacienteBi] = useState("");
   const [rankingBi, setRankingBi] = useState<PacienteGastosGeraisItem[]>([]);
+  // Os laudos retornam do laboratório separados por dia; o dia selecionado
+  // filtra o ranking para conferência do lote diário.
+  const [diaBi, setDiaBi] = useState("");
+  const [diasBi, setDiasBi] = useState<PacienteGastoDia[]>([]);
   const [extratoPacienteBi, setExtratoPacienteBi] = useState<PacienteGastosResumo | null>(null);
   const [modalExtratoAberto, setModalExtratoAberto] = useState(false);
 
@@ -178,6 +221,7 @@ export default function LabFaturamento() {
       carregarFpos();
     } else if (aba === "bi_pacientes") {
       carregarBiRanking();
+      carregarDiasBi();
     } else if (aba === "consolidado") {
       carregarConsolidadoBpa();
     } else if (aba === "nominal") {
@@ -245,13 +289,26 @@ export default function LabFaturamento() {
     }
   }
 
-  async function carregarBiRanking() {
+  async function carregarBiRanking(dia: string = diaBi) {
     try {
-      const r = await labBiGastosRanking(buscaPacienteBi);
+      const r = await labBiGastosRanking(buscaPacienteBi, 1, 50, dia || undefined);
       setRankingBi(r);
     } catch {
       setRankingBi([]);
     }
+  }
+
+  async function carregarDiasBi() {
+    try {
+      setDiasBi(await labBiGastosPorDia(buscaPacienteBi));
+    } catch {
+      setDiasBi([]);
+    }
+  }
+
+  function selecionarDiaBi(dia: string) {
+    setDiaBi(dia);
+    carregarBiRanking(dia);
   }
 
   async function verExtratoPaciente(pacienteId: number) {
@@ -1467,7 +1524,7 @@ export default function LabFaturamento() {
       {/* ========================================================================= */}
       {aba === "bi_pacientes" && (
         <div className="space-y-4">
-          <Card className="p-4 border-sus-900/10 shadow-xs">
+          <Card className="p-4 border-sus-900/10 shadow-xs space-y-3">
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-ink/40" />
               <Input
@@ -1475,16 +1532,115 @@ export default function LabFaturamento() {
                 placeholder="Buscar paciente por nome ou CPF..."
                 value={buscaPacienteBi}
                 onChange={(e) => setBuscaPacienteBi(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && carregarBiRanking()}
+                onKeyDown={(e) => e.key === "Enter" && (carregarBiRanking(), carregarDiasBi())}
                 className="text-xs"
               />
-              <Button type="button" onClick={carregarBiRanking} className="text-xs font-bold bg-teal text-white">
+              <Button
+                type="button"
+                onClick={() => {
+                  carregarBiRanking();
+                  carregarDiasBi();
+                }}
+                className="text-xs font-bold bg-teal text-white"
+              >
                 Pesquisar
               </Button>
             </div>
+
+            <div className="flex flex-wrap items-end gap-2 border-t border-sus-900/10 pt-3">
+              <div className="min-w-[160px]">
+                <Label>Dia dos exames</Label>
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-ink/40" />
+                  <Input
+                    type="date"
+                    value={diaBi}
+                    onChange={(e) => selecionarDiaBi(e.target.value)}
+                    className="text-xs"
+                  />
+                </div>
+              </div>
+              <Button
+                type="button"
+                onClick={() => selecionarDiaBi("")}
+                className={
+                  diaBi === ""
+                    ? "!h-8 text-xs font-bold bg-teal text-white"
+                    : "!h-8 text-xs bg-white border border-sus-900/15 hover:bg-sand text-sus-950"
+                }
+              >
+                Todos os dias
+              </Button>
+              <p className="text-[11px] text-ink/55 ml-auto max-w-md">
+                Os laudos voltam do laboratório em lotes diários. Escolha o dia para conferir
+                exatamente os cidadãos e exames daquele lote.
+              </p>
+            </div>
           </Card>
 
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-sus-900/60">
+                Lotes por dia ({diasBi.length})
+              </h3>
+              {diaBi && (
+                <span className="text-[11px] text-ink/55">
+                  Exibindo apenas {formatarDataCurta(diaBi)}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+              {diasBi.map((d) => {
+                const ativo = d.data === diaBi;
+                return (
+                  <button
+                    key={d.data}
+                    type="button"
+                    onClick={() => selecionarDiaBi(ativo ? "" : d.data)}
+                    className={
+                      "rounded-xl border p-3 text-left transition " +
+                      (ativo
+                        ? "border-teal bg-teal/10 shadow-xs"
+                        : "border-sus-900/10 bg-white hover:bg-sand/40")
+                    }
+                  >
+                    <p className="flex items-center gap-1 text-[11px] font-bold uppercase text-ink/55">
+                      <Calendar className="h-3 w-3" /> {formatarDiaSemana(d.data)}
+                    </p>
+                    <p className="font-display text-sm font-bold text-sus-950">
+                      {formatarDataCurta(d.data)}
+                    </p>
+                    <p className="mt-1 font-mono text-xs font-bold text-teal">
+                      {d.total_gasto.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                    </p>
+                    <p className="text-[11px] text-ink/55">
+                      {d.qtd_exames} exame(s) · {d.qtd_pacientes} cidadão(s)
+                    </p>
+                  </button>
+                );
+              })}
+              {diasBi.length === 0 && (
+                <p className="col-span-full rounded-xl border border-dashed border-sus-900/15 p-4 text-center text-xs text-ink/45">
+                  Nenhum dia com exames encontrado.
+                </p>
+              )}
+            </div>
+          </div>
+
           <Card className="overflow-hidden border-sus-900/10 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/40 px-4 py-2.5">
+              <span className="text-xs font-bold uppercase tracking-wide text-sus-900/60">
+                Cidadãos {diaBi ? `de ${formatarDataCurta(diaBi)}` : "de todos os dias"}
+              </span>
+              <span className="text-xs text-ink/60">
+                {rankingBi.length} cidadão(s) ·{" "}
+                <strong className="font-mono text-teal">
+                  {rankingBi
+                    .reduce((s, p) => s + p.total_gasto, 0)
+                    .toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                </strong>
+              </span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -2004,19 +2160,39 @@ export default function LabFaturamento() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(extratoPacienteBi.itens || []).map((it, idx) => (
-                    <tr key={idx} className="border-b border-sus-900/5 hover:bg-sand/20">
-                      <td className="px-3 py-2 font-mono whitespace-nowrap">{it.data_agendada}</td>
-                      <td className="px-3 py-2 text-ink/75">{it.laboratorio_nome}</td>
-                      <td className="px-3 py-2 font-medium text-sus-950">
-                        {it.procedimento_descricao}
-                        <span className="block text-[10px] font-mono text-ink/40">{it.procedimento_codigo}</span>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-teal">
-                        {it.valor_unitario.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                  {agruparGastosPorDia(extratoPacienteBi.itens).map((grupo) => (
+                    <Fragment key={grupo.dia}>
+                      <tr className="border-b border-sus-900/10 bg-sand/70">
+                        <td colSpan={3} className="px-3 py-1.5 text-[11px] font-bold uppercase text-sus-900/70">
+                          {formatarDiaSemana(grupo.dia)} · {formatarDataCurta(grupo.dia)} ·{" "}
+                          {grupo.itens.length} exame(s)
+                        </td>
+                        <td className="px-3 py-1.5 text-right font-mono text-[11px] font-bold text-teal">
+                          {grupo.total.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                        </td>
+                      </tr>
+                      {grupo.itens.map((it, idx) => (
+                        <tr key={`${grupo.dia}-${idx}`} className="border-b border-sus-900/5 hover:bg-sand/20">
+                          <td className="px-3 py-2 font-mono whitespace-nowrap">{it.data_agendada}</td>
+                          <td className="px-3 py-2 text-ink/75">{it.laboratorio_nome}</td>
+                          <td className="px-3 py-2 font-medium text-sus-950">
+                            {it.procedimento_descricao}
+                            <span className="block text-[10px] font-mono text-ink/40">{it.procedimento_codigo}</span>
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-teal">
+                            {it.valor_unitario.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                  {(extratoPacienteBi.itens || []).length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-6 text-center text-ink/45 text-xs">
+                        Nenhum exame registrado para este cidadão.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
