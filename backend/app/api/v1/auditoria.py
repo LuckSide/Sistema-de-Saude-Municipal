@@ -16,6 +16,7 @@ from app.models.user import User
 from app.services.busca import ilike_sem_acento
 from app.services.auditoria_txt import (
     nome_exame_limpo,
+    parse_details,
     resumo_details,
     rotulo_acao,
     rotulo_entidade,
@@ -281,7 +282,12 @@ def timeline_paciente(
         if lg.entity == "EXAM" and lg.entity_id in removidos and lg.action in ("EXAM_DELETE", "EXAM_REMOVE"):
             continue
         rotulo = rotulo_acao(lg.action)
-        if lg.entity == "EXAM" and lg.entity_id:
+        detalhes_log = parse_details(lg.details or "")
+        corpo_log = detalhes_log.get("body") if isinstance(detalhes_log.get("body"), dict) else {}
+        if lg.action == "EXAM_CREATE" and corpo_log.get("recebido"):
+            # A mesma rota de edição registra a entrega do pedido em papel.
+            titulo = f"Pedido físico recebido — Pedido #{lg.entity_id}"
+        elif lg.entity == "EXAM" and lg.entity_id:
             titulo = f"{rotulo} — Pedido #{lg.entity_id}"
         elif lg.entity == "PATIENT":
             titulo = rotulo

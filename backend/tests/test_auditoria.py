@@ -253,3 +253,18 @@ def test_rotulo_acao_em_linguagem_simples():
     assert rotulo_acao("EXAM_CREATE") == "Inclusão na fila de exames"
     assert rotulo_acao("EXAM_UPDATE") == "Atualização de exame/agendamento"
     assert rotulo_entidade("EXAM") == "Fila de exames"
+
+
+def test_resumo_details_entrega_do_pedido_fisico():
+    """O recebimento em papel usa a mesma rota e não pode aparecer vazio."""
+    from app.services.auditoria_txt import resumo_details
+
+    detalhes = json.dumps(
+        {"status": 200, "device": "Chrome no Windows (Desktop)", "body": {"recebido": True}},
+        ensure_ascii=False,
+    )
+
+    texto = resumo_details(detalhes, "EXAM_CREATE")
+
+    assert "Pedido físico recebido: Sim" in texto
+    assert "{" not in texto

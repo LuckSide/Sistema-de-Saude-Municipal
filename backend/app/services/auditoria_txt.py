@@ -205,6 +205,7 @@ FIELD_LABELS = {
     "cid_descricao": "Descrição do CID",
     "unidade_saude_id": "Unidade de saúde",
     "medico_nome": "Profissional",
+    "recebido": "Pedido físico recebido",
 }
 
 VALOR_LABELS = {
@@ -376,6 +377,17 @@ def resumo_details(raw: str, action: str = "") -> str:
         partes.append(f"{rotulo}: {valor}")
         vistos.add(rotulo)
 
+    if partes:
+        return " · ".join(partes)
+
+    # Corpo com campos fora da lista principal (ex.: pedido físico recebido).
+    for k, v in corpo.items():
+        if k in _CHAVES_TECNICAS or k.endswith("_id") or isinstance(v, (dict, list)):
+            continue
+        valor = fmt_valor(v)
+        if valor in ("", "—"):
+            continue
+        partes.append(f"{rotulo_campo(k)}: {valor}")
     if partes:
         return " · ".join(partes)
 
