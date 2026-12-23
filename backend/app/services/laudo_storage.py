@@ -265,6 +265,19 @@ def vincular_laudo_prontuario(
     agora = datetime.utcnow()
 
     # Atualiza a SolicitacaoMestre
+    # `resultado_em` fixa a data de conclusão (recepção + laudo conferido) para
+    # o faturamento: pedidos pendentes de meses anteriores entram na
+    # competência em que forem efetivamente concluídos. Reenvios/retificações
+    # na mesma solicitação preservam a data original.
+    if not getattr(solicitacao, "resultado_em", None):
+        if solicitacao.status == "realizado" and solicitacao.laudo_arquivo_id:
+            arquivo_anterior = db.get(LabResultadoArquivo, solicitacao.laudo_arquivo_id)
+            if arquivo_anterior and arquivo_anterior.enviado_em:
+                solicitacao.resultado_em = arquivo_anterior.enviado_em
+            else:
+                solicitacao.resultado_em = agora
+        else:
+            solicitacao.resultado_em = agora
     solicitacao.status = "realizado"
     solicitacao.status_auditoria = "conferido_aprovado"
     solicitacao.laudo_arquivo_id = arquivo.id

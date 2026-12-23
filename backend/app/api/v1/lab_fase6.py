@@ -1,7 +1,7 @@
 import hashlib
 import json
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse
@@ -2925,6 +2925,10 @@ def listar_mestre(
     status: str | None = None,
     data_de: date | None = None,
     data_ate: date | None = None,
+    pendencia: str | None = Query(
+        default=None,
+        pattern=r"^(vencidos|sem_laudo_7d|coletado_sem_laudo_7d)$",
+    ),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
@@ -2946,6 +2950,23 @@ def listar_mestre(
         filtros.append(SolicitacaoMestre.data_agendada >= data_de)
     if data_ate:
         filtros.append(SolicitacaoMestre.data_agendada <= data_ate)
+    if pendencia:
+        hoje = hoje_local()
+        corte_semana = hoje - timedelta(days=7)
+        if pendencia == "vencidos":
+            # Passou do dia agendado sem recepção e sem cancelamento.
+            filtros.append(SolicitacaoMestre.data_agendada < hoje)
+            filtros.append(SolicitacaoMestre.status.in_(["agendado", "solicitado"]))
+        elif pendencia == "sem_laudo_7d":
+            # Mais de uma semana do agendamento sem recepção e sem laudo.
+            filtros.append(SolicitacaoMestre.data_agendada < corte_semana)
+            filtros.append(SolicitacaoMestre.status.in_(["agendado", "solicitado"]))
+            filtros.append(SolicitacaoMestre.laudo_arquivo_id.is_(None))
+        elif pendencia == "coletado_sem_laudo_7d":
+            # Já recepcionado/coletado, mas o laudo ainda não chegou após 7 dias.
+            filtros.append(SolicitacaoMestre.data_agendada < corte_semana)
+            filtros.append(SolicitacaoMestre.status.in_(["coletado", "recepcionado"]))
+            filtros.append(SolicitacaoMestre.laudo_arquivo_id.is_(None))
     if q and q.strip():
         import re
         from sqlalchemy import or_

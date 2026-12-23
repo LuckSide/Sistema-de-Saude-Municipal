@@ -1153,11 +1153,11 @@ export default function LabFaturamento() {
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink/65">
               {visaoFaturamento === "concluidos" ? (
                 <span className="text-emerald-700 font-medium">
-                  ● Liquidação Oficial: apenas pedidos recepcionados com laudo PDF conferido.
+                  ● Liquidação Oficial: pedidos recepcionados com laudo PDF conferido concluídos nesta competência (inclusive pendentes de meses anteriores).
                 </span>
               ) : (
                 <span className="text-amber-800 font-medium">
-                  ● Projeção Financeira: simulação caso 100% dos exames agendados no mês sejam concluídos.
+                  ● Projeção Financeira: simulação dos exames agendados no mês; os pendentes entram no faturamento final quando forem recepcionados e tiverem laudo conferido.
                 </span>
               )}
               {!user?.laboratorio_id && (

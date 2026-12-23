@@ -5,10 +5,11 @@ Implementa apuração financeira, trava de liberação no fim do mês e
 conferência com a Ficha de Programação Orçamentária (FPO).
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlmodel import Session, func, select
 
 from app.models.lab_exames import SigtapProcedimento
@@ -18,6 +19,7 @@ from app.models.lab_fase6 import (
     LabFechamentoFaturamento,
     LabFPOCompetencia,
     LabFPOItem,
+    LabResultadoArquivo,
     Laboratorio,
     SolicitacaoMestre,
 )
@@ -38,6 +40,125 @@ from app.services.lab_contratos_service import resolver_preco_procedimento
 # 1. APURAÇÃO E RELATÓRIO DE FATURAMENTO DO PRESTADOR
 # ==============================================================================
 
+
+def _data_local_de(valor: datetime) -> date:
+    """Converte timestamp UTC do banco para o dia no fuso do município."""
+    from app.core.datas import FUSO_MUNICIPAL
+
+    if valor.tzinfo is None:
+        valor = valor.replace(tzinfo=timezone.utc)
+    return valor.astimezone(FUSO_MUNICIPAL).date()
+
+
+def _pedido_concluido_para_faturamento(s: SolicitacaoMestre) -> bool:
+    """Recepcionado e com laudo PDF conferido (regra do faturamento oficial)."""
+    return s.status in ("realizado", "coletado") and (
+        s.laudo_arquivo_id is not None or s.status == "realizado"
+    )
+
+
+def _datas_envio_dos_laudos(db: Session, solics: list[SolicitacaoMestre]) -> dict[int, datetime]:
+    ids = {int(s.laudo_arquivo_id) for s in solics if s.laudo_arquivo_id}
+    if not ids:
+        return {}
+    linhas = db.exec(
+        select(LabResultadoArquivo.id, LabResultadoArquivo.enviado_em).where(
+            LabResultadoArquivo.id.in_(list(ids))
+        )
+    ).all()
+    return {
+        int(laudo_id): enviado_em
+        for laudo_id, enviado_em in linhas
+        if laudo_id is not None and enviado_em is not None
+    }
+
+
+def _data_conclusao_faturamento(
+    s: SolicitacaoMestre,
+    datas_laudos: dict[int, datetime],
+) -> date:
+    """Data em que o pedido passou a ser pagável (recepção + laudo conferido).
+
+    Pedidos novos gravam ``resultado_em`` ao homologar o laudo. Para o legado,
+    usa a data de envio do PDF vinculado, depois a recepção e, por fim, a data
+    agendada (pedidos antigos marcados como realizados sem arquivo de laudo).
+    """
+    if getattr(s, "resultado_em", None):
+        return _data_local_de(s.resultado_em)
+    arq_id = getattr(s, "laudo_arquivo_id", None)
+    if arq_id and int(arq_id) in datas_laudos:
+        return _data_local_de(datas_laudos[int(arq_id)])
+    if getattr(s, "coletado_em", None):
+        return _data_local_de(s.coletado_em)
+    return s.data_agendada
+
+
+def _carregar_solicitacoes_competencia(
+    db: Session,
+    laboratorio_id: int,
+    competencia: str,
+) -> tuple[list[SolicitacaoMestre], list[SolicitacaoMestre], dict[int, date]]:
+    """Carrega (agendadas no mês, concluídas na competência, data de conclusão).
+
+    A competência oficial (pagamento) é a do mês em que o pedido foi
+    recepcionado E teve o laudo PDF conferido — e não a do agendamento. Assim,
+    um pedido agendado em novembro que só ficou pronto em dezembro continua no
+    sistema e entra no faturamento de dezembro. A visão projetada continua
+    usando os pedidos agendados no próprio mês.
+    """
+    ano, mes = map(int, competencia.split("-"))
+    data_inicio = date(ano, mes, 1)
+    data_fim = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
+
+    filtro_paciente_valido = (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None))  # noqa: E712
+
+    agendadas = list(
+        db.exec(
+            select(SolicitacaoMestre)
+            .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
+            .where(
+                SolicitacaoMestre.laboratorio_id == laboratorio_id,
+                SolicitacaoMestre.data_agendada >= data_inicio,
+                SolicitacaoMestre.data_agendada < data_fim,
+                SolicitacaoMestre.status != "cancelado",
+                filtro_paciente_valido,
+            )
+            .order_by(SolicitacaoMestre.data_agendada.asc(), SolicitacaoMestre.id.asc())
+        ).all()
+    )
+
+    candidatas = list(
+        db.exec(
+            select(SolicitacaoMestre)
+            .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
+            .where(
+                SolicitacaoMestre.laboratorio_id == laboratorio_id,
+                SolicitacaoMestre.status.in_(["realizado", "coletado"]),
+                or_(
+                    SolicitacaoMestre.laudo_arquivo_id.is_not(None),
+                    SolicitacaoMestre.status == "realizado",
+                ),
+                SolicitacaoMestre.status != "cancelado",
+                filtro_paciente_valido,
+            )
+            .order_by(SolicitacaoMestre.data_agendada.asc(), SolicitacaoMestre.id.asc())
+        ).all()
+    )
+    datas_laudos = _datas_envio_dos_laudos(db, candidatas)
+
+    concluidas: list[SolicitacaoMestre] = []
+    datas_conclusao: dict[int, date] = {}
+    for s in candidatas:
+        if not _pedido_concluido_para_faturamento(s):
+            continue
+        data_conclusao = _data_conclusao_faturamento(s, datas_laudos)
+        if data_inicio <= data_conclusao < data_fim:
+            concluidas.append(s)
+            if s.id is not None:
+                datas_conclusao[int(s.id)] = data_conclusao
+
+    return agendadas, concluidas, datas_conclusao
+
 def apurar_faturamento_competencia(
     db: Session,
     laboratorio_id: int,
@@ -48,7 +169,10 @@ def apurar_faturamento_competencia(
 
     Regra de Faturamento Final:
     Somente solicitações recepcionadas e com laudo PDF anexado e conferido
-    constam no faturamento oficial final para pagamento.
+    constam no faturamento oficial final para pagamento. A competência é a do
+    mês da conclusão (recepção + laudo conferido): pedidos que ficaram
+    pendentes em meses anteriores continuam no sistema e entram na competência
+    em que forem concluídos.
     """
     lab = db.get(Laboratorio, laboratorio_id)
     if not lab:
@@ -56,10 +180,6 @@ def apurar_faturamento_competencia(
 
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)
-    if mes == 12:
-        data_fim = date(ano + 1, 1, 1)
-    else:
-        data_fim = date(ano, mes + 1, 1)
 
     # Busca ou cria registro de fechamento
     fechamento = db.exec(
@@ -79,25 +199,12 @@ def apurar_faturamento_competencia(
         )
     ).first()
 
-    # Busca todas as solicitações válidas da competência (exclui paciente padrão de testes)
-    solics_todas = db.exec(
-        select(SolicitacaoMestre)
-        .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
-        .where(
-            SolicitacaoMestre.laboratorio_id == laboratorio_id,
-            SolicitacaoMestre.data_agendada >= data_inicio,
-            SolicitacaoMestre.data_agendada < data_fim,
-            SolicitacaoMestre.status != "cancelado",
-            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
-        )
-    ).all()
-
-    # Faturamento Oficial Concluído: recepcionado E com laudo PDF anexado
-    solics_concluidas = [
-        s
-        for s in solics_todas
-        if s.status in ("realizado", "coletado") and (s.laudo_arquivo_id is not None or s.status == "realizado")
-    ]
+    # Faturamento Oficial Concluído na competência: recepcionado E com laudo
+    # PDF conferido. Inclui pedidos agendados em meses anteriores que foram
+    # concluídos neste mês e exclui os agendados neste mês ainda pendentes.
+    _, solics_concluidas, _ = _carregar_solicitacoes_competencia(
+        db, laboratorio_id, competencia
+    )
     solic_ids_concluidas = [s.id for s in solics_concluidas if s.id is not None]
 
     qtd_exames = 0
@@ -183,8 +290,10 @@ def obter_relatorio_prestador(
     """Gera o relatório imprimível de faturamento para o prestador com os 2 valores (SUS e Contrato).
 
     Regras:
-    - visao='concluidos': exibe apenas os pedidos recepcionados com laudo PDF anexado (Faturamento Oficial).
-    - visao='projetado': exibe todo o agendamento da competência como potencial de faturamento.
+    - visao='concluidos': exibe os pedidos recepcionados com laudo PDF conferido
+      concluídos na competência (inclusive pendentes de meses anteriores).
+    - visao='projetado': exibe todo o agendamento da competência como potencial
+      de faturamento; os pendentes entram na visão oficial quando concluídos.
     - Mostra lado a lado o valor da Tabela SUS e o valor pactuado em Contrato.
     """
     lab = db.get(Laboratorio, laboratorio_id)
@@ -213,28 +322,13 @@ def obter_relatorio_prestador(
 
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)
-    data_fim = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
 
-    solics_todas = db.exec(
-        select(SolicitacaoMestre)
-        .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
-        .where(
-            SolicitacaoMestre.laboratorio_id == laboratorio_id,
-            SolicitacaoMestre.data_agendada >= data_inicio,
-            SolicitacaoMestre.data_agendada < data_fim,
-            SolicitacaoMestre.status != "cancelado",
-            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
-        )
-    ).all()
-
-    # Separação: Concluídos (Oficial) vs Projetados (Total Agendado)
-    solics_concluidas = [
-        s
-        for s in solics_todas
-        if s.status in ("realizado", "coletado") and (s.laudo_arquivo_id is not None or s.status == "realizado")
-    ]
+    # Separação: Concluídos na competência (Oficial) x Agendados no mês (Projetado)
+    solics_agendadas, solics_concluidas, _ = _carregar_solicitacoes_competencia(
+        db, laboratorio_id, competencia
+    )
     ids_concluidas = {s.id for s in solics_concluidas if s.id is not None}
-    ids_projetadas = {s.id for s in solics_todas if s.id is not None}
+    ids_projetadas = {s.id for s in solics_agendadas if s.id is not None}
 
     # Seleciona quais solicitações compõem a tabela detalhada conforme `visao`
     ids_detalhe = ids_projetadas if visao == "projetado" else ids_concluidas
@@ -249,9 +343,15 @@ def obter_relatorio_prestador(
     valor_projetado_contrato = 0.0
     valor_projetado_sigtap = 0.0
 
-    if ids_projetadas:
+    # Para o card de pendentes: apenas o que foi agendado no mês e ainda não
+    # concluiu na competência (não desconta pedido antigo concluído agora).
+    qtd_exames_concluidos_projetados = 0
+    valor_concluido_projetado_contrato = 0.0
+
+    ids_itens = ids_projetadas | ids_concluidas
+    if ids_itens:
         itens_todos = db.exec(
-            select(ItemSolic).where(ItemSolic.solicitacao_id.in_(list(ids_projetadas)))
+            select(ItemSolic).where(ItemSolic.solicitacao_id.in_(list(ids_itens)))
         ).all()
         from app.services.sigtap_competencia_service import (
             carregar_mapa_sigtap_competencia,
@@ -300,15 +400,21 @@ def obter_relatorio_prestador(
             tot_contrato = round(v_contrato * qtd, 2)
             tot_sigtap = round(v_sigtap * qtd, 2)
 
-            qtd_exames_projetados += qtd
-            valor_projetado_contrato += tot_contrato
-            valor_projetado_sigtap += tot_sigtap
+            eh_projetada = it.solicitacao_id in ids_projetadas
+            eh_concluida = it.solicitacao_id in ids_concluidas
+            if eh_projetada:
+                qtd_exames_projetados += qtd
+                valor_projetado_contrato += tot_contrato
+                valor_projetado_sigtap += tot_sigtap
 
-            if it.solicitacao_id in ids_concluidas:
+            if eh_concluida:
                 if it.status_auditoria not in ("divergente", "rejeitado", "glosado"):
                     qtd_exames_concluidos += qtd
                     valor_concluido_contrato += tot_contrato
                     valor_concluido_sigtap += tot_sigtap
+                    if eh_projetada:
+                        qtd_exames_concluidos_projetados += qtd
+                        valor_concluido_projetado_contrato += tot_contrato
 
             if it.solicitacao_id in ids_detalhe:
                 if sid not in itens_agrupados:
@@ -380,8 +486,10 @@ def obter_relatorio_prestador(
         qtd_exames_projetados=qtd_exames_projetados,
         valor_projetado_contrato=round(valor_projetado_contrato, 2),
         valor_projetado_sigtap=round(valor_projetado_sigtap, 2),
-        qtd_exames_pendentes=max(0, qtd_exames_projetados - qtd_exames_concluidos),
-        valor_pendente_contrato=max(0.0, round(valor_projetado_contrato - valor_concluido_contrato, 2)),
+        qtd_exames_pendentes=max(0, qtd_exames_projetados - qtd_exames_concluidos_projetados),
+        valor_pendente_contrato=max(
+            0.0, round(valor_projetado_contrato - valor_concluido_projetado_contrato, 2)
+        ),
         status_fechamento=fechamento.status,
         liberado_visualizacao_lab=bool(fechamento.liberado_visualizacao_lab),
         aprovado_por=fechamento.aprovado_por or "",
@@ -421,8 +529,11 @@ def recalcular_precos_competencia(
 ) -> dict:
     """Recalcula `valor_unitario_aplicado`, `origem_preco` e `contrato_id` dos itens da competência.
 
-    Usa:
-    1. O contrato vigente do laboratório na `data_agendada` de cada solicitação (preços customizados).
+    Inclui os pedidos agendados no mês (projeção) e os concluídos na competência
+    (inclusive pendentes de meses anteriores que receberam recepção + laudo
+    agora). Usa:
+    1. O contrato vigente do laboratório na data da conclusão (ou na `data_agendada`
+       do pedido ainda pendente), para preços customizados.
     2. `valor_combinado` local, se configurado no procedimento.
     3. A Tabela SIGTAP vigente na competência alvo (`<= competencia`), garantindo que uma
        eventual importação de tabela SIGTAP de mês posterior (ex.: mês 12) não afete a
@@ -434,19 +545,16 @@ def recalcular_precos_competencia(
 
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)
-    data_fim = date(ano + 1, 1, 1) if mes == 12 else date(ano, mes + 1, 1)
 
-    solics = db.exec(
-        select(SolicitacaoMestre)
-        .join(Paciente, SolicitacaoMestre.paciente_id == Paciente.id)
-        .where(
-            SolicitacaoMestre.laboratorio_id == laboratorio_id,
-            SolicitacaoMestre.data_agendada >= data_inicio,
-            SolicitacaoMestre.data_agendada < data_fim,
-            SolicitacaoMestre.status != "cancelado",
-            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
-        )
-    ).all()
+    solics_agendadas, solics_concluidas, datas_conclusao = _carregar_solicitacoes_competencia(
+        db, laboratorio_id, competencia
+    )
+    solics_por_id = {
+        int(s.id): s
+        for s in [*solics_agendadas, *solics_concluidas]
+        if s.id is not None
+    }
+    solics = list(solics_por_id.values())
 
     if not solics:
         fech = apurar_faturamento_competencia(db, laboratorio_id, competencia)
@@ -463,7 +571,11 @@ def recalcular_precos_competencia(
     from app.services.sigtap_competencia_service import carregar_mapa_sigtap_competencia
 
     sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
-    solic_data_map = {s.id: s.data_agendada for s in solics if s.id is not None}
+    solic_data_map = {
+        s.id: datas_conclusao.get(int(s.id), s.data_agendada)
+        for s in solics
+        if s.id is not None
+    }
     solic_ids = list(solic_data_map.keys())
 
     itens = db.exec(

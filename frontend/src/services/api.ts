@@ -4294,6 +4294,7 @@ export const solicitarListar = (filtros?: {
   status?: string;
   data_de?: string;
   data_ate?: string;
+  pendencia?: string;
   page?: number;
   limit?: number;
 }) =>

@@ -75,8 +75,15 @@ export default function RecepcaoLab() {
 
   // Filtros
   const [filtroStatus, setFiltroStatus] = useState<string>("todos");
+  const [filtroPendencia, setFiltroPendencia] = useState<string>("todos");
   const [dataFiltro, setDataFiltro] = useState<string>(qInicial ? "" : hojeISO());
   const [termoBusca, setTermoBusca] = useState(qInicial);
+
+  const LABEL_PENDENCIA: Record<string, string> = {
+    vencidos: "Vencidos sem recepção",
+    sem_laudo_7d: "Sem recepção e sem laudo (+7 dias)",
+    coletado_sem_laudo_7d: "Recepcionado sem laudo (+7 dias)",
+  };
 
   // Links de notificação abrem o pedido por ?q=<número>: se a tela já estiver
   // montada (ex.: clique em outra notificação), sincroniza a busca.
@@ -85,6 +92,7 @@ export default function RecepcaoLab() {
     if (!qParam) return;
     setTermoBusca(qParam);
     setDataFiltro("");
+    setFiltroPendencia("todos");
   }, [qParam]);
 
   // Carrega lista de laboratórios caso seja administrador
@@ -188,6 +196,7 @@ export default function RecepcaoLab() {
       const res = await solicitarListar({
         q: qVal || undefined,
         status: filtroStatus !== "todos" ? filtroStatus : undefined,
+        pendencia: filtroPendencia !== "todos" ? filtroPendencia : undefined,
         data_de: qVal ? undefined : (dataFiltro || undefined),
         data_ate: qVal ? undefined : (dataFiltro || undefined),
         laboratorio_id: filtroLab !== "todos" ? Number(filtroLab) : undefined,
@@ -206,7 +215,7 @@ export default function RecepcaoLab() {
 
   useEffect(() => {
     carregar();
-  }, [filtroStatus, dataFiltro, filtroLab]);
+  }, [filtroStatus, filtroPendencia, dataFiltro, filtroLab]);
 
   // Busca inteligente com debounce (ignora montagem inicial para evitar requisição duplicada)
   const termoMountRef = useRef(true);
@@ -684,7 +693,7 @@ export default function RecepcaoLab() {
       <Card className="p-3.5 sm:p-4 border-sus-900/10 shadow-xs">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
           {/* Busca Inteligente */}
-          <div className={isMasterAdmin ? "md:col-span-4 relative" : "md:col-span-5 relative"}>
+          <div className={isMasterAdmin ? "md:col-span-3 relative" : "md:col-span-4 relative"}>
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-teal" />
             <Input
               value={termoBusca}
@@ -704,7 +713,7 @@ export default function RecepcaoLab() {
 
           {/* Filtro por Laboratório (somente Administradores com visão global) */}
           {isMasterAdmin && (
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <Select
                 value={filtroLab}
                 onChange={(e) => setFiltroLab(e.target.value)}
@@ -722,42 +731,47 @@ export default function RecepcaoLab() {
           )}
 
           {/* Filtro por Data */}
-          <div className={isMasterAdmin ? "md:col-span-3 flex items-center gap-1.5" : "md:col-span-4 flex items-center gap-1.5"}>
+          <div className="md:col-span-3 flex items-center gap-1.5">
             <Input
               type="date"
               value={dataFiltro}
-              onChange={(e) => setDataFiltro(e.target.value)}
+              onChange={(e) => {
+                setDataFiltro(e.target.value);
+                if (e.target.value) setFiltroPendencia("todos");
+              }}
               className="!h-10 text-xs"
             />
             <Button
               type="button"
-              onClick={() => setDataFiltro(hojeISO())}
+              onClick={() => {
+                setDataFiltro((atual) => (atual === hojeISO() ? "" : hojeISO()));
+                setFiltroPendencia("todos");
+              }}
+              aria-pressed={dataFiltro === hojeISO()}
               className={cn(
                 "!h-10 px-3 text-xs shrink-0 font-bold transition",
                 dataFiltro === hojeISO()
                   ? "bg-teal text-white hover:bg-teal-700 shadow-2xs"
                   : "border border-sus-900/15 bg-white text-ink hover:bg-sand"
               )}
-              title="Filtrar exames de hoje"
+              title={
+                dataFiltro === hojeISO()
+                  ? "Hoje está ativo — clique para mostrar todos os dias"
+                  : "Filtrar exames de hoje"
+              }
             >
               Hoje
             </Button>
-            {dataFiltro && (
-              <button
-                type="button"
-                onClick={() => setDataFiltro("")}
-                className="text-xs text-ink/50 hover:text-ink underline shrink-0 ml-1"
-              >
-                Limpar
-              </button>
-            )}
           </div>
 
           {/* Filtro por Status */}
-          <div className={isMasterAdmin ? "md:col-span-2" : "md:col-span-3"}>
+          <div className="md:col-span-2">
             <Select
               value={filtroStatus}
-              onChange={(e) => setFiltroStatus(e.target.value)}
+              onChange={(e) => {
+                setFiltroStatus(e.target.value);
+                if (e.target.value !== "todos") setFiltroPendencia("todos");
+              }}
               className="!h-10 text-xs"
             >
               <option value="todos">Todos os status</option>
@@ -766,6 +780,31 @@ export default function RecepcaoLab() {
               <option value="aguardando_conferencia">Inconsistência Laudo</option>
               <option value="em_revisao_secretaria">Em Revisão Secretaria</option>
               <option value="realizado">Concluído (Validado)</option>
+            </Select>
+          </div>
+
+          {/* Filtro rápido de pendências */}
+          <div className={isMasterAdmin ? "md:col-span-2" : "md:col-span-3"}>
+            <Select
+              value={filtroPendencia}
+              onChange={(e) => {
+                const valor = e.target.value;
+                setFiltroPendencia(valor);
+                if (valor !== "todos") {
+                  setDataFiltro("");
+                  setFiltroStatus("todos");
+                }
+              }}
+              className={cn(
+                "!h-10 text-xs",
+                filtroPendencia !== "todos" && "border-amber-400 bg-amber-50 text-amber-950 font-semibold"
+              )}
+              title="Filtros de pendências do laboratório"
+            >
+              <option value="todos">Todas as pendências</option>
+              <option value="vencidos">Vencidos sem recepção</option>
+              <option value="sem_laudo_7d">Sem recepção e sem laudo (+7 dias)</option>
+              <option value="coletado_sem_laudo_7d">Recepcionado sem laudo (+7 dias)</option>
             </Select>
           </div>
         </div>
@@ -789,7 +828,7 @@ export default function RecepcaoLab() {
             </span>
           )}
         </div>
-        {(termoBusca.trim() || filtroStatus !== "todos" || dataFiltro || filtroLab !== "todos") && (
+        {(termoBusca.trim() || filtroStatus !== "todos" || filtroPendencia !== "todos" || dataFiltro || filtroLab !== "todos") && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="text-ink/50">Filtros ativos:</span>
             {termoBusca.trim() && (
@@ -800,6 +839,11 @@ export default function RecepcaoLab() {
             {filtroStatus !== "todos" && (
               <span className="rounded bg-teal/10 px-1.5 py-0.5 text-teal font-semibold">
                 Status: {filtroStatus}
+              </span>
+            )}
+            {filtroPendencia !== "todos" && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 font-semibold">
+                Pendência: {LABEL_PENDENCIA[filtroPendencia] || filtroPendencia}
               </span>
             )}
             {dataFiltro && (
@@ -817,6 +861,7 @@ export default function RecepcaoLab() {
               onClick={() => {
                 setTermoBusca("");
                 setFiltroStatus("todos");
+                setFiltroPendencia("todos");
                 setDataFiltro("");
                 setFiltroLab("todos");
               }}
@@ -839,7 +884,7 @@ export default function RecepcaoLab() {
           <FlaskConical className="mx-auto h-8 w-8 text-ink/30 mb-2" />
           <p className="text-sm font-semibold text-sus-950">Nenhum atendimento encontrado</p>
           <p className="mt-1 text-xs text-ink/55">
-            Não há exames para a data e filtros selecionados.
+            Não há exames para a data, pendência e filtros selecionados.
           </p>
         </Card>
       ) : (
@@ -942,6 +987,15 @@ export default function RecepcaoLab() {
                         {item.data_agendada
                           ? item.data_agendada.split("-").reverse().join("/")
                           : "—"}
+                        {item.data_agendada &&
+                          item.data_agendada < hojeISO() &&
+                          !isCancelado &&
+                          !isRealizado &&
+                          (st === "agendado" || st === "solicitado") && (
+                            <span className="ml-1.5 rounded bg-red-100 px-1 py-0.5 text-[9px] font-bold uppercase text-red-700 border border-red-200">
+                              Vencido
+                            </span>
+                          )}
                       </span>
                     </div>
                     <div>
