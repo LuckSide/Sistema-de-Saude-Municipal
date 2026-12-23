@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProducaoAmbulatorialBase(BaseModel):
@@ -84,6 +84,21 @@ class ProducaoAmbulatorialLoteCreate(ProducaoAmbulatorialBase):
     """
 
     pacientes: list[ProducaoLotePaciente] = Field(min_length=1, max_length=200)
+    datas_atendimento: list[date] | None = Field(
+        default=None,
+        description=(
+            "Dias em que os atendimentos foram realizados, um por atendimento. "
+            "Quando informado, deve ter exatamente `quantidade` datas distintas; "
+            "cada paciente recebe um lançamento de quantidade 1 em cada dia."
+        ),
+    )
+
+    @field_validator("datas_atendimento")
+    @classmethod
+    def _datas_distintas(cls, valor: list[date] | None) -> list[date] | None:
+        if valor and len(set(valor)) != len(valor):
+            raise ValueError("Os dias do calendário não podem se repetir.")
+        return valor
 
 
 class ProducaoGrupoPacienteOut(BaseModel):

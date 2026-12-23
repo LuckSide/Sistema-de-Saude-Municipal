@@ -36,6 +36,7 @@ import api, {
   buscarCidsSigtapProducao,
   buscarProcedimentosSigtapProducao,
   criarProducaoAmbulatorial,
+  criarProducoesAmbulatoriaisEmLote,
   criarProducoesAmbulatoriaisLote,
   criarGrupoProducao,
   atualizarGrupoProducao,
@@ -142,6 +143,25 @@ function intervaloCompetencia(comp: string): { inicio: string; fim: string } {
   };
 }
 
+const MESES_CALENDARIO = [
+  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+
+function isoDeAnoMesDia(ano: number, mes: number, dia: number): string {
+  return `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+}
+
+/** Células da grade do calendário de um mês (null = espaço antes do dia 1). */
+function gradeCalendario(anoMes: string): (string | null)[] {
+  const [ano, mes] = anoMes.split("-").map(Number);
+  const primeiroDiaSemana = new Date(ano, mes - 1, 1).getDay();
+  const diasNoMes = new Date(ano, mes, 0).getDate();
+  const celulas: (string | null)[] = Array(primeiroDiaSemana).fill(null);
+  for (let d = 1; d <= diasNoMes; d++) celulas.push(isoDeAnoMesDia(ano, mes, d));
+  return celulas;
+}
+
 /** Converte o resumo de um membro do grupo para o tipo Paciente usado na busca. */
 function grupoPacienteParaPaciente(g: ProducaoGrupoPaciente): Paciente {
   return {
@@ -209,6 +229,14 @@ export default function ProducaoProfissional() {
     new Date().toISOString().split("T")[0]
   );
   const [formQuantidade, setFormQuantidade] = useState<number>(1);
+  // Distribuição dos atendimentos em dias diferentes (calendário de seleção
+  // múltipla): com N atendimentos, o usuário marca N dias e cada dia vira um
+  // lançamento de quantidade 1, em vez de tudo na mesma data.
+  const [distribuirEmDias, setDistribuirEmDias] = useState<boolean>(false);
+  const [diasSelecionados, setDiasSelecionados] = useState<string[]>([]);
+  const [calendarioMes, setCalendarioMes] = useState<string>(
+    new Date().toISOString().slice(0, 7)
+  );
   const [modoLancamento, setModoLancamento] = useState<"individual" | "grupo" | "lote">("individual");
   const [formCbo, setFormCbo] = useState<string>("");
   const [instrumentoSelecionado, setInstrumentoSelecionado] = useState<string>("BPA-C");
@@ -421,6 +449,49 @@ export default function ProducaoProfissional() {
     }
     return Number(formQuantidade || 0);
   }, [modoLancamento, grupoSelecionado, lotePacientes.length, formQuantidade]);
+
+  // Atendimentos por paciente/registro que o calendário precisa distribuir.
+  // No grupo já selecionado cada participante recebe 1 atendimento (quantidade
+  // exibida é o total de participantes), então o calendário não se aplica.
+  const totalAtendimentosCalendario = useMemo(() => {
+    if (modoLancamento === "grupo" && grupoSelecionado) return 1;
+    return Number(formQuantidade || 0);
+  }, [modoLancamento, grupoSelecionado, formQuantidade]);
+
+  const mostrarCalendarioAtendimentos = !editandoId && totalAtendimentosCalendario > 1;
+  const usandoCalendario = mostrarCalendarioAtendimentos && distribuirEmDias;
+  const diasParaGravar = useMemo(
+    () => (usandoCalendario ? [...diasSelecionados].sort() : []),
+    [usandoCalendario, diasSelecionados]
+  );
+
+  const celulasCalendario = useMemo(() => gradeCalendario(calendarioMes), [calendarioMes]);
+  const [anoCalendario, mesCalendario] = calendarioMes.split("-").map(Number);
+  const hojeIso = new Date().toISOString().split("T")[0];
+
+  function alternarDiaCalendario(iso: string) {
+    const atual = diasSelecionados;
+    const proxima = atual.includes(iso)
+      ? atual.filter((d) => d !== iso)
+      : atual.length >= totalAtendimentosCalendario
+        ? atual
+        : [...atual, iso];
+    setDiasSelecionados(proxima);
+    const ordenada = [...proxima].sort();
+    if (ordenada.length > 0) setFormDataAtendimento(ordenada[0]);
+  }
+
+  function navegarMesCalendario(delta: number) {
+    const base = new Date(anoCalendario, mesCalendario - 1 + delta, 1);
+    setCalendarioMes(isoDeAnoMesDia(base.getFullYear(), base.getMonth() + 1, 1).slice(0, 7));
+  }
+
+  // Se a quantidade diminuir, mantém apenas os primeiros dias marcados.
+  useEffect(() => {
+    if (diasSelecionados.length > totalAtendimentosCalendario) {
+      setDiasSelecionados([...diasSelecionados].sort().slice(0, totalAtendimentosCalendario));
+    }
+  }, [diasSelecionados, totalAtendimentosCalendario]);
 
   // Ao trocar de unidade, limpa a equipe vinculada que não pertence à nova unidade.
   useEffect(() => {
@@ -890,6 +961,9 @@ export default function ProducaoProfissional() {
     setInstrumentoSelecionado("BPA-C");
     setIdadePacienteInformada("");
     setFormQuantidade(1);
+    setDistribuirEmDias(false);
+    setDiasSelecionados([]);
+    setCalendarioMes(new Date().toISOString().slice(0, 7));
     setModoLancamento("individual");
     setPacienteId("");
     setPacienteObj(null);
@@ -948,6 +1022,9 @@ export default function ProducaoProfissional() {
     setFormEquipeId(prod.equipe_id || "");
     setFormDataAtendimento(prod.data_atendimento);
     setFormQuantidade(prod.quantidade);
+    setDistribuirEmDias(false);
+    setDiasSelecionados([]);
+    setCalendarioMes(prod.data_atendimento.slice(0, 7));
     setModoLancamento(
       (prod.origem || "").toUpperCase().includes("GRUPO") ? "grupo" : "individual",
     );
@@ -1053,6 +1130,12 @@ export default function ProducaoProfissional() {
       setErroForm("A quantidade deve ser de no mínimo 1.");
       return;
     }
+    if (usandoCalendario && diasParaGravar.length !== totalAtendimentosCalendario) {
+      setErroForm(
+        `Marque exatamente ${totalAtendimentosCalendario} dia(s) no calendário para os ${totalAtendimentosCalendario} atendimento(s) (${diasParaGravar.length} dia(s) marcado(s) até agora) ou desmarque a distribuição em dias.`
+      );
+      return;
+    }
 
     const instrEfetivo = (instrumentoSelecionado || procSelecionado.instrumento || "BPA-C").toUpperCase();
     const ehBpaI = instrEfetivo === "BPA-I";
@@ -1142,14 +1225,18 @@ export default function ProducaoProfissional() {
           problemas.push(`${nome}: procedimento exclusivo do sexo feminino.`);
           continue;
         }
-        const idade = calcularIdadeAnos(p.nascimento, formDataAtendimento);
-        if (
-          (idadeMin > 0 || idadeMax > 0) &&
-          ((idadeMin > 0 && idade < idadeMin) || (idadeMax > 0 && idade > idadeMax))
-        ) {
-          problemas.push(
-            `${nome}: idade ${idade} anos fora da faixa permitida (${idadeMin} a ${idadeMax} anos).`,
-          );
+        const datasValidacao = usandoCalendario ? diasParaGravar : [formDataAtendimento];
+        for (const dataValidacao of datasValidacao) {
+          const idade = calcularIdadeAnos(p.nascimento, dataValidacao);
+          if (
+            (idadeMin > 0 || idadeMax > 0) &&
+            ((idadeMin > 0 && idade < idadeMin) || (idadeMax > 0 && idade > idadeMax))
+          ) {
+            problemas.push(
+              `${nome}: idade ${idade} anos fora da faixa permitida (${idadeMin} a ${idadeMax} anos) em ${formatarDataBr(dataValidacao)}.`,
+            );
+            break;
+          }
         }
       }
       if (problemas.length > 0) {
@@ -1179,10 +1266,13 @@ export default function ProducaoProfissional() {
           servico_codigo: servicoCodigo.trim(),
           classificacao_codigo: classificacaoCodigo.trim(),
           origem: "LANCAMENTO_LOTE",
+          ...(usandoCalendario ? { datas_atendimento: diasParaGravar } : {}),
           pacientes: lotePacientes.map(pacienteLotePayload),
         });
         setMensagemSucesso(
-          `${resultado.total} produção(ões) lançada(s) em lote para o procedimento ${procSelecionado.codigo}.`,
+          usandoCalendario
+            ? `${resultado.total} produção(ões) lançada(s) em lote: 1 atendimento por paciente em cada um dos ${diasParaGravar.length} dia(s) do calendário (${formatarDataBr(diasParaGravar[0])} a ${formatarDataBr(diasParaGravar[diasParaGravar.length - 1])}).`
+            : `${resultado.total} produção(ões) lançada(s) em lote para o procedimento ${procSelecionado.codigo}.`,
         );
         if (resultado.ids?.length) {
           setUltimaEmissao({ ids: resultado.ids, data: formDataAtendimento });
@@ -1326,6 +1416,32 @@ export default function ProducaoProfissional() {
           notificarUndo({
             titulo: `Grupo "${grupoSelecionado?.nome || ""}" lançado`,
             descricao: `Clique em Desfazer para remover as ${resultado.total} produções deste grupo.`,
+            onUndo: async () => {
+              await Promise.all(
+                resultado.ids.map((id) => excluirProducaoAmbulatorial(id)),
+              );
+              await recarregarDados();
+            },
+          });
+        }
+      } else if (usandoCalendario) {
+        // Um lançamento de quantidade 1 para cada dia marcado no calendário,
+        // gravados em uma única transação (endpoint genérico de lote).
+        const itens = diasParaGravar.map((dia) => ({
+          ...payload,
+          quantidade: 1,
+          data_atendimento: dia,
+          competencia: `${dia.slice(0, 4)}${dia.slice(5, 7)}`,
+        }));
+        const resultado = await criarProducoesAmbulatoriaisEmLote(itens);
+        setMensagemSucesso(
+          `${resultado.total} atendimento(s) lançado(s), um em cada dia do calendário (${formatarDataBr(diasParaGravar[0])} a ${formatarDataBr(diasParaGravar[diasParaGravar.length - 1])}).`,
+        );
+        if (resultado.ids.length > 0) {
+          setUltimaEmissao({ ids: resultado.ids, data: diasParaGravar[0] });
+          notificarUndo({
+            titulo: `${resultado.total} atendimentos lançados em dias diferentes`,
+            descricao: "Clique em Desfazer para remover todos os lançamentos do calendário.",
             onUndo: async () => {
               await Promise.all(
                 resultado.ids.map((id) => excluirProducaoAmbulatorial(id)),
@@ -1961,6 +2077,8 @@ export default function ProducaoProfissional() {
             lotePacientes.length ||
             loteBuscaObj ||
             formQuantidade !== 1 ||
+            distribuirEmDias ||
+            diasSelecionados.length > 0 ||
             formDataAtendimento !== new Date().toISOString().split("T")[0] ||
             formEquipeId ||
             idadePacienteInformada.trim() ||
@@ -2594,6 +2712,179 @@ export default function ProducaoProfissional() {
                 </div>
               </div>
 
+              {/* Distribuição dos atendimentos em dias diferentes (calendário) */}
+              {mostrarCalendarioAtendimentos && (
+                <div className="rounded-2xl border border-teal/30 bg-teal/5 px-3.5 py-3 space-y-3">
+                  <label className="flex items-start gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={distribuirEmDias}
+                      onChange={(e) => setDistribuirEmDias(e.target.checked)}
+                      className="mt-0.5 rounded border-sus-900/20 text-teal"
+                    />
+                    <span>
+                      <span className="block text-xs font-bold text-sus-950">
+                        Distribuir os atendimentos em dias diferentes
+                      </span>
+                      <span className="block text-[11px] text-ink/70">
+                        Com {totalAtendimentosCalendario} atendimento(s),
+                        marque {totalAtendimentosCalendario} dia(s) no calendário — cada dia vira um
+                        lançamento de 1 atendimento, em vez de todos ficarem em um dia só.
+                        {modoLancamento === "lote"
+                          ? " Os mesmos dias valem para cada paciente do lote."
+                          : ""}
+                      </span>
+                    </span>
+                  </label>
+
+                  {distribuirEmDias && (
+                    <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4">
+                      {/* Calendário de seleção múltipla */}
+                      <div className="rounded-xl border border-teal/20 bg-white p-3">
+                        <div className="flex items-center justify-between mb-2">
+                          <button
+                            type="button"
+                            onClick={() => navegarMesCalendario(-1)}
+                            className="rounded-lg p-1.5 text-sus-900/70 hover:bg-sus-900/5"
+                            title="Mês anterior"
+                          >
+                            <ChevronLeft className="h-4 w-4" />
+                          </button>
+                          <span className="text-xs font-bold text-sus-950">
+                            {MESES_CALENDARIO[mesCalendario - 1]} {anoCalendario}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => navegarMesCalendario(1)}
+                            className="rounded-lg p-1.5 text-sus-900/70 hover:bg-sus-900/5"
+                            title="Próximo mês"
+                          >
+                            <ChevronRight className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-sus-900/50 mb-1">
+                          {["D", "S", "T", "Q", "Q", "S", "S"].map((d, i) => (
+                            <span key={i}>{d}</span>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-7 gap-1">
+                          {celulasCalendario.map((iso, i) => {
+                            if (!iso) return <span key={`v-${i}`} />;
+                            const selecionado = diasSelecionados.includes(iso);
+                            const limiteAtingido =
+                              !selecionado &&
+                              diasSelecionados.length >= totalAtendimentosCalendario;
+                            return (
+                              <button
+                                key={iso}
+                                type="button"
+                                aria-pressed={selecionado}
+                                title={
+                                  selecionado
+                                    ? `${formatarDataBr(iso)} — clique para desmarcar`
+                                    : limiteAtingido
+                                      ? `Limite de ${totalAtendimentosCalendario} dia(s) atingido — desmarque um dia para trocar`
+                                      : formatarDataBr(iso)
+                                }
+                                onClick={() => alternarDiaCalendario(iso)}
+                                className={`h-9 rounded-lg text-xs transition-colors ${
+                                  selecionado
+                                    ? "bg-teal text-white font-bold shadow-xs"
+                                    : limiteAtingido
+                                      ? "text-sus-900/35 cursor-not-allowed"
+                                      : "text-sus-950 hover:bg-teal/10 font-medium"
+                                } ${iso === hojeIso && !selecionado ? "ring-1 ring-teal/50" : ""}`}
+                              >
+                                {Number(iso.slice(8, 10))}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-sus-900/10">
+                          <span className="text-[11px] font-semibold text-sus-900/70">
+                            {diasSelecionados.length} de {totalAtendimentosCalendario} dia(s)
+                          </span>
+                          {diasSelecionados.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setDiasSelecionados([])}
+                              className="text-[11px] font-bold text-red-600 hover:text-red-700"
+                            >
+                              Limpar dias
+                            </button>
+                          )}
+                        </div>
+                        <div className="h-1.5 rounded-full bg-sus-900/10 overflow-hidden mt-1.5">
+                          <div
+                            className="h-full bg-teal transition-all"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                (diasSelecionados.length / Math.max(1, totalAtendimentosCalendario)) * 100
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Dias marcados, um por atendimento */}
+                      <div className="rounded-xl border border-teal/20 bg-white p-3">
+                        <p className="text-[11px] font-bold text-sus-950 uppercase tracking-wide flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-teal" />
+                          Dias em que os atendimentos foram feitos
+                        </p>
+                        {diasParaGravar.length === 0 ? (
+                          <p className="mt-2 text-[11px] text-ink/60">
+                            Nenhum dia marcado ainda. Clique nos dias do calendário ao lado —
+                            você poderá marcar até {totalAtendimentosCalendario} dia(s).
+                          </p>
+                        ) : (
+                          <ol className="mt-2 space-y-1.5">
+                            {diasParaGravar.map((iso, idx) => (
+                              <li
+                                key={iso}
+                                className="flex items-center justify-between gap-2 rounded-lg bg-teal/5 px-2.5 py-1.5 text-xs"
+                              >
+                                <span className="font-medium text-sus-950">
+                                  {idx + 1}º atendimento —{" "}
+                                  {new Date(`${iso}T12:00:00`).toLocaleDateString("pt-BR", {
+                                    weekday: "short",
+                                  })}
+                                  , {formatarDataBr(iso)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => alternarDiaCalendario(iso)}
+                                  className="rounded p-1 text-ink/50 hover:bg-red-50 hover:text-red-600"
+                                  title={`Desmarcar ${formatarDataBr(iso)}`}
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </li>
+                            ))}
+                          </ol>
+                        )}
+                        {diasParaGravar.length < totalAtendimentosCalendario ? (
+                          <p className="mt-2 text-[11px] font-semibold text-amber-700">
+                            Faltam {totalAtendimentosCalendario - diasParaGravar.length} dia(s)
+                            para completar os {totalAtendimentosCalendario} atendimento(s).
+                          </p>
+                        ) : (
+                          <p className="mt-2 text-[11px] font-semibold text-emerald-700">
+                            Pronto: serão gravados {totalAtendimentosCalendario} lançamento(s),
+                            um em cada dia marcado
+                            {modoLancamento === "lote"
+                              ? `, para cada um dos ${lotePacientes.length} paciente(s) do lote`
+                              : ""}
+                            .
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* BLOCO CONDICIONAL BPA-C COM EXIGÊNCIA DE IDADE */}
               {procSelecionado &&
                 instrumentoSelecionado !== "BPA-I" &&
@@ -3116,7 +3407,17 @@ export default function ProducaoProfissional() {
                   </button>
                   <button
                     type="submit"
-                    disabled={salvando}
+                    disabled={
+                      salvando ||
+                      (usandoCalendario &&
+                        diasParaGravar.length !== totalAtendimentosCalendario)
+                    }
+                    title={
+                      usandoCalendario &&
+                      diasParaGravar.length !== totalAtendimentosCalendario
+                        ? `Marque ${totalAtendimentosCalendario} dia(s) no calendário para gravar`
+                        : undefined
+                    }
                     className="flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold rounded-xl bg-teal hover:bg-teal/90 text-white shadow-xs transition-all active:scale-95 disabled:opacity-50"
                   >
                     {salvando ? (

@@ -944,3 +944,138 @@ def test_producao_lote_pacientes_bpai_e_atomico(ctx):
         )
     ).all()
     assert len(list(total_apos)) == 2
+
+
+def _paciente_payload_lote(p: Paciente) -> dict:
+    return {
+        "paciente_id": p.id,
+        "paciente_nome": p.nome,
+        "paciente_cpf": (p.cpf or "").replace(".", "").replace("-", ""),
+        "paciente_cns": p.cns or "",
+        "paciente_sexo": (p.sexo or "").upper()[:1],
+        "paciente_data_nascimento": p.nascimento.isoformat() if p.nascimento else None,
+        "paciente_municipio_ibge": p.municipio or "312810",
+        "paciente_cep": (p.cep or "").replace("-", ""),
+        "paciente_logradouro": p.endereco or "",
+        "paciente_numero": p.endereco_numero or "",
+        "paciente_complemento": p.complemento or "",
+        "paciente_bairro": p.bairro or "",
+        "paciente_telefone": p.telefone or "",
+        "paciente_raca_cor": "01",
+        "paciente_nacionalidade": "010",
+        "carater_atendimento": "01",
+        "paciente_situacao_rua": "N",
+        "paciente_sem_cpf": "N",
+    }
+
+
+def test_lote_pacientes_distribui_atendimentos_nos_dias_do_calendario(ctx):
+    """Calendário: 2 atendimentos por paciente em 2 dias = 1 registro/dia/paciente."""
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+    pac1: Paciente = ctx["pac"]
+
+    base = {
+        "unidade_saude_id": ctx["unidade"].id,
+        "medico_id": ctx["medico"].id,
+        "equipe_id": ctx["equipe"].id,
+        "procedimento_id": ctx["proc_bpai"].id,
+        "procedimento_codigo": ctx["proc_bpai"].codigo,
+        "data_atendimento": "2026-11-30",
+        "instrumento_registro": "BPA-I",
+        "quantidade": 2,
+        "datas_atendimento": ["2026-11-30", "2026-12-02"],
+        "cid10": "Z340",
+        "servico_codigo": "121",
+        "classificacao_codigo": "001",
+        "pacientes": [_paciente_payload_lote(pac1)],
+    }
+    r = client.post("/api/v1/producoes-ambulatoriais/lote-pacientes", json=base)
+    assert r.status_code == 201, r.text
+    assert r.json()["total"] == 2
+
+    registros = list(
+        session.exec(select(ProducaoAmbulatorial).order_by(ProducaoAmbulatorial.data_atendimento)).all()
+    )
+    assert len(registros) == 2
+    assert [reg.data_atendimento.isoformat() for reg in registros] == ["2026-11-30", "2026-12-02"]
+    assert all(reg.quantidade == 1 for reg in registros)
+    # Competência de cada registro vem do seu próprio dia (virada de mês).
+    assert [reg.competencia for reg in registros] == ["202611", "202612"]
+
+
+def test_lote_pacientes_calendario_incompleto_ou_repetido_nao_grava(ctx):
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+    pac1: Paciente = ctx["pac"]
+
+    base = {
+        "unidade_saude_id": ctx["unidade"].id,
+        "medico_id": ctx["medico"].id,
+        "equipe_id": ctx["equipe"].id,
+        "procedimento_id": ctx["proc_bpai"].id,
+        "procedimento_codigo": ctx["proc_bpai"].codigo,
+        "data_atendimento": "2026-11-10",
+        "instrumento_registro": "BPA-I",
+        "quantidade": 3,
+        "cid10": "Z340",
+        "servico_codigo": "121",
+        "classificacao_codigo": "001",
+        "pacientes": [_paciente_payload_lote(pac1)],
+    }
+    # 2 dias marcados para 3 atendimentos.
+    r = client.post(
+        "/api/v1/producoes-ambulatoriais/lote-pacientes",
+        json={**base, "datas_atendimento": ["2026-11-10", "2026-11-11"]},
+    )
+    assert r.status_code == 422, r.text
+
+    # Dia repetido no calendário.
+    r2 = client.post(
+        "/api/v1/producoes-ambulatoriais/lote-pacientes",
+        json={**base, "quantidade": 2, "datas_atendimento": ["2026-11-10", "2026-11-10"]},
+    )
+    assert r2.status_code == 422, r2.text
+
+    assert session.exec(select(ProducaoAmbulatorial)).all() == []
+
+
+def test_lote_generico_um_atendimento_por_dia_marcado(ctx):
+    """Endpoint genérico /lote grava os itens dia a dia (uso do calendário individual/BPA-C)."""
+    client: TestClient = ctx["client"]
+    session: Session = ctx["session"]
+
+    def _item(dia: str) -> dict:
+        return {
+            "unidade_saude_id": ctx["unidade"].id,
+            "medico_id": ctx["medico"].id,
+            "equipe_id": ctx["equipe"].id,
+            "procedimento_id": ctx["proc_misto"].id,
+            "procedimento_codigo": ctx["proc_misto"].codigo,
+            "data_atendimento": dia,
+            "competencia": f"{dia[:4]}{dia[5:7]}",
+            "instrumento_registro": "BPA-C",
+            "quantidade": 1,
+            "idade_paciente_informada": 42,
+        }
+
+    r = client.post(
+        "/api/v1/producoes-ambulatoriais/lote",
+        json={
+            "modo": "individual",
+            "itens": [_item("2026-11-03"), _item("2026-11-10"), _item("2026-11-17")],
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["total"] == 3
+
+    registros = list(
+        session.exec(select(ProducaoAmbulatorial).order_by(ProducaoAmbulatorial.data_atendimento)).all()
+    )
+    assert [reg.data_atendimento.isoformat() for reg in registros] == [
+        "2026-11-03",
+        "2026-11-10",
+        "2026-11-17",
+    ]
+    assert all(reg.quantidade == 1 for reg in registros)
+    assert sum(reg.quantidade for reg in registros) == 3

@@ -651,7 +651,26 @@ def criar_producao_lote(
     if not pacientes:
         raise HTTPException(status_code=422, detail="Informe ao menos um paciente para o lote.")
 
-    base = dados.model_dump(exclude={"pacientes"})
+    # Distribuição em dias diferentes (calendário): um atendimento por dia
+    # marcado, para cada paciente. A quantidade do lote passa a ser o número
+    # de dias selecionados e cada registro é gravado com quantidade 1.
+    datas = list(dados.datas_atendimento or [])
+    if datas:
+        if len(datas) != len(set(datas)):
+            raise HTTPException(
+                status_code=422, detail="Os dias do calendário não podem se repetir."
+            )
+        if len(datas) != int(dados.quantidade or 1):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"Selecione exatamente {int(dados.quantidade or 1)} dia(s) no calendário "
+                    f"para os {int(dados.quantidade or 1)} atendimento(s) por paciente "
+                    f"({len(datas)} dia(s) informado(s))."
+                ),
+            )
+
+    base = dados.model_dump(exclude={"pacientes", "datas_atendimento"})
     vistos: set[tuple[str, str]] = set()
     registros: list[ProducaoAmbulatorial] = []
 
@@ -674,35 +693,52 @@ def criar_producao_lote(
                 )
             vistos.add(chave)
 
-            payload = {
-                **base,
-                **pac.model_dump(exclude_unset=True),
-                "paciente_sem_cpf": pac.paciente_sem_cpf or ("S" if not cpf else "N"),
-                "origem": "LANCAMENTO_LOTE",
-            }
-            try:
-                registro = criar_producao(
-                    db,
-                    ProducaoAmbulatorialCreate(**payload),
-                    usuario_atual=usuario_atual,
-                    commit=False,
-                )
-            except HTTPException as exc:
-                raise HTTPException(
-                    status_code=exc.status_code,
-                    detail=f"Paciente '{pac.paciente_nome}': {exc.detail}",
-                ) from exc
+            # Um lançamento por dia marcado (quantidade 1 em cada dia) ou,
+            # sem calendário, um único lançamento com a quantidade do lote.
+            execucoes: list[dict] = []
+            if datas:
+                for dia in sorted(datas):
+                    execucoes.append(
+                        {
+                            "quantidade": 1,
+                            "data_atendimento": dia,
+                            "competencia": f"{dia.year:04d}{dia.month:02d}",
+                        }
+                    )
+            else:
+                execucoes.append({})
 
-            if registro.instrumento_registro != "BPA-I":
-                raise HTTPException(
-                    status_code=422,
-                    detail=(
-                        f"Paciente '{pac.paciente_nome}': o lançamento em lote de pacientes "
-                        "é exclusivo de procedimentos BPA-I (individualizados). "
-                        "Para BPA-C, use o modo Grupo/Individual com a quantidade."
-                    ),
-                )
-            registros.append(registro)
+            for efetivacao in execucoes:
+                payload = {
+                    **base,
+                    **pac.model_dump(exclude_unset=True),
+                    "paciente_sem_cpf": pac.paciente_sem_cpf or ("S" if not cpf else "N"),
+                    "origem": "LANCAMENTO_LOTE",
+                    **efetivacao,
+                }
+                try:
+                    registro = criar_producao(
+                        db,
+                        ProducaoAmbulatorialCreate(**payload),
+                        usuario_atual=usuario_atual,
+                        commit=False,
+                    )
+                except HTTPException as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code,
+                        detail=f"Paciente '{pac.paciente_nome}': {exc.detail}",
+                    ) from exc
+
+                if registro.instrumento_registro != "BPA-I":
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            f"Paciente '{pac.paciente_nome}': o lançamento em lote de pacientes "
+                            "é exclusivo de procedimentos BPA-I (individualizados). "
+                            "Para BPA-C, use o modo Grupo/Individual com a quantidade."
+                        ),
+                    )
+                registros.append(registro)
 
         db.commit()
         for registro in registros:

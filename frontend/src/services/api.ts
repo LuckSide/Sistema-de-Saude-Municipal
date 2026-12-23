@@ -7127,6 +7127,10 @@ export interface ProducaoLotePaciente {
 export interface ProducaoAmbulatorialLoteIn extends Omit<ProducaoAmbulatorialIn, "paciente_id" | "paciente_nome" | "paciente_cpf" | "paciente_cns" | "paciente_sexo" | "paciente_data_nascimento" | "paciente_municipio_ibge" | "paciente_raca_cor" | "paciente_etnia" | "paciente_nacionalidade" | "carater_atendimento" | "paciente_cep" | "paciente_logradouro" | "paciente_numero" | "paciente_complemento" | "paciente_bairro" | "paciente_telefone" | "paciente_situacao_rua" | "paciente_sem_cpf" | "idade_paciente_informada"> {
   instrumento_registro: "BPA-I";
   pacientes: ProducaoLotePaciente[];
+  /** Dias do calendário (um por atendimento). Quando informado, deve ter
+   * exatamente `quantidade` datas distintas; cada paciente recebe um
+   * lançamento de quantidade 1 em cada dia. */
+  datas_atendimento?: string[];
 }
 
 export interface ProducaoGrupoPaciente {
@@ -7262,6 +7266,18 @@ export async function criarProducoesAmbulatoriaisLote(
   const { data } = await api.post<{ ok: boolean; total: number; ids: number[] }>(
     "/api/v1/producoes-ambulatoriais/lote-pacientes",
     payload
+  );
+  return data;
+}
+
+/** Grava vários lançamentos de uma vez (ex.: 1 atendimento por dia do
+ * calendário) em uma única transação no endpoint genérico `/lote`. */
+export async function criarProducoesAmbulatoriaisEmLote(
+  itens: ProducaoAmbulatorialIn[]
+): Promise<{ ok: boolean; total: number; ids: number[] }> {
+  const { data } = await api.post<{ ok: boolean; total: number; ids: number[] }>(
+    "/api/v1/producoes-ambulatoriais/lote",
+    { itens, modo: "individual" }
   );
   return data;
 }
