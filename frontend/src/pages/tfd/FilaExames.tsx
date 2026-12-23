@@ -848,10 +848,11 @@ export default function FilaExames() {
     }
   }, [sp, lista, detalhe, q]);
 
-  // Busca da fila ao vivo: ao parar de digitar (300ms), recarrega já filtrado
+  // Busca da fila ao vivo: ao parar de digitar (600ms), recarrega já filtrado
   // pelo termo — sem precisar de Enter/botão (que seguem funcionando).
+  // O intervalo maior evita disparar uma varredura da fila a cada tecla.
   useEffect(() => {
-    const t = setTimeout(() => setQDebounce(q), 300);
+    const t = setTimeout(() => setQDebounce(q), 600);
     return () => clearTimeout(t);
   }, [q]);
 
@@ -861,6 +862,11 @@ export default function FilaExames() {
       qBuscaMontadaRef.current = false;
       return;
     }
+    // Com 1 ou 2 letras a busca traria quase a fila inteira; espera o usuário
+    // digitar mais (Enter e o botão de busca continuam valendo para qualquer
+    // termo, inclusive número de pedido curto).
+    const termo = qDebounce.trim();
+    if (termo.length > 0 && termo.length < 3) return;
     // A seleção em lote é preservada entre buscas: o usuário pode buscar um
     // paciente, selecionar, buscar outro e seguir marcando. Só é limpa ao
     // aplicar o lote, pelo botão Limpar ou ao trocar de escopo (status/meus).

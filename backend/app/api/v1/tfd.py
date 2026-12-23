@@ -1,10 +1,16 @@
 from datetime import date, datetime
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
+from sqlalchemy import Integer, String, event as sa_event, literal
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, and_, case, desc, func, not_, or_, select
+import os
 import secrets
+import threading
+import time
 import urllib.parse
+import weakref
+from calendar import monthrange
 
 import re as _re
 
@@ -3358,6 +3364,82 @@ def _identificar_grupo_tipo(e: ExameFila) -> tuple[str, str]:
     return "PROCEDIMENTOS", "Procedimentos"
 
 
+# Cache curto do ranking da fila. O cálculo carrega TODA a fila (milhares de
+# pedidos) e ordena em Python; repeti-lo em cada requisição era o maior custo
+# da tela de Fila de Espera. O ranking muda só quando um pedido é incluído,
+# alterado ou removido — os eventos abaixo limpam o cache; o TTL cobre os
+# outros workers (o cache é por processo) e operações em massa via UPDATE.
+_RANK_CACHE: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_RANK_CACHE_LOCK = threading.Lock()
+_RANK_CACHE_TTL = float(os.getenv("TFD_RANK_CACHE_TTL", "20"))
+_OPCOES_CACHE: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_OPCOES_CACHE_TTL = float(os.getenv("TFD_OPCOES_CACHE_TTL", "30"))
+
+
+def _cache_limpar() -> None:
+    """Invalida ranking e opções de filtro (chamado em qualquer escrita de exame)."""
+    with _RANK_CACHE_LOCK:
+        _RANK_CACHE.clear()
+        _OPCOES_CACHE.clear()
+
+
+@sa_event.listens_for(ExameFila, "after_insert")
+@sa_event.listens_for(ExameFila, "after_update")
+@sa_event.listens_for(ExameFila, "after_delete")
+def _exame_fila_escrito(*_args) -> None:  # pragma: no cover - evento do ORM
+    _cache_limpar()
+
+
+@sa_event.listens_for(TipoFila, "after_insert")
+@sa_event.listens_for(TipoFila, "after_update")
+@sa_event.listens_for(TipoFila, "after_delete")
+def _tipo_fila_escrito(*_args) -> None:  # pragma: no cover - evento do ORM
+    _cache_limpar()
+
+
+def _rank_cache_obter(db: Session, status_filtro: str | None):
+    try:
+        bind = db.get_bind()
+        with _RANK_CACHE_LOCK:
+            item = _RANK_CACHE.get(bind, {}).get(status_filtro)
+    except TypeError:
+        return None
+    if item and (time.monotonic() - item[0]) < _RANK_CACHE_TTL:
+        return item[1], item[2]
+    return None
+
+
+def _rank_cache_guardar(db: Session, status_filtro: str | None, rank_tipo, rank_esp) -> None:
+    try:
+        bind = db.get_bind()
+        with _RANK_CACHE_LOCK:
+            por_status = _RANK_CACHE.setdefault(bind, {})
+            por_status[status_filtro] = (time.monotonic(), rank_tipo, rank_esp)
+    except TypeError:
+        pass
+
+
+def _opcoes_cache_obter(db: Session, chave: tuple):
+    try:
+        bind = db.get_bind()
+        with _RANK_CACHE_LOCK:
+            item = _OPCOES_CACHE.get(bind, {}).get(chave)
+    except TypeError:
+        return None
+    if item and (time.monotonic() - item[0]) < _OPCOES_CACHE_TTL:
+        return item[1]
+    return None
+
+
+def _opcoes_cache_guardar(db: Session, chave: tuple, opcoes) -> None:
+    try:
+        bind = db.get_bind()
+        with _RANK_CACHE_LOCK:
+            _OPCOES_CACHE.setdefault(bind, {})[chave] = (time.monotonic(), opcoes)
+    except TypeError:
+        pass
+
+
 def _calcular_duplo_rank(
     db: Session,
     status_filtro: str | None = None,
@@ -3371,6 +3453,9 @@ def _calcular_duplo_rank(
        consultas: especialidade + procedimento; exames: tipo + procedimento.
     Retorna (rank_tipo, rank_esp) como dicionários {id: (posicao, total, rotulo)}.
     """
+    em_cache = _rank_cache_obter(db, status_filtro)
+    if em_cache is not None:
+        return em_cache
     filtro_st = [ExameFila.status == status_filtro] if status_filtro else [ExameFila.status == "aguardando"]
     base = list(
         db.exec(
@@ -3411,6 +3496,7 @@ def _calcular_duplo_rank(
         for i, m in enumerate(_ordenar_fila(membros)):
             rank_esp[m.id] = (i + 1, total, rotulos_esp[chave])
 
+    _rank_cache_guardar(db, status_filtro, rank_tipo, rank_esp)
     return rank_tipo, rank_esp
 
 
@@ -3602,7 +3688,7 @@ def listar_exames(
     p_idade_min = idade_min if isinstance(idade_min, int) else None
     p_idade_max = idade_max if isinstance(idade_max, int) else None
 
-    itens = _filtrar_exames_lista(
+    filtros, join_paciente = _condicoes_fila(
         db, ator, p_status, p_q, prioridade, p_esp, p_tf,
         p_proc, p_cbo, p_dest, p_de, p_ate,
         p_ag, p_meus, p_uid, p_unome,
@@ -3614,10 +3700,21 @@ def listar_exames(
         apenas_laboratorio=apenas_laboratorio,
         fila_id=p_fid,
     )
-    total = len(itens)
+    if filtros is None:
+        return {"data": [], "total": 0, "page": 1, "pages": 1}
+    base = _consulta_fila(db, filtros, join_paciente)
+    # Contagem e página resolvidas no banco: antes a fila inteira (milhares de
+    # pedidos) era carregada e ordenada em Python a cada busca.
+    total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
     meta = paginar(total, p_page, p_limit)
     offset = meta["offset"]
-    pagina = _ordenar_fila(itens, p_ordenacao)[offset:offset + p_limit]
+    pagina = list(
+        db.exec(
+            base.order_by(*_ordem_sql_fila(db, p_ordenacao))
+            .offset(offset)
+            .limit(p_limit)
+        ).all()
+    )
     return {
         "data": _com_posicao(
             db,
@@ -3636,7 +3733,79 @@ def listar_exames(
     }
 
 
-def _filtrar_exames_lista(
+def _limites_idade_fila(
+    idade_min: int | None, idade_max: int | None
+) -> tuple[date | None, date | None]:
+    """Converte idade mínima/máxima em limites de data de nascimento.
+
+    Mesma conta de ``_calcular_idade``: idade >= N equivale a ter nascido até
+    a data de hoje menos N anos (29/02 ajustado para 28/02).
+    """
+    hoje = date.today()
+
+    def _menos_anos(anos: int) -> date:
+        ano = hoje.year - anos
+        dia = min(hoje.day, monthrange(ano, hoje.month)[1])
+        return date(ano, hoje.month, dia)
+
+    limite_min = _menos_anos(idade_min) if isinstance(idade_min, int) else None
+    limite_max = _menos_anos(idade_max + 1) if isinstance(idade_max, int) else None
+    return limite_min, limite_max
+
+
+def _condicoes_busca_fila(db: Session, termo: str) -> list:
+    """Busca livre da fila resolvida no SQL, sem varrer a fila no Python.
+
+    Cada palavra digitada precisa aparecer em algum campo do pedido ou do
+    paciente (nome, CPF, CNS, prontuário, número do pedido, procedimento...).
+    """
+    palavras = [p for p in normalizar_busca(termo).split() if p]
+    if not palavras:
+        return []
+
+    colunas_codigo = [
+        ExameFila.codigo_curto,
+        ExameFila.numero_pedido,
+        ExameFila.codigo_legado,
+        ExameFila.codigo_solicitacao_origem,
+        ExameFila.codigo_procedimento,
+        ExameFila.codigo_especialidade,
+    ]
+    colunas_texto = [
+        ExameFila.exame,
+        ExameFila.especialidade,
+        ExameFila.tipo_fila,
+        ExameFila.nome_especialidade,
+        ExameFila.destino,
+        ExameFila.justificativa,
+        ExameFila.justificativa_prioridade,
+        Paciente.nome,
+        Paciente.cns,
+        Paciente.cpf,
+        Paciente.codigo_prontuario,
+    ]
+    id_texto = func.cast(ExameFila.id, String)
+    paciente_texto = func.cast(ExameFila.paciente_id, String)
+    id_ex = func.lower(literal("EX-") + func.substr(literal("000000") + id_texto, -6))
+    id_pr = func.lower(literal("PR-") + func.substr(literal("00000") + paciente_texto, -5))
+
+    condicoes = []
+    for palavra in palavras:
+        ors = [ilike_sem_acento(db, coluna, palavra) for coluna in colunas_texto]
+        # Códigos são só dígitos/letras sem acento: ILIKE direto evita a
+        # normalização (unaccent) em cada linha da fila.
+        ors.extend(coluna.ilike(f"%{palavra}%") for coluna in colunas_codigo)
+        ors.extend([
+            id_texto.ilike(f"%{palavra}%"),
+            paciente_texto.ilike(f"%{palavra}%"),
+            id_ex.ilike(f"%{palavra}%"),
+            id_pr.ilike(f"%{palavra}%"),
+        ])
+        condicoes.append(or_(*ors))
+    return condicoes
+
+
+def _condicoes_fila(
     db: Session,
     ator: User,
     status_: str | None = None,
@@ -3662,8 +3831,13 @@ def _filtrar_exames_lista(
     excluir_laboratorio: bool = False,
     apenas_laboratorio: bool = False,
     fila_id: int | None = None,
-) -> list:
-    """Filtros da fila compartilhados entre listagem e exportação XLSX."""
+) -> tuple[list | None, bool]:
+    """Monta as condições SQL da fila (listagem e exportação).
+
+    Retorna ``(None, False)`` quando o filtro "meus" não encontra médico
+    vinculado (a lista é vazia). O segundo item indica se o paciente precisa
+    entrar no JOIN (busca por nome/CPF/CNS e filtro de idade).
+    """
     from app.services.users import (
         condicao_filtro_tipos_fila,
         tipos_fila_lab_autorizados_usuario,
@@ -3752,7 +3926,7 @@ def _filtrar_exames_lista(
         # Painel Médico: só solicitações em que o médico está envolvido.
         med = medico_do_usuario(db, ator)
         if not med:
-            return []
+            return None, False
         filtros.append(ExameFila.medico_id == med.id)
     if isinstance(status_, str) and status_:
         st_clean = status_.strip()
@@ -3892,83 +4066,106 @@ def _filtrar_exames_lista(
             filtros.append(ExameFila.data_pedido <= date.fromisoformat(data_ate))
         except ValueError:
             pass
-    if apenas_agendados or agendada_de or agendada_ate or agendada_em:
-        base = (
-            select(ExameFila)
-            .where(*filtros)
-            .order_by(ExameFila.data_agendada.asc(), ExameFila.hora_agendada.asc())
-        )
-    else:
-        base = (
-            select(ExameFila)
-            .where(*filtros)
-            .order_by(ExameFila.data_pedido.desc())
-        )
-    itens = list(db.exec(base).all())
-    precisa_pacs = (
-        (isinstance(q, str) and bool(q.strip()))
-        or (isinstance(idade_min, int))
-        or (isinstance(idade_max, int))
-    )
-    pacs_filtro: dict[int, Paciente] = {}
-    if precisa_pacs and itens:
-        pac_ids_f = {e.paciente_id for e in itens if e.paciente_id}
-        if pac_ids_f:
-            pacs_filtro = {
-                p.id: p
-                for p in db.exec(select(Paciente).where(Paciente.id.in_(pac_ids_f))).all()
-                if p.id
-            }
 
-    if isinstance(idade_min, int) or isinstance(idade_max, int):
-        i_min = idade_min if isinstance(idade_min, int) else None
-        i_max = idade_max if isinstance(idade_max, int) else None
-        hoje_ref = date.today()
-        filtrados_idade = []
-        for e in itens:
-            pac = pacs_filtro.get(e.paciente_id)
-            idade = _calcular_idade(pac.nascimento if pac else None, hoje_ref)
-            if idade is None:
-                continue
-            if i_min is not None and idade < i_min:
-                continue
-            if i_max is not None and idade > i_max:
-                continue
-            filtrados_idade.append(e)
-        itens = filtrados_idade
-
+    # Busca livre e idade são resolvidas no SQL: antes cada requisição
+    # carregava a fila inteira e comparava campo a campo em Python.
+    precisa_paciente = False
     if isinstance(q, str) and q.strip():
-        ql = normalizar_busca(q)
-        palavras = [p for p in ql.split() if p]
-        com_nome = []
-        for e in itens:
-            pac = pacs_filtro.get(e.paciente_id) or db.get(Paciente, e.paciente_id)
-            pront = (pac.codigo_prontuario or "") if pac else ""
-            pront_num = "".join(c for c in pront if c.isdigit())
-            hay = normalizar_busca(" ".join([
-                str(e.id),
-                f"EX-{e.id:06d}",
-                str(e.id).zfill(6),
-                e.codigo_curto or "",
-                e.numero_pedido or "",
-                getattr(e, "codigo_legado", "") or "",
-                getattr(e, "codigo_solicitacao_origem", "") or "",
-                str(e.paciente_id),
-                pront,
-                pront_num,
-                f"PR-{e.paciente_id:05d}",
-                e.exame or "", e.especialidade or "", e.tipo_fila or "",
-                e.codigo_procedimento or "", e.codigo_especialidade or "",
-                e.nome_especialidade or "", e.destino or "",
-                e.justificativa or "", e.justificativa_prioridade or "",
-                pac.nome if pac else "", pac.cns if pac else "",
-                pac.cpf if pac else "",
-            ]))
-            if all(p in hay for p in palavras):
-                com_nome.append(e)
-        itens = com_nome
-    return _ordenar_fila(itens)
+        filtros.extend(_condicoes_busca_fila(db, q))
+        precisa_paciente = True
+    limite_min, limite_max = _limites_idade_fila(idade_min, idade_max)
+    if limite_min is not None or limite_max is not None:
+        precisa_paciente = True
+        filtros.append(Paciente.nascimento.isnot(None))
+        if limite_min is not None:
+            filtros.append(Paciente.nascimento <= limite_min)
+        if limite_max is not None:
+            filtros.append(Paciente.nascimento > limite_max)
+    return filtros, precisa_paciente
 
+
+def _consulta_fila(db: Session, filtros: list, join_paciente: bool):
+    base = select(ExameFila).where(*filtros)
+    if join_paciente:
+        base = base.outerjoin(Paciente, Paciente.id == ExameFila.paciente_id)
+    return base
+
+
+def _expr_num_origem(db: Session):
+    """Nº da solicitação de origem como inteiro para desempate no SQL."""
+    coluna = ExameFila.codigo_solicitacao_origem
+    dialeto = ""
+    try:
+        dialeto = db.get_bind().dialect.name
+    except Exception:
+        pass
+    # Em produção (PostgreSQL) a coluna é numérica; o regexp protege contra
+    # importações antigas com texto. No SQLite dos testes o CAST simples basta.
+    digitos = (
+        func.regexp_replace(coluna, r"\D", "", "g")
+        if dialeto == "postgresql"
+        else coluna
+    )
+    return func.coalesce(func.cast(func.nullif(digitos, ""), Integer), 10**12)
+
+
+def _ordem_sql_fila(db: Session, ordenacao: str = "prioridade") -> list:
+    """Mesma ordem de ``_ordenar_fila``, agora aplicável no banco."""
+    data = ExameFila.data_pedido
+    num = _expr_num_origem(db)
+    if ordenacao == "cronologica":
+        return [data.asc(), num, ExameFila.id]
+    peso = case(
+        (ExameFila.prioridade == "urgente", 0),
+        (ExameFila.prioridade == "rotina", 1),
+        else_=9,
+    )
+    return [peso, data.asc(), num, ExameFila.id]
+
+
+def _filtrar_exames_lista(
+    db: Session,
+    ator: User,
+    status_: str | None = None,
+    q: str = "",
+    prioridade: str | None = None,
+    especialidade: str = "",
+    tipo_fila: str = "",
+    procedimento: str = "",
+    codigo_especialidade: str = "",
+    destino: str = "",
+    data_de: str | None = None,
+    data_ate: str | None = None,
+    agendada_em: str | None = None,
+    meus: bool = False,
+    unidade_id: int | None = None,
+    unidade: str = "",
+    agendada_de: str | None = None,
+    agendada_ate: str | None = None,
+    apenas_agendados: bool = False,
+    justificativa: str = "",
+    idade_min: int | None = None,
+    idade_max: int | None = None,
+    excluir_laboratorio: bool = False,
+    apenas_laboratorio: bool = False,
+    fila_id: int | None = None,
+) -> list:
+    """Filtros da fila compartilhados entre listagem e exportação XLSX."""
+    filtros, join_paciente = _condicoes_fila(
+        db, ator, status_, q, prioridade, especialidade, tipo_fila,
+        procedimento, codigo_especialidade, destino, data_de, data_ate,
+        agendada_em, meus, unidade_id, unidade, agendada_de, agendada_ate,
+        apenas_agendados, justificativa, idade_min, idade_max,
+        excluir_laboratorio, apenas_laboratorio, fila_id,
+    )
+    if filtros is None:
+        return []
+    base = _consulta_fila(db, filtros, join_paciente)
+    if apenas_agendados or agendada_de or agendada_ate or agendada_em:
+        base = base.order_by(ExameFila.data_agendada.asc(), ExameFila.hora_agendada.asc())
+    else:
+        base = base.order_by(ExameFila.data_pedido.desc())
+    return _ordenar_fila(list(db.exec(base).all()))
 
 COLS_FILA = [
     {"chave": "codigo_curto", "rotulo": "Número do Pedido", "largura": 16},
@@ -4370,12 +4567,17 @@ def filtros_opcoes(
 
     p_status = status_ if (isinstance(status_, str) or status_ is None) else "aguardando"
     cbo_alvo = limpar_codigo_cbo(cbo) if isinstance(cbo, str) else ""
+    tf_filtro = (tipo_fila or "").strip() if isinstance(tipo_fila, str) else ""
+    chave_cache = (p_status, tf_filtro, cbo_alvo)
+    em_cache = _opcoes_cache_obter(db, chave_cache)
+    if em_cache is not None:
+        return em_cache
+
     base_f = [ExameFila.ativo == True]  # noqa: E712
     if p_status:
         base_f.append(ExameFila.status == p_status)
 
     # Se tipo_fila for informado, especialidades e procedimentos são filtrados por ele
-    tf_filtro = (tipo_fila or "").strip() if isinstance(tipo_fila, str) else ""
     base_procs_esps = list(base_f)
     if tf_filtro:
         base_procs_esps.append(ExameFila.tipo_fila == tf_filtro)
@@ -4474,7 +4676,9 @@ def filtros_opcoes(
         )
         for d in sorted(cbos_map.values(), key=lambda x: x["total"], reverse=True)[:100]
     ]
-    return FiltrosOpcoesOut(tipos=tipos, procedimentos=procs, especialidades=esps, cbos=cbos_list)
+    opcoes = FiltrosOpcoesOut(tipos=tipos, procedimentos=procs, especialidades=esps, cbos=cbos_list)
+    _opcoes_cache_guardar(db, chave_cache, opcoes)
+    return opcoes
 
 
 def _garantir_token(obj: ExameFila) -> str:
