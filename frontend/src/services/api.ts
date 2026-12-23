@@ -1443,12 +1443,14 @@ export type Exame = {
   exame: string;
   especialidade: string;
   tipo_fila: string;
+  fila_id?: number | null;
   codigo_procedimento: string;
   codigo_especialidade: string;
   nome_especialidade: string;
   cid_codigo?: string;
   cid_descricao?: string;
   prioridade: string;
+  instrucoes_transporte?: string;
   justificativa_prioridade?: string;
   status: string;
   data_pedido: string;
@@ -2124,6 +2126,14 @@ export type ExameLotePayload = {
   unidade_saude_id?: number;
   limpar_data_agendada?: boolean;
   destino?: string;
+  // Modificação em conjunto (fila/procedimento/especialidade)
+  tipo_fila?: string;
+  fila_id?: number;
+  exame?: string;
+  codigo_procedimento?: string;
+  codigo_especialidade?: string;
+  nome_especialidade?: string;
+  especialidade?: string;
   prioridade?: string;
   justificativa_prioridade?: string;
   observacoes?: string;

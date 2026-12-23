@@ -5005,15 +5005,49 @@ def atualizar_exames_lote(
     objs = {o.id: o for o in db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all()}  # noqa: E712
     from app.services.users import validar_acesso_tipo_fila_tfd
 
+    novo_tipo = (getattr(data, "tipo_fila", "") or "").strip()
+    novo_fila_id = getattr(data, "fila_id", None)
+    novo_exame = (getattr(data, "exame", "") or "").strip()
+    novo_proc = (getattr(data, "codigo_procedimento", "") or "").strip()
+    novo_cod_esp = _re.sub(r"\D", "", getattr(data, "codigo_especialidade", "") or "")[:10]
+    novo_nome_esp = (getattr(data, "nome_especialidade", "") or "").strip()
+    novo_esp = (getattr(data, "especialidade", "") or "").strip()
+    mudando_procedimento = bool(novo_exame or novo_proc)
+    trocando_fila = bool(novo_tipo) or novo_fila_id is not None
+    # Corrigir fila errada exige acesso à fila de DESTINO (não à de origem):
+    # o operador pode tirar o pedido de uma fila que não gerencia.
     for obj_chk in objs.values():
         validar_acesso_tipo_fila_tfd(
             db,
             ator,
-            fila_id=obj_chk.fila_id,
-            tipo_fila_nome=obj_chk.tipo_fila,
+            fila_id=novo_fila_id if trocando_fila else obj_chk.fila_id,
+            tipo_fila_nome=novo_tipo or obj_chk.tipo_fila,
         )
-    if getattr(data, "tipo_fila", None):
-        validar_acesso_tipo_fila_tfd(db, ator, tipo_fila_nome=data.tipo_fila)
+    if novo_tipo:
+        validar_acesso_tipo_fila_tfd(
+            db, ator, fila_id=novo_fila_id, tipo_fila_nome=novo_tipo
+        )
+    if mudando_procedimento:
+        # O procedimento novo precisa ser autorizado na fila de destino
+        # (mesma regra do lançamento individual).
+        from app.services.marcacao_direta_service import (
+            validar_codigo_exame_autorizado_fila_tfd,
+        )
+
+        for _oid in ids:
+            _obj_alvo = objs.get(_oid)
+            if not _obj_alvo:
+                continue
+            validar_codigo_exame_autorizado_fila_tfd(
+                db,
+                codigo_procedimento=novo_proc or _obj_alvo.codigo_procedimento,
+                tipo_fila_nome=novo_tipo or _obj_alvo.tipo_fila,
+                fila_id=(
+                    novo_fila_id
+                    if novo_fila_id is not None
+                    else _obj_alvo.fila_id
+                ),
+            )
     faltando = [i for i in ids if i not in objs]
     agendando = data.data_agendada is not None
     # Trava de complementares obrigatórios também no agendamento em lote
@@ -5058,15 +5092,24 @@ def atualizar_exames_lote(
         obj = objs.get(i)
         if not obj:
             continue
+        # Valores efetivos depois da modificação em conjunto (procedimento/fila).
+        tipo_efetivo = novo_tipo or obj.tipo_fila
+        proc_efetivo = novo_proc or obj.codigo_procedimento
+        exame_efetivo = novo_exame or obj.exame
         # Trava por categoria profissional: ao agendar/trocar médico no lote,
         # enfermagem não pode conduzir ultrassom obstétrico/morfológico.
-        if agendando or data.medico_id is not None:
+        if (
+            agendando
+            or data.medico_id is not None
+            or mudando_procedimento
+            or bool(novo_tipo)
+        ):
             validar_lancamento_tfd_por_cbo(
                 db,
                 ator,
-                exame=obj.exame,
-                codigo_procedimento=obj.codigo_procedimento,
-                tipo_fila=obj.tipo_fila,
+                exame=exame_efetivo,
+                codigo_procedimento=proc_efetivo,
+                tipo_fila=tipo_efetivo,
                 medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
             )
         if data.status:
@@ -5121,11 +5164,42 @@ def atualizar_exames_lote(
                     preencher_snapshot(obj, *resolver_medico_unidade(db, mid, uid))
                 else:
                     if data.medico_id is not None:
+                        # Solicitante escolhido no cadastro: mantém nome/CPF/CBO
+                        # coerentes mesmo sem unidade informada no lote.
+                        med_solic = db.get(Medico, data.medico_id)
                         obj.medico_id = data.medico_id
+                        if med_solic is not None:
+                            obj.medico_nome = (med_solic.nome or "")[:150]
+                            obj.medico_cpf = getattr(med_solic, "cpf", "") or ""
+                            obj.medico_cbo_codigo = getattr(med_solic, "cbo_codigo", "") or ""
+                            obj.medico_cbo_descricao = getattr(med_solic, "cbo_descricao", "") or ""
                     if nome_med_lote:
                         obj.medico_nome = nome_med_lote[:150]
                     if data.unidade_saude_id is not None:
-                        obj.unidade_saude_id = data.unidade_saude_id
+                        uni_solic = db.get(UnidadeSaude, data.unidade_saude_id)
+                        if uni_solic is not None:
+                            preencher_unidade_snapshot(obj, uni_solic)
+                        else:
+                            obj.unidade_saude_id = data.unidade_saude_id
+        # Modificação em conjunto: tipo de fila, procedimento e especialidade.
+        if novo_tipo or novo_fila_id is not None:
+            fid_res, tipo_res = _resolver_fila_id(
+                db, novo_fila_id, novo_tipo or obj.tipo_fila
+            )
+            if tipo_res:
+                obj.tipo_fila = tipo_res
+            obj.fila_id = fid_res
+        if novo_exame:
+            obj.exame = _exame_sem_prefixo_duplicado(novo_exame, proc_efetivo)
+        if novo_proc:
+            obj.codigo_procedimento = novo_proc
+        if novo_cod_esp:
+            obj.codigo_especialidade = novo_cod_esp
+        if novo_nome_esp:
+            obj.nome_especialidade = novo_nome_esp
+            obj.especialidade = novo_esp or novo_nome_esp
+        elif novo_esp:
+            obj.especialidade = novo_esp
         if data.destino != "":
             obj.destino = data.destino
         if data.data_agendada is not None and data.status == "" and obj.status in ("aguardando",):

@@ -537,6 +537,15 @@ class ExameLoteIn(BaseModel):
     medico_id: int | None = None
     medico_nome: str = Field(default="", max_length=150)
     unidade_saude_id: int | None = None
+    # Modificação em conjunto dos dados comuns do pedido (fila, procedimento,
+    # especialidade). Vazio/None = mantém o valor atual de cada pedido.
+    tipo_fila: str = Field(default="", max_length=80)
+    fila_id: int | None = None
+    exame: str = Field(default="", max_length=1000)
+    codigo_procedimento: str = Field(default="", max_length=20)
+    codigo_especialidade: str = Field(default="", max_length=10)
+    nome_especialidade: str = Field(default="", max_length=120)
+    especialidade: str = Field(default="", max_length=120)
     limpar_data_agendada: bool = False
     destino: str = Field(default="", max_length=120)
     prioridade: str = Field(default="", pattern="^(|rotina|urgente)$")

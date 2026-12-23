@@ -342,8 +342,19 @@ export default function FilaExames() {
   const [pages, setPages] = useState(1);
   const [sel, setSel] = useState<number[]>([]);
   const [loteModal, setLoteModal] = useState<"agendar" | "status" | "editar" | null>(null);
-  const [loteForm, setLoteForm] = useState({ data_agendada: "", hora_agendada: "", medico_id: "", medico_nome_livre: "", unidade_id: "", destino: "", status: "", prioridade: "", justificativa: "", observacoes: "", enviar_whatsapp: true, instrucoes_transporte: "" });
+  const loteFormVazio = {
+    data_agendada: "", hora_agendada: "", medico_id: "", medico_nome_livre: "",
+    unidade_id: "", destino: "", status: "", prioridade: "", justificativa: "",
+    observacoes: "", enviar_whatsapp: true, instrucoes_transporte: "",
+    tipo_fila: "", fila_id: "", exame: "", codigo_procedimento: "",
+    codigo_especialidade: "", nome_especialidade: "", especialidade: "",
+  };
+  const [loteForm, setLoteForm] = useState({ ...loteFormVazio });
   const [loteSalvando, setLoteSalvando] = useState(false);
+  const [loteProcBusca, setLoteProcBusca] = useState("");
+  const [loteProcOpcoes, setLoteProcOpcoes] = useState<CatalogoProc[]>([]);
+  const [loteProcBuscando, setLoteProcBuscando] = useState(false);
+  const [confirmandoEdicaoLote, setConfirmandoEdicaoLote] = useState(false);
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const medGenerico = useMemo(() => acharMedicoGenerico(medicos), [medicos]);
   const [medicosErro, setMedicosErro] = useState("");
@@ -499,7 +510,10 @@ export default function FilaExames() {
   }
   function abrirLote(kind: "agendar" | "status" | "editar") {
     setErro("");
-    setLoteForm({ data_agendada: "", hora_agendada: "", medico_id: "", medico_nome_livre: "", unidade_id: "", destino: "", status: "", prioridade: "", justificativa: "", observacoes: "", enviar_whatsapp: true, instrucoes_transporte: "" });
+    setLoteForm({ ...loteFormVazio });
+    setLoteProcBusca("");
+    setLoteProcOpcoes([]);
+    setConfirmandoEdicaoLote(false);
     setLoteModal(kind);
   }
   async function salvarLote(motivoCancelamento?: string) {
@@ -560,8 +574,22 @@ export default function FilaExames() {
         payload.status = loteForm.status;
         if (motivoCancelamento) payload.motivo_cancelamento = motivoCancelamento;
       } else {
-        if (!loteForm.prioridade && !loteForm.observacoes.trim()) {
-          setErro("Informe prioridade e/ou observações.");
+        const temAlgo =
+          loteForm.tipo_fila.trim() ||
+          loteForm.exame.trim() ||
+          loteForm.codigo_procedimento.trim() ||
+          loteForm.nome_especialidade.trim() ||
+          loteForm.especialidade.trim() ||
+          loteForm.codigo_especialidade.trim() ||
+          loteForm.medico_id ||
+          loteForm.medico_nome_livre.trim() ||
+          loteForm.unidade_id ||
+          loteForm.destino.trim() ||
+          loteForm.prioridade ||
+          loteForm.observacoes.trim() ||
+          loteForm.instrucoes_transporte.trim();
+        if (!temAlgo) {
+          setErro("Escolha pelo menos um campo para modificar nos pedidos selecionados.");
           setLoteSalvando(false);
           return;
         }
@@ -574,7 +602,42 @@ export default function FilaExames() {
           payload.prioridade = loteForm.prioridade;
           payload.justificativa_prioridade = loteForm.justificativa.trim();
         }
+        if (loteForm.tipo_fila.trim()) {
+          payload.tipo_fila = loteForm.tipo_fila.trim().toUpperCase();
+          const tfLote = tiposCadastrados.find(
+            (t) =>
+              removerAcentos((t.nome || "").trim().toUpperCase()) ===
+              removerAcentos(loteForm.tipo_fila.trim().toUpperCase()),
+          );
+          if (tfLote) payload.fila_id = tfLote.id;
+        }
+        if (loteForm.exame.trim()) payload.exame = loteForm.exame.trim();
+        if (loteForm.codigo_procedimento.trim()) {
+          payload.codigo_procedimento = loteForm.codigo_procedimento.trim();
+        }
+        if (loteForm.codigo_especialidade.trim()) {
+          payload.codigo_especialidade = loteForm.codigo_especialidade.replace(/\D/g, "").slice(0, 10);
+        }
+        const nomeEspLote = (loteForm.nome_especialidade || loteForm.especialidade).trim();
+        if (nomeEspLote) {
+          payload.nome_especialidade = nomeEspLote;
+          payload.especialidade = nomeEspLote;
+        }
+        if (loteForm.medico_nome_livre.trim()) {
+          payload.medico_nome = loteForm.medico_nome_livre.trim();
+        } else if (loteForm.medico_id) {
+          const midLote =
+            loteForm.medico_id === GENERICO_UNIDADE
+              ? medGenerico?.id ?? null
+              : Number(loteForm.medico_id);
+          if (midLote) payload.medico_id = midLote;
+        }
+        if (loteForm.unidade_id) payload.unidade_saude_id = Number(loteForm.unidade_id);
+        if (loteForm.destino.trim()) payload.destino = loteForm.destino.trim();
         if (loteForm.observacoes.trim()) payload.observacoes = loteForm.observacoes.trim();
+        if (loteForm.instrucoes_transporte.trim()) {
+          payload.instrucoes_transporte = loteForm.instrucoes_transporte.trim();
+        }
       }
       const anteriores = lista
         .filter((x) => sel.includes(x.id))
@@ -605,8 +668,10 @@ export default function FilaExames() {
                 hora_agendada: a.hora_agendada ?? "",
                 medico_id: a.medico_id ?? null,
                 unidade_saude_id: a.unidade_saude_id ?? null,
+                fila_id: a.fila_id ?? null,
                 destino: a.destino ?? "",
                 observacoes: a.observacoes ?? "",
+                instrucoes_transporte: a.instrucoes_transporte ?? "",
               }).catch(() => null);
             }
             await carregar();
@@ -1033,6 +1098,72 @@ export default function FilaExames() {
   const opcoesProc = useMemo(() => paraCombo(opProcs), [opProcs]);
   const opcoesCbo = useMemo(() => paraCombo(opCbos), [opCbos]);
   const opcoesEsp = useMemo(() => paraCombo(opEsps), [opEsps]);
+
+  // Catálogo do procedimento no "Modificar em conjunto": busca no servidor
+  // (mesma fonte do lançamento individual) conforme tipo de fila/termo.
+  useEffect(() => {
+    if (loteModal !== "editar") return;
+    let ativo = true;
+    setLoteProcBuscando(true);
+    const timer = window.setTimeout(() => {
+      tfdCatalogoExames(
+        loteProcBusca.trim() || undefined,
+        loteForm.tipo_fila.trim() || undefined,
+      )
+        .then((r) => {
+          if (ativo) setLoteProcOpcoes(r || []);
+        })
+        .catch(() => {
+          if (ativo) setLoteProcOpcoes([]);
+        })
+        .finally(() => {
+          if (ativo) setLoteProcBuscando(false);
+        });
+    }, 250);
+    return () => {
+      ativo = false;
+      window.clearTimeout(timer);
+    };
+  }, [loteModal, loteProcBusca, loteForm.tipo_fila]);
+
+  const opcoesProcLote = useMemo<ComboOption[]>(() => {
+    const mapa = new Map<string, ComboOption>();
+    for (const c of loteProcOpcoes) {
+      const cod = (c.codigo_procedimento || "").trim();
+      const nome = (c.exame || c.nome_procedimento || "").trim();
+      const chave = cod || nome;
+      if (!chave || mapa.has(chave)) continue;
+      mapa.set(chave, {
+        value: chave,
+        label: nome,
+        keywords: `${cod} ${c.codigo_curto || ""} ${c.nome_especialidade || c.especialidade || ""}`.trim(),
+      });
+    }
+    return Array.from(mapa.values());
+  }, [loteProcOpcoes]);
+
+  function escolherProcedimentoLote(chave: string) {
+    const c =
+      loteProcOpcoes.find((x) => (x.codigo_procedimento || "").trim() === chave) ||
+      loteProcOpcoes.find((x) => (x.exame || x.nome_procedimento || "").trim() === chave);
+    if (!c) {
+      setLoteForm((f) => ({ ...f, codigo_procedimento: "", exame: "", especialidade: "", nome_especialidade: "" }));
+      return;
+    }
+    setLoteForm((f) => ({
+      ...f,
+      exame: c.exame || c.nome_procedimento || "",
+      codigo_procedimento: c.codigo_procedimento || sigtapDe(c.exame) || "",
+      codigo_especialidade: c.codigo_especialidade || f.codigo_especialidade,
+      nome_especialidade: c.nome_especialidade || c.especialidade || f.nome_especialidade,
+      especialidade: c.especialidade || c.nome_especialidade || f.especialidade,
+    }));
+  }
+
+  function limparProcedimentoLote() {
+    setLoteForm((f) => ({ ...f, exame: "", codigo_procedimento: "" }));
+    setLoteProcBusca("");
+  }
 
   useEffect(() => {
     // Opções com contagem p/ Tipo / Procedimento / CBO ao abrir a tela + filas cadastradas no banco.
@@ -2255,7 +2386,7 @@ export default function FilaExames() {
       </Card>
 
       {loteModal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4 print:hidden" onClick={() => { setConfirmandoLote(false); setLoteModal(null); }}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4 print:hidden" onClick={() => { setConfirmandoLote(false); setConfirmandoEdicaoLote(false); setLoteModal(null); }}>
           <div className="max-h-[90vh] w-full max-w-full sm:max-w-xl md:max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <p className="font-display text-base font-bold text-sus-950">
@@ -2378,34 +2509,188 @@ export default function FilaExames() {
               )}
               {loteModal === "editar" && (
                 <>
-                  <div>
-                    <Label>Prioridade{!isMedico ? " (somente perfil Médico)" : ""}</Label>
-                    <Select
-                      value={loteForm.prioridade}
-                      disabled={!isMedico}
-                      onChange={(e) => setLoteForm({ ...loteForm, prioridade: e.target.value })}
-                      title={!isMedico ? "Somente o perfil Médico altera prioridade" : "O backend exige vínculo com cada pedido"}
-                    >
-                      <option value="">Manter atual</option>
-                      {PRIOS.map((p) => <option key={p} value={p}>{PRIO_ROTULO[p]}</option>)}
-                    </Select>
-                  </div>
-                  {loteForm.prioridade && (
+                  <p className="rounded-xl bg-sand/60 px-3 py-2 text-xs leading-relaxed text-ink/65">
+                    Os campos preenchidos abaixo são aplicados a <b>todos os {sel.length} pedido(s) selecionado(s)</b>.
+                    Campo vazio mantém o valor atual de cada pedido. Use para corrigir pacientes que estão
+                    na fila/tipo de serviço errado.
+                  </p>
+                  <div className="grid gap-3 md:grid-cols-2">
                     <div>
-                      <Label>Justificativa técnica * (mín. 12 caracteres)</Label>
-                      <textarea
-                        value={loteForm.justificativa}
-                        disabled={!isMedico}
-                        onChange={(e) => setLoteForm({ ...loteForm, justificativa: e.target.value })}
-                        rows={3}
-                        maxLength={500}
-                        placeholder="Obrigatória ao alterar a prioridade…"
-                        className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal disabled:bg-sand disabled:text-ink/50"
+                      <Label>Tipo de fila / serviço</Label>
+                      <Combobox
+                        value={loteForm.tipo_fila}
+                        onChange={(v) => setLoteForm({ ...loteForm, tipo_fila: v })}
+                        options={opcoesTipo}
+                        placeholder="Manter atual"
+                        searchPlaceholder="Digite o tipo de serviço…"
+                        emptyText="Nenhum tipo encontrado"
+                        showAll={false}
                       />
-                      <p className="mt-1 text-xs text-ink/45">{loteForm.justificativa.trim().length}/{JUST_MIN} caracteres mínimos</p>
                     </div>
-                  )}
-                  <div><Label>Observações</Label><Input value={loteForm.observacoes} onChange={(e) => setLoteForm({ ...loteForm, observacoes: e.target.value })} placeholder="Vazio mantém valor atual" /></div>
+                    <div>
+                      <Label>Procedimento</Label>
+                      <Combobox
+                        value={loteForm.codigo_procedimento || loteForm.exame}
+                        onChange={(v) => escolherProcedimentoLote(v)}
+                        options={opcoesProcLote}
+                        placeholder={loteProcBuscando ? "Buscando procedimentos…" : "Manter atual"}
+                        searchPlaceholder="Digite o nome ou código do procedimento…"
+                        emptyText="Nenhum procedimento encontrado"
+                        showAll={false}
+                      />
+                      {loteForm.codigo_procedimento && (
+                        <button
+                          type="button"
+                          onClick={limparProcedimentoLote}
+                          className="mt-1 text-[11px] font-semibold text-red-700 hover:underline"
+                        >
+                          Limpar procedimento escolhido
+                        </button>
+                      )}
+                    </div>
+                    <div>
+                      <Label>Especialidade</Label>
+                      <Input
+                        value={loteForm.nome_especialidade || loteForm.especialidade}
+                        onChange={(e) =>
+                          setLoteForm({
+                            ...loteForm,
+                            nome_especialidade: e.target.value,
+                            especialidade: e.target.value,
+                          })
+                        }
+                        placeholder="Manter atual"
+                        list="especialidades-lote-datalist"
+                      />
+                      <datalist id="especialidades-lote-datalist">
+                        {especialidadesDoTipo.map((esp) => (
+                          <option key={`${esp.cbo}-${esp.nome}`} value={esp.nome}>
+                            {esp.cbo ? `CBO ${esp.cbo} · ` : ""}
+                            {esp.nome}
+                          </option>
+                        ))}
+                      </datalist>
+                    </div>
+                    <div>
+                      <Label>CBO</Label>
+                      <Input
+                        value={loteForm.codigo_especialidade}
+                        onChange={(e) =>
+                          setLoteForm({
+                            ...loteForm,
+                            codigo_especialidade: e.target.value.replace(/\D/g, "").slice(0, 6),
+                          })
+                        }
+                        placeholder="Manter atual"
+                        inputMode="numeric"
+                      />
+                    </div>
+                    <div>
+                      <Label>Profissional solicitante</Label>
+                      <Combobox
+                        value={
+                          medGenerico && String(loteForm.medico_id) === String(medGenerico.id)
+                            ? GENERICO_UNIDADE
+                            : loteForm.medico_id
+                        }
+                        onChange={(val) => {
+                          if (val === GENERICO_UNIDADE) {
+                            setLoteForm({
+                              ...loteForm,
+                              medico_id: medGenerico ? String(medGenerico.id) : GENERICO_UNIDADE,
+                              medico_nome_livre: "",
+                            });
+                          } else {
+                            setLoteForm({ ...loteForm, medico_id: val, medico_nome_livre: "" });
+                          }
+                        }}
+                        options={opcoesMedicos}
+                        placeholder="Manter atual"
+                        searchPlaceholder="Digite o nome, CRM, CBO ou especialidade…"
+                        emptyText="Nenhum profissional encontrado"
+                        showAll={false}
+                      />
+                      <Input
+                        value={loteForm.medico_nome_livre}
+                        onChange={(e) =>
+                          setLoteForm({
+                            ...loteForm,
+                            medico_nome_livre: e.target.value,
+                            medico_id: e.target.value.trim() ? "" : loteForm.medico_id,
+                          })
+                        }
+                        placeholder="Ou digite o nome do solicitante (se não cadastrado)…"
+                        className="mt-1.5 text-xs"
+                        maxLength={150}
+                      />
+                    </div>
+                    <div>
+                      <Label>PSF / Unidade solicitante</Label>
+                      <Combobox
+                        value={loteForm.unidade_id}
+                        onChange={(v) => setLoteForm({ ...loteForm, unidade_id: v })}
+                        options={opcoesUnidades}
+                        placeholder="Manter atual"
+                        searchPlaceholder="Digite o nome da unidade…"
+                        emptyText="Nenhuma unidade encontrada"
+                        showAll={false}
+                      />
+                    </div>
+                    <div>
+                      <Label>Destino</Label>
+                      <Input
+                        value={loteForm.destino}
+                        onChange={(e) => setLoteForm({ ...loteForm, destino: e.target.value })}
+                        placeholder="Manter atual"
+                      />
+                    </div>
+                    <div>
+                      <Label>Prioridade{!isMedico ? " (somente perfil Médico)" : ""}</Label>
+                      <Select
+                        value={loteForm.prioridade}
+                        disabled={!isMedico}
+                        onChange={(e) => setLoteForm({ ...loteForm, prioridade: e.target.value })}
+                        title={!isMedico ? "Somente o perfil Médico altera prioridade" : "O backend exige vínculo com cada pedido"}
+                      >
+                        <option value="">Manter atual</option>
+                        {PRIOS.map((p) => <option key={p} value={p}>{PRIO_ROTULO[p]}</option>)}
+                      </Select>
+                    </div>
+                    {loteForm.prioridade && (
+                      <div className="md:col-span-2">
+                        <Label>Justificativa técnica * (mín. 12 caracteres)</Label>
+                        <textarea
+                          value={loteForm.justificativa}
+                          disabled={!isMedico}
+                          onChange={(e) => setLoteForm({ ...loteForm, justificativa: e.target.value })}
+                          rows={2}
+                          maxLength={500}
+                          placeholder="Obrigatória ao alterar a prioridade…"
+                          className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm outline-none focus:border-teal disabled:bg-sand disabled:text-ink/50"
+                        />
+                        <p className="mt-1 text-xs text-ink/45">{loteForm.justificativa.trim().length}/{JUST_MIN} caracteres mínimos</p>
+                      </div>
+                    )}
+                    <div className="md:col-span-2">
+                      <Label>Observações</Label>
+                      <Input
+                        value={loteForm.observacoes}
+                        onChange={(e) => setLoteForm({ ...loteForm, observacoes: e.target.value })}
+                        placeholder="Vazio mantém valor atual"
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <Label>Instruções de transporte</Label>
+                      <textarea
+                        value={loteForm.instrucoes_transporte}
+                        onChange={(e) => setLoteForm({ ...loteForm, instrucoes_transporte: e.target.value })}
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Vazio mantém valor atual"
+                        className="w-full rounded-xl border border-sus-900/15 bg-white p-2.5 text-xs outline-none focus:border-teal"
+                      />
+                    </div>
+                  </div>
                 </>
               )}
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
@@ -2431,6 +2716,10 @@ export default function FilaExames() {
                   className="w-full"
                 >
                   Revisar agendamento em lote
+                </Button>
+              ) : loteModal === "editar" ? (
+                <Button onClick={() => { setErro(""); setConfirmandoEdicaoLote(true); }} disabled={loteSalvando} className="w-full">
+                  Conferir alterações em {sel.length} pedido(s)
                 </Button>
               ) : (
                 <Button onClick={() => salvarLote()} disabled={loteSalvando} className="w-full">
@@ -2484,6 +2773,133 @@ export default function FilaExames() {
         textoConfirmar="Confirmar cancelamento em lote"
         processando={loteSalvando}
       />
+      {confirmandoEdicaoLote && loteModal === "editar" && (() => {
+        const alvos = lista.filter((e) => sel.includes(e.id));
+        const foraDaPagina = sel.length - alvos.length;
+        const mudancasDe = (e: Exame) => {
+          const itens: { rotulo: string; de: string; para: string }[] = [];
+          const add = (rotulo: string, atual: string, novo: string) => {
+            if (novo && novo.trim() && novo.trim() !== (atual || "").trim()) {
+              itens.push({ rotulo, de: atual || "—", para: novo.trim() });
+            }
+          };
+          add("Tipo de fila", e.tipo_fila || "", loteForm.tipo_fila);
+          add("Procedimento", e.exame || "", loteForm.exame);
+          add("Cód. procedimento", e.codigo_procedimento || "", loteForm.codigo_procedimento);
+          add(
+            "Especialidade",
+            e.nome_especialidade || e.especialidade || "",
+            loteForm.nome_especialidade || loteForm.especialidade,
+          );
+          add("CBO", e.codigo_especialidade || "", loteForm.codigo_especialidade);
+          const nomeMedNovo = loteForm.medico_nome_livre.trim()
+            ? loteForm.medico_nome_livre.trim()
+            : loteForm.medico_id
+              ? loteForm.medico_id === GENERICO_UNIDADE
+                ? NOME_MEDICO_UNIDADE
+                : medicos.find((m) => String(m.id) === loteForm.medico_id)?.nome || ""
+              : "";
+          add("Médico solicitante", e.medico_nome || "", nomeMedNovo);
+          add(
+            "Unidade solicitante",
+            e.unidade_nome || "",
+            loteForm.unidade_id
+              ? unidades.find((u) => String(u.id) === loteForm.unidade_id)?.nome || ""
+              : "",
+          );
+          add("Destino", e.destino || "", loteForm.destino);
+          add(
+            "Prioridade",
+            PRIO_ROTULO[e.prioridade] || e.prioridade || "",
+            loteForm.prioridade ? PRIO_ROTULO[loteForm.prioridade] || loteForm.prioridade : "",
+          );
+          add("Observações", e.observacoes || "", loteForm.observacoes);
+          add("Instruções de transporte", e.instrucoes_transporte || "", loteForm.instrucoes_transporte);
+          return itens;
+        };
+        const semAlteracao = alvos.filter((e) => mudancasDe(e).length === 0).length;
+        return (
+          <div
+            className="fixed inset-0 z-[60] grid place-items-center bg-sus-950/50 p-4 print:hidden"
+            onClick={() => setConfirmandoEdicaoLote(false)}
+          >
+            <div
+              className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-card"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="border-b border-sus-900/10 px-6 py-4">
+                <p className="font-display text-base font-bold text-sus-950">
+                  Conferir modificação em conjunto
+                </p>
+                <p className="mt-1 text-xs text-ink/60">
+                  Estes são os pedidos que serão alterados. Confira antes de aplicar.
+                </p>
+              </div>
+              <div className="flex-1 overflow-y-auto px-6 py-4">
+                <p className="mb-3 text-sm text-ink/70">
+                  <b>{sel.length}</b> pedido(s) selecionado(s)
+                  {foraDaPagina > 0 ? ` — ${foraDaPagina} de outra(s) página(s) também serão alterados` : ""}.
+                  {semAlteracao > 0 ? ` ${semAlteracao} não terá(ão) mudança nos campos escolhidos.` : ""}
+                </p>
+                <div className="space-y-3">
+                  {alvos.map((e) => {
+                    const mudancas = mudancasDe(e);
+                    return (
+                      <div key={e.id} className="rounded-xl border border-sus-900/10 p-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-sus-900/10 px-1.5 py-0.5 text-[11px] font-mono font-bold text-sus-900">
+                            {e.numero_pedido || e.codigo_curto || `EX-${String(e.id).padStart(6, "0")}`}
+                          </span>
+                          <span className="text-sm font-semibold text-sus-950">{e.paciente_nome}</span>
+                          <span className="text-xs text-ink/50">{e.tipo_fila || "—"}</span>
+                        </div>
+                        {mudancas.length === 0 ? (
+                          <p className="mt-1.5 text-xs text-ink/45">Sem alteração nos campos escolhidos.</p>
+                        ) : (
+                          <ul className="mt-1.5 space-y-0.5 text-xs">
+                            {mudancas.map((m) => (
+                              <li key={m.rotulo}>
+                                <span className="font-semibold text-sus-900">{m.rotulo}:</span>{" "}
+                                <span className="text-ink/55 line-through">{m.de}</span>
+                                {" → "}
+                                <span className="font-semibold text-teal">{m.para}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {alvos.length === 0 && (
+                    <p className="text-sm text-ink/60">
+                      Os pedidos selecionados estão em outras páginas; a alteração será aplicada a todos
+                      os {sel.length} selecionado(s).
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex gap-2 border-t border-sus-900/10 px-6 py-4">
+                <button
+                  onClick={() => setConfirmandoEdicaoLote(false)}
+                  className="flex-1 rounded-xl border border-sus-900/15 px-4 py-2.5 text-sm font-semibold text-sus-900 hover:bg-sand"
+                >
+                  Voltar e ajustar
+                </button>
+                <Button
+                  onClick={async () => {
+                    setConfirmandoEdicaoLote(false);
+                    await salvarLote();
+                  }}
+                  disabled={loteSalvando}
+                  className="flex-1"
+                >
+                  {loteSalvando ? "Aplicando…" : `Aplicar a ${sel.length} pedido(s)`}
+                </Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {modal && (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-sus-950/50 p-4 print:hidden" {...modalBackdrop}>
           <div
