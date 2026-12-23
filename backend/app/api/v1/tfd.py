@@ -3800,8 +3800,16 @@ def _condicoes_busca_fila(db: Session, termo: str) -> list:
     ]
     id_texto = func.cast(ExameFila.id, String)
     paciente_texto = func.cast(ExameFila.paciente_id, String)
-    id_ex = func.lower(literal("EX-") + func.substr(literal("000000") + id_texto, -6))
-    id_pr = func.lower(literal("PR-") + func.substr(literal("00000") + paciente_texto, -5))
+    # substr com início calculado funciona igual no PostgreSQL e no SQLite
+    # (substr(texto, -6) não recorta do fim no PostgreSQL).
+    id_com_zeros = literal("000000") + id_texto
+    pr_com_zeros = literal("00000") + paciente_texto
+    id_ex = func.lower(
+        literal("EX-") + func.substr(id_com_zeros, func.length(id_com_zeros) - 5, 6)
+    )
+    id_pr = func.lower(
+        literal("PR-") + func.substr(pr_com_zeros, func.length(pr_com_zeros) - 4, 5)
+    )
 
     condicoes = []
     for palavra in palavras:

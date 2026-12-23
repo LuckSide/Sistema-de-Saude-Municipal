@@ -141,6 +141,28 @@ def test_ordem_e_paginas_seguem_a_mesma_regra_da_fila(session, fila):
     assert _ids(cronologica) == [123, 456]
 
 
+def test_busca_por_prefixo_ex_com_id_de_cinco_digitos(session, fila):
+    admin, _ = fila
+    session.add(
+        ExameFila(
+            id=87098,
+            paciente_id=1,
+            numero_pedido="SL-571699",
+            tipo_fila="ULTRASSONOGRAFIA",
+            exame="0205020097 - ULTRASSONOGRAFIA MAMARIA BILATERAL",
+            codigo_procedimento="0205020097",
+            status="aguardando",
+            ativo=True,
+            prioridade="rotina",
+            data_pedido=date(2026, 12, 16),
+        )
+    )
+    session.commit()
+
+    assert _ids(listar_exames(q="EX-087098", db=session, ator=admin)) == [87098]
+    assert _ids(listar_exames(q="SL-571699", db=session, ator=admin)) == [87098]
+
+
 def test_rank_e_invalidado_quando_entra_pedido_novo(session, fila):
     admin, _ = fila
 
