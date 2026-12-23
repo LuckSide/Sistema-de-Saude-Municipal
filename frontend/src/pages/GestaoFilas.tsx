@@ -770,7 +770,7 @@ export default function GestaoFilas() {
   async function handleExcluir(f: TipoFila) {
     const ok = await confirmar({
       titulo: "Excluir Tipo de Serviço",
-      descricao: `Deseja realmente remover o serviço "${f.nome}" (${f.codigo})? Procedimentos vinculados perderão essa categorização de regras.`,
+      descricao: `Deseja realmente remover o serviço "${f.nome}" (${f.codigo})? Permissões de usuários, vagas e orçamentos configurados para ele também serão removidos. Se houver pedidos vinculados, use Desativar: o tipo sai das listas de seleção e continua no histórico.`,
       textoConfirmar: "Excluir",
       textoCancelar: "Cancelar",
       variante: "danger",
@@ -1139,6 +1139,9 @@ export default function GestaoFilas() {
               <option value="ativos">Apenas Ativos</option>
               <option value="inativos">Apenas Inativos</option>
             </Select>
+            <p className="mt-1 text-[11px] leading-snug text-ink/55">
+              Tipos inativos somem das listas de seleção e filtros, mas continuam no histórico.
+            </p>
           </div>
         </div>
       </Card>
@@ -1177,7 +1180,7 @@ export default function GestaoFilas() {
                   const cbosArr = extrairCbos(f.cbos_permitidos);
                   const detalhes = f.cbos_detalhes || [];
                   return (
-                    <tr key={f.id} className="hover:bg-sand/30 transition-colors">
+                    <tr key={f.id} className={"transition-colors hover:bg-sand/30 " + (f.ativo ? "" : "bg-red-50/30")}>
                       {/* Código */}
                       <td className="p-3 font-mono font-bold text-sus-900">
                         {f.codigo || "—"}

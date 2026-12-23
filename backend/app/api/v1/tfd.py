@@ -4397,7 +4397,16 @@ def filtros_opcoes(
         .order_by(sa_func.count(ExameFila.id).desc())
         .limit(100)
     ).all()
+    # Um tipo desativado no catálogo some das listas de seleção (fila, painel
+    # médico, indicadores e dashboard). Pedidos antigos continuam na listagem e
+    # no histórico; só a opção de escolher/filtrar deixa de aparecer. Nomes que
+    # não existem no catálogo (filas legadas) continuam disponíveis.
+    status_catalogo_tipos: dict[str, bool] = {}
+    for nome_tf, ativo_tf in db.exec(select(TipoFila.nome, TipoFila.ativo)).all():
+        status_catalogo_tipos[normalizar_busca(nome_tf)] = bool(ativo_tf)
     for nome, n in rows:
+        if status_catalogo_tipos.get(normalizar_busca(nome)) is False:
+            continue
         tipos.append(OpcaoFiltro(value=nome, label=f"{nome} ({n})", total=n or 0))
 
     # Especialidades CBO e lista distinta de CBOs (filtrados por tipo_fila e opcionalmente por cbo)
@@ -8332,17 +8341,36 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
     obj = db.get(TipoFila, tid)
     if not obj:
         raise HTTPException(404, "Tipo não encontrado")
-    from app.models.lab_fase6 import FilaPsf
+    from sqlalchemy import delete as sa_delete
+
+    from app.models.lab_fase6 import FilaPsf, LabOrcamentoFila, LabVagaFila
+    from app.models.user import UsuarioTipoFila
 
     em_uso_tfd = db.exec(select(ExameFila.id).where(ExameFila.fila_id == tid).limit(1)).first()
     em_uso_lab = db.exec(select(FilaPsf.id).where(FilaPsf.fila_id == tid).limit(1)).first()
     if em_uso_tfd is not None or em_uso_lab is not None:
         raise HTTPException(
             409,
-            "Não é possível excluir este tipo de fila porque existem pedidos/registros vinculados a ele. Desative-o em vez de excluir.",
+            "Não é possível excluir este tipo de fila porque existem pedidos/registros vinculados a ele. "
+            "Desative-o: ele sai das listas de seleção e continua no histórico.",
         )
-    db.delete(obj)
-    db.commit()
+    # Configurações e permissões que só existem por causa deste tipo (allowlist de
+    # usuários, vagas diárias e teto por competência) são removidas junto. Antes
+    # essas referências estouravam erro 500 de chave estrangeira e a exclusão de
+    # tipos incorretos/não usados ficava impossível.
+    try:
+        db.exec(sa_delete(UsuarioTipoFila).where(UsuarioTipoFila.tipo_fila_id == tid))
+        db.exec(sa_delete(LabVagaFila).where(LabVagaFila.tipo_fila_id == tid))
+        db.exec(sa_delete(LabOrcamentoFila).where(LabOrcamentoFila.tipo_fila_id == tid))
+        db.delete(obj)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            409,
+            "Não é possível excluir este tipo de fila porque há registros vinculados a ele. "
+            "Desative-o: ele sai das listas de seleção e continua no histórico.",
+        ) from None
 
 
 # ---------- CRUD Procedimentos (catálogo dinâmico) ----------
