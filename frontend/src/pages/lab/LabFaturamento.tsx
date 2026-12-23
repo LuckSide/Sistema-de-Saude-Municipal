@@ -1594,7 +1594,10 @@ export default function LabFaturamento() {
           <Card className="overflow-hidden border-sus-900/10 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/40 px-4 py-2.5">
               <span className="text-xs font-bold uppercase tracking-wide text-sus-900/60">
-                Cidadãos {diaBi ? `de ${formatarDataCurta(diaBi)}` : "da competência"}
+                Cidadãos{" "}
+                {diaBi
+                  ? `de ${formatarDataCurta(diaBi)}`
+                  : `da competência ${comp.slice(5, 7)}/${comp.slice(0, 4)}`}
               </span>
               <span className="text-xs text-ink/60">
                 {diaBi ? `${rankingBi.length} cidadão(s)` : `Top ${rankingBi.length}`} ·{" "}
