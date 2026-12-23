@@ -7008,7 +7008,7 @@ def obter_relatorio_agendados(
     pedido_fisico: str = Query(default="", max_length=20),
     q: str = Query(default="", max_length=80),
     page: int = Query(default=1, ge=1),
-    limit: int = Query(default=100, ge=1, le=1000),
+    limit: int = Query(default=100, ge=1, le=100000),
     db: Session = Depends(get_db),
     ator: User = Depends(need_any_perm("tfd_agenda", "tfd_relatorio_agendados", "tfd_exames", "tfd")),
 ):
@@ -7223,6 +7223,7 @@ def exportar_relatorio_agendados(
     procedimento: str = Query(default="", max_length=150),
     segmentacao: str = Query(default="", max_length=50),
     escopo: str = Query(default="agendados", max_length=50),
+    pedido_fisico: str = Query(default="", max_length=20),
     q: str = Query(default="", max_length=80),
     db: Session = Depends(get_db),
     ator: User = Depends(need_any_perm("tfd_agenda", "tfd_relatorio_agendados", "tfd_exames", "tfd")),
@@ -7236,7 +7237,8 @@ def exportar_relatorio_agendados(
         medico_id=medico_id, status_=status_, tipo_fila=tipo_fila,
         procedimento=procedimento,
         segmentacao=segmentacao, escopo=escopo,
-        q=q, page=1, limit=10000, db=db, ator=ator
+        pedido_fisico=pedido_fisico,
+        q=q, page=1, limit=100000, db=db, ator=ator
     )
     itens = dados["itens"]
     for item in itens:

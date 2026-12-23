@@ -221,13 +221,18 @@ export default function RelatorioAgendados() {
         escopo: escopo || undefined,
         pedido_fisico: pedidoFisicoFiltro || undefined,
         page: 1,
-        limit: 10000,
+        limit: 100000,
       });
       setItensPrint(res.itens);
       setTotal(res.total);
       setMetricas(res.metricas);
-    } catch {
-      setErro("Falha ao carregar todos os registros para impressão. Tente novamente.");
+    } catch (e: unknown) {
+      const detalhe = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+      setErro(
+        typeof detalhe === "string" && detalhe.trim()
+          ? detalhe
+          : "Falha ao carregar todos os registros para impressão. Tente novamente."
+      );
       return;
     }
     window.setTimeout(() => {
@@ -494,6 +499,7 @@ export default function RelatorioAgendados() {
               procedimento: procedimentoFiltro || undefined,
               segmentacao: segmentacao || undefined,
               escopo: escopo || undefined,
+              pedido_fisico: pedidoFisicoFiltro || undefined,
             }}
           />
 
