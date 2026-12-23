@@ -17,56 +17,17 @@ import {
   Clock,
 } from "lucide-react";
 import {
-  auditListar,
-  auditMarcar,
-  auditSolicitarAutorizacao,
   labListarPedidosAjuste,
   labAnalisarPedidoAjuste,
   labSigtap,
-  mapAudit,
   pagData,
-  pagMeta,
-  type AuditItem,
   type PedidoAjuste,
   type SigtapProc,
 } from "../../services/api";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
-import Paginacao from "../../components/Paginacao";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { incluiBusca, normalizarBusca } from "../../utils/busca";
 import AuditoriaLaudos from "./AuditoriaLaudos";
-
-const STATUS = ["pendente_conferencia", "aprovado", "divergente", "aguardando_autorizacao_sec"];
-
-const ROTULO_STATUS_AUDITORIA: Record<string, string> = {
-  pendente_conferencia: "Pendente de conferência",
-  aprovado: "Conferido / aprovado",
-  divergente: "Divergente",
-  aguardando_autorizacao_sec: "Aguardando autorização",
-  conferido_aprovado: "Conferido / aprovado",
-  aprovado_secretaria: "Aprovado pela Secretaria",
-  rejeitado_secretaria: "Rejeitado pela Secretaria",
-  inconsistencia_detectada: "Inconsistência detectada",
-};
-
-function rotuloStatusAuditoria(status: string): string {
-  const chave = (status || "").trim().toLowerCase();
-  return ROTULO_STATUS_AUDITORIA[chave] || (status || "—").replace(/_/g, " ");
-}
-
-function corStatusAuditoria(status: string): string {
-  const chave = (status || "").trim().toLowerCase();
-  if (chave === "aprovado" || chave === "conferido_aprovado" || chave === "aprovado_secretaria") {
-    return "bg-emerald-50 text-emerald-800 border-emerald-200";
-  }
-  if (chave === "divergente" || chave === "rejeitado_secretaria" || chave === "inconsistencia_detectada") {
-    return "bg-red-50 text-red-700 border-red-200";
-  }
-  if (chave === "aguardando_autorizacao_sec") {
-    return "bg-indigo-50 text-indigo-800 border-indigo-200";
-  }
-  return "bg-amber-50 text-amber-800 border-amber-200";
-}
 
 type ItemAjuste = {
   item_id?: number | null;
@@ -148,31 +109,27 @@ function mesmaComposicao(a: ItemAjuste[], b: ItemAjuste[]): boolean {
 export default function AuditLab() {
   const { confirmar } = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
+  // Só existem as abas "Contestações e Ajustes" e "Auditoria de Laudos": a antiga
+  // "Conferência de Exames" (item a item, antes da coleta) foi removida — o fluxo
+  // é direto para a auditoria do laudo. Links antigos ?aba=auditoria caem em Laudos.
   const rawAba = searchParams.get("aba");
-  const abaInicial: "auditoria" | "ajustes" | "laudos" =
-    rawAba === "ajustes" ? "ajustes" : rawAba === "laudos" ? "laudos" : "auditoria";
-  const [aba, setAbaState] = useState<"auditoria" | "ajustes" | "laudos">(abaInicial);
+  const abaInicial: "ajustes" | "laudos" =
+    rawAba === "ajustes" ? "ajustes" : "laudos";
+  const [aba, setAbaState] = useState<"ajustes" | "laudos">(abaInicial);
 
   useEffect(() => {
     const p = searchParams.get("aba");
     if (p === "ajustes" || p === "laudos") {
       setAbaState(p);
+    } else if (p === "auditoria") {
+      setAbaState("laudos");
     }
   }, [searchParams]);
 
-  const setAba = (novaAba: "auditoria" | "ajustes" | "laudos") => {
+  const setAba = (novaAba: "ajustes" | "laudos") => {
     setAbaState(novaAba);
-    setSearchParams(novaAba === "auditoria" ? {} : { aba: novaAba }, { replace: true });
+    setSearchParams({ aba: novaAba }, { replace: true });
   };
-
-  // Estado da Auditoria
-  const [status, setStatus] = useState("pendente_conferencia");
-  const [lista, setLista] = useState<AuditItem[]>([]);
-  const [sel, setSel] = useState<AuditItem | null>(null);
-  const [obs, setObs] = useState("");
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [pages, setPages] = useState(1);
 
   // Estado dos Pedidos de Ajuste
   const [pedidosAjuste, setPedidosAjuste] = useState<PedidoAjuste[]>([]);
@@ -191,16 +148,6 @@ export default function AuditLab() {
 
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-
-  async function carregarAuditoria(p = page) {
-    const r = await auditListar(status || undefined, p, 100);
-    const arr = pagData<any>(r);
-    setLista(arr.map(mapAudit));
-    const m = pagMeta(r);
-    setTotal(m.total);
-    setPage(m.page);
-    setPages(m.pages);
-  }
 
   async function carregarAjustes() {
     setCarregandoAjustes(true);
@@ -291,12 +238,10 @@ export default function AuditLab() {
     : false;
 
   useEffect(() => {
-    if (aba === "auditoria") {
-      carregarAuditoria(1).catch(() => setErro("Falha ao carregar auditoria."));
-    } else {
+    if (aba === "ajustes") {
       carregarAjustes();
     }
-  }, [aba, status, filtroStatusAjuste]);
+  }, [aba, filtroStatusAjuste]);
 
   // Carrega contagem de pendências no início
   useEffect(() => {
@@ -306,54 +251,6 @@ export default function AuditLab() {
       })
       .catch(() => {});
   }, []);
-
-  async function validarItem(item_id: number, novo: "aprovado" | "divergente" | "pendente_conferencia") {
-    if (!sel) return;
-    setErro("");
-    try {
-      const atual = await auditMarcar(
-        sel.id,
-        sel.status_auditoria || "pendente_conferencia",
-        sel.observacao_laboratorio || "",
-        [{ item_id, status: novo }]
-      );
-      setSel(atual);
-      setLista((l) => l.map((a) => (a.id === atual.id ? atual : a)));
-      setOk("Item conferido.");
-    } catch (e: any) {
-      setErro(e?.response?.data?.detail ?? "Erro ao validar item.");
-    }
-  }
-
-  async function marcar(novoStatus: "aprovado" | "divergente") {
-    if (!sel) return;
-    setErro("");
-    setOk("");
-    try {
-      await auditMarcar(sel.id, novoStatus, obs);
-      setSel(null);
-      setObs("");
-      setOk(`Pedido marcado como ${novoStatus}.`);
-      await carregarAuditoria();
-    } catch (e: any) {
-      setErro(e?.response?.data?.detail ?? "Erro ao marcar pedido.");
-    }
-  }
-
-  async function solicitar() {
-    if (!sel) return;
-    setErro("");
-    setOk("");
-    try {
-      await auditSolicitarAutorizacao(sel.id);
-      setSel(null);
-      setObs("");
-      setOk("Autorização solicitada à secretaria.");
-      await carregarAuditoria();
-    } catch (e: any) {
-      setErro(e?.response?.data?.detail ?? "Erro ao solicitar autorização.");
-    }
-  }
 
   async function processarAnalise(aprovado: boolean) {
     if (!pedidoModal) return;
@@ -437,7 +334,7 @@ export default function AuditLab() {
             <FileSearch className="h-5 w-5 text-teal" /> Regulação e Auditoria Laboratorial
           </h2>
           <p className="text-xs text-ink/65">
-            Conferência de itens faturáveis e análise de divergências notificadas pelos laboratórios.
+            Auditoria dos laudos com inconsistência e análise de divergências notificadas pelos laboratórios.
           </p>
         </div>
 
@@ -460,17 +357,6 @@ export default function AuditLab() {
                   {pendentesCount}
                 </span>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setAba("auditoria")}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                aba === "auditoria"
-                  ? "bg-white text-sus-950 shadow-xs"
-                  : "text-ink/65 hover:text-sus-950"
-              }`}
-            >
-              Conferência de Exames
             </button>
             <button
               type="button"
@@ -502,93 +388,6 @@ export default function AuditLab() {
         <p className="rounded-xl bg-teal/10 px-4 py-2 text-sm text-teal font-medium">
           {ok}
         </p>
-      )}
-
-      {/* ABA 1: CONFERÊNCIA DE EXAMES (AUDITORIA) */}
-      {aba === "auditoria" && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-ink/65">
-              Filtrar por status de auditoria:
-            </span>
-            <Select
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="w-auto min-w-[180px] !h-9 text-xs"
-            >
-              <option value="">Todos os status</option>
-              {STATUS.map((s) => (
-                <option key={s} value={s}>
-                  {rotuloStatusAuditoria(s)}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <Card className="overflow-hidden border-sus-900/10 shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-sus-900/10 bg-sand text-xs uppercase text-sus-900/60">
-                    <th className="px-4 py-3 font-semibold">Paciente</th>
-                    <th className="px-4 py-3 font-semibold">Data / Laboratório</th>
-                    <th className="px-4 py-3 font-semibold">Itens</th>
-                    <th className="px-4 py-3 font-semibold">Status</th>
-                    <th className="px-4 py-3 text-right font-semibold">Ação</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lista.map((a) => (
-                    <tr key={a.id} className="border-b border-sus-900/5 last:border-0 hover:bg-sand/30">
-                      <td className="px-4 py-3 font-semibold text-sus-950">
-                        {a.paciente_nome}
-                        <p className="text-xs font-normal text-ink/50">Pedido #{a.id}</p>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        {String(a.data_agendada).slice(0, 10).split("-").reverse().join("/")}
-                        <p className="text-ink/60 font-medium">{a.laboratorio}</p>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        <span className="rounded bg-sand px-1.5 py-0.5 font-bold">
-                          {a.itens?.length ?? 0} exame(s)
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        <span className={`rounded-md border px-2 py-0.5 font-semibold ${corStatusAuditoria(a.status_auditoria || a.status)}`}>
-                          {rotuloStatusAuditoria(a.status_auditoria || a.status)}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Button
-                          onClick={() => {
-                            setSel(a);
-                            setObs(a.observacao_laboratorio ?? "");
-                          }}
-                          className="!h-8 px-3 text-xs"
-                        >
-                          <FileSearch className="h-3.5 w-3.5" /> Conferir
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                  {lista.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-10 text-center text-ink/45">
-                        Nenhum pedido pendente de conferência nesta consulta.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <Paginacao
-              page={page}
-              pages={pages}
-              total={total}
-              onPage={(p) => carregarAuditoria(p).catch(() => setErro("Falha ao carregar auditoria."))}
-            />
-          </Card>
-        </div>
       )}
 
       {/* ABA 2: PEDIDOS DE AJUSTE DO LABORATÓRIO */}
@@ -1048,129 +847,6 @@ export default function AuditLab() {
         </div>
       )}
 
-      {/* Modal de conferência manual dos exames do pedido */}
-      {sel && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" onClick={() => setSel(null)}>
-          <div className="rise max-h-[92vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-start justify-between gap-3 border-b border-sus-900/10 pb-3">
-              <div>
-                <p className="font-display text-base font-bold text-sus-950">
-                  Conferência dos exames do pedido #{sel.id}
-                </p>
-                <p className="mt-0.5 text-xs text-ink/65">
-                  {sel.paciente_nome} · {sel.laboratorio} ·{" "}
-                  {String(sel.data_agendada).slice(0, 10).split("-").reverse().join("/")}
-                  {sel.hora_agendada ? ` às ${sel.hora_agendada}` : ""}
-                </p>
-              </div>
-              <button onClick={() => setSel(null)} className="rounded-lg p-2 text-ink/50 hover:bg-sand">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 rounded-xl bg-sand/30 p-3 text-xs sm:grid-cols-3">
-              <div>
-                <p className="text-[10px] font-bold uppercase text-ink/45">Médico solicitante</p>
-                <p className="font-medium text-sus-950">{sel.medico_solicitante || "Não informado"}</p>
-              </div>
-              <div>
-                <p className="text-[10px] font-bold uppercase text-ink/45">Unidade solicitante</p>
-                <p className="font-medium text-sus-950">{sel.unidade_psf || "Não informada"}</p>
-              </div>
-              <div>
-                <p className="text-[10px] font-bold uppercase text-ink/45">Status da conferência</p>
-                <p className="mt-0.5">
-                  <span className={`rounded-md border px-2 py-0.5 font-semibold ${corStatusAuditoria(sel.status_auditoria)}`}>
-                    {rotuloStatusAuditoria(sel.status_auditoria)}
-                  </span>
-                </p>
-              </div>
-              <div className="col-span-2 sm:col-span-3">
-                <p className="text-[10px] font-bold uppercase text-ink/45">Justificativa clínica</p>
-                <p className="font-medium text-sus-950">{sel.justificativa || "Não informada"}</p>
-              </div>
-            </div>
-
-            <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-[11px] text-indigo-950">
-              <strong>O que conferir:</strong> confira se os exames abaixo são exatamente os
-              solicitados na guia/pedido médico (procedimento, quantidade e paciente). Marque
-              cada item como <strong>conferido</strong> ou <strong>divergente</strong>; no fim,
-              aprove o pedido ou registre a divergência com a observação. Aprovar libera o
-              pedido para coleta/faturamento; divergente mantém o pedido bloqueado para correção.
-            </div>
-
-            <div className="mt-4 space-y-2">
-              <p className="text-[11px] font-bold uppercase text-sus-900/70">
-                Exames do pedido ({sel.itens?.length ?? 0})
-              </p>
-              {(sel.itens ?? []).map((it) => (
-                <div
-                  key={it.id ?? it.sigtap_id}
-                  className={`flex items-center gap-2 rounded-xl border p-3 text-sm ${
-                    it.divergente
-                      ? "border-red-200 bg-red-50"
-                      : it.conferido
-                        ? "border-teal/30 bg-teal/10"
-                        : "border-sus-900/10"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-sus-950">
-                      {it.codigo && <span className="font-mono text-xs">{it.codigo}</span>}
-                      {it.codigo ? " · " : ""}
-                      {it.descricao || "Exame sem descrição"}
-                      {Number(it.quantidade) > 1 ? ` ×${it.quantidade}` : ""}
-                    </p>
-                    <p className="text-xs text-ink/55">
-                      Item: {rotuloStatusAuditoria(it.status_auditoria)}
-                      {Number(it.quantidade) > 1 ? ` · quantidade ${it.quantidade}` : ""}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => validarItem(it.id, "aprovado")}
-                    className="flex items-center gap-1 rounded-lg border border-teal/30 bg-white px-2 py-1.5 text-[11px] font-bold text-teal hover:bg-teal/10"
-                    title="Confirmar este item"
-                  >
-                    <CheckCircle2 className="h-4 w-4" /> Conferir
-                  </button>
-                  <button
-                    onClick={() => validarItem(it.id, "divergente")}
-                    className="flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-100"
-                    title="Marcar este item como divergente"
-                  >
-                    <AlertTriangle className="h-4 w-4" /> Divergente
-                  </button>
-                </div>
-              ))}
-              {(sel.itens ?? []).length === 0 && (
-                <p className="py-4 text-center text-sm text-ink/45">Pedido sem itens.</p>
-              )}
-            </div>
-
-            <div className="mt-4">
-              <Label>Observação da conferência / laboratório</Label>
-              <textarea
-                value={obs}
-                onChange={(e) => setObs(e.target.value)}
-                rows={2}
-                className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm"
-                placeholder="Divergência encontrada, item incorreto, motivo da aprovação…"
-              />
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2 border-t border-sus-900/10 pt-3">
-              <Button onClick={() => marcar("aprovado")} className="bg-teal text-sus-950 !h-9 text-xs">
-                <CheckCircle2 className="h-4 w-4" /> Aprovar pedido
-              </Button>
-              <Button onClick={() => marcar("divergente")} className="bg-red-600 !h-9 text-xs">
-                <AlertTriangle className="h-4 w-4" /> Marcar divergente
-              </Button>
-              <Button onClick={solicitar} className="!h-9 text-xs">
-                <Send className="h-4 w-4" /> Solicitar autorização
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
         </>
       )}
     </div>

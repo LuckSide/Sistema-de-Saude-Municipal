@@ -624,7 +624,11 @@ export default function AuditoriaLaudos() {
       ) : (
         <div className="space-y-3">
           {listaFiltrada.map((item) => {
-            const isPendente = item.status === "em_revisao_secretaria";
+            // "aguardando_conferencia" é legado da fase removida e aparece na
+            // mesma fila "Pendentes de Revisão": também é pendente (não liberado).
+            const isPendente =
+              item.status === "em_revisao_secretaria" ||
+              item.status === "aguardando_conferencia";
             const temFaltantes = (item.exames_faltantes || []).length > 0;
             const temAdicionais = (item.exames_adicionais || []).length > 0;
 

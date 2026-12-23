@@ -478,6 +478,37 @@ def test_exame_faltante_continua_bloqueando_aprovacao(monkeypatch):
     assert resultado["requer_justificativa"] is True
 
 
+def test_urina_parcial_cumpre_eas():
+    """Pro Análise (apoio DBL) imprime o EAS como "URINA PARCIAL" (casos reais
+    #148831 etc., conferidos nos PDFs em revisão em 23/12/2026)."""
+    resultado = _rodar(
+        "ANALISE DE CARACTERES FISICOS, ELEMENTOS E SEDIMENTO DA URINA",
+        "URINA PARCIAL\nMaterial: URINA AMOSTRA ISOLADA\nRESULTADO: normal",
+    )
+
+    assert resultado["exames_faltantes"] == []
+
+
+def test_parasitologico_de_fezes_cumpre_pesquisa_de_ovos_e_cistos_medlabor():
+    """Med Labor imprime "PARASITOLOGICO DE FEZES"; o SIGTAP pede
+    "PESQUISA DE OVOS E CISTOS DE PARASITAS" (caso real #148896)."""
+    resultado = _rodar(
+        "PESQUISA DE OVOS E CISTOS DE PARASITAS",
+        "PARASITOLOGICO DE FEZES\nPARASITOLOGICO: 1 AMOSTRA\nRESULTADO: negativo",
+    )
+
+    assert resultado["exames_faltantes"] == []
+
+
+def test_parasitologico_quantificacao_cumpre_pesquisa_de_ovos_e_cistos_proanalise():
+    resultado = _rodar(
+        "PESQUISA DE OVOS E CISTOS DE PARASITAS",
+        "PARASITOLOGICO (QUANTIFICACAO DE OVOS E HELMINTOS)\nMaterial: FEZES\nRESULTADO: negativo",
+    )
+
+    assert resultado["exames_faltantes"] == []
+
+
 def test_eletroforese_de_hemoglobina_nao_cumpre_eletroforese_de_proteinas():
     resultado = _rodar(
         "ELETROFORESE DE PROTEINAS",

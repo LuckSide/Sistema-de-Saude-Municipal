@@ -1114,3 +1114,70 @@ def test_reconferir_laudo_com_observacao_no_limite_da_coluna(
     assert len(mestre.observacao_laboratorio) <= 500
     assert len(mestre.observacao_laboratorio) <= tamanho_antes + 120
     assert "[Laudo reconferido" in mestre.observacao_laboratorio
+
+
+def test_reconferir_laudo_legado_aguardando_conferencia_libera_quando_limpo(
+    db_session, monkeypatch, tmp_path
+):
+    """Status legado "aguardando_conferencia" é a mesma fila de auditoria:
+    laudo limpo na reconferência também conclui o pedido (não fica preso)."""
+    from app.api.v1.lab_fase6 import reconferir_laudo_armazenado
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    hemograma = next(p for p in procs if "HEMOGRAMA" in p.descricao)
+
+    mestre = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=[hemograma.id],
+        agendado_por="regulacao",
+        justificativa="Pedido legado preso na fase antiga de conferencia",
+    )
+    mestre.status = "aguardando_conferencia"
+    mestre.status_auditoria = "inconsistencia_detectada"
+    db_session.add(mestre)
+    db_session.commit()
+    db_session.refresh(mestre)
+
+    pasta = tmp_path / "2026-12"
+    pasta.mkdir(parents=True, exist_ok=True)
+    caminho = pasta / "laudo_legado_abcdef123456.pdf"
+    caminho.write_bytes(_pdf_minimo(f"{pac.nome} HEMOGRAMA COMPLETO RESULTADO"))
+
+    arquivo = LabResultadoArquivo(
+        solicitacao_id=mestre.id,
+        paciente_id=pac.id,
+        laboratorio_id=lab.id,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema=caminho.name,
+        caminho_storage=str(caminho),
+        sha256_hash="1" * 64,
+        tamanho_bytes=caminho.stat().st_size,
+    )
+    db_session.add(arquivo)
+    db_session.commit()
+    db_session.refresh(arquivo)
+    mestre.laudo_arquivo_id = arquivo.id
+    db_session.add(mestre)
+    db_session.commit()
+
+    class UsuarioAuditor:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Auditor da Secretaria"
+        telas = "lab,lab_auditoria_laudos"
+
+    resposta = reconferir_laudo_armazenado(
+        mid=mestre.id, db=db_session, user=UsuarioAuditor()
+    )
+
+    assert resposta["exames_faltantes"] == []
+    assert resposta["finalizado"] is True
+    assert resposta["novo_status"] == "realizado"

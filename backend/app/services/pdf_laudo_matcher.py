@@ -597,8 +597,10 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     # ------------------------------------------------------------------
     ConceitoExame(
         "URINA_EAS",
-        ("ANALISE DE CARACTERES FISICOS", "ELEMENTOS E SEDIMENTO", "URINA ROTINA", "URINA TIPO", "SUMARIO DE URINA", "EAS"),
-        ("URINA ROTINA", "EAS", "URINA TIPO I", "URINA TIPO 1", "URINA TIPO", "ELEMENTOS ANORMAIS", "SEDIMENTOSCOPIA"),
+        ("ANALISE DE CARACTERES FISICOS", "ELEMENTOS E SEDIMENTO", "URINA ROTINA", "URINA TIPO", "SUMARIO DE URINA", "URINA PARCIAL", "EAS"),
+        # "URINA PARCIAL" é o título que a Pro Análise (apoio DBL) imprime
+        # para o EAS; sem ele, todo laudo dela caía em revisão só por isso.
+        ("URINA ROTINA", "URINA PARCIAL", "EAS", "URINA TIPO I", "URINA TIPO 1", "URINA TIPO", "ELEMENTOS ANORMAIS", "SEDIMENTOSCOPIA"),
     ),
     ConceitoExame(
         "UROCULTURA",
@@ -646,8 +648,13 @@ CONCEITOS_EXAMES_LAB: tuple[ConceitoExame, ...] = (
     ),
     ConceitoExame(
         "PARASITOLOGICO",
-        ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
-        ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "EPF"),
+        # O SIGTAP pede "PESQUISA DE OVOS E CISTOS DE PARASITAS", mas os
+        # laboratórios imprimem "PARASITOLOGICO DE FEZES" (Med Labor) ou
+        # "PARASITOLOGICO (QUANTIFICACAO DE OVOS E HELMINTOS)" (Pro Análise):
+        # sem ligar a descrição do pedido ao conceito, o exame era sempre
+        # dado como faltante mesmo estando no PDF.
+        ("PARASITOLOGICO", "PESQUISA DE PARASITAS", "OVOS E CISTOS DE PARASITAS", "PESQUISA DE OVOS E CISTOS", "EPF"),
+        ("PARASITOLOGICO", "PARASITOLOGICO DE FEZES", "QUANTIFICACAO DE OVOS E HELMINTOS", "PESQUISA DE PARASITAS", "EPF"),
     ),
     ConceitoExame(
         "SANGUE_OCULTO",

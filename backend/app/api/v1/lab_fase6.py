@@ -4592,7 +4592,12 @@ def reconferir_laudo_armazenado(
     # Laudo que agora fecha limpo (por exemplo, adicionais que não bloqueiam ou
     # nomenclatura recém-reconhecida) pode ser liberado sem trabalho manual.
     finalizado = False
-    if res_conf["conferencia_limpa"] and m.status == "em_revisao_secretaria":
+    # "aguardando_conferencia" é status legado da fase removida: na prática é
+    # a mesma fila de auditoria, então laudo limpo também libera o pedido.
+    if res_conf["conferencia_limpa"] and m.status in (
+        "em_revisao_secretaria",
+        "aguardando_conferencia",
+    ):
         ajuste_pendente = db.exec(
             select(LabPedidoAjuste).where(
                 LabPedidoAjuste.solicitacao_id == mid,
