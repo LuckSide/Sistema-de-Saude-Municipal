@@ -7424,6 +7424,37 @@ def regenerar_token(eid: int, db: Session = Depends(get_db), _=Depends(need_perm
     return _com_posicao(db, [obj])[0]
 
 
+def _responsavel_exame_tfd(db: Session, exame: ExameFila) -> str:
+    """Quem incluiu/agendou o pedido, com resgate pelo log em registros legados.
+
+    Muitos pedidos importados ficaram com ``criado_por`` vazio; o nome do
+    operador existe no audit log da inclusão/agendamento. Sem isso o comprovante
+    mostrava apenas "Regulação Municipal".
+    """
+    nome = (getattr(exame, "criado_por", "") or "").strip()
+    if nome:
+        return nome
+    if not getattr(exame, "id", None):
+        return ""
+    try:
+        from app.models.audit import AuditLog
+
+        log = db.exec(
+            select(AuditLog)
+            .where(
+                AuditLog.entity == "EXAM",
+                AuditLog.entity_id == exame.id,
+                AuditLog.action.in_(["EXAM_CREATE", "EXAM_UPDATE"]),
+            )
+            .order_by(AuditLog.timestamp.asc(), AuditLog.id.asc())
+        ).first()
+        if log and (log.user_name or "").strip():
+            return log.user_name.strip()
+    except Exception:
+        pass
+    return ""
+
+
 def gerar_dados_comprovante_tfd(db: Session, exame: ExameFila) -> dict:
     from app.services.lab_fase6 import determinar_preparo
     from app.services.lab_preparo import obter_preparo_exame
@@ -7598,7 +7629,7 @@ def gerar_dados_comprovante_tfd(db: Session, exame: ExameFila) -> dict:
         "preparo_instrucoes": prep_itens,
         "orientacoes_gerais": orient_gerais,
         "emitido_em": datetime.utcnow().strftime("%d/%m/%Y %H:%M"),
-        "agendado_por": getattr(exame, "criado_por", "") or getattr(exame, "recepcionado_por", "") or "Regulação Municipal",
+        "agendado_por": _responsavel_exame_tfd(db, exame) or getattr(exame, "recepcionado_por", "") or "Regulação Municipal",
         "qr_code_url": qr_url,
     }
 
