@@ -107,3 +107,65 @@ def test_gastos_por_dia_filtra_pelo_paciente_buscado(session):
     assert dias[0].data == date(2026, 12, 20)
     assert dias[0].qtd_exames == 1
     assert dias[0].qtd_pacientes == 1
+
+
+def test_ranking_da_competencia_ignora_dias_de_outros_meses(session):
+    """A tela mostra só a competência escolhida, mesmo sem dia selecionado."""
+    mestre = SolicitacaoMestre(
+        paciente_id=1,
+        data_agendada=date(2026, 11, 10),
+        laboratorio_id=1,
+        status="realizado",
+    )
+    session.add(mestre)
+    session.commit()
+    session.refresh(mestre)
+    session.add(
+        ItemSolic(
+            solicitacao_id=mestre.id,
+            sigtap_id=1,
+            quantidade=1,
+            valor_unitario_aplicado=100.0,
+        )
+    )
+    session.commit()
+
+    dezembro = listar_ranking_gastos_pacientes(session, competencia="2026-12")
+    por_nome = {r.paciente_nome: r for r in dezembro}
+    assert por_nome["Ana Souza"].total_gasto == pytest.approx(22.0)
+    assert por_nome["Ana Souza"].qtd_exames == 3
+
+    novembro = listar_ranking_gastos_pacientes(session, competencia="2026-11")
+    assert [r.paciente_nome for r in novembro] == ["Ana Souza"]
+    assert novembro[0].total_gasto == pytest.approx(100.0)
+
+    # Sem competência (histórico completo) os dois meses entram.
+    tudo = listar_ranking_gastos_pacientes(session)
+    assert {r.paciente_nome: r.total_gasto for r in tudo}["Ana Souza"] == pytest.approx(122.0)
+
+
+def test_gastos_por_dia_respeita_a_competencia(session):
+    mestre = SolicitacaoMestre(
+        paciente_id=1,
+        data_agendada=date(2026, 11, 10),
+        laboratorio_id=1,
+        status="realizado",
+    )
+    session.add(mestre)
+    session.commit()
+    session.refresh(mestre)
+    session.add(
+        ItemSolic(
+            solicitacao_id=mestre.id,
+            sigtap_id=1,
+            quantidade=1,
+            valor_unitario_aplicado=100.0,
+        )
+    )
+    session.commit()
+
+    dias_dez = listar_gastos_por_dia(session, competencia="2026-12")
+    assert [d.data for d in dias_dez] == [date(2026, 12, 21), date(2026, 12, 20)]
+
+    dias_nov = listar_gastos_por_dia(session, competencia="2026-11")
+    assert [d.data for d in dias_nov] == [date(2026, 11, 10)]

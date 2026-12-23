@@ -1748,6 +1748,7 @@ def api_exportar_fpo_sia(
 def api_ranking_gastos_pacientes(
     q: str = "",
     data: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -1757,6 +1758,7 @@ def api_ranking_gastos_pacientes(
 
     Com ``data`` (AAAA-MM-DD), considera só os exames daquele dia, permitindo
     conferir os laudos na mesma separação diária em que o laboratório devolve.
+    Sem ``data``, ``competencia`` (AAAA-MM) restringe ao mês selecionado na tela.
     """
     from datetime import date as _date
 
@@ -1769,12 +1771,15 @@ def api_ranking_gastos_pacientes(
         except ValueError:
             dia = None
     offset = (page - 1) * limit
-    return listar_ranking_gastos_pacientes(db, q=q, limit=limit, offset=offset, data=dia)
+    return listar_ranking_gastos_pacientes(
+        db, q=q, limit=limit, offset=offset, data=dia, competencia=competencia
+    )
 
 
 @router.get("/bi/gastos-por-dia", response_model=list[PacienteGastoDiaOut])
 def api_gastos_por_dia(
     q: str = "",
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
     limite: int = Query(default=120, ge=1, le=400),
     db: Session = Depends(get_db),
     _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
@@ -1782,7 +1787,7 @@ def api_gastos_por_dia(
     """Totais por dia de atendimento (exames, pacientes e valor investido)."""
     from app.services.lab_bi_service import listar_gastos_por_dia
 
-    return listar_gastos_por_dia(db, q=q, limite=limite)
+    return listar_gastos_por_dia(db, q=q, limite=limite, competencia=competencia)
 
 
 @router.get("/bi/pacientes/{paciente_id}/gastos", response_model=PacienteGastosResumoOut)

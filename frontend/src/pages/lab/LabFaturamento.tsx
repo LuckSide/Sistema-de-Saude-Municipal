@@ -30,7 +30,6 @@ import {
 } from "lucide-react";
 import {
   labBiGastosPaciente,
-  labBiGastosPorDia,
   labBiGastosRanking,
   labBpaConsolidado,
   labBpaExportarCsv,
@@ -61,7 +60,6 @@ import {
   type LabFPO,
   type Laboratorio,
   type LabSol,
-  type PacienteGastoDia,
   type PacienteGastosGeraisItem,
   type PacienteGastosResumo,
   type SigtapProc,
@@ -93,6 +91,13 @@ function formatarDiaSemana(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+/** Último dia do mês de uma competência ``AAAA-MM``. */
+function ultimoDiaDoMes(comp: string): number {
+  const [ano, mes] = (comp || "").split("-").map(Number);
+  if (!ano || !mes) return 31;
+  return new Date(ano, mes, 0).getDate();
 }
 
 /** Agrupa os itens do extrato por dia, do mais recente para o mais antigo. */
@@ -176,9 +181,8 @@ export default function LabFaturamento() {
   const [buscaPacienteBi, setBuscaPacienteBi] = useState("");
   const [rankingBi, setRankingBi] = useState<PacienteGastosGeraisItem[]>([]);
   // Os laudos retornam do laboratório separados por dia; o dia selecionado
-  // filtra o ranking para conferência do lote diário.
+  // filtra o ranking para conferência do lote diário. Vazio = mês inteiro.
   const [diaBi, setDiaBi] = useState("");
-  const [diasBi, setDiasBi] = useState<PacienteGastoDia[]>([]);
   const [extratoPacienteBi, setExtratoPacienteBi] = useState<PacienteGastosResumo | null>(null);
   const [modalExtratoAberto, setModalExtratoAberto] = useState(false);
 
@@ -220,14 +224,18 @@ export default function LabFaturamento() {
     } else if (aba === "fpo") {
       carregarFpos();
     } else if (aba === "bi_pacientes") {
+      // Um dia de outra competência não deve filtrar o mês selecionado.
+      if (diaBi && !diaBi.startsWith(`${comp}-`)) {
+        setDiaBi("");
+        return;
+      }
       carregarBiRanking();
-      carregarDiasBi();
     } else if (aba === "consolidado") {
       carregarConsolidadoBpa();
     } else if (aba === "nominal") {
       carregarNominal(1);
     }
-  }, [aba, comp, labSelecionadoId, visaoFaturamento]);
+  }, [aba, comp, labSelecionadoId, visaoFaturamento, diaBi]);
 
   async function carregarPainelContratos() {
     try {
@@ -291,24 +299,22 @@ export default function LabFaturamento() {
 
   async function carregarBiRanking(dia: string = diaBi) {
     try {
-      const r = await labBiGastosRanking(buscaPacienteBi, 1, 50, dia || undefined);
+      const r = await labBiGastosRanking(buscaPacienteBi, 1, 50, dia || undefined, comp || undefined);
       setRankingBi(r);
     } catch {
       setRankingBi([]);
     }
   }
 
-  async function carregarDiasBi() {
-    try {
-      setDiasBi(await labBiGastosPorDia(buscaPacienteBi));
-    } catch {
-      setDiasBi([]);
-    }
+  function selecionarDiaBi(dia: string) {
+    // O efeito da aba recarrega o ranking quando o dia muda.
+    setDiaBi(dia);
   }
 
-  function selecionarDiaBi(dia: string) {
-    setDiaBi(dia);
-    carregarBiRanking(dia);
+  /** Troca a competência e descarta o dia quando ele não pertence ao novo mês. */
+  function mudarCompetencia(novo: string) {
+    setComp(novo);
+    if (diaBi && !diaBi.startsWith(`${novo}-`)) setDiaBi("");
   }
 
   async function verExtratoPaciente(pacienteId: number) {
@@ -604,7 +610,7 @@ export default function LabFaturamento() {
   return (
     <div className="space-y-5">
       {/* Barra de Título e Controles */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <div className="flex items-center gap-2">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal/10 text-teal border border-teal/20">
@@ -637,12 +643,12 @@ export default function LabFaturamento() {
           )}
 
           {/* Seletor de Competência */}
-          <MonthPicker value={comp} onChange={setComp} size="sm" align="right" />
+          <MonthPicker value={comp} onChange={mudarCompetencia} size="sm" align="right" />
         </div>
       </div>
 
       {/* Navegação entre Abas */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 print:hidden">
         <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-sus-900/10 bg-sand/50 p-1">
         <button
           onClick={() => setAba("contratos")}
@@ -713,14 +719,14 @@ export default function LabFaturamento() {
       </div>
 
       {erro && (
-        <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold">
+        <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold print:hidden">
           <AlertCircle className="h-4 w-4 shrink-0" />
           <span>{erro}</span>
         </div>
       )}
 
       {ok && (
-        <div className="flex items-center gap-2 p-3 bg-teal/10 border border-teal/20 text-teal rounded-xl text-xs font-semibold">
+        <div className="flex items-center gap-2 p-3 bg-teal/10 border border-teal/20 text-teal rounded-xl text-xs font-semibold print:hidden">
           <Check className="h-4 w-4 shrink-0" />
           <span>{ok}</span>
         </div>
@@ -1524,7 +1530,7 @@ export default function LabFaturamento() {
       {/* ========================================================================= */}
       {aba === "bi_pacientes" && (
         <div className="space-y-4">
-          <Card className="p-4 border-sus-900/10 shadow-xs space-y-3">
+          <Card className="p-4 border-sus-900/10 shadow-xs space-y-3 print:hidden">
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-ink/40" />
               <Input
@@ -1532,29 +1538,28 @@ export default function LabFaturamento() {
                 placeholder="Buscar paciente por nome ou CPF..."
                 value={buscaPacienteBi}
                 onChange={(e) => setBuscaPacienteBi(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && (carregarBiRanking(), carregarDiasBi())}
+                onKeyDown={(e) => e.key === "Enter" && carregarBiRanking()}
                 className="text-xs"
               />
               <Button
                 type="button"
-                onClick={() => {
-                  carregarBiRanking();
-                  carregarDiasBi();
-                }}
+                onClick={() => carregarBiRanking()}
                 className="text-xs font-bold bg-teal text-white"
               >
                 Pesquisar
               </Button>
             </div>
 
-            <div className="flex flex-wrap items-end gap-2 border-t border-sus-900/10 pt-3">
-              <div className="min-w-[160px]">
-                <Label>Dia dos exames</Label>
+            <div className="flex flex-wrap items-end gap-3 border-t border-sus-900/10 pt-3">
+              <div className="w-[190px]">
+                <Label>Dia dos exames (opcional)</Label>
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-ink/40" />
                   <Input
                     type="date"
                     value={diaBi}
+                    min={`${comp}-01`}
+                    max={`${comp}-${String(ultimoDiaDoMes(comp)).padStart(2, "0")}`}
                     onChange={(e) => selecionarDiaBi(e.target.value)}
                     className="text-xs"
                   />
@@ -1563,74 +1568,27 @@ export default function LabFaturamento() {
               <Button
                 type="button"
                 onClick={() => selecionarDiaBi("")}
+                disabled={!diaBi}
                 className={
                   diaBi === ""
                     ? "!h-8 text-xs font-bold bg-teal text-white"
                     : "!h-8 text-xs bg-white border border-sus-900/15 hover:bg-sand text-sus-950"
                 }
               >
-                Todos os dias
+                Mês inteiro
               </Button>
-              <p className="text-[11px] text-ink/55 ml-auto max-w-md">
-                Os laudos voltam do laboratório em lotes diários. Escolha o dia para conferir
-                exatamente os cidadãos e exames daquele lote.
+              <p className="text-[11px] text-ink/55 ml-auto">
+                {diaBi
+                  ? `Conferindo o lote de ${formatarDataCurta(diaBi)}`
+                  : "Conferindo todos os dias da competência selecionada"}
               </p>
             </div>
           </Card>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-sus-900/60">
-                Lotes por dia ({diasBi.length})
-              </h3>
-              {diaBi && (
-                <span className="text-[11px] text-ink/55">
-                  Exibindo apenas {formatarDataCurta(diaBi)}
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-              {diasBi.map((d) => {
-                const ativo = d.data === diaBi;
-                return (
-                  <button
-                    key={d.data}
-                    type="button"
-                    onClick={() => selecionarDiaBi(ativo ? "" : d.data)}
-                    className={
-                      "rounded-xl border p-3 text-left transition " +
-                      (ativo
-                        ? "border-teal bg-teal/10 shadow-xs"
-                        : "border-sus-900/10 bg-white hover:bg-sand/40")
-                    }
-                  >
-                    <p className="flex items-center gap-1 text-[11px] font-bold uppercase text-ink/55">
-                      <Calendar className="h-3 w-3" /> {formatarDiaSemana(d.data)}
-                    </p>
-                    <p className="font-display text-sm font-bold text-sus-950">
-                      {formatarDataCurta(d.data)}
-                    </p>
-                    <p className="mt-1 font-mono text-xs font-bold text-teal">
-                      {d.total_gasto.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                    </p>
-                    <p className="text-[11px] text-ink/55">
-                      {d.qtd_exames} exame(s) · {d.qtd_pacientes} cidadão(s)
-                    </p>
-                  </button>
-                );
-              })}
-              {diasBi.length === 0 && (
-                <p className="col-span-full rounded-xl border border-dashed border-sus-900/15 p-4 text-center text-xs text-ink/45">
-                  Nenhum dia com exames encontrado.
-                </p>
-              )}
-            </div>
-          </div>
-
           <Card className="overflow-hidden border-sus-900/10 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sus-900/10 bg-sand/40 px-4 py-2.5">
               <span className="text-xs font-bold uppercase tracking-wide text-sus-900/60">
-                Cidadãos {diaBi ? `de ${formatarDataCurta(diaBi)}` : "de todos os dias"}
+                Cidadãos {diaBi ? `de ${formatarDataCurta(diaBi)}` : "da competência"}
               </span>
               <span className="text-xs text-ink/60">
                 {rankingBi.length} cidadão(s) ·{" "}
@@ -2120,7 +2078,7 @@ export default function LabFaturamento() {
       {/* MODAL: EXTRATO COMPLETO DE PACIENTE (BI)                                  */}
       {/* ========================================================================= */}
       {modalExtratoAberto && extratoPacienteBi && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 print:hidden">
           <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl border border-sus-900/10 space-y-4 max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-sus-900/10 pb-3">
               <div>

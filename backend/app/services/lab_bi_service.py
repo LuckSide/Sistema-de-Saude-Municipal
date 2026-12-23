@@ -75,17 +75,34 @@ def obter_gastos_paciente(db: Session, paciente_id: int) -> PacienteGastosResumo
     )
 
 
+def _intervalo_competencia(competencia: str | None) -> tuple[date, date] | None:
+    """Primeiro e último dia de uma competência ``AAAA-MM``."""
+    import calendar
+
+    txt = (competencia or "").strip()
+    if len(txt) != 7 or txt[4] != "-":
+        return None
+    try:
+        ano, mes = int(txt[:4]), int(txt[5:])
+        ultimo = calendar.monthrange(ano, mes)[1]
+        return date(ano, mes, 1), date(ano, mes, ultimo)
+    except ValueError:
+        return None
+
+
 def listar_ranking_gastos_pacientes(
     db: Session,
     q: str = "",
     limit: int = 50,
     offset: int = 0,
     data: date | None = None,
+    competencia: str | None = None,
 ) -> list[PacienteGastosGeraisItemOut]:
     """Retorna lista agregada dos pacientes com maior volume de recursos consumidos em exames.
 
     Com ``data``, considera apenas os exames daquele dia — os laudos retornam do
     laboratório separados por dia, então a conferência também é feita por dia.
+    Com ``competencia`` (AAAA-MM), restringe ao mês selecionado na tela.
     """
     stmt = (
         select(
@@ -119,6 +136,13 @@ def listar_ranking_gastos_pacientes(
 
     if data is not None:
         stmt = stmt.where(SolicitacaoMestre.data_agendada == data)
+    else:
+        intervalo = _intervalo_competencia(competencia)
+        if intervalo:
+            stmt = stmt.where(
+                SolicitacaoMestre.data_agendada >= intervalo[0],
+                SolicitacaoMestre.data_agendada <= intervalo[1],
+            )
 
     stmt = stmt.limit(limit).offset(offset)
     linhas = db.exec(stmt).all()
@@ -143,11 +167,13 @@ def listar_gastos_por_dia(
     db: Session,
     q: str = "",
     limite: int = 120,
+    competencia: str | None = None,
 ) -> list[PacienteGastoDiaOut]:
     """Totais por dia de atendimento, do mais recente para o mais antigo.
 
     Ajuda a conferir os laudos na mesma separação em que o laboratório devolve
     (um lote por dia), mostrando quantidade de exames, pacientes e valor.
+    Com ``competencia`` (AAAA-MM), restringe ao mês selecionado.
     """
     stmt = (
         select(
@@ -177,6 +203,13 @@ def listar_gastos_por_dia(
     if q and q.strip():
         termo = f"%{q.strip()}%"
         stmt = stmt.where(or_(Paciente.nome.ilike(termo), Paciente.cpf.ilike(termo)))
+
+    intervalo = _intervalo_competencia(competencia)
+    if intervalo:
+        stmt = stmt.where(
+            SolicitacaoMestre.data_agendada >= intervalo[0],
+            SolicitacaoMestre.data_agendada <= intervalo[1],
+        )
 
     return [
         PacienteGastoDiaOut(
