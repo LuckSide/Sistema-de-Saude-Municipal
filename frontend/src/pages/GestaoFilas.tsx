@@ -21,6 +21,7 @@ import {
   Tag,
   Settings2,
   Building2,
+  Power,
 } from "lucide-react";
 import {
   tfdTipos,
@@ -1316,6 +1317,19 @@ export default function GestaoFilas() {
                           >
                             <Edit2 className="h-3.5 w-3.5" /> Editar Regras
                           </Button>
+                          <button
+                            type="button"
+                            onClick={() => alternarStatus(f)}
+                            className={
+                              "p-1.5 rounded-lg transition " +
+                              (f.ativo
+                                ? "text-ink/40 hover:text-amber-700 hover:bg-amber-50"
+                                : "text-emerald-700 hover:bg-emerald-50")
+                            }
+                            title={f.ativo ? "Desativar (sai das listas de seleção)" : "Reativar"}
+                          >
+                            <Power className="h-4 w-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleExcluir(f)}
