@@ -3703,18 +3703,32 @@ def listar_exames(
     if filtros is None:
         return {"data": [], "total": 0, "page": 1, "pages": 1}
     base = _consulta_fila(db, filtros, join_paciente)
-    # Contagem e página resolvidas no banco: antes a fila inteira (milhares de
-    # pedidos) era carregada e ordenada em Python a cada busca.
-    total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
-    meta = paginar(total, p_page, p_limit)
-    offset = meta["offset"]
-    pagina = list(
-        db.exec(
-            base.order_by(*_ordem_sql_fila(db, p_ordenacao))
-            .offset(offset)
+    # Contagem e página na mesma varredura: o count vai como window function,
+    # evitando repetir a busca inteira só para saber o total. A contagem
+    # separada só é usada quando a página pedida está fora do fim da lista.
+    consulta = base.add_columns(func.count().over().label("total_filtrado"))
+    offset = (p_page - 1) * p_limit
+
+    def _buscar_pagina(pos: int):
+        return db.execute(
+            consulta.order_by(*_ordem_sql_fila(db, p_ordenacao))
+            .offset(pos)
             .limit(p_limit)
         ).all()
-    )
+
+    linhas = _buscar_pagina(offset)
+    if linhas:
+        total = linhas[0][1] or 0
+        pagina = [linha[0] for linha in linhas]
+    else:
+        total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
+        pagina = []
+    meta = paginar(total, p_page, p_limit)
+    offset = meta["offset"]
+    if meta["page"] != p_page and total:
+        # Página pedida passou do fim: devolve a última página, como antes.
+        linhas = _buscar_pagina(offset)
+        pagina = [linha[0] for linha in linhas]
     return {
         "data": _com_posicao(
             db,
