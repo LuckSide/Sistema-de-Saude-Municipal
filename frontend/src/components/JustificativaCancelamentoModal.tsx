@@ -38,6 +38,12 @@ export interface JustificativaCancelamentoModalProps {
   identificacao?: string;
   textoConfirmar?: string;
   processando?: boolean;
+  /** Texto de alerta exibido no topo (ex.: cancelamento administrativo sensível). */
+  aviso?: string;
+  /** Exige observação complementar em qualquer motivo. */
+  exigirObservacao?: boolean;
+  /** Quantidade mínima de caracteres na observação (quando exigida). */
+  minObservacao?: number;
 }
 
 /**
@@ -59,6 +65,9 @@ export default function JustificativaCancelamentoModal({
   identificacao,
   textoConfirmar = "Confirmar cancelamento",
   processando = false,
+  aviso,
+  exigirObservacao = false,
+  minObservacao = 0,
 }: JustificativaCancelamentoModalProps) {
   const [motivo, setMotivo] = useState<MotivoCancelamento | "">("");
   const [observacao, setObservacao] = useState("");
@@ -69,11 +78,12 @@ export default function JustificativaCancelamentoModal({
     setObservacao("");
   }, [aberto]);
 
-  const exigeObservacao = motivo === "Outros";
+  const exigeObservacao = motivo === "Outros" || exigirObservacao;
+  const minimo = Math.max(1, minObservacao);
   const preenchido = Boolean(motivo) || observacao.trim().length > 0;
   const podeConfirmar =
     Boolean(motivo) &&
-    (!exigeObservacao || observacao.trim().length > 0) &&
+    (!exigeObservacao || observacao.trim().length >= minimo) &&
     !processando;
 
   const descricao = useMemo(() => {
@@ -102,8 +112,8 @@ export default function JustificativaCancelamentoModal({
         <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <p>
-            Informe o motivo do cancelamento/remoção. O registro ficará auditado com
-            responsável, data/hora e justificativa.
+            {aviso ??
+              "Informe o motivo do cancelamento/remoção. O registro ficará auditado com responsável, data/hora e justificativa."}
           </p>
         </div>
 
@@ -150,14 +160,16 @@ export default function JustificativaCancelamentoModal({
             maxLength={500}
             placeholder={
               exigeObservacao
-                ? "Descreva o motivo do cancelamento (obrigatório para Outros)…"
+                ? `Descreva o motivo do cancelamento (obrigatório${minimo > 1 ? `, mínimo ${minimo} caracteres` : ""})…`
                 : "Detalhes adicionais (opcional)…"
             }
             className="w-full rounded-xl border border-sus-900/15 bg-white px-3 py-2.5 text-sm text-sus-950 outline-none transition focus:border-teal focus:ring-2 focus:ring-teal/20"
           />
-          {exigeObservacao && !observacao.trim() && (
+          {exigeObservacao && observacao.trim().length < minimo && (
             <p className="mt-1 text-[11px] font-medium text-amber-700">
-              A observação é obrigatória quando o motivo é "Outros".
+              {exigirObservacao
+                ? `A observação é obrigatória${minimo > 1 ? ` (mínimo ${minimo} caracteres)` : ""}.`
+                : "A observação é obrigatória quando o motivo é \"Outros\"."}
             </p>
           )}
         </div>

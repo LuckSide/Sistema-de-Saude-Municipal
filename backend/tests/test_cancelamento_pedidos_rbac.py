@@ -10,8 +10,8 @@ from app.main import app
 from app.models.audit import AuditLog
 from app.models.cadastros_saude import UnidadeSaude
 from app.models.lab_exames import LabSolicitacao, SigtapProcedimento
-from app.models.lab_fase6 import FilaPsf, ItemSolic, Laboratorio, SolicitacaoMestre, VagaLab
-from app.models.tfd import ExameFila, Paciente
+from app.models.lab_fase6 import FilaPsf, ItemSolic, Laboratorio, LabResultadoArquivo, SolicitacaoMestre, VagaLab
+from app.models.tfd import ExameFila, Paciente, PacienteHistorico
 from app.models.user import User
 
 
@@ -615,3 +615,99 @@ def test_terceiros_cancela_fila_sangue_agendada_com_estorno(session: Session):
     assert fila_propria.status == "cancelado"
     assert fila_propria.motivo_cancelamento == "Paciente desistiu"
     assert mestre_propria.status == "cancelado"
+
+
+def test_somente_admin_cancela_pedido_realizado_com_laudo(session: Session):
+    """Cancelar pedido já realizado/laudado é ação sensível, exclusiva do admin.
+
+    - Usuário de laboratório recebe 403 mesmo sendo do próprio laboratório.
+    - Admin precisa de justificativa detalhada (mínimo 10 caracteres).
+    - Ao cancelar: desvincula laudo/resultado, estorna vaga, limpa coleta,
+      registra auditoria e evento de reversão no histórico do paciente.
+    """
+    admin = _user(1, "admin", "Administrador", "lab,lab_recepcao", "{}", unidade_saude_id=None, is_superuser=True)
+    user_lab = _user(
+        60,
+        "recepcao_lab",
+        "Recepção - Lab",
+        "lab_recepcao",
+        "{}",
+        unidade_saude_id=None,
+    )
+    user_lab.laboratorio_id = 1
+    arquivo = LabResultadoArquivo(
+        id=99,
+        solicitacao_id=310,
+        paciente_id=1,
+        laboratorio_id=1,
+        nome_arquivo_original="laudo.pdf",
+        nome_arquivo_sistema="laudo_SL_310.pdf",
+        caminho_storage="/tmp/laudo_310.pdf",
+        sha256_hash="a" * 64,
+        tamanho_bytes=1234,
+        texto_extraido="HEMOGRAMA COMPLETO",
+        enviado_por="Recepção - Lab",
+    )
+    solic = SolicitacaoMestre(
+        id=310,
+        paciente_id=1,
+        data_agendada=date(2026, 12, 10),
+        laboratorio_id=1,
+        status="realizado",
+        status_auditoria="conferido_aprovado",
+        agendado_por="recepcao_lab",
+        unidade_saude_id=1,
+        coletado_em=datetime(2026, 12, 10, 8, 0, 0),
+        coletado_por="Recepção - Lab",
+        resultado_em=datetime(2026, 12, 10, 12, 0, 0),
+        laudo_arquivo_id=99,
+    )
+    session.add_all([admin, user_lab, arquivo, solic])
+    session.commit()
+
+    payload = {
+        "status": "cancelado",
+        "motivo": "cancelamento_administrativo",
+        "observacao": "Pedido recepcionado/laudo anexado por engano; exame não foi realizado.",
+    }
+
+    client_lab = _make_client(session, user_lab)
+    resp_lab = client_lab.patch("/api/exames/solicitacoes/310/status", json=payload)
+    assert resp_lab.status_code == 403, resp_lab.text
+    assert "administradores" in resp_lab.json()["detail"].lower()
+    session.refresh(solic)
+    assert solic.status == "realizado"
+    assert solic.laudo_arquivo_id == 99
+
+    client_admin = _make_client(session, admin)
+    resp_curta = client_admin.patch(
+        "/api/exames/solicitacoes/310/status",
+        json={"status": "cancelado", "motivo": "cancelamento_administrativo", "observacao": "curta"},
+    )
+    assert resp_curta.status_code == 400, resp_curta.text
+    session.refresh(solic)
+    assert solic.status == "realizado"
+
+    resp_ok = client_admin.patch("/api/exames/solicitacoes/310/status", json=payload)
+    assert resp_ok.status_code == 200, resp_ok.text
+    session.refresh(solic)
+    assert solic.status == "cancelado"
+    assert solic.laudo_arquivo_id is None
+    assert solic.resultado_em is None
+    assert solic.status_auditoria == "cancelado_administrativo"
+    assert solic.coletado_em is None
+    assert solic.coletado_por == ""
+    vaga = session.get(VagaLab, 1)
+    assert vaga.vagas_ocupadas == 1
+    assert vaga.vagas_diretas_ocupadas == 0
+    assert "Cancelamento administrativo" in (solic.observacao_laboratorio or "")
+
+    logs = session.exec(select(AuditLog).where(AuditLog.entity_id == 310)).all()
+    assert any(l.action == "LAB_SOLIC_CANCEL_ADMIN" for l in logs)
+    historico = session.exec(
+        select(PacienteHistorico).where(
+            PacienteHistorico.paciente_id == 1,
+            PacienteHistorico.tipo_evento == "LAUDO_EXAME_CANCELADO_ADMIN",
+        )
+    ).all()
+    assert len(historico) == 1

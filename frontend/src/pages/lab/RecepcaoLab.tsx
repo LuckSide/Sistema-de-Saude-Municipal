@@ -133,6 +133,7 @@ export default function RecepcaoLab() {
   const [motivoCancelar, setMotivoCancelar] = useState("paciente_faltou");
   const [observacaoCancelar, setObservacaoCancelar] = useState("");
   const [enviandoCancelar, setEnviandoCancelar] = useState(false);
+  const [erroCancelar, setErroCancelar] = useState("");
 
   // Modal de Remoção de Exame com Justificativa Técnica pelo Laboratório
   const [modalRemoverExame, setModalRemoverExame] = useState(false);
@@ -169,6 +170,9 @@ export default function RecepcaoLab() {
     modalAberto: modalCancelar,
     isDirty: observacaoCancelar.trim().length > 0,
   });
+
+  const cancelamentoRealizadoAtual =
+    (itemCancelar?.status || "").toLowerCase() === "realizado";
 
   const backdropRemoverExame = useBackdropClose({
     onClose: () => !enviandoRemocaoExame && setModalRemoverExame(false),
@@ -459,16 +463,26 @@ export default function RecepcaoLab() {
 
   // Handlers para Cancelamento de Atendimento
   function abrirModalCancelar(item: SolicMestre) {
+    const realizado = (item.status || "").toLowerCase() === "realizado";
     setItemCancelar(item);
-    setMotivoCancelar("paciente_faltou");
+    setMotivoCancelar(realizado ? "cancelamento_administrativo" : "paciente_faltou");
     setObservacaoCancelar("");
+    setErroCancelar("");
     setModalCancelar(true);
   }
 
   async function submeterCancelar() {
     if (!itemCancelar) return;
+    const cancelamentoRealizado = (itemCancelar.status || "").toLowerCase() === "realizado";
+    if (cancelamentoRealizado && observacaoCancelar.trim().length < 10) {
+      setErroCancelar(
+        "Informe uma justificativa detalhada (mínimo 10 caracteres) para cancelar um pedido já realizado."
+      );
+      return;
+    }
     setEnviandoCancelar(true);
     setErro("");
+    setErroCancelar("");
     setOk("");
     try {
       await labAlterarStatusSolicitacao(itemCancelar.id, {
@@ -483,12 +497,20 @@ export default function RecepcaoLab() {
           ? "Erro de Digitação"
           : motivoCancelar === "desistencia"
           ? "Desistência do Paciente"
+          : motivoCancelar === "cancelamento_administrativo"
+          ? "Cancelamento Administrativo"
           : "Cancelado pelo Laboratório";
-      setOk(`Pedido #${itemCancelar.id} cancelado com sucesso (${rotuloMotivo}).`);
+      setOk(
+        cancelamentoRealizado
+          ? `Pedido #${itemCancelar.id} cancelado administrativamente (${rotuloMotivo}). Laudo desvinculado do prontuário e pedido excluído do faturamento.`
+          : `Pedido #${itemCancelar.id} cancelado com sucesso (${rotuloMotivo}).`
+      );
       setModalCancelar(false);
       carregar();
     } catch (e: any) {
-      setErro(e?.response?.data?.detail || "Erro ao cancelar atendimento.");
+      const detalhe = e?.response?.data?.detail || "Erro ao cancelar atendimento.";
+      setErroCancelar(detalhe);
+      setErro(detalhe);
     } finally {
       setEnviandoCancelar(false);
     }
@@ -1221,6 +1243,18 @@ export default function RecepcaoLab() {
                       >
                         <FileCheck className="h-4 w-4 text-emerald-700" /> Visualizar Laudo Oficial (PDF)
                       </button>
+
+                      {/* Ação sensível e exclusiva de administrador */}
+                      {user?.is_superuser && (
+                        <Button
+                          type="button"
+                          onClick={() => abrirModalCancelar(item)}
+                          className="border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 !h-9 text-xs font-bold"
+                          title="Cancelar pedido já realizado (exclusivo de administradores)"
+                        >
+                          <UserX className="h-3.5 w-3.5 text-red-600" /> Cancelar Pedido Realizado
+                        </Button>
+                      )}
                     </>
                   )}
                 </div>
@@ -1806,7 +1840,9 @@ export default function RecepcaoLab() {
               <div>
                 <h3 className="font-display text-base font-bold text-sus-950 flex items-center gap-2">
                   <UserX className="h-5 w-5 text-red-600" />
-                  Cancelar Atendimento Laboratorial
+                  {cancelamentoRealizadoAtual
+                    ? "Cancelamento Administrativo de Pedido Realizado"
+                    : "Cancelar Atendimento Laboratorial"}
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/65">
                   Paciente: <strong>{itemCancelar.paciente_nome}</strong> · Número do Pedido: {itemCancelar.numero_pedido || itemCancelar.codigo_solicitacao || `#${itemCancelar.id}`}
@@ -1828,6 +1864,11 @@ export default function RecepcaoLab() {
                   value={motivoCancelar}
                   onChange={(e) => setMotivoCancelar(e.target.value)}
                 >
+                  {cancelamentoRealizadoAtual && (
+                    <option value="cancelamento_administrativo">
+                      Cancelamento administrativo (pedido realizado por engano)
+                    </option>
+                  )}
                   <option value="paciente_faltou">
                     Paciente Faltou (Não compareceu para a coleta)
                   </option>
@@ -1844,19 +1885,47 @@ export default function RecepcaoLab() {
               </div>
 
               <div>
-                <Label>Observações Adicionais (Opcional)</Label>
+                <Label>
+                  {cancelamentoRealizadoAtual
+                    ? "Justificativa do cancelamento administrativo *"
+                    : "Observações Adicionais (Opcional)"}
+                </Label>
                 <textarea
                   rows={3}
                   value={observacaoCancelar}
                   onChange={(e) => setObservacaoCancelar(e.target.value)}
-                  placeholder="Informe detalhes adicionais sobre o motivo do cancelamento se necessário..."
+                  placeholder={
+                    cancelamentoRealizadoAtual
+                      ? "Descreva o motivo (mínimo 10 caracteres). Ex.: pedido recepcionado/laudo anexado por engano; exame não foi realizado..."
+                      : "Informe detalhes adicionais sobre o motivo do cancelamento se necessário..."
+                  }
                   className="w-full rounded-xl border border-sus-900/15 bg-white p-3 text-xs text-ink outline-none focus:border-red-500"
                 />
               </div>
 
-              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-800">
-                ⚠️ O cancelamento remove o agendamento da fila de coleta e impede que este atendimento seja apurado no faturamento final do laboratório.
-              </div>
+              {cancelamentoRealizadoAtual ? (
+                <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-[11px] text-red-900 space-y-1">
+                  <p className="font-bold">
+                    ⚠️ Atenção: este pedido está marcado como REALIZADO e já possui laudo/resultado.
+                  </p>
+                  <p>
+                    Esta ação é exclusiva de administradores e só deve ser usada quando houver
+                    certeza de que o exame não foi realizado ou que o laudo foi anexado por engano.
+                    O laudo será desvinculado do prontuário, o pedido sairá do faturamento e o
+                    cancelamento ficará registrado na auditoria.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-[11px] text-red-800">
+                  ⚠️ O cancelamento remove o agendamento da fila de coleta e impede que este atendimento seja apurado no faturamento final do laboratório.
+                </div>
+              )}
+
+              {erroCancelar && (
+                <div className="p-3 bg-red-100 border border-red-300 rounded-xl text-[11px] font-semibold text-red-900">
+                  {erroCancelar}
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-sus-900/10">
                 <Button
@@ -1869,10 +1938,18 @@ export default function RecepcaoLab() {
                 </Button>
                 <Button
                   onClick={submeterCancelar}
-                  disabled={enviandoCancelar}
+                  disabled={
+                    enviandoCancelar ||
+                    (cancelamentoRealizadoAtual &&
+                      observacaoCancelar.trim().length < 10)
+                  }
                   className="bg-red-600 hover:bg-red-700 text-white font-bold"
                 >
-                  {enviandoCancelar ? "Cancelando..." : "Confirmar Cancelamento"}
+                  {enviandoCancelar
+                    ? "Cancelando..."
+                    : cancelamentoRealizadoAtual
+                    ? "Confirmar Cancelamento Administrativo"
+                    : "Confirmar Cancelamento"}
                 </Button>
               </div>
             </div>

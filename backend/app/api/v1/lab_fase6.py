@@ -98,6 +98,7 @@ from app.services.pdf_laudo_matcher import (
     unificar_pdfs_laudo,
 )
 from app.services.laudo_storage import (
+    buscar_laudo_duplicado,
     salvar_arquivo_laudo,
     obter_caminho_arquivo_laudo,
     obter_arquivo_laudo_disponivel,
@@ -3462,25 +3463,49 @@ def alterar_status_agendamento(
         raise HTTPException(404, "Agendamento não encontrado.")
 
     status_antigo = (mestre.status or "").strip().lower()
+    eh_admin = bool(getattr(ator, "is_superuser", False))
+    cancelamento_admin_realizado = False
     if data.status in ("cancelado", "desativado"):
-        # A recepção do laboratório pode cancelar um pedido "coletado" por
-        # engano/desistência ANTES de existir laudo ou resultado. Depois de
-        # emitido o laudo/resultado, o cancelamento continua bloqueado.
-        status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS
-        if status_antigo in ("coletado", "recepcionado"):
-            if getattr(mestre, "laudo_arquivo_id", None) or getattr(mestre, "resultado_em", None):
+        if status_antigo == "realizado":
+            # Cancelamento de pedido já REALIZADO (com laudo emitido) é ação
+            # sensível e exclusiva de administrador. Exige justificativa
+            # detalhada e fica registrada na auditoria/prontuário.
+            if not eh_admin:
+                raise HTTPException(
+                    403,
+                    "Somente administradores podem cancelar um pedido já realizado.",
+                )
+            if data.status != "cancelado":
                 raise HTTPException(
                     400,
-                    "Não é permitido cancelar pedido que já possui laudo ou resultado registrado.",
+                    "Pedido já realizado só pode ser cancelado (status 'cancelado').",
                 )
-            status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS - {"coletado"}
-        pode_cancelar_pedido(
-            ator,
-            mestre,
-            telas_gestao=("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao"),
-            status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
-            status_nao_cancelaveis=status_nao_cancelaveis,
-        )
+            if len((data.observacao or "").strip()) < 10:
+                raise HTTPException(
+                    400,
+                    "Informe uma justificativa detalhada (mínimo 10 caracteres) "
+                    "para cancelar um pedido já realizado.",
+                )
+            cancelamento_admin_realizado = True
+        else:
+            # A recepção do laboratório pode cancelar um pedido "coletado" por
+            # engano/desistência ANTES de existir laudo ou resultado. Depois de
+            # emitido o laudo/resultado, o cancelamento continua bloqueado.
+            status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS
+            if status_antigo in ("coletado", "recepcionado"):
+                if getattr(mestre, "laudo_arquivo_id", None) or getattr(mestre, "resultado_em", None):
+                    raise HTTPException(
+                        400,
+                        "Não é permitido cancelar pedido que já possui laudo ou resultado registrado.",
+                    )
+                status_nao_cancelaveis = STATUS_NAO_CANCELAVEIS - {"coletado"}
+            pode_cancelar_pedido(
+                ator,
+                mestre,
+                telas_gestao=("lab_agenda", "lab_fila", "lab_orcamento", "lab_recepcao", "lab_marcacao"),
+                status_pendentes_criador=frozenset({"agendado", "aguardando", "pendente", ""}),
+                status_nao_cancelaveis=status_nao_cancelaveis,
+            )
     else:
         if not bool(getattr(ator, "is_superuser", False)) and not any(
             tem_tela(ator, t) and tem_acao(ator, t, "editar")
@@ -3519,7 +3544,13 @@ def alterar_status_agendamento(
 
     from sqlalchemy import text
     bucket_status = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
-    if data.status in ("cancelado", "desativado") and status_antigo in ("agendado", "coletado", "recepcionado"):
+    laudo_anterior_id = getattr(mestre, "laudo_arquivo_id", None) if cancelamento_admin_realizado else None
+    if data.status in ("cancelado", "desativado") and status_antigo in (
+        "agendado",
+        "coletado",
+        "recepcionado",
+        "realizado",
+    ):
         db.exec(
             text(
                 "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
@@ -3533,9 +3564,16 @@ def alterar_status_agendamento(
                 f"{bucket_status} > 0"
             ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
         )
-        if status_antigo in ("coletado", "recepcionado"):
+        if status_antigo in ("coletado", "recepcionado", "realizado"):
             mestre.coletado_em = None
             mestre.coletado_por = ""
+    if cancelamento_admin_realizado:
+        # Desvincula o laudo do prontuário/faturamento e mantém o arquivo em
+        # histórico para auditoria. O pedido cancelado deixa de contar como
+        # realizado e não pode mais ser baixado pelo link público.
+        mestre.laudo_arquivo_id = None
+        mestre.resultado_em = None
+        mestre.status_auditoria = "cancelado_administrativo"
     if mestre.origem_fila_id and data.status == "cancelado":
         fila = db.get(FilaPsf, mestre.origem_fila_id)
         if fila:
@@ -3553,13 +3591,15 @@ def alterar_status_agendamento(
     mestre.status = data.status
     motivo_txt = (data.motivo or "").strip()
     observacao_txt = (getattr(data, "observacao", "") or "").strip()
+    usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
+    detalhe_cancelamento = ""
     if motivo_txt or observacao_txt:
-        usuario_nome = getattr(ator, "nome", "") or getattr(ator, "username", "") or "Operador"
         if data.status == "cancelado":
             rotulo_motivo = {
                 "paciente_faltou": "Paciente faltou (não compareceu para a coleta)",
                 "erro_digitacao": "Erro de digitação / agendamento incorreto",
                 "desistencia": "Desistência do paciente",
+                "cancelamento_administrativo": "Cancelamento administrativo (pedido realizado por engano)",
                 "outro": "Outro motivo administrativo ou clínico",
             }.get(motivo_txt, motivo_txt)
         else:
@@ -3567,8 +3607,54 @@ def alterar_status_agendamento(
         detalhe = rotulo_motivo
         if observacao_txt:
             detalhe = f"{detalhe} — {observacao_txt}" if detalhe else observacao_txt
+        detalhe_cancelamento = detalhe
         obs_extra = f"[Status alterado para {data.status} por {usuario_nome}: {detalhe}]"
         anexar_observacao_laboratorio(mestre, obs_extra)
+
+    if cancelamento_admin_realizado:
+        from app.models.audit import AuditLog
+
+        codigo_solic = (mestre.codigo_solicitacao or "").strip() or f"#{mestre.id}"
+        agora = datetime.now()
+        db.add(
+            AuditLog(
+                user_id=getattr(ator, "id", None),
+                user_name=usuario_nome[:120],
+                action="LAB_SOLIC_CANCEL_ADMIN",
+                entity="LAB_SOLIC_MESTRE",
+                entity_id=mestre.id,
+                details=json.dumps(
+                    {
+                        "evento": "cancelamento_admin_pedido_realizado",
+                        "codigo_solicitacao": codigo_solic,
+                        "status_anterior": status_antigo,
+                        "laudo_arquivo_id": laudo_anterior_id,
+                        "motivo": motivo_txt,
+                        "observacao": observacao_txt,
+                        "paciente_id": mestre.paciente_id,
+                    },
+                    ensure_ascii=False,
+                )[:2000],
+                timestamp=agora,
+            )
+        )
+        db.add(
+            PacienteHistorico(
+                paciente_id=mestre.paciente_id,
+                tipo_evento="LAUDO_EXAME_CANCELADO_ADMIN",
+                motivo="Cancelamento administrativo de pedido realizado",
+                descricao=(
+                    f"Pedido {codigo_solic} cancelado administrativamente por {usuario_nome}. "
+                    f"Justificativa: {detalhe_cancelamento}. O laudo foi desvinculado do "
+                    "prontuário/faturamento por ter sido anexado indevidamente."
+                )[:1000],
+                origem="laboratorio_laudo",
+                exames_baixados_qtd=0,
+                exames_baixados_ids=codigo_solic[:500],
+                registrado_por=usuario_nome[:120],
+                registrado_em=agora,
+            )
+        )
 
     db.add(mestre)
     db.commit()
@@ -4126,6 +4212,66 @@ async def upload_e_conferir_laudo(
 
     # 1. Executa Motor de Processamento de PDF e Match
     res_conf = executar_conferencia_completa(conteudo, paciente, itens, procs_map)
+
+    # 1.1. Bloqueia reenvio do mesmo resultado para outra solicitação do paciente.
+    # Compara o hash do arquivo (unificado e originais) e o conteúdo clínico do
+    # texto extraído, ignorando apenas a data de emissão/impressão do laudo.
+    hashes_novos = {hashlib.sha256(conteudo).hexdigest()}
+    hashes_novos.update(
+        str(meta.get("sha256") or "").strip().lower()
+        for meta in originais_meta
+        if meta.get("sha256")
+    )
+    duplicado = buscar_laudo_duplicado(
+        db,
+        paciente_id=m.paciente_id,
+        solicitacao_id=mid,
+        hashes_novos=hashes_novos,
+        texto_extraido=res_conf.get("texto_extraido"),
+    )
+    if duplicado:
+        arquivo_dup, mestre_dup, criterio_dup = duplicado
+        pedido_ref = (
+            (getattr(mestre_dup, "codigo_solicitacao", "") or "").strip()
+            or f"#{mestre_dup.id}"
+        )
+        try:
+            from app.models.audit import AuditLog
+
+            db.add(
+                AuditLog(
+                    user_id=getattr(user, "id", None),
+                    user_name=(getattr(user, "nome", "") or getattr(user, "username", "") or "Laboratório")[:120],
+                    action="LAB_LAUDO_DUPLICADO",
+                    entity="LAB_SOLIC_MESTRE",
+                    entity_id=mid,
+                    details=json.dumps(
+                        {
+                            "evento": "tentativa_anexar_resultado_duplicado",
+                            "solicitacao_origem_id": mestre_dup.id,
+                            "codigo_solicitacao_origem": pedido_ref,
+                            "arquivo_origem_id": arquivo_dup.id,
+                            "criterio": criterio_dup,
+                            "paciente_id": m.paciente_id,
+                            "arquivos": [nome for nome, _ in recebidos],
+                        },
+                        ensure_ascii=False,
+                    )[:2000],
+                    timestamp=datetime.now(),
+                )
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+        raise HTTPException(
+            409,
+            (
+                f"Este mesmo resultado de exame já foi anexado ao pedido {pedido_ref} "
+                "deste paciente. Não é permitido anexar o mesmo PDF/resultado a duas "
+                "solicitações. Se o pedido atual é o correto, solicite à Secretaria o "
+                "cancelamento do pedido duplicado."
+            ),
+        )
 
     # 2. Armazena no Storage Seguro o documento único (original ou unificado)
     if len(recebidos) == 1:

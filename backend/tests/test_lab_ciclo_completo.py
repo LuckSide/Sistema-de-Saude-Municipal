@@ -1182,3 +1182,102 @@ def test_reconferir_laudo_legado_aguardando_conferencia_libera_quando_limpo(
     assert resposta["exames_faltantes"] == []
     assert resposta["finalizado"] is True
     assert resposta["novo_status"] == "realizado"
+
+
+def _pdf_resultado_simples(texto: str) -> bytes:
+    return _pdf_minimo(texto)
+
+
+def test_upload_bloqueia_mesmo_resultado_em_outra_solicitacao_do_paciente(
+    db_session, monkeypatch, tmp_path
+):
+    """O mesmo PDF (ou só com data de emissão alterada) não pode ir para 2 pedidos.
+
+    Cobre:
+    - arquivo idêntico (mesmo SHA-256);
+    - reimpressão com apenas a data de emissão alterada (mesmo conteúdo clínico);
+    - reenvio/retificação na MESMA solicitação continua permitido.
+    """
+    from fastapi import HTTPException
+    from starlette.datastructures import UploadFile
+
+    from app.api.v1.lab_fase6 import upload_e_conferir_laudo
+    from app.services import laudo_storage
+
+    monkeypatch.setattr(laudo_storage, "STORAGE_BASE_DIR", tmp_path)
+
+    lab = db_session.exec(select(Laboratorio)).first()
+    pac = db_session.exec(select(Paciente)).first()
+    procs = list(db_session.exec(select(SigtapProcedimento)).all())
+    sigtap_ids = [procs[0].id, procs[1].id]
+
+    mestre_a = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=sigtap_ids,
+        agendado_por="regulacao",
+        justificativa="Primeiro pedido",
+    )
+    mestre_b = criar_solicitacao_mestre(
+        db_session,
+        paciente_id=pac.id,
+        data_agendada=date.today(),
+        laboratorio_id=lab.id,
+        sigtap_ids=sigtap_ids,
+        agendado_por="regulacao",
+        justificativa="Segundo pedido do mesmo paciente",
+    )
+
+    texto_base = (
+        "Paciente: Jose Aparecido de Oliveira "
+        "HEMOGRAMA COMPLETO DOSAGEM DE GLICOSE "
+        "Coleta: 09/12/2026 Emissão : 21/12/2026 "
+        "Resultado HEMOGLOBINA 12,9 LEUCOCITOS 7980"
+    )
+    texto_outra_emissao = texto_base.replace("21/12/2026", "23/12/2026")
+    pdf_a = _pdf_minimo(texto_base)
+    pdf_b = _pdf_minimo(texto_outra_emissao)
+
+    class UsuarioLab:
+        is_superuser = True
+        laboratorio_id = None
+        nome = "Laboratório Teste"
+
+    def _enviar(mid: int, pdf: bytes, nome_arq: str):
+        return asyncio.run(
+            upload_e_conferir_laudo(
+                mid=mid,
+                arquivo=UploadFile(file=io.BytesIO(pdf), filename=nome_arq),
+                arquivos=None,
+                db=db_session,
+                user=UsuarioLab(),
+            )
+        )
+
+    # Primeiro upload salva o resultado do paciente.
+    resp_a = _enviar(mestre_a.id, pdf_a, "resultado.pdf")
+    assert resp_a.total_arquivos == 1
+
+    # Mesmo arquivo em outro pedido do paciente -> bloqueado.
+    with pytest.raises(HTTPException) as exc_identico:
+        _enviar(mestre_b.id, pdf_a, "resultado_copia.pdf")
+    assert exc_identico.value.status_code == 409
+    assert str(mestre_a.id) in exc_identico.value.detail or (mestre_a.codigo_solicitacao or "") in exc_identico.value.detail
+    assert "mesmo resultado" in exc_identico.value.detail.lower()
+
+    # Reimpressão com apenas a data de emissão alterada -> também bloqueada.
+    with pytest.raises(HTTPException) as exc_reimpresso:
+        _enviar(mestre_b.id, pdf_b, "resultado_reimpresso.pdf")
+    assert exc_reimpresso.value.status_code == 409
+
+    # Nada foi salvo no segundo pedido.
+    arquivos_b = db_session.exec(
+        select(LabResultadoArquivo).where(LabResultadoArquivo.solicitacao_id == mestre_b.id)
+    ).all()
+    assert arquivos_b == []
+
+    # Reenvio/retificação na MESMA solicitação continua permitido.
+    resp_a2 = _enviar(mestre_a.id, pdf_a, "resultado_retificado.pdf")
+    assert resp_a2.total_arquivos == 1

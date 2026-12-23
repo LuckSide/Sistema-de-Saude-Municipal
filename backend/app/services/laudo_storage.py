@@ -14,12 +14,14 @@ import hashlib
 import json
 import logging
 import os
+import re
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.models.lab_fase6 import LabResultadoArquivo, SolicitacaoMestre
 from app.models.tfd import Paciente, PacienteHistorico
@@ -121,6 +123,91 @@ def obter_caminho_arquivo_laudo(arquivo: LabResultadoArquivo) -> Optional[Path]:
         return None
     if p.exists() and p.is_file():
         return p
+    return None
+
+
+_RE_DATA_EMISSAO_LAUDO = re.compile(
+    r"(?:EMISSAO|IMPRESSAO|IMPRESSO\s+EM|EMITIDO\s+EM|LIBERADO\s+EM)"
+    r"\s*:\s*\d{2}[/\-.]\d{2}[/\-.]\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?"
+)
+
+
+def normalizar_texto_laudo(texto: str | None) -> str:
+    """Normaliza o texto do laudo para comparar conteúdo clínico entre PDFs.
+
+    Remove acentos, caixa, espaços e datas de emissão/impressão — o laboratório
+    pode reimprimir o mesmo resultado mudando apenas a data de emissão. A data
+    de coleta e os valores dos exames permanecem para diferenciar pedidos
+    legítimos do mesmo paciente.
+    """
+    if not texto:
+        return ""
+    sem_acento = unicodedata.normalize("NFKD", texto)
+    sem_acento = "".join(ch for ch in sem_acento if not unicodedata.combining(ch))
+    maiusculo = sem_acento.upper()
+    sem_emissao = _RE_DATA_EMISSAO_LAUDO.sub(" ", maiusculo)
+    return re.sub(r"\s+", "", sem_emissao)
+
+
+def assinatura_texto_laudo(texto: str | None) -> str:
+    """Impressão digital do conteúdo textual do laudo (vazia se ilegível)."""
+    normalizado = normalizar_texto_laudo(texto)
+    if len(normalizado) < 12:
+        return ""
+    return hashlib.sha256(normalizado.encode("utf-8")).hexdigest()
+
+
+def _hashes_registrados_arquivo(arquivo: LabResultadoArquivo) -> set[str]:
+    hashes: set[str] = set()
+    if arquivo.sha256_hash:
+        hashes.add(arquivo.sha256_hash.strip().lower())
+    try:
+        originais = json.loads(arquivo.arquivos_originais_json or "[]")
+    except Exception:
+        originais = []
+    for item in originais if isinstance(originais, list) else []:
+        if isinstance(item, dict):
+            sha = str(item.get("sha256") or "").strip().lower()
+            if sha:
+                hashes.add(sha)
+    return hashes
+
+
+def buscar_laudo_duplicado(
+    db: Session,
+    *,
+    paciente_id: int,
+    solicitacao_id: int,
+    hashes_novos: set[str],
+    texto_extraido: str | None,
+) -> tuple[LabResultadoArquivo, SolicitacaoMestre, str] | None:
+    """Localiza resultado já anexado a outra solicitação ativa do mesmo paciente.
+
+    Considera:
+    - hash SHA-256 do PDF unificado ou de qualquer PDF original enviado;
+    - assinatura do texto clínico normalizado (pega reimpressões em que só a
+      data de emissão mudou).
+    Reenvios/retificações na MESMA solicitação e arquivos de pedidos cancelados
+    não são considerados duplicidade.
+    """
+    hashes_busca = {h.strip().lower() for h in hashes_novos if h and h.strip()}
+    assinatura_nova = assinatura_texto_laudo(texto_extraido)
+    existentes = db.exec(
+        select(LabResultadoArquivo, SolicitacaoMestre)
+        .join(SolicitacaoMestre, LabResultadoArquivo.solicitacao_id == SolicitacaoMestre.id)
+        .where(
+            LabResultadoArquivo.paciente_id == paciente_id,
+            LabResultadoArquivo.ativo == True,  # noqa: E712
+            LabResultadoArquivo.solicitacao_id != solicitacao_id,
+            func.lower(func.trim(SolicitacaoMestre.status)) != "cancelado",
+        )
+        .order_by(LabResultadoArquivo.id.desc())
+    ).all()
+    for arquivo, mestre in existentes:
+        if hashes_busca and (_hashes_registrados_arquivo(arquivo) & hashes_busca):
+            return arquivo, mestre, "arquivo_identico"
+        if assinatura_nova and assinatura_texto_laudo(arquivo.texto_extraido) == assinatura_nova:
+            return arquivo, mestre, "resultado_identico"
     return None
 
 

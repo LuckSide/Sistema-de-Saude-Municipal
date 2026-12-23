@@ -31,6 +31,7 @@ import {
   solicitarListar,
   mapMestre,
   labCancelarSolicitacao,
+  labAlterarStatusSolicitacao,
   labVerificarDuplicidade,
   labEditarPedidoExames,
   labTiposMarcacaoContexto,
@@ -725,10 +726,23 @@ export default function LabMarcacao() {
 
   async function cancelarPedido(valor: JustificativaCancelamentoValor) {
     if (cancelarSolicId === null) return;
+    const pedido = pedidosEncontrados.find((p) => p.id === cancelarSolicId);
+    const ehRealizado = (pedido?.status || "").toLowerCase() === "realizado";
     setCancelandoSolic(true);
     try {
-      await labCancelarSolicitacao(cancelarSolicId, comporJustificativaCancelamento(valor));
-      setOk(`Pedido #${cancelarSolicId} cancelado com sucesso.`);
+      if (ehRealizado) {
+        await labAlterarStatusSolicitacao(cancelarSolicId, {
+          status: "cancelado",
+          motivo: "cancelamento_administrativo",
+          observacao: comporJustificativaCancelamento(valor),
+        });
+        setOk(
+          `Pedido #${cancelarSolicId} cancelado administrativamente. Laudo desvinculado do prontuário e pedido excluído do faturamento.`
+        );
+      } else {
+        await labCancelarSolicitacao(cancelarSolicId, comporJustificativaCancelamento(valor));
+        setOk(`Pedido #${cancelarSolicId} cancelado com sucesso.`);
+      }
       setPedidosEncontrados((atual) =>
         atual.map((p) => (p.id === cancelarSolicId ? { ...p, status: "cancelado" } : p))
       );
@@ -1053,7 +1067,7 @@ export default function LabMarcacao() {
                         </Button>
                       )}
 
-                      {m.status !== "cancelado" &&
+                      {((m.status !== "cancelado" &&
                         m.status !== "coletado" &&
                         m.status !== "realizado" &&
                         podeCancelarPedido(
@@ -1062,14 +1076,20 @@ export default function LabMarcacao() {
                           ["lab_marcacao", "lab_agenda", "lab_recepcao"],
                           ["lab_fila"],
                           ["agendado", "aguardando", "pendente", ""]
-                        ) && (
+                        )) ||
+                        (ehAdmin && m.status === "realizado")) && (
                         <Button
                           type="button"
                           onClick={() => setCancelarSolicId(m.id)}
                           className="border border-red-200 bg-white text-red-600 hover:bg-red-50 !h-9 text-xs"
-                          title="Cancelar Agendamento"
+                          title={
+                            m.status === "realizado"
+                              ? "Cancelar pedido já realizado (exclusivo de administradores)"
+                              : "Cancelar Agendamento"
+                          }
                         >
-                          <XCircle className="h-3.5 w-3.5" /> Cancelar
+                          <XCircle className="h-3.5 w-3.5" />{" "}
+                          {m.status === "realizado" ? "Cancelar Realizado" : "Cancelar"}
                         </Button>
                       )}
                     </div>
@@ -1816,14 +1836,40 @@ export default function LabMarcacao() {
         aberto={cancelarSolicId !== null}
         onClose={() => setCancelarSolicId(null)}
         onConfirm={cancelarPedido}
-        titulo="Cancelar agendamento laboratorial"
+        titulo={
+          (pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.status || "").toLowerCase() ===
+          "realizado"
+            ? "Cancelamento administrativo de pedido realizado"
+            : "Cancelar agendamento laboratorial"
+        }
         pacienteNome={
           pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.paciente_nome
         }
         identificacao={
           cancelarSolicId !== null ? `Pedido #${cancelarSolicId}` : undefined
         }
-        textoConfirmar="Cancelar agendamento"
+        textoConfirmar={
+          (pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.status || "").toLowerCase() ===
+          "realizado"
+            ? "Confirmar cancelamento administrativo"
+            : "Cancelar agendamento"
+        }
+        aviso={
+          (pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.status || "").toLowerCase() ===
+          "realizado"
+            ? "Atenção: este pedido está marcado como REALIZADO e já possui laudo/resultado. Ação exclusiva de administradores: só use se tiver certeza de que o exame não foi realizado ou o laudo foi anexado por engano. O laudo será desvinculado do prontuário, o pedido sairá do faturamento e a ação ficará auditada."
+            : undefined
+        }
+        exigirObservacao={
+          (pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.status || "").toLowerCase() ===
+          "realizado"
+        }
+        minObservacao={
+          (pedidosEncontrados.find((p) => p.id === cancelarSolicId)?.status || "").toLowerCase() ===
+          "realizado"
+            ? 10
+            : 0
+        }
         processando={cancelandoSolic}
       />
     </div>
