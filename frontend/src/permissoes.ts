@@ -106,7 +106,7 @@ export const MODULOS: NoPermissao[] = [
       { codigo: "tfd_fila_lancamento", rotulo: "Nova Solicitação (somente lançamento PSF)", icone: PlusCircle, rota: "/tfd/solicitacoes/nova" },
       { codigo: "tfd_exames", rotulo: "Nova Solicitação e Fila de Espera", icone: ListOrdered, rota: "/fila-exames" },
       { codigo: "tfd_agenda", rotulo: "Agenda e Recepção", icone: CalendarDays, rota: "/tfd/agendamentos" },
-      { codigo: "tfd_relatorio_agendados", rotulo: "Relatório de Agendados", icone: ChartColumn, rota: "/tfd/relatorio-agendados" },
+      { codigo: "tfd_relatorio_agendados", rotulo: "Relatório de Solicitações", icone: ChartColumn, rota: "/tfd/relatorio-agendados" },
       { codigo: "tfd_medico", rotulo: "Regulação Médica", icone: Stethoscope, rota: "/painel-medico" },
     ],
   },

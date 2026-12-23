@@ -7267,7 +7267,7 @@ def exportar_relatorio_agendados(
         {"chave": "recepcionado_por", "rotulo": "Recepcionado Por", "largura": 20},
     ]
 
-    titulo = f"Relatório de Agendados ({data_de or 'Geral'} a {data_ate or 'Geral'})"
+    titulo = f"Relatório de Solicitações ({data_de or 'Geral'} a {data_ate or 'Geral'})"
     registrar_log_exportacao(
         modulo="tfd_relatorio_agendados",
         titulo=titulo,
