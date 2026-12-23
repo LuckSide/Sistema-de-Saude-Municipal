@@ -6396,7 +6396,7 @@ def recepcionar_exame(
 ):
     """Check-in na recepção: agendado -> recepcionado (guarda status anterior).
 
-    Exige obrigatoriamente preenchimento de CID se o atendimento ainda não possuir.
+    O CID é opcional: quando informado, fica registrado no atendimento.
     """
     from datetime import datetime
 
@@ -6411,14 +6411,8 @@ def recepcionar_exame(
 
     cid_cod = (data.cid_codigo if data else None) or (obj.cid_codigo or "").strip()
     cid_desc = (data.cid_descricao if data else None) or (obj.cid_descricao or "").strip()
-    if not cid_cod:
-        pac = db.get(Paciente, obj.paciente_id) if obj.paciente_id else None
-        nome_pac = getattr(pac, "nome", "") or "paciente"
-        raise HTTPException(
-            400,
-            f"O atendimento de '{nome_pac}' exige o preenchimento do CID para ser recepcionado.",
-        )
-    obj.cid_codigo = cid_cod[:10]
+    if cid_cod:
+        obj.cid_codigo = cid_cod[:10]
     if cid_desc:
         obj.cid_descricao = cid_desc[:255]
 
@@ -6648,7 +6642,7 @@ def recepcionar_exames_lote(
 ):
     """Recepção em lote: marca múltiplos exames/consultas agendados como recepcionados.
 
-    Exige preenchimento de CID para todos os atendimentos sem CID.
+    O CID é opcional; quando enviado por item, fica registrado no atendimento.
     """
     from datetime import datetime
 
@@ -6660,27 +6654,6 @@ def recepcionar_exames_lote(
         raise HTTPException(400, "Nenhum atendimento informado para recepção.")
 
     objs = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all())
-    objs_map = {o.id: o for o in objs}
-
-    # Validação rigorosa de CID
-    sem_cid = []
-    for eid in ids:
-        obj = objs_map.get(eid)
-        if not obj:
-            continue
-        item_info = itens_map.get(eid)
-        cid_env = (item_info.cid_codigo if item_info else None) or data.cids.get(str(eid)) or data.cids.get(eid)
-        cid_atual = (obj.cid_codigo or "").strip()
-        if not cid_atual and not cid_env:
-            pac = db.get(Paciente, obj.paciente_id)
-            nome_p = pac.nome if pac else f"Pedido #{obj.id}"
-            sem_cid.append(f"{nome_p} (Pedido #{obj.id})")
-
-    if sem_cid:
-        raise HTTPException(
-            400,
-            f"O(s) seguinte(s) atendimento(s) exige(m) o preenchimento de CID para recepção: {', '.join(sem_cid)}",
-        )
 
     atualizados = 0
     agora = datetime.now()

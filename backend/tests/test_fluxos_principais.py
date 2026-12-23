@@ -866,20 +866,8 @@ def test_recepcao_em_lote_e_status_atendimento(db):
 
     operador = User(username="recepcao", password_hash="hash", telas="tfd_agenda", is_superuser=True)
 
-    # 1. Validação de CID obrigatório: deve barrar se não houver CID
-    import pytest
-    from fastapi import HTTPException
-    with pytest.raises(HTTPException) as exc_info:
-        recepcionar_exames_lote(ExameIdsIn(ids=[ex1.id, ex2.id]), db=db, ator=operador)
-    assert exc_info.value.status_code == 400
-    assert "exige(m) o preenchimento de CID" in exc_info.value.detail
-
-    # 2. Recepção em lote com preenchimento de CID
-    resp_lote = recepcionar_exames_lote(
-        ExameIdsIn(ids=[ex1.id, ex2.id], cids={str(ex1.id): "Z00", str(ex2.id): "I10"}),
-        db=db,
-        ator=operador,
-    )
+    # 1. Recepção em lote sem CID: agora é permitida.
+    resp_lote = recepcionar_exames_lote(ExameIdsIn(ids=[ex1.id, ex2.id]), db=db, ator=operador)
     assert resp_lote["ok"] is True
     assert resp_lote["atualizados"] == 2
 
@@ -888,6 +876,31 @@ def test_recepcao_em_lote_e_status_atendimento(db):
     assert ex1.status == "recepcionado"
     assert ex1.recepcionado_em is not None
     assert ex2.status == "recepcionado"
+    assert (ex1.cid_codigo or "") == ""
+
+    # 2. Quando o CID é enviado no lote, fica registrado no atendimento.
+    ex3 = ExameFila(
+        paciente_id=pac.id,
+        paciente_nome=pac.nome,
+        exame="HEMOGRAMA COMPLETO",
+        tipo_fila="Laboratório",
+        prioridade="rotina",
+        status="agendado",
+        data_agendada=date.today(),
+        hora_agendada="09:00",
+        ativo=True,
+    )
+    db.add(ex3)
+    db.commit()
+    db.refresh(ex3)
+    resp_cid = recepcionar_exames_lote(
+        ExameIdsIn(ids=[ex3.id], cids={str(ex3.id): "I10"}),
+        db=db,
+        ator=operador,
+    )
+    assert resp_cid["atualizados"] == 1
+    db.refresh(ex3)
+    assert ex3.cid_codigo == "I10"
 
     # 2. Atualizar status de atendimento para realizado
     resp_atend1 = definir_status_atendimento_lote(

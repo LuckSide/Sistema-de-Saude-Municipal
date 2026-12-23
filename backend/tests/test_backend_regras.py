@@ -464,8 +464,8 @@ def test_edicao_usuario_com_apac_e_unidade(session):
     assert user_up.unidade_saude_id == uni.id
 
 
-def test_recepcao_validacao_cid_individual_e_lote(session: Session):
-    """Garante que a recepção exija preenchimento de CID se o exame não o possuir."""
+def test_recepcao_cid_opcional_individual_e_lote(session: Session):
+    """CID é opcional na recepção: recepciona sem CID e registra quando informado."""
     from app.api.v1.tfd import (
         recepcionar_exame,
         recepcionar_exames_lote,
@@ -476,35 +476,49 @@ def test_recepcao_validacao_cid_individual_e_lote(session: Session):
     session.add(pac)
     session.commit()
 
-    ex = ExameFila(
-        paciente_id=pac.id,
-        exame="ECOCARDIOGRAMA",
-        data_pedido=date.today(),
-        status="agendado",
-        data_agendada=date.today(),
-        cid_codigo="",
-        ativo=True,
-    )
-    session.add(ex)
-    session.commit()
+    def _agendado(exame: str) -> ExameFila:
+        ex = ExameFila(
+            paciente_id=pac.id,
+            exame=exame,
+            data_pedido=date.today(),
+            status="agendado",
+            data_agendada=date.today(),
+            cid_codigo="",
+            ativo=True,
+        )
+        session.add(ex)
+        session.commit()
+        session.refresh(ex)
+        return ex
+
+    ex1 = _agendado("ECOCARDIOGRAMA")
+    ex2 = _agendado("ELETROCARDIOGRAMA")
+    ex3 = _agendado("HEMOGRAMA")
 
     operador = User(username="atendente", password_hash="hash", telas="tfd_agenda", is_superuser=True)
 
-    # Individual sem CID deve falhar
-    with pytest.raises(HTTPException) as exc:
-        recepcionar_exame(ex.id, db=session, ator=operador)
-    assert exc.value.status_code == 400
-    assert "exige o preenchimento do CID" in exc.value.detail
+    # Individual sem CID: recepção permitida, CID continua vazio.
+    rec_sem = recepcionar_exame(ex1.id, db=session, ator=operador)
+    assert rec_sem.status == "recepcionado"
+    assert (rec_sem.cid_codigo or "") == ""
 
-    # Individual informando CID deve ter sucesso
+    # Individual informando CID: registra o diagnóstico.
     rec_ok = recepcionar_exame(
-        ex.id,
+        ex2.id,
         data=RecepcionarExameIn(cid_codigo="I50", cid_descricao="Insuficiência cardíaca"),
         db=session,
         ator=operador,
     )
     assert rec_ok.status == "recepcionado"
     assert rec_ok.cid_codigo == "I50"
+
+    # Lote sem CID: recepção permitida.
+    resp_lote = recepcionar_exames_lote(ExameIdsIn(ids=[ex3.id]), db=session, ator=operador)
+    assert resp_lote["ok"] is True
+    assert resp_lote["atualizados"] == 1
+    session.refresh(ex3)
+    assert ex3.status == "recepcionado"
+    assert (ex3.cid_codigo or "") == ""
 
 
 def test_faltou_com_justificativa_e_estorno_apos_desfecho(session: Session):

@@ -163,14 +163,10 @@ export default function Agendamentos() {
   const [salvandoLoteHorario, setSalvandoLoteHorario] = useState(false);
   const [erroLoteHorario, setErroLoteHorario] = useState("");
 
-  // Validação de CID Individual e em Lote (Requisito 1)
+  // CID opcional na recepção (individual)
   const [cidIndividual, setCidIndividual] = useState<{ codigo: string; descricao: string } | null>(null);
   const [buscaCidIndiv, setBuscaCidIndiv] = useState("");
   const [cidsSugestoes, setCidsSugestoes] = useState<SigtapCidItem[]>([]);
-  const [modalCidLote, setModalCidLote] = useState(false);
-  const [cidsLotePreenchidos, setCidsLotePreenchidos] = useState<Record<number, { codigo: string; descricao: string }>>({});
-  const [buscaCidLotePorItem, setBuscaCidLotePorItem] = useState<Record<number, string>>({});
-  const [sugestoesLotePorItem, setSugestoesLotePorItem] = useState<Record<number, SigtapCidItem[]>>({});
 
   // Modal de Marcação Direta da Fila de Espera
   const [modalAgendarFila, setModalAgendarFila] = useState(false);
@@ -367,46 +363,21 @@ export default function Agendamentos() {
     return () => clearTimeout(t);
   }, [buscaCidIndiv]);
 
-  function buscarCidParaItem(id: number, termo: string) {
-    setBuscaCidLotePorItem((prev) => ({ ...prev, [id]: termo }));
-    if (!termo || termo.trim().length < 1) {
-      setSugestoesLotePorItem((prev) => ({ ...prev, [id]: [] }));
-      return;
-    }
-    tfdBuscarCids(termo.trim())
-      .then((res) => {
-        setSugestoesLotePorItem((prev) => ({ ...prev, [id]: res }));
-      })
-      .catch(() => {
-        setSugestoesLotePorItem((prev) => ({ ...prev, [id]: [] }));
-      });
-  }
-
-  // Ação de Recepção em Lote com Validação de CID (Requisito 1)
+  // Ação de Recepção em Lote (CID é opcional)
   function iniciarRecepcaoLote() {
     if (selMulti.length === 0) return;
-    const selecionados = lista.filter((d) => selMulti.includes(d.id));
-    const semCid = selecionados.filter((d) => !d.cid_codigo);
-    if (semCid.length > 0) {
-      setCidsLotePreenchidos({});
-      setBuscaCidLotePorItem({});
-      setSugestoesLotePorItem({});
-      setModalCidLote(true);
-      return;
-    }
     executarRecepcaoLote();
   }
 
-  async function executarRecepcaoLote(cidsExtras?: Record<string, string>) {
+  async function executarRecepcaoLote() {
     if (selMulti.length === 0) return;
     setRecepcionandoLote(true);
     setErro("");
     setOk("");
     try {
-      const res = await tfdRecepcionarLote(selMulti, undefined, cidsExtras);
+      const res = await tfdRecepcionarLote(selMulti);
       setOk(`${res.atualizados} paciente(s) recepcionado(s) com sucesso na unidade!`);
       setSelMulti([]);
-      setModalCidLote(false);
       await carregar();
     } catch (e: unknown) {
       const msg =
@@ -580,13 +551,6 @@ export default function Agendamentos() {
     const alvo = alvoArg ?? sel;
     if (!alvo) return;
     const doModal = !alvoArg;
-    const cidFinal = (doModal ? cidIndividual?.codigo : undefined) || alvo.cid_codigo;
-    if (!cidFinal) {
-      const msg = "É obrigatório selecionar ou preencher o CID-10 para recepcionar este paciente.";
-      if (doModal) setErroModal(msg);
-      else setErro(msg);
-      return;
-    }
     setAgindo(true);
     setErroModal("");
     setErro("");
@@ -1635,11 +1599,11 @@ export default function Agendamentos() {
               )}
             </div>
 
-            {/* Bloco de Validação de CID (Requisito 1) */}
+            {/* CID opcional na recepção */}
             <div className="mb-4 rounded-xl border border-sus-900/10 bg-sand/30 p-3">
               <div className="flex items-center justify-between mb-1">
                 <Label className="text-xs font-bold text-sus-950 flex items-center gap-1.5 !mb-0">
-                  <ClipboardList className="h-3.5 w-3.5 text-teal" /> Diagnóstico / CID-10 *
+                  <ClipboardList className="h-3.5 w-3.5 text-teal" /> Diagnóstico / CID-10 (opcional)
                 </Label>
                 {cidIndividual && (
                   <button
@@ -1661,8 +1625,8 @@ export default function Agendamentos() {
                 </div>
               ) : (
                 <div className="relative mt-1">
-                  <p className="mb-1 text-[11px] font-medium text-amber-800">
-                    ⚠️ Preenchimento de CID-10 obrigatório para recepcionar este paciente.
+                  <p className="mb-1 text-[11px] font-medium text-ink/60">
+                    Informe o CID-10 se desejar registrá-lo neste atendimento.
                   </p>
                   <div className="relative">
                     <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
@@ -2286,142 +2250,6 @@ export default function Agendamentos() {
           exameId={comprovanteExameId}
           onClose={() => setComprovanteExameId(null)}
         />
-      )}
-
-      {/* Modal de Validação de CID para Recepção em Lote (Requisito 1) */}
-      {modalCidLote && (
-        <div
-          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/60 p-4"
-          onClick={() => setModalCidLote(false)}
-        >
-          <div
-            className="rise max-h-[90vh] w-full max-w-full sm:max-w-xl md:max-w-2xl lg:max-w-3xl overflow-auto rounded-2xl bg-white p-6 shadow-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-start justify-between border-b border-sus-900/10 pb-3">
-              <div>
-                <h3 className="font-display text-base font-bold text-sus-950">
-                  Preenchimento Obrigatório de CID para Recepção em Lote
-                </h3>
-                <p className="mt-0.5 text-xs text-ink/65">
-                  Os seguintes atendimentos selecionados ainda não possuem CID-10 informado. É necessário selecionar o CID de cada um para confirmar a recepção.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalCidLote(false)}
-                className="rounded-lg p-1.5 text-ink/50 hover:bg-sand"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 max-h-[55vh] overflow-y-auto pr-1">
-              {lista
-                .filter((d) => selMulti.includes(d.id) && !d.cid_codigo)
-                .map((it) => {
-                  const escolhido = cidsLotePreenchidos[it.id];
-                  const busca = buscaCidLotePorItem[it.id] ?? "";
-                  const sugestoes = sugestoesLotePorItem[it.id] ?? [];
-
-                  return (
-                    <div
-                      key={it.id}
-                      className="rounded-xl border border-sus-900/10 bg-sand/30 p-3 text-xs"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                        <span className="font-bold text-sus-950 text-sm">
-                          {it.paciente_nome}
-                        </span>
-                        <span className="text-ink/60">{it.exame}</span>
-                      </div>
-
-                      {escolhido ? (
-                        <div className="flex items-center justify-between rounded-lg bg-teal/10 px-3 py-1.5 text-teal font-semibold">
-                          <span className="font-mono">{escolhido.codigo} — {escolhido.descricao}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCidsLotePreenchidos((prev) => {
-                                const next = { ...prev };
-                                delete next[it.id];
-                                return next;
-                              });
-                            }}
-                            className="text-red-600 hover:underline text-[11px]"
-                          >
-                            Trocar
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="relative">
-                          <div className="relative">
-                            <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
-                            <Input
-                              value={busca}
-                              onChange={(e) => buscarCidParaItem(it.id, e.target.value)}
-                              placeholder="Digite o código ou nome do CID (ex: I10, diabetes)…"
-                              className="pl-8 text-xs !h-8 bg-white"
-                            />
-                          </div>
-                          {sugestoes.length > 0 && (
-                            <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-36 overflow-y-auto rounded-xl border border-sus-900/15 bg-white shadow-lg">
-                              {sugestoes.map((sug) => (
-                                <button
-                                  key={sug.codigo}
-                                  type="button"
-                                  onClick={() => {
-                                    setCidsLotePreenchidos((prev) => ({
-                                      ...prev,
-                                      [it.id]: { codigo: sug.codigo, descricao: sug.descricao },
-                                    }));
-                                    setBuscaCidLotePorItem((prev) => ({ ...prev, [it.id]: "" }));
-                                    setSugestoesLotePorItem((prev) => ({ ...prev, [it.id]: [] }));
-                                  }}
-                                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs hover:bg-teal/10 transition"
-                                >
-                                  <span className="font-mono font-bold text-teal">{sug.codigo}</span>
-                                  <span className="truncate text-ink/80">{sug.descricao}</span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-
-            <div className="mt-5 flex items-center justify-end gap-2 border-t border-sus-900/10 pt-3">
-              <Button
-                variant="outline"
-                onClick={() => setModalCidLote(false)}
-                className="text-xs"
-              >
-                Cancelar
-              </Button>
-              <Button
-                onClick={() => {
-                  const mapaCids: Record<string, string> = {};
-                  Object.entries(cidsLotePreenchidos).forEach(([k, v]) => {
-                    mapaCids[k] = v.codigo;
-                  });
-                  executarRecepcaoLote(mapaCids);
-                }}
-                disabled={
-                  recepcionandoLote ||
-                  lista
-                    .filter((d) => selMulti.includes(d.id) && !d.cid_codigo)
-                    .some((it) => !cidsLotePreenchidos[it.id])
-                }
-                className="bg-teal text-white hover:brightness-110 text-xs font-bold"
-              >
-                {recepcionandoLote ? "Recepcionando…" : "Confirmar Recepção em Lote"}
-              </Button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Modal de Pacientes do Dia (ao clicar em um dia na visão Mensal) */}
