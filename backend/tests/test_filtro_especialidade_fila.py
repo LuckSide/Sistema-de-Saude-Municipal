@@ -192,3 +192,129 @@ def test_filtro_urologia_nao_inclui_neurologia_por_substring(session):
         codigo_especialidade="Médico Urologista",
     )
     assert [e.id for e in por_rotulo] == [uro.id]
+
+
+def _adicionar_gastro_com_cbo_trocado(db: Session) -> tuple[ExameFila, ExameFila]:
+    """Reproduz os dados reais: mesmo profissional com CBO gravado errado.
+
+    Em produção há linhas "Médico gastroenterologista" com o CBO de endoscopia
+    (225310) e de clínica médica (225125), que apareciam como especialidades
+    separadas no filtro da fila.
+    """
+    db.add_all([
+        SigtapCbo(procedimento_codigo="0301010072", cbo="225165", descricao="Médico gastroenterologista"),
+        SigtapCbo(procedimento_codigo="0301010072", cbo="225310", descricao="Médico em endoscopia"),
+        SigtapCbo(procedimento_codigo="0301010072", cbo="225125", descricao="Médico clínico"),
+    ])
+    p4 = Paciente(id=4, nome="Paciente Gastro A", ativo=True)
+    p5 = Paciente(id=5, nome="Paciente Gastro B", ativo=True)
+    db.add_all([p4, p5])
+    db.commit()
+
+    endoscopia = ExameFila(
+        paciente_id=4,
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        exame="0301010072 - CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+        especialidade="Médico gastroenterologista",
+        nome_especialidade="Médico gastroenterologista",
+        codigo_especialidade="225310",
+        codigo_procedimento="0301010072",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2026, 1, 13),
+    )
+    clinica = ExameFila(
+        paciente_id=5,
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        exame="0301010072 - CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+        especialidade="Médico gastroenterologista",
+        nome_especialidade="Médico gastroenterologista",
+        codigo_especialidade="225125",
+        codigo_procedimento="0301010072",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2026, 1, 14),
+    )
+    db.add_all([endoscopia, clinica])
+    db.commit()
+    db.refresh(endoscopia)
+    db.refresh(clinica)
+    return endoscopia, clinica
+
+
+def test_especialidade_nao_duplica_quando_cbo_gravado_esta_trocado(session):
+    from app.api.v1.tfd import _identificar_grupo_especialidade
+
+    admin, oftalmo, neuro, uro = _preparar_fila(session)
+    endoscopia, clinica = _adicionar_gastro_com_cbo_trocado(session)
+    gastro = ExameFila(
+        paciente_id=6,
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        exame="0301010072 - CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+        especialidade="Médico gastroenterologista",
+        nome_especialidade="Médico Gastroenterologista",
+        codigo_especialidade="225165",
+        codigo_procedimento="0301010072",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2026, 1, 15),
+    )
+    session.add(gastro)
+    session.commit()
+    session.refresh(gastro)
+
+    # Mesmo nome de especialidade => mesma chave, qualquer que seja o CBO gravado.
+    assert _identificar_grupo_especialidade(endoscopia)[0] == "CBO:225165"
+    assert _identificar_grupo_especialidade(clinica)[0] == "CBO:225165"
+    assert _identificar_grupo_especialidade(gastro)[0] == "CBO:225165"
+
+    # Tipo de profissional realmente distinto continua em fila própria.
+    neuropediatra = ExameFila(
+        paciente_id=7,
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        exame="0301010072 - CONSULTA MEDICA EM ATENCAO ESPECIALIZADA",
+        especialidade="Médico Neuropediatra",
+        nome_especialidade="Médico Neuropediatra",
+        codigo_especialidade="225124",
+        codigo_procedimento="0301010072",
+        status="aguardando",
+        ativo=True,
+        data_pedido=date(2026, 1, 16),
+    )
+    assert _identificar_grupo_especialidade(neuropediatra)[0].startswith("ESP:")
+
+
+def test_filtro_do_cbo_inclui_linhas_com_nome_da_especialidade(session):
+    admin, _oftalmo, _neuro, _uro = _preparar_fila(session)
+    endoscopia, clinica = _adicionar_gastro_com_cbo_trocado(session)
+
+    filtrados = _filtrar_exames_lista(
+        session,
+        admin,
+        "aguardando",
+        "",
+        None,
+        "",
+        "CONSULTAS ESPECIALIZADAS",
+        codigo_especialidade="225165",
+    )
+    assert {e.id for e in filtrados} == {endoscopia.id, clinica.id}
+
+
+def test_filtros_opcoes_mostra_uma_unica_especialidade_por_nome(session):
+    from app.api.v1.tfd import filtros_opcoes
+
+    _preparar_fila(session)
+    _adicionar_gastro_com_cbo_trocado(session)
+
+    opcoes = filtros_opcoes(
+        status_="aguardando",
+        tipo_fila="CONSULTAS ESPECIALIZADAS",
+        cbo=None,
+        db=session,
+        ator=session.get(User, 1),
+    )
+    gastro = [o for o in opcoes.especialidades if "GASTROENTEROLOG" in o.label.upper()]
+    assert len(gastro) == 1
+    assert "CBO 225165" in gastro[0].label
+    assert gastro[0].total == 2

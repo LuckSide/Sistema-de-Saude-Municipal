@@ -67,3 +67,9 @@ def prefixo_sem_acento(db, coluna, termo: object | None):
     """Condição ``coluna ILIKE termo%`` ignorando acentos."""
     alvo = normalizar_busca(termo).strip()
     return _expressao_busca(db, coluna).ilike(f"{alvo}%")
+
+
+def igual_sem_acento(db, coluna, termo: object | None):
+    """Condição ``coluna = termo`` ignorando acentos e caixa."""
+    alvo = normalizar_busca(termo).strip()
+    return _expressao_busca(db, coluna) == alvo

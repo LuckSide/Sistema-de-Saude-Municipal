@@ -97,7 +97,12 @@ from app.schemas.tfd import (
     ImportarViagensWordConfirmOut,
 )
 from app.services import exames_obrigatorios as _ex_obrig
-from app.services.busca import ilike_sem_acento, normalizar_busca, prefixo_sem_acento
+from app.services.busca import (
+    igual_sem_acento,
+    ilike_sem_acento,
+    normalizar_busca,
+    prefixo_sem_acento,
+)
 from app.services.tfd import coluna_sem_acento, hoje_str, remover_acentos, resumo_tfd
 from app.services.geradores import (
     gerar_prontuario_aleatorio,
@@ -2979,6 +2984,32 @@ MAPA_ESPECIALIDADES_CANONICAS = [
 
 CBO_PARA_NOME_CANONICO = {cbo: nome for _, cbo, nome in MAPA_ESPECIALIDADES_CANONICAS}
 
+
+def _chave_nome_especialidade(nome: str | None) -> str:
+    """Nome normalizado para comparar com os rótulos canônicos.
+
+    Ignora acentos, caixa, espaços repetidos e o prefixo "Médico ", para que
+    "Médico gastroenterologista", "Gastroenterologista" e o rótulo canônico
+    "Médico Gastroenterologista" caiam na mesma chave.
+    """
+    import unicodedata
+
+    nfkd = unicodedata.normalize("NFKD", (nome or "").strip())
+    n = _re.sub(r"\s+", " ", "".join(c for c in nfkd if not unicodedata.combining(c)).upper()).strip()
+    for prefixo in ("MEDICO ", "MEDICA "):
+        if n.startswith(prefixo):
+            n = n[len(prefixo):].strip()
+    return n
+
+
+# Rótulo canônico -> (CBO, rótulo), usado para agrupar pelo NOME do profissional
+# quando o CBO gravado na fila está trocado (dados antigos/importados).
+CANONICO_POR_NOME_ESP: dict[str, tuple[str, str]] = {}
+for _padrao_c, _cbo_c, _rotulo_c in MAPA_ESPECIALIDADES_CANONICAS:
+    CANONICO_POR_NOME_ESP.setdefault(
+        _chave_nome_especialidade(_rotulo_c), (_cbo_c, _rotulo_c)
+    )
+
 def _resolver_especialidade_cadastrada(db, nome_filtro: str | None):
     """Resolve (nome, codigo_cbo) pela especialidade CADASTRADA, se houver.
 
@@ -3077,8 +3108,18 @@ def _identificar_grupo_especialidade(e: ExameFila) -> tuple[str, str]:
     principal do CBO. O CBO continua o mesmo para conferência/faturamento.
     """
     cbo = (e.codigo_especialidade or "").strip()
+    nome_esp_reg = (e.nome_especialidade or "").strip()
+    # O NOME do profissional/especialidade manda quando ele é exatamente o de
+    # uma especialidade canônica. Sem isso, linhas antigas com CBO trocado
+    # (ex.: "Médico gastroenterologista" gravado com o CBO de endoscopia ou de
+    # clínica médica) apareciam como especialidades duplicadas no filtro e na
+    # fila, embora sejam o mesmo tipo de médico.
+    canonico_por_nome = CANONICO_POR_NOME_ESP.get(
+        _chave_nome_especialidade(nome_esp_reg or (e.especialidade or ""))
+    )
+    if canonico_por_nome:
+        return f"CBO:{canonico_por_nome[0]}", canonico_por_nome[1]
     if cbo:
-        nome_esp_reg = (e.nome_especialidade or "").strip()
         canonico = CBO_PARA_NOME_CANONICO.get(cbo, "")
         if not canonico:
             from app.services.cbo_normalizacao import _CBO_DESC_CANONICA
@@ -3812,6 +3853,17 @@ def _filtrar_exames_lista(
                             func.lower(func.trim(ExameFila.nome_especialidade)).in_(alvos),
                             func.lower(func.trim(ExameFila.especialidade)).in_(alvos),
                         ),
+                    )
+                )
+                # Linhas antigas com o CBO trocado, mas com o NOME da
+                # especialidade (ex.: gastroenterologista gravado com CBO de
+                # endoscopia), pertencem à mesma especialidade no agrupamento.
+                condicoes_cbo.append(
+                    or_(
+                        igual_sem_acento(db, ExameFila.nome_especialidade, nome_cbo),
+                        igual_sem_acento(db, ExameFila.especialidade, nome_cbo),
+                        igual_sem_acento(db, ExameFila.nome_especialidade, nome_simples),
+                        igual_sem_acento(db, ExameFila.especialidade, nome_simples),
                     )
                 )
             filtros.append(or_(*condicoes_cbo))
