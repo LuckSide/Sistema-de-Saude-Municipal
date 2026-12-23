@@ -916,6 +916,26 @@ def auditar_mestre(
     return m
 
 
+def _nome_exibicao_usuario(db: Session, valor: str) -> str:
+    """Converte um login antigo no nome do usuário; mantém o texto se não achar.
+
+    Pedidos antigos gravaram ``user.username`` em ``agendado_por``. O comprovante
+    deve mostrar a pessoa (ex.: "Eliane Alves"), não o login (``eliane.alves``).
+    """
+    texto = (valor or "").strip()
+    if not texto:
+        return ""
+    try:
+        from app.models.user import User
+
+        u = db.exec(select(User).where(User.username == texto)).first()
+        if u and (getattr(u, "nome", "") or "").strip():
+            return u.nome.strip()
+    except Exception:
+        pass
+    return texto
+
+
 def gerar_comprovante_agendamento(db: Session, mestre_id: int) -> dict:
     """Gera dados formatados e enriquecidos para o Comprovante Oficial de Exame."""
     m = db.get(SolicitacaoMestre, mestre_id)
@@ -1013,7 +1033,7 @@ def gerar_comprovante_agendamento(db: Session, mestre_id: int) -> dict:
         "preparo_instrucoes": [] if (eh_cancelado or eh_realizado) else prep,
         "orientacoes_gerais": [] if (eh_cancelado or eh_realizado) else orient,
         "emitido_em": datetime.utcnow().strftime("%d/%m/%Y %H:%M"),
-        "agendado_por": (m.agendado_por or "").strip() or "Não informado",
+        "agendado_por": _nome_exibicao_usuario(db, m.agendado_por) or "Não informado",
         "exige_preparo": not (eh_cancelado or eh_realizado),
     }
 
@@ -1260,7 +1280,7 @@ def gerar_comprovante_fila_psf(db: Session, fila_id: int) -> dict:
             f"Guarde o número do pedido ({protocolo}) para acompanhamento junto à sua Unidade de Saúde (PSF).",
         ],
         "emitido_em": datetime.utcnow().strftime("%d/%m/%Y %H:%M"),
-        "agendado_por": getattr(fila, "criado_por", "") or "Unidade de Saúde",
+        "agendado_por": _nome_exibicao_usuario(db, getattr(fila, "criado_por", "")) or "Unidade de Saúde",
         "exige_preparo": False,
     }
 
