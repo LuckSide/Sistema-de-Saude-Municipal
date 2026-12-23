@@ -299,7 +299,13 @@ export default function LabFaturamento() {
 
   async function carregarBiRanking(dia: string = diaBi) {
     try {
-      const r = await labBiGastosRanking(buscaPacienteBi, 1, 50, dia || undefined, comp || undefined);
+      const r = await labBiGastosRanking(
+        buscaPacienteBi,
+        1,
+        200,
+        dia || undefined,
+        comp || undefined,
+      );
       setRankingBi(r);
     } catch {
       setRankingBi([]);
@@ -1591,7 +1597,7 @@ export default function LabFaturamento() {
                 Cidadãos {diaBi ? `de ${formatarDataCurta(diaBi)}` : "da competência"}
               </span>
               <span className="text-xs text-ink/60">
-                {rankingBi.length} cidadão(s) ·{" "}
+                {diaBi ? `${rankingBi.length} cidadão(s)` : `Top ${rankingBi.length}`} ·{" "}
                 <strong className="font-mono text-teal">
                   {rankingBi
                     .reduce((s, p) => s + p.total_gasto, 0)
