@@ -180,6 +180,10 @@ export default function LabFaturamento() {
   // ABA 4: BI DE GASTOS POR PACIENTE
   const [buscaPacienteBi, setBuscaPacienteBi] = useState("");
   const [rankingBi, setRankingBi] = useState<PacienteGastosGeraisItem[]>([]);
+  const [totalBi, setTotalBi] = useState(0);
+  const [pageBi, setPageBi] = useState(1);
+  const [pagesBi, setPagesBi] = useState(1);
+  const [tamanhoPaginaBi, setTamanhoPaginaBi] = useState(50);
   // Os laudos retornam do laboratório separados por dia; o dia selecionado
   // filtra o ranking para conferência do lote diário. Vazio = mês inteiro.
   const [diaBi, setDiaBi] = useState("");
@@ -229,7 +233,7 @@ export default function LabFaturamento() {
         setDiaBi("");
         return;
       }
-      carregarBiRanking();
+      carregarBiRanking(1);
     } else if (aba === "consolidado") {
       carregarConsolidadoBpa();
     } else if (aba === "nominal") {
@@ -297,24 +301,33 @@ export default function LabFaturamento() {
     }
   }
 
-  async function carregarBiRanking(dia: string = diaBi) {
+  async function carregarBiRanking(pagina: number = pageBi, dia: string = diaBi) {
     try {
       const r = await labBiGastosRanking(
         buscaPacienteBi,
-        1,
-        200,
+        pagina,
+        tamanhoPaginaBi,
         dia || undefined,
         comp || undefined,
+        labSelecionadoId ? Number(labSelecionadoId) : undefined,
       );
-      setRankingBi(r);
+      setRankingBi(pagData<PacienteGastosGeraisItem>(r));
+      const meta = pagMeta(r);
+      setTotalBi(meta.total);
+      setPageBi(meta.page);
+      setPagesBi(meta.pages);
     } catch {
       setRankingBi([]);
+      setTotalBi(0);
+      setPageBi(1);
+      setPagesBi(1);
     }
   }
 
   function selecionarDiaBi(dia: string) {
     // O efeito da aba recarrega o ranking quando o dia muda.
     setDiaBi(dia);
+    setPageBi(1);
   }
 
   /** Troca a competência e descarta o dia quando ele não pertence ao novo mês. */
@@ -612,6 +625,8 @@ export default function LabFaturamento() {
   }
 
   const ehPerfilLaboratorio = Boolean(user && !user.is_superuser && user.laboratorio_id);
+  const nomeLaboratorioSelecionado =
+    labs.find((l) => String(l.id) === String(labSelecionadoId))?.nome || "";
 
   return (
     <div className="space-y-5">
@@ -1544,12 +1559,12 @@ export default function LabFaturamento() {
                 placeholder="Buscar paciente por nome ou CPF..."
                 value={buscaPacienteBi}
                 onChange={(e) => setBuscaPacienteBi(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && carregarBiRanking()}
+                onKeyDown={(e) => e.key === "Enter" && carregarBiRanking(1)}
                 className="text-xs"
               />
               <Button
                 type="button"
-                onClick={() => carregarBiRanking()}
+                onClick={() => carregarBiRanking(1)}
                 className="text-xs font-bold bg-teal text-white"
               >
                 Pesquisar
@@ -1598,14 +1613,16 @@ export default function LabFaturamento() {
                 {diaBi
                   ? `de ${formatarDataCurta(diaBi)}`
                   : `da competência ${comp.slice(5, 7)}/${comp.slice(0, 4)}`}
+                {nomeLaboratorioSelecionado ? ` · ${nomeLaboratorioSelecionado}` : ""}
               </span>
               <span className="text-xs text-ink/60">
-                {diaBi ? `${rankingBi.length} cidadão(s)` : `Top ${rankingBi.length}`} ·{" "}
+                {totalBi} cidadão(s) ·{" "}
                 <strong className="font-mono text-teal">
                   {rankingBi
                     .reduce((s, p) => s + p.total_gasto, 0)
                     .toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
-                </strong>
+                </strong>{" "}
+                nesta página
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -1651,6 +1668,18 @@ export default function LabFaturamento() {
                 </tbody>
               </table>
             </div>
+            <Paginacao
+              page={pageBi}
+              pages={pagesBi}
+              total={totalBi}
+              pageSize={tamanhoPaginaBi}
+              onPageSize={(n) => {
+                setTamanhoPaginaBi(n);
+                carregarBiRanking(1);
+              }}
+              opcoesPageSize={[25, 50, 100, 200]}
+              onPage={(p) => carregarBiRanking(p)}
+            />
           </Card>
         </div>
       )}

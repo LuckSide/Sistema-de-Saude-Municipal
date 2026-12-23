@@ -1744,25 +1744,34 @@ def api_exportar_fpo_sia(
 # SUBAGENTE 4: BI E AUDITORIA DE GASTOS POR PACIENTE
 # ============================================================================
 
-@router.get("/bi/gastos-pacientes", response_model=list[PacienteGastosGeraisItemOut])
+@router.get("/bi/gastos-pacientes", response_model=Pagina[PacienteGastosGeraisItemOut])
 def api_ranking_gastos_pacientes(
     q: str = "",
     data: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     competencia: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+    laboratorio_id: int | None = Query(default=None, ge=1),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
-    _=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
+    user=Depends(need_any_perm("lab_orcamento", "lab_marcacao", "lab", "usuarios")),
 ):
     """Retorna o ranking de recursos municipais investidos em exames por cidadão.
 
     Com ``data`` (AAAA-MM-DD), considera só os exames daquele dia, permitindo
     conferir os laudos na mesma separação diária em que o laboratório devolve.
     Sem ``data``, ``competencia`` (AAAA-MM) restringe ao mês selecionado na tela.
+    ``laboratorio_id`` restringe ao prestador escolhido no topo da página.
     """
     from datetime import date as _date
 
-    from app.services.lab_bi_service import listar_ranking_gastos_pacientes
+    from app.services.lab_bi_service import (
+        contar_ranking_gastos_pacientes,
+        listar_ranking_gastos_pacientes,
+    )
+
+    # Perfil laboratorial restrito só enxerga o próprio prestador.
+    if not bool(getattr(user, "is_superuser", False)) and getattr(user, "laboratorio_id", None):
+        laboratorio_id = user.laboratorio_id
 
     dia = None
     if data:
@@ -1770,9 +1779,22 @@ def api_ranking_gastos_pacientes(
             dia = _date.fromisoformat(data)
         except ValueError:
             dia = None
-    offset = (page - 1) * limit
-    return listar_ranking_gastos_pacientes(
-        db, q=q, limit=limit, offset=offset, data=dia, competencia=competencia
+
+    total = contar_ranking_gastos_pacientes(
+        db, q=q, data=dia, competencia=competencia, laboratorio_id=laboratorio_id
+    )
+    pag = paginar(total, page, limit)
+    itens = listar_ranking_gastos_pacientes(
+        db,
+        q=q,
+        limit=limit,
+        offset=pag["offset"],
+        data=dia,
+        competencia=competencia,
+        laboratorio_id=laboratorio_id,
+    )
+    return Pagina[PacienteGastosGeraisItemOut](
+        data=itens, total=pag["total"], page=pag["page"], pages=pag["pages"]
     )
 
 

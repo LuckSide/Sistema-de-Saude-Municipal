@@ -169,7 +169,7 @@ export default function Timeline({
                   Resumo Detalhado do Cancelamento / Baixa:
                 </div>
                 <p className="text-[11px] leading-relaxed text-rose-900 font-medium">
-                  <strong>Motivo Registrado:</strong> {e.detalhe || "Cancelamento formal registrado no prontuário do paciente."}
+                  <strong>Registro:</strong> {e.detalhe || "Cancelamento formal registrado no prontuário do paciente."}
                 </p>
                 {e.usuario && (
                   <p className="text-[10px] text-rose-800/80">

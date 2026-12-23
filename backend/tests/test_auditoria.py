@@ -164,3 +164,92 @@ def test_filtros_logs_estrutura(audit_session):
     assert filtros["acoes"][0]["valor"] == "EXPORT_EXCEL"
     assert filtros["acoes"][0]["rotulo"] == "Exportação de relatório (Excel)"
 
+
+
+def test_resumo_details_traduz_criacao_de_exame():
+    """A linha do tempo não pode despejar o JSON técnico do log."""
+    from app.services.auditoria_txt import resumo_details
+
+    detalhes = json.dumps(
+        {
+            "status": 201,
+            "device": "Chrome no Windows (Desktop)",
+            "body": {
+                "paciente_id": 63069,
+                "paciente_nome": "ROSELI ANTONIA SOARES",
+                "tipo_fila": "ULTRASSONOGRAFIA",
+                "exame": "0205020097 · 0205020097 - ULTRASSONOGRAFIA MAMARIA BILATERAL",
+                "prioridade": "rotina",
+                "status": "aguardando",
+            },
+        },
+        ensure_ascii=False,
+    )
+
+    texto = resumo_details(detalhes, "EXAM_CREATE")
+
+    assert "{" not in texto and "}" not in texto
+    assert "EXAM_CREATE" not in texto
+    assert "ROSELI ANTONIA SOARES" in texto
+    assert "ULTRASSONOGRAFIA MAMARIA BILATERAL" in texto
+    assert "0205020097" not in texto
+    assert "Aguardando" in texto
+    assert "Eletivo" in texto
+
+
+def test_resumo_details_mostra_apenas_o_que_mudou_no_agendamento():
+    from app.services.auditoria_txt import resumo_details
+
+    detalhes = json.dumps(
+        {
+            "status": 200,
+            "device": "Chrome no Windows (Desktop)",
+            "body": {"status": "agendado", "exame": "0205020097 - ULTRASSONOGRAFIA"},
+            "mudancas": [
+                {"campo": "status", "de": "aguardando", "para": "agendado"},
+                {"campo": "data_agendada", "de": "", "para": "2026-12-16"},
+                {"campo": "hora_agendada", "de": "", "para": "07:00"},
+                {"campo": "unidade_saude_id", "de": 136, "para": 135},
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    texto = resumo_details(detalhes, "EXAM_UPDATE")
+
+    assert texto.startswith("Alterações:")
+    assert "Situação: Aguardando → Agendado" in texto
+    assert "Data Agendada: — → 16/12/2026" in texto
+    assert "Hora Agendada: — → 07:00" in texto
+    assert "Unidade de saúde: alterado" in texto
+    # IDs internos não aparecem para o usuário final.
+    assert "136" not in texto and "135" not in texto
+    assert "device" not in texto
+
+
+def test_resumo_details_cancelamento_mostra_motivo_sem_json():
+    from app.services.auditoria_txt import resumo_details
+
+    detalhes = json.dumps(
+        {
+            "evento": "cancelamento_devolvido_fila_lote",
+            "motivo": "Erro de digitação",
+            "status_anterior": "agendado",
+            "exame": "0205020097 - ULTRASSONOGRAFIA MAMARIA BILATERAL",
+        },
+        ensure_ascii=False,
+    )
+
+    texto = resumo_details(detalhes, "EXAM_CANCEL")
+
+    assert "Motivo: Erro de digitação" in texto
+    assert "Situação anterior: Agendado" in texto
+    assert "Procedimento: ULTRASSONOGRAFIA MAMARIA BILATERAL" in texto
+    assert "cancelamento_devolvido_fila_lote" not in texto
+    assert "{" not in texto
+
+
+def test_rotulo_acao_em_linguagem_simples():
+    assert rotulo_acao("EXAM_CREATE") == "Inclusão na fila de exames"
+    assert rotulo_acao("EXAM_UPDATE") == "Atualização de exame/agendamento"
+    assert rotulo_entidade("EXAM") == "Fila de exames"

@@ -18,8 +18,11 @@ ACTION_LABELS = {
     # Exames e Fila de Espera
     "EXAM_CREATE": "Inclusão na fila de exames",
     "EXAM_UPDATE": "Atualização de exame/agendamento",
+    "EXAM_CANCEL": "Cancelamento de exame/agendamento",
+    "EXAM_REACTIVATE": "Reativação do pedido na fila",
     "EXAM_DELETE": "Cancelamento de exame",
     "EXAM_REMOVE": "Remoção da fila de espera",
+    "EXAM_REMOVE_AUTO": "Baixa automática na fila de espera",
     "EXAM_TOKEN": "Regeneração de link do exame",
     # Transporte e Viagens
     "TRIP_CREATE": "Agendamento de viagem",
@@ -143,7 +146,7 @@ FIELD_LABELS = {
     "hora_consulta": "Horário da Consulta",
     "prioridade": "Prioridade",
     "justificativa_prioridade": "Justificativa da Prioridade",
-    "status": "Status",
+    "status": "Situação",
     "destino": "Destino",
     "unidade": "Unidade",
     "unidade_nome": "Unidade de Atendimento",
@@ -196,6 +199,12 @@ FIELD_LABELS = {
     "complexidade": "Complexidade",
     "instrumento": "Instrumento",
     "codigo_curto": "Código Curto",
+    "justificativa": "Justificativa clínica",
+    "numero_pedido": "Número do pedido",
+    "cid_codigo": "CID-10",
+    "cid_descricao": "Descrição do CID",
+    "unidade_saude_id": "Unidade de saúde",
+    "medico_nome": "Profissional",
 }
 
 VALOR_LABELS = {
@@ -244,3 +253,138 @@ def parse_details(raw: str) -> dict:
         return d if isinstance(d, dict) else {}
     except Exception:
         return {"texto": raw or ""}
+
+
+def nome_exame_limpo(txt: str) -> str:
+    """Remove o código duplicado do procedimento para leitura leiga.
+
+    Ex.: ``0205020097 · 0205020097 - ULTRASSONOGRAFIA MAMARIA BILATERAL``
+    vira ``ULTRASSONOGRAFIA MAMARIA BILATERAL``.
+    """
+    import re
+
+    s = (txt or "").strip()
+    if " · " in s:
+        partes = [p.strip() for p in s.split(" · ") if p.strip()]
+        if partes:
+            s = partes[-1]
+    s = re.sub(r"^\d{6,}[\d.\-]*\s*-\s*", "", s).strip()
+    return s
+
+
+# Ordem e rótulos dos campos mostrados no resumo da linha do tempo.
+_CHAVES_RESUMO = (
+    ("paciente_nome", "Cidadão"),
+    ("exame", "Procedimento"),
+    ("tipo_fila", "Tipo de fila"),
+    ("nome_especialidade", "Especialidade"),
+    ("especialidade", "Especialidade"),
+    ("medico_nome", "Profissional requisitante"),
+    ("unidade_nome", "Unidade"),
+    ("prioridade", "Prioridade"),
+    ("justificativa", "Justificativa clínica"),
+    ("numero_pedido", "Número do pedido"),
+    ("status", "Situação"),
+    ("data_pedido", "Data do pedido"),
+    ("data_agendada", "Data agendada"),
+    ("hora_agendada", "Hora agendada"),
+    ("cid_codigo", "CID-10"),
+    ("observacoes", "Observações"),
+    ("motivo_remocao", "Motivo"),
+)
+
+_CHAVES_TECNICAS = {
+    "status",
+    "device",
+    "body",
+    "antes",
+    "mudancas",
+    "removido",
+    "evento",
+    "paciente_id",
+    "id",
+}
+
+
+def resumo_details(raw: str, action: str = "") -> str:
+    """Traduz o JSON técnico da auditoria em uma frase simples para a tela.
+
+    Evita despejar ``{"status": 201, "body": {...}}`` na linha do tempo:
+    mostra o que realmente aconteceu (incluído, agendado, cancelado) e quais
+    campos mudaram, com os rótulos em português.
+    """
+    d = parse_details(raw)
+    if not d:
+        return ""
+    if set(d) == {"texto"}:
+        return str(d.get("texto") or "")[:600]
+
+    act = (action or "").upper()
+    corpo = d.get("body") if isinstance(d.get("body"), dict) else {}
+    mudancas = d.get("mudancas") if isinstance(d.get("mudancas"), list) else []
+    partes: list[str] = []
+
+    # Cancelamento, remoção e baixa: motivo e situação em destaque.
+    if act in ("EXAM_CANCEL", "EXAM_DELETE", "EXAM_REMOVE", "EXAM_REMOVE_AUTO"):
+        exame = nome_exame_limpo(str(d.get("exame") or corpo.get("exame") or ""))
+        if exame:
+            partes.append(f"Procedimento: {exame}")
+        motivo = str(d.get("motivo") or d.get("motivo_remocao") or "").strip()
+        if motivo:
+            partes.append(f"Motivo: {motivo}")
+        situacao = str(d.get("situacao") or "").strip()
+        if situacao:
+            partes.append(f"Situação do cadastro: {VALOR_LABELS.get(situacao.lower(), situacao)}")
+        anterior = str(d.get("status_anterior") or "").strip()
+        if anterior:
+            partes.append(f"Situação anterior: {fmt_valor(anterior)}")
+        if partes:
+            return " · ".join(partes)
+
+    # Edição: lista apenas o que mudou.
+    itens: list[str] = []
+    for m in mudancas:
+        if not isinstance(m, dict):
+            continue
+        campo = str(m.get("campo") or "")
+        de = fmt_valor(m.get("de"))
+        para = fmt_valor(m.get("para"))
+        if de == para:
+            continue
+        rot = rotulo_campo(campo)
+        # IDs internos não dizem nada ao usuário: informa que o vínculo mudou.
+        if campo.endswith("_id"):
+            itens.append(f"{rot}: alterado")
+        else:
+            itens.append(f"{rot}: {de} → {para}")
+    if itens:
+        return "Alterações: " + "; ".join(itens)
+
+    # Inclusão (ou edição sem histórico de mudanças): principais dados.
+    vistos: set[str] = set()
+    for chave, rotulo in _CHAVES_RESUMO:
+        if chave not in corpo or rotulo in vistos:
+            continue
+        bruto = corpo.get(chave)
+        if isinstance(bruto, (dict, list)):
+            continue
+        valor = fmt_valor(bruto)
+        if valor in ("", "—"):
+            continue
+        if chave == "exame":
+            valor = nome_exame_limpo(valor)
+        partes.append(f"{rotulo}: {valor}")
+        vistos.add(rotulo)
+
+    if partes:
+        return " · ".join(partes)
+
+    # Último recurso: campos simples do topo, sem termos técnicos.
+    for k, v in d.items():
+        if k in _CHAVES_TECNICAS or isinstance(v, (dict, list)):
+            continue
+        valor = fmt_valor(v)
+        if valor in ("", "—"):
+            continue
+        partes.append(f"{rotulo_campo(k)}: {valor}")
+    return " · ".join(partes)[:600]

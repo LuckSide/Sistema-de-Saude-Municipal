@@ -14,6 +14,12 @@ from app.models.audit import AuditLog
 from app.models.tfd import ExameFila, Paciente, Viagem, ViagemPaciente, PacienteHistorico
 from app.models.user import User
 from app.services.busca import ilike_sem_acento
+from app.services.auditoria_txt import (
+    nome_exame_limpo,
+    resumo_details,
+    rotulo_acao,
+    rotulo_entidade,
+)
 from app.services.permissoes import need_perm
 
 router = APIRouter()
@@ -212,16 +218,26 @@ def timeline_paciente(
         detalhe_fila = " · ".join(p for p in partes if p)
         eventos.append(EventoOut(
             data=e.data_pedido.isoformat(), tipo="fila",
-            titulo=f"Entrada na fila: {e.exame[:80]}",
+            titulo=f"Entrada na fila: {nome_exame_limpo(e.exame)[:80]}",
             detalhe=detalhe_fila,
-            usuario=prof_nome,
+            # Quem lançou o pedido é o operador; o profissional requisitante
+            # aparece separado no detalhe (não confundir os dois).
+            usuario=e.criado_por or "",
             status="aguardando",
         ))
         if e.data_agendada:
+            partes_ag = [nome_exame_limpo(e.exame)[:80]]
+            if e.unidade_nome:
+                partes_ag.append(f"Unidade: {e.unidade_nome}")
+            if e.hora_agendada:
+                partes_ag.append(f"Hora: {e.hora_agendada}")
+            if e.medico_nome:
+                partes_ag.append(f"Profissional: {e.medico_nome}")
             eventos.append(EventoOut(
                 data=e.data_agendada.isoformat(), tipo="agendamento",
-                titulo=f"Exame agendado{(f' — {e.destino}' if e.destino else '')}",
-                detalhe=e.exame[:80], status="agendado",
+                titulo="Exame agendado"
+                + (f" para {e.data_agendada.strftime('%d/%m/%Y')}" if e.data_agendada else ""),
+                detalhe=" · ".join(p for p in partes_ag if p), status="agendado",
             ))
         if not e.ativo:
             # Remoção da fila: ator + perfil + carimbo + motivo (soft delete).
@@ -233,7 +249,7 @@ def timeline_paciente(
             eventos.append(EventoOut(
                 data=quando or e.data_pedido.isoformat(), tipo="remocao",
                 titulo="Remoção da Fila de Espera",
-                detalhe=f"{e.exame[:80]}" + (f" · Motivo: {e.motivo_remocao[:200]}" if e.motivo_remocao else ""),
+                detalhe=f"{nome_exame_limpo(e.exame)[:80]}" + (f" · Motivo: {e.motivo_remocao[:200]}" if e.motivo_remocao else ""),
                 usuario=e.removido_por or "sistema",
             ))
     viagens = db.exec(
@@ -264,10 +280,18 @@ def timeline_paciente(
         # Remoção já tem evento dedicado (com motivo) — evita duplicar.
         if lg.entity == "EXAM" and lg.entity_id in removidos and lg.action in ("EXAM_DELETE", "EXAM_REMOVE"):
             continue
+        rotulo = rotulo_acao(lg.action)
+        if lg.entity == "EXAM" and lg.entity_id:
+            titulo = f"{rotulo} — Pedido #{lg.entity_id}"
+        elif lg.entity == "PATIENT":
+            titulo = rotulo
+        else:
+            titulo = f"{rotulo} — {rotulo_entidade(lg.entity)}"
         eventos.append(EventoOut(
             data=lg.timestamp.date().isoformat(), tipo="movimentacao",
-            titulo=f"{lg.action} · {lg.entity}#{lg.entity_id or '—'}",
-            detalhe=(lg.details or "")[:200], usuario=lg.user_name or "sistema",
+            titulo=titulo,
+            detalhe=resumo_details(lg.details or "", lg.action),
+            usuario=lg.user_name or "sistema",
         ))
 
     # Histórico do Prontuário / Laudos Laboratoriais Validados (OCR/NLP)

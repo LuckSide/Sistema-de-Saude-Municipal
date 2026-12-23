@@ -169,3 +169,63 @@ def test_gastos_por_dia_respeita_a_competencia(session):
 
     dias_nov = listar_gastos_por_dia(session, competencia="2026-11")
     assert [d.data for d in dias_nov] == [date(2026, 11, 10)]
+
+
+def test_ranking_filtra_pelo_laboratorio_selecionado(session):
+    """O prestador escolhido no topo da tela restringe o ranking e os valores."""
+    from app.services.lab_bi_service import contar_ranking_gastos_pacientes
+
+    session.add(Laboratorio(id=2, nome="Laboratório Central", ativo=True))
+    mestre = SolicitacaoMestre(
+        paciente_id=2,
+        data_agendada=date(2026, 12, 22),
+        laboratorio_id=2,
+        status="realizado",
+    )
+    session.add(mestre)
+    session.commit()
+    session.refresh(mestre)
+    session.add(
+        ItemSolic(
+            solicitacao_id=mestre.id,
+            sigtap_id=1,
+            quantidade=1,
+            valor_unitario_aplicado=9.0,
+        )
+    )
+    session.commit()
+
+    # Sem filtro, o Bruno soma os exames dos dois laboratórios.
+    bruno = {r.paciente_nome: r for r in listar_ranking_gastos_pacientes(session)}["Bruno Lima"]
+    assert bruno.total_gasto == pytest.approx(12.0)
+    assert bruno.qtd_exames == 2
+
+    # Só o laboratório 2: aparece apenas o exame feito lá.
+    lab2 = listar_ranking_gastos_pacientes(session, laboratorio_id=2)
+    assert [r.paciente_nome for r in lab2] == ["Bruno Lima"]
+    assert lab2[0].total_gasto == pytest.approx(9.0)
+    assert lab2[0].qtd_exames == 1
+
+    # Só o laboratório 1: volta ao valor original e não inclui o de 9,00.
+    lab1 = listar_ranking_gastos_pacientes(session, laboratorio_id=1)
+    assert {r.paciente_nome: r.total_gasto for r in lab1}["Bruno Lima"] == pytest.approx(3.0)
+    assert contar_ranking_gastos_pacientes(session) == 2
+    assert contar_ranking_gastos_pacientes(session, laboratorio_id=2) == 1
+    assert contar_ranking_gastos_pacientes(session, laboratorio_id=1) == 2
+
+
+def test_ranking_paginado_devolve_todos_os_cidadaos_em_paginas(session):
+    """Antes a tela cortava em 200; agora o total e as páginas vêm do servidor."""
+    from app.services.lab_bi_service import contar_ranking_gastos_pacientes
+
+    total = contar_ranking_gastos_pacientes(session)
+    assert total == 2
+
+    pagina1 = listar_ranking_gastos_pacientes(session, limit=1, offset=0)
+    pagina2 = listar_ranking_gastos_pacientes(session, limit=1, offset=1)
+
+    assert len(pagina1) == 1
+    assert len(pagina2) == 1
+    assert pagina1[0].paciente_nome != pagina2[0].paciente_nome
+    # Ranking por valor: Ana (22,00) antes de Bruno (3,00).
+    assert [pagina1[0].paciente_nome, pagina2[0].paciente_nome] == ["Ana Souza", "Bruno Lima"]

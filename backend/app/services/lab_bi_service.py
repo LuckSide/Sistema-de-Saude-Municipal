@@ -90,6 +90,56 @@ def _intervalo_competencia(competencia: str | None) -> tuple[date, date] | None:
         return None
 
 
+def _condicoes_ranking(
+    q: str = "",
+    data: date | None = None,
+    competencia: str | None = None,
+    laboratorio_id: int | None = None,
+) -> list:
+    """Filtros comuns do ranking e da contagem (mesma base de cálculo)."""
+    conds = [
+        SolicitacaoMestre.status != "cancelado",
+        (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),  # noqa: E712
+    ]
+
+    if q and q.strip():
+        termo = f"%{q.strip()}%"
+        conds.append(or_(Paciente.nome.ilike(termo), Paciente.cpf.ilike(termo)))
+
+    if data is not None:
+        conds.append(SolicitacaoMestre.data_agendada == data)
+    else:
+        intervalo = _intervalo_competencia(competencia)
+        if intervalo:
+            conds.append(SolicitacaoMestre.data_agendada >= intervalo[0])
+            conds.append(SolicitacaoMestre.data_agendada <= intervalo[1])
+
+    # O prestador escolhido no topo da tela restringe o ranking e os valores.
+    if laboratorio_id:
+        conds.append(SolicitacaoMestre.laboratorio_id == laboratorio_id)
+
+    return conds
+
+
+def contar_ranking_gastos_pacientes(
+    db: Session,
+    q: str = "",
+    data: date | None = None,
+    competencia: str | None = None,
+    laboratorio_id: int | None = None,
+) -> int:
+    """Quantidade de cidadãos distintos no ranking (para a paginação)."""
+    stmt = (
+        select(func.count(func.distinct(Paciente.id)))
+        .select_from(Paciente)
+        .join(SolicitacaoMestre, SolicitacaoMestre.paciente_id == Paciente.id)
+        .join(ItemSolic, ItemSolic.solicitacao_id == SolicitacaoMestre.id)
+        .join(SigtapProcedimento, ItemSolic.sigtap_id == SigtapProcedimento.id, isouter=True)
+        .where(*_condicoes_ranking(q, data, competencia, laboratorio_id))
+    )
+    return int(db.exec(stmt).one() or 0)
+
+
 def listar_ranking_gastos_pacientes(
     db: Session,
     q: str = "",
@@ -97,12 +147,14 @@ def listar_ranking_gastos_pacientes(
     offset: int = 0,
     data: date | None = None,
     competencia: str | None = None,
+    laboratorio_id: int | None = None,
 ) -> list[PacienteGastosGeraisItemOut]:
     """Retorna lista agregada dos pacientes com maior volume de recursos consumidos em exames.
 
     Com ``data``, considera apenas os exames daquele dia — os laudos retornam do
     laboratório separados por dia, então a conferência também é feita por dia.
     Com ``competencia`` (AAAA-MM), restringe ao mês selecionado na tela.
+    Com ``laboratorio_id``, considera só os exames do prestador selecionado.
     """
     stmt = (
         select(
@@ -122,27 +174,10 @@ def listar_ranking_gastos_pacientes(
         .join(SolicitacaoMestre, SolicitacaoMestre.paciente_id == Paciente.id)
         .join(ItemSolic, ItemSolic.solicitacao_id == SolicitacaoMestre.id)
         .join(SigtapProcedimento, ItemSolic.sigtap_id == SigtapProcedimento.id, isouter=True)
-        .where(
-            SolicitacaoMestre.status != "cancelado",
-            (Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)),
-        )
+        .where(*_condicoes_ranking(q, data, competencia, laboratorio_id))
         .group_by(Paciente.id, Paciente.nome, Paciente.cpf, Paciente.cns)
-        .order_by(text("total_gasto DESC"))
+        .order_by(text("total_gasto DESC"), Paciente.nome.asc())
     )
-
-    if q and q.strip():
-        termo = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Paciente.nome.ilike(termo), Paciente.cpf.ilike(termo)))
-
-    if data is not None:
-        stmt = stmt.where(SolicitacaoMestre.data_agendada == data)
-    else:
-        intervalo = _intervalo_competencia(competencia)
-        if intervalo:
-            stmt = stmt.where(
-                SolicitacaoMestre.data_agendada >= intervalo[0],
-                SolicitacaoMestre.data_agendada <= intervalo[1],
-            )
 
     stmt = stmt.limit(limit).offset(offset)
     linhas = db.exec(stmt).all()

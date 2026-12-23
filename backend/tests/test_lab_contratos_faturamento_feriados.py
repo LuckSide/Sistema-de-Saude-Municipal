@@ -355,8 +355,9 @@ def test_suite_completa_lab_novas_funcionalidades():
 
     res_bi_rank = client.get("/api/lab/bi/gastos-pacientes")
     assert res_bi_rank.status_code == 200
-    assert len(res_bi_rank.json()) >= 1
-    assert res_bi_rank.json()[0]["paciente_id"] == 1
+    rank_data = res_bi_rank.json()
+    assert rank_data["total"] >= 1
+    assert rank_data["data"][0]["paciente_id"] == 1
 
     print("\n✅ TODAS AS SUÍTES DE TESTES (Subagentes 1, 2, 3 e 4) PASSARAM COM SUCESSO!")
 
