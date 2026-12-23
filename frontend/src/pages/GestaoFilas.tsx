@@ -771,7 +771,7 @@ export default function GestaoFilas() {
   async function handleExcluir(f: TipoFila) {
     const ok = await confirmar({
       titulo: "Excluir Tipo de Serviço",
-      descricao: `Deseja realmente remover o serviço "${f.nome}" (${f.codigo})? Permissões de usuários, vagas e orçamentos configurados para ele também serão removidos. Se houver pedidos vinculados, use Desativar: o tipo sai das listas de seleção e continua no histórico.`,
+      descricao: `Deseja realmente remover o serviço "${f.nome}" (${f.codigo})? Permissões de usuários, vagas e orçamentos configurados para ele também serão removidos. Pedidos já concluídos continuam no histórico; se houver pedidos em andamento, use Desativar.`,
       textoConfirmar: "Excluir",
       textoCancelar: "Cancelar",
       variante: "danger",

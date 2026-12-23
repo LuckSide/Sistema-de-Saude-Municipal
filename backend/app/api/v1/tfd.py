@@ -8342,23 +8342,41 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
     if not obj:
         raise HTTPException(404, "Tipo não encontrado")
     from sqlalchemy import delete as sa_delete
+    from sqlalchemy import update as sa_update
 
     from app.models.lab_fase6 import FilaPsf, LabOrcamentoFila, LabVagaFila
     from app.models.user import UsuarioTipoFila
 
-    em_uso_tfd = db.exec(select(ExameFila.id).where(ExameFila.fila_id == tid).limit(1)).first()
-    em_uso_lab = db.exec(select(FilaPsf.id).where(FilaPsf.fila_id == tid).limit(1)).first()
-    if em_uso_tfd is not None or em_uso_lab is not None:
+    # Pedidos ainda em andamento impedem a exclusão: o tipo precisa continuar
+    # existindo para a fila funcionar. Pedidos já concluídos/cancelados não
+    # impedem: o vínculo (fila_id) é desfeito e o texto do tipo permanece no
+    # registro como histórico.
+    pendentes_tfd = db.exec(
+        select(func.count(ExameFila.id)).where(
+            ExameFila.fila_id == tid,
+            ExameFila.ativo == True,  # noqa: E712
+            ExameFila.status.in_(("aguardando", "agendado", "recepcionado")),
+        )
+    ).one() or 0
+    pendentes_lab = db.exec(
+        select(func.count(FilaPsf.id)).where(
+            FilaPsf.fila_id == tid,
+            FilaPsf.status.in_(("na_fila", "aguardando", "agendado", "pendente")),
+        )
+    ).one() or 0
+    if pendentes_tfd or pendentes_lab:
         raise HTTPException(
             409,
-            "Não é possível excluir este tipo de fila porque existem pedidos/registros vinculados a ele. "
-            "Desative-o: ele sai das listas de seleção e continua no histórico.",
+            "Este tipo de fila ainda tem pedidos em andamento. "
+            "Desative-o: ele sai das listas de seleção e continua atendendo os pedidos já lançados.",
         )
     # Configurações e permissões que só existem por causa deste tipo (allowlist de
     # usuários, vagas diárias e teto por competência) são removidas junto. Antes
     # essas referências estouravam erro 500 de chave estrangeira e a exclusão de
     # tipos incorretos/não usados ficava impossível.
     try:
+        db.exec(sa_update(ExameFila).where(ExameFila.fila_id == tid).values(fila_id=None))
+        db.exec(sa_update(FilaPsf).where(FilaPsf.fila_id == tid).values(fila_id=None))
         db.exec(sa_delete(UsuarioTipoFila).where(UsuarioTipoFila.tipo_fila_id == tid))
         db.exec(sa_delete(LabVagaFila).where(LabVagaFila.tipo_fila_id == tid))
         db.exec(sa_delete(LabOrcamentoFila).where(LabOrcamentoFila.tipo_fila_id == tid))

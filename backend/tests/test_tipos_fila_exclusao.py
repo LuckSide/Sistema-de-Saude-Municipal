@@ -74,7 +74,7 @@ def test_excluir_tipo_remove_permissoes_vagas_e_orcamentos(session):
     assert session.exec(select(LabOrcamentoFila).where(LabOrcamentoFila.tipo_fila_id == tipo.id)).first() is None
 
 
-def test_excluir_tipo_com_pedidos_orienta_desativar(session):
+def test_excluir_tipo_com_pedidos_em_andamento_orienta_desativar(session):
     tipo = _tipo(session, "TIPO EM USO")
     session.add(
         ExameFila(
@@ -94,8 +94,41 @@ def test_excluir_tipo_com_pedidos_orienta_desativar(session):
 
     assert exc.value.status_code == 409
     assert "Desative" in str(exc.value.detail)
-    # O tipo continua existindo para preservar o histórico.
+    # O tipo continua existindo para preservar os pedidos em andamento.
     assert session.get(TipoFila, tipo.id) is not None
+
+
+def test_excluir_tipo_com_pedidos_concluidos_preserva_historico(session):
+    tipo = _tipo(session, "TIPO ANTIGO")
+    session.add_all([
+        ExameFila(
+            paciente_id=1,
+            fila_id=tipo.id,
+            tipo_fila=tipo.nome,
+            exame="0202010473 - HEMOGRAMA COMPLETO",
+            status="realizado",
+            ativo=True,
+            data_pedido=date(2026, 11, 10),
+        ),
+        ExameFila(
+            paciente_id=1,
+            fila_id=tipo.id,
+            tipo_fila=tipo.nome,
+            exame="0202010473 - HEMOGRAMA COMPLETO",
+            status="cancelado",
+            ativo=False,
+            data_pedido=date(2026, 11, 11),
+        ),
+    ])
+    session.commit()
+
+    excluir_tipo(tipo.id, db=session)
+
+    assert session.get(TipoFila, tipo.id) is None
+    # O pedido histórico permanece, sem o vínculo com o tipo removido.
+    pedidos = session.exec(select(ExameFila).where(ExameFila.tipo_fila == "TIPO ANTIGO")).all()
+    assert len(pedidos) == 2
+    assert all(p.fila_id is None for p in pedidos)
 
 
 def test_filtros_opcoes_oculta_tipo_inativado(session):
