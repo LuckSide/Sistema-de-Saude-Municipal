@@ -1163,6 +1163,25 @@ def verificar_procedimentos_laudo(
     exames_faltantes: list[str] = []
     chaves_solicitadas_detectadas: set[str] = set()
 
+    # Coagulograma completo: quando o laboratório libera o exame sob esse
+    # título único, ele equivale a TAP + TTPA + contagem de plaquetas.
+    # Exceção: com hemograma no pedido, a contagem já vem na seção do
+    # hemograma, então plaquetas NÃO é adicionada pelo coagulograma.
+    conceito_coagulograma = next(
+        (c for c in CONCEITOS_EXAMES_LAB if c.chave == "COAGULOGRAMA"), None
+    )
+    tem_coagulograma_no_laudo = bool(
+        conceito_coagulograma
+        and _termo_com_contexto_de_resultado(texto_norm, conceito_coagulograma)
+    )
+    tem_hemograma_no_pedido = False
+    for _item_h in itens_solicitados:
+        _proc_h = procs_map.get(_item_h.sigtap_id)
+        _desc_h = normalizar_texto(_proc_h.descricao if _proc_h else "")
+        if any(c.chave == "HEMOGRAMA" for c, _q in _conceitos_da_descricao(_desc_h)):
+            tem_hemograma_no_pedido = True
+            break
+
     for item in itens_solicitados:
         proc = procs_map.get(item.sigtap_id)
         desc = proc.descricao if proc else f"Procedimento #{item.sigtap_id}"
@@ -1182,6 +1201,26 @@ def verificar_procedimentos_laudo(
             termo_achado = _termo_presente_no_laudo(texto_norm, conceito, qualificador)
             if not termo_achado:
                 termo_achado = _evidencia_alternativa(texto_norm, conceito)
+            if not termo_achado and tem_coagulograma_no_laudo:
+                # O título COAGULOGRAMA COMPLETO libera TAP/TTPA pedidos; e
+                # plaquetas também, salvo com hemograma no pedido (a
+                # contagem já vem dele — plaquetas não é adicionada).
+                if conceito.chave in ("TAP", "TTPA"):
+                    termo_achado = "COAGULOGRAMA COMPLETO"
+                elif conceito.chave == "PLAQUETAS" and not tem_hemograma_no_pedido:
+                    termo_achado = "COAGULOGRAMA COMPLETO"
+            if not termo_achado and conceito.chave == "COAGULOGRAMA":
+                # Inverso: TAP e TTPA liberados separadamente no PDF
+                # satisfazem um item "coagulograma" do pedido.
+                conceito_tap = next((c for c in CONCEITOS_EXAMES_LAB if c.chave == "TAP"), None)
+                conceito_ttpa = next((c for c in CONCEITOS_EXAMES_LAB if c.chave == "TTPA"), None)
+                if (
+                    conceito_tap
+                    and conceito_ttpa
+                    and _termo_presente_no_laudo(texto_norm, conceito_tap)
+                    and _termo_presente_no_laudo(texto_norm, conceito_ttpa)
+                ):
+                    termo_achado = "TAP + TTPA"
             if termo_achado:
                 encontrado = True
                 break
@@ -1222,6 +1261,14 @@ def verificar_procedimentos_laudo(
         if not conceito.rotulo_adicional:
             continue
         if conceito.chave in chaves_solicitadas_detectadas:
+            continue
+        if (
+            conceito.chave == "COAGULOGRAMA"
+            and tem_coagulograma_no_laudo
+            and ({"TAP", "TTPA"} & chaves_solicitadas_detectadas)
+        ):
+            # O coagulograma do laudo é o conjunto TAP/TTPA já pedido, não
+            # um exame extra fora do pedido.
             continue
         if _termo_com_contexto_de_resultado(texto_norm, conceito):
             exames_adicionais.append(conceito.rotulo_adicional)

@@ -624,3 +624,78 @@ def test_paciente_com_nome_diferente_sem_cpf_continua_bloqueando():
 
     assert ok is False
     assert "NÃO foram identificados" in criterio
+
+
+def _rodar_pedido(descricoes: list[str], texto: str) -> dict:
+    procs = {
+        i + 1: SimpleNamespace(id=i + 1, descricao=d, codigo=f"0202020{i:03d}")
+        for i, d in enumerate(descricoes)
+    }
+    itens = [SimpleNamespace(sigtap_id=i + 1) for i in range(len(descricoes))]
+    return verificar_procedimentos_laudo(texto, itens, procs)
+
+
+_TEXTO_COAGULOGRAMA = (
+    "COAGULOGRAMA COMPLETO\n"
+    "Material: Sangue total\n"
+    "Metodo: Coagulometria\n"
+    "RESULTADO: TAP 12s | TTPA 32s | INR 1,0\n"
+    "Valores de Referencia: TAP 11-14s | TTPA 28-38s"
+)
+
+
+def test_coagulograma_completo_libera_tap_ttpa_e_plaquetas_pedidos():
+    r = _rodar_pedido(
+        [
+            "DETERMINAÇÃO DE TEMPO E ATIVIDADE DA PROTROMBINA (TAP)",
+            "DETERMINAÇÃO DE TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA (TTP ATIVADA)",
+            "CONTAGEM DE PLAQUETAS",
+        ],
+        _TEXTO_COAGULOGRAMA,
+    )
+    assert r["exames_faltantes"] == []
+    assert r["total_encontrados"] == 3
+    # O coagulograma não vira "extra" quando TAP/TTPA foram pedidos.
+    assert "COAGULOGRAMA COMPLETO" not in r["exames_adicionais"]
+
+
+def test_coagulograma_com_hemograma_nao_adiciona_plaquetas():
+    # Com hemograma no pedido, plaquetas só é liberada pela seção do
+    # hemograma — o coagulograma sozinho não a adiciona.
+    r = _rodar_pedido(
+        [
+            "HEMOGRAMA COMPLETO",
+            "DETERMINAÇÃO DE TEMPO E ATIVIDADE DA PROTROMBINA (TAP)",
+            "CONTAGEM DE PLAQUETAS",
+        ],
+        _TEXTO_COAGULOGRAMA + "\nHEMOGRAMA\nRESULTADO: Hemoglobina 13,0",
+    )
+    assert r["exames_faltantes"] == ["CONTAGEM DE PLAQUETAS"]
+
+
+def test_hemograma_com_plaquetas_na_secao_libera_plaquetas_pedidas():
+    r = _rodar_pedido(
+        ["HEMOGRAMA COMPLETO", "CONTAGEM DE PLAQUETAS"],
+        "HEMOGRAMA\nRESULTADO: Hemoglobina 13,0 | Plaquetas 250.000",
+    )
+    assert r["exames_faltantes"] == []
+
+
+def test_tap_e_ttpa_separados_liberam_coagulograma_do_pedido():
+    r = _rodar_pedido(
+        ["COAGULOGRAMA COMPLETO"],
+        "TAP - TEMPO DE ATIVIDADE DA PROTROMBINA\nRESULTADO: 12s\n"
+        "TEMPO DE TROMBOPLASTINA PARCIAL ATIVADA\nRESULTADO: 32s",
+    )
+    assert r["exames_faltantes"] == []
+    assert r["total_encontrados"] == 1
+
+
+def test_coagulograma_sem_resultado_nao_libera_tap_ttpa():
+    r = _rodar_pedido(
+        ["DETERMINAÇÃO DE TEMPO E ATIVIDADE DA PROTROMBINA (TAP)"],
+        "Observacao: o paciente fez coagulograma na semana passada em outro laboratorio.",
+    )
+    assert r["exames_faltantes"] == [
+        "DETERMINAÇÃO DE TEMPO E ATIVIDADE DA PROTROMBINA (TAP)"
+    ]
