@@ -1283,6 +1283,8 @@ def perfil_paciente(
                 .order_by(FilaPsf.data_solicitacao.desc(), FilaPsf.id.desc())
             ).all()
         )
+        from app.services.lab_fase6 import extrair_motivo_cancelamento
+
         for fp in itens_psf:
             st = (fp.status or "").lower()
             st_unificado = "aguardando" if st in ("na_fila", "aguardando") else ("agendado" if st == "agendado" else ("realizado" if st in ("coletado", "concluido", "realizado") else st))
@@ -1327,7 +1329,12 @@ def perfil_paciente(
                     unidade_nome=fp.unidade_psf or "Laboratório Municipal",
                     resultado="Realizado" if st == "realizado" else "",
                     realizado_em=fp.data_agendada if st in ("realizado", "coletado") else None,
-                    motivo_cancelamento=(fp.motivo_cancelamento or fp.observacoes or "") if st == "cancelado" else "",
+                    motivo_cancelamento=(
+                        (fp.motivo_cancelamento or "")
+                        or extrair_motivo_cancelamento(fp.observacoes)
+                        if st == "cancelado"
+                        else ""
+                    ),
                     link_destino=f"/lab/fila?q={fp.id}",
                 )
             )

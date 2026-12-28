@@ -1,4 +1,5 @@
 import json
+import re
 import urllib.parse
 from datetime import date, datetime
 
@@ -53,6 +54,53 @@ def anexar_observacao_laboratorio(mestre: SolicitacaoMestre, novo: str) -> None:
     if len(combinado) > OBSERVACAO_LABORATORIO_LIMITE:
         combinado = combinado[-OBSERVACAO_LABORATORIO_LIMITE:].lstrip(" |")
     mestre.observacao_laboratorio = combinado
+
+
+_RE_CANCELADO_POR = re.compile(r"\[Cancelado por [^:\]]+:\s*([^\]]*)\]")
+
+
+def limpar_observacoes_fila(obs: str | None) -> str:
+    """Remove os segmentos técnicos gravados junto às observações da fila.
+
+    A criação do pedido grava em ``observacoes`` o bloco estruturado
+    ``Exames: <nomes> | SIGTAP_IDS:[...]`` (não é texto do usuário — os exames
+    já são exibidos na lista própria do pedido). Exibir esse bloco cru em
+    "Observações"/"Motivo do cancelamento" repetia a lista de exames e cortava
+    a observação real. Aqui só se limpa a EXIBIÇÃO; o banco não é alterado
+    (o bloco continua sendo a fonte dos nomes em registros legados).
+    Segmentos ``[Cancelado por ...]`` também saem: eles são o motivo do
+    cancelamento, exibido no campo próprio.
+    """
+    if not obs:
+        return ""
+    mantidos: list[str] = []
+    for trecho in str(obs).split("|"):
+        t = trecho.strip()
+        if not t:
+            continue
+        low = t.lower()
+        if low.startswith("exames:") or low.startswith("sigtap_ids:"):
+            continue
+        if low.startswith("[cancelado por"):
+            continue
+        mantidos.append(t)
+    return " | ".join(mantidos)
+
+
+def extrair_motivo_cancelamento(obs: str | None) -> str:
+    """Motivo de cancelamento registrado dentro do texto de observações.
+
+    Prefere o trecho ``[Cancelado por <nome>: <motivo>]``; sem ele, usa o
+    texto já limpo dos segmentos técnicos (ex.: baixa de inelegíveis, que
+    anexa o motivo ao fim das observações). Sem motivo registrado, "" —
+    nenhum campo é exibido.
+    """
+    if not obs:
+        return ""
+    achado = _RE_CANCELADO_POR.search(str(obs))
+    if achado and achado.group(1).strip():
+        return achado.group(1).strip()
+    return limpar_observacoes_fila(obs)
 
 
 def seed_laboratorios(db: Session) -> int:
@@ -740,7 +788,9 @@ def enriquecer_mestre(db: Session, m: SolicitacaoMestre) -> dict:
         "status_auditoria": m.status_auditoria,
         "observacao_laboratorio": m.observacao_laboratorio,
         "motivo_cancelamento": (
-            m.observacao_laboratorio if (m.status or "").strip().lower() == "cancelado" else ""
+            extrair_motivo_cancelamento(m.observacao_laboratorio)
+            if (m.status or "").strip().lower() == "cancelado"
+            else ""
         ),
         "medico_id": getattr(m, "medico_id", None),
         "medico_solicitante": getattr(m, "medico_solicitante", ""),
@@ -847,7 +897,9 @@ def enriquecer_mestre_lote(db: Session, mestres: list[SolicitacaoMestre]) -> lis
             "status_auditoria": m.status_auditoria,
             "observacao_laboratorio": m.observacao_laboratorio,
             "motivo_cancelamento": (
-                m.observacao_laboratorio if (m.status or "").strip().lower() == "cancelado" else ""
+                extrair_motivo_cancelamento(m.observacao_laboratorio)
+                if (m.status or "").strip().lower() == "cancelado"
+                else ""
             ),
             "medico_id": getattr(m, "medico_id", None),
             "medico_solicitante": getattr(m, "medico_solicitante", ""),
@@ -1027,7 +1079,14 @@ def gerar_comprovante_agendamento(db: Session, mestre_id: int) -> dict:
         "transporte": transporte_info,
         "status": m.status,
         "status_auditoria": m.status_auditoria,
-        "motivo_cancelamento": (getattr(m, "observacao_laboratorio", "") or getattr(m, "observacoes", "") or "") if eh_cancelado else "",
+        "motivo_cancelamento": (
+            (
+                extrair_motivo_cancelamento(getattr(m, "observacao_laboratorio", ""))
+                or extrair_motivo_cancelamento(getattr(m, "observacoes", ""))
+            )
+            if eh_cancelado
+            else ""
+        ),
         "itens": itens_out,
         "jejum_horas": "" if (eh_cancelado or eh_realizado) else jejum,
         "preparo_instrucoes": [] if (eh_cancelado or eh_realizado) else prep,
@@ -1265,7 +1324,14 @@ def gerar_comprovante_fila_psf(db: Session, fila_id: int) -> dict:
         "especialidade": getattr(fila, "especialidade", "") or "",
         "prioridade": getattr(fila, "prioridade", "rotina") or "rotina",
         "justificativa": getattr(fila, "justificativa", "") or "",
-        "motivo_cancelamento": (getattr(fila, "observacoes", "") or "") if eh_cancelado else "",
+        "motivo_cancelamento": (
+            (
+                (getattr(fila, "motivo_cancelamento", "") or "")
+                or extrair_motivo_cancelamento(getattr(fila, "observacoes", ""))
+            )
+            if eh_cancelado
+            else ""
+        ),
         "instrucoes_transporte": "",
         "transporte": None,
         "status": fila.status or "na_fila",

@@ -447,3 +447,84 @@ def test_comprovante_solicitacao_tfd_distinto_e_sem_data_quando_na_fila_ou_cance
     assert c_ag["hora_agendada"] == "09:30"
     assert c_ag["destino"] == "Policlínica Regional"
     assert c_ag["exige_preparo"] is False
+
+
+def test_limpar_observacoes_remove_bloco_tecnico_de_exames():
+    from app.services.lab_fase6 import extrair_motivo_cancelamento, limpar_observacoes_fila
+
+    bruto = (
+        "Exames: HEMOGRAMA COMPLETO, DOSAGEM DE GLICOSE, PESQUISA LABORATOR"
+        " | SIGTAP_IDS:[15, 12] | paciente em jejum de 12h"
+    )
+    assert limpar_observacoes_fila(bruto) == "paciente em jejum de 12h"
+    # Sem observação real (lista truncada em 500 chars): nada a exibir.
+    assert limpar_observacoes_fila("Exames: HEMOGRAMA COMPLETO | SIGTAP_IDS:[15]") == ""
+    assert limpar_observacoes_fila("Pedido Vivver #101808") == "Pedido Vivver #101808"
+    assert limpar_observacoes_fila("") == ""
+    assert limpar_observacoes_fila(None) == ""
+
+    cancelado = bruto + " | [Cancelado por MARIA: Paciente desistiu]"
+    assert limpar_observacoes_fila(cancelado) == "paciente em jejum de 12h"
+    assert extrair_motivo_cancelamento(cancelado) == "Paciente desistiu"
+    # Baixa de inelegíveis anexa o motivo sem colchetes.
+    assert (
+        extrair_motivo_cancelamento("Exames: HEMOGRAMA | Baixa cadastral PSF: paciente em OBITO")
+        == "Baixa cadastral PSF: paciente em OBITO"
+    )
+    assert extrair_motivo_cancelamento("Exames: HEMOGRAMA | SIGTAP_IDS:[15]") == ""
+
+
+def test_fila_out_nao_repete_exames_em_observacoes_nem_no_motivo(db_session: Session):
+    from app.api.v1.lab_fase6 import _formatar_fila_out
+
+    pac = db_session.exec(select(Paciente)).first()
+
+    # Caso relatado em produção: cancelado sem motivo na coluna, observações
+    # só com o bloco técnico de exames (truncado).
+    canc = FilaPsf(
+        paciente_id=pac.id,
+        unidade_psf="PSF Centro",
+        medico_solicitante="Dra. Teste",
+        data_solicitacao=date(2026, 12, 1),
+        data_pedido=date(2026, 12, 1),
+        status="cancelado",
+        prioridade="rotina",
+        justificativa="Rastreamento",
+        observacoes=(
+            "Exames: HEMOGRAMA COMPLETO, DOSAGEM DE GLICOSE, PESQUISA LABORATOR"
+        ),
+        sigtap_ids_json="[15, 12]",
+        motivo_cancelamento="",
+        codigo_solicitacao="SL-2611-900001",
+    )
+    db_session.add(canc)
+    db_session.commit()
+    db_session.refresh(canc)
+    out = _formatar_fila_out(canc, pac, {})
+    assert out.observacoes == ""
+    assert out.motivo_cancelamento == ""
+    # A lista de exames continua própria, fora das observações/motivo.
+    assert len(out.exames_nomes) == 2
+
+    # Com observação real + motivo registrado: só os textos reais aparecem.
+    canc2 = FilaPsf(
+        paciente_id=pac.id,
+        unidade_psf="PSF Centro",
+        medico_solicitante="Dra. Teste",
+        data_solicitacao=date(2026, 12, 1),
+        data_pedido=date(2026, 12, 1),
+        status="cancelado",
+        prioridade="rotina",
+        observacoes=(
+            "Exames: HEMOGRAMA COMPLETO | SIGTAP_IDS:[15] | ligar antes da coleta"
+        ),
+        sigtap_ids_json="[15]",
+        motivo_cancelamento="Paciente faltou",
+        codigo_solicitacao="SL-2611-900002",
+    )
+    db_session.add(canc2)
+    db_session.commit()
+    db_session.refresh(canc2)
+    out2 = _formatar_fila_out(canc2, pac, {})
+    assert out2.observacoes == "ligar antes da coleta"
+    assert out2.motivo_cancelamento == "Paciente faltou"

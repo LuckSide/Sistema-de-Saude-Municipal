@@ -116,6 +116,8 @@ from app.services.lab_fase6 import (
     editar_pedido_exames,
     enriquecer_mestre,
     enriquecer_mestre_lote,
+    extrair_motivo_cancelamento,
+    limpar_observacoes_fila,
     gerar_codigo_fila_psf_unico,
     gerar_comprovante_agendamento,
     gerar_comprovante_fila_psf,
@@ -1934,9 +1936,14 @@ def _formatar_fila_out(
         data_solicitacao=o.data_solicitacao,
         data_pedido=o.data_pedido or o.data_solicitacao,
         justificativa=o.justificativa,
-        observacoes=o.observacoes,
+        # Exibição sem o bloco técnico "Exames: ... | SIGTAP_IDS:[...]" que é
+        # gravado nas observações (os exames já vão em exames_nomes) e sem o
+        # segmento "[Cancelado por ...]" (vai no motivo, abaixo).
+        observacoes=limpar_observacoes_fila(o.observacoes),
         motivo_cancelamento=getattr(o, "motivo_cancelamento", "") or (
-            o.observacoes if (o.status or "").strip().lower() == "cancelado" else ""
+            extrair_motivo_cancelamento(o.observacoes)
+            if (o.status or "").strip().lower() == "cancelado"
+            else ""
         ),
         status=o.status,
         prioridade=o.prioridade,
@@ -4108,7 +4115,7 @@ def exportar_fila_psf(
             "exames": exames_str,
             "status": o.status,
             "justificativa": o.justificativa or "",
-            "obs": obs,
+            "obs": limpar_observacoes_fila(obs),
         })
 
     titulo_relatorio = "Fila de Exames de Sangue (PSF)" if not ids_set else f"Fila de Exames — {len(linhas)} selecionado(s)"
