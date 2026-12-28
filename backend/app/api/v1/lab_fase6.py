@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, and_, col, func, select, or_
 
-from app.core.datas import hoje_local
+from app.core.datas import agora_local_naive, hoje_local
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db, get_user_from_header_or_query
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
@@ -2918,7 +2918,7 @@ def excluir_fila(
             "codigo_solicitacao": obj.codigo_solicitacao or "",
             "solicitacoes_canceladas": canceladas_vinculadas,
         }, ensure_ascii=False)[:2000],
-        timestamp=datetime.now(),
+        timestamp=agora_local_naive(),
     ))
     db.commit()
 
@@ -3359,7 +3359,7 @@ def cancelar_solicitacao(
                 "motivo": motivo_limpo,
                 "codigo_solicitacao": m.codigo_solicitacao or "",
             }, ensure_ascii=False)[:2000],
-            timestamp=datetime.now(),
+            timestamp=agora_local_naive(),
         ))
         db.commit()
     return None
@@ -3643,7 +3643,7 @@ def alterar_status_agendamento(
         from app.models.audit import AuditLog
 
         codigo_solic = (mestre.codigo_solicitacao or "").strip() or f"#{mestre.id}"
-        agora = datetime.now()
+        agora = agora_local_naive()
         db.add(
             AuditLog(
                 user_id=getattr(ator, "id", None),
@@ -4285,7 +4285,7 @@ async def upload_e_conferir_laudo(
                         },
                         ensure_ascii=False,
                     )[:2000],
-                    timestamp=datetime.now(),
+                    timestamp=agora_local_naive(),
                 )
             )
             db.commit()

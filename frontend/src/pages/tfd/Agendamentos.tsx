@@ -29,6 +29,7 @@ import {
 import {
   fetchMedicos,
   fetchUnidadesSaude,
+  msgErro,
   pagData,
   tfdAtendimentoStatus,
   tfdAtendimentoStatusLote,
@@ -380,10 +381,7 @@ export default function Agendamentos() {
       setSelMulti([]);
       await carregar();
     } catch (e: unknown) {
-      const msg =
-        (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ??
-        "Falha ao recepcionar pacientes em lote. Verifique as permissões.";
-      setErro(msg);
+      setErro(msgErro(e, "Falha ao recepcionar pacientes em lote. Verifique as permissões."));
     } finally {
       setRecepcionandoLote(false);
     }
@@ -426,8 +424,8 @@ export default function Agendamentos() {
       setModalLoteStatus(null);
       setResultadoLote("");
       await carregar();
-    } catch {
-      setErro("Falha ao atualizar status em lote.");
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Falha ao atualizar status em lote."));
     } finally {
       setSalvandoLote(false);
     }
@@ -537,8 +535,7 @@ export default function Agendamentos() {
       setSelMulti([]);
       await carregar();
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Falha ao alterar o horário em lote.";
-      setErroLoteHorario(msg);
+      setErroLoteHorario(msgErro(err, "Falha ao alterar o horário em lote."));
     } finally {
       setSalvandoLoteHorario(false);
     }

@@ -23,6 +23,16 @@ def agora_local() -> datetime:
     return datetime.now(FUSO_MUNICIPAL)
 
 
+def agora_local_naive() -> datetime:
+    """Horário local sem tzinfo, como as colunas timestamp do banco.
+
+    Os contêineres rodam em UTC: usar ``datetime.now()``/``utcnow()`` gravava
+    UTC e a tela (que interpreta o valor sem fuso como horário local) exibia
+    3 horas adiantado.
+    """
+    return agora_local().replace(tzinfo=None)
+
+
 def hoje_local() -> date:
     """Data atual no fuso do município (Brasília)."""
     return agora_local().date()

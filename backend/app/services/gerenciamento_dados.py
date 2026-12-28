@@ -27,6 +27,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, inspect as sa_inspect, text
 from sqlmodel import Session, select
 
+from app.core.datas import agora_local_naive
 from app.core.security import verify_password
 from app.models.audit import AuditLog
 from app.models.cadastros_saude import Medico, Prestador, UnidadeSaude
@@ -216,7 +217,7 @@ def registrar_auditoria(
         entity_id=entity_id,
         device=(device or "Sistema - Gerenciamento de Dados")[:150],
         details=json.dumps(details, ensure_ascii=False, default=str)[:20000],
-        timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+        timestamp=agora_local_naive(),
     )
     db.add(log_entry)
     db.flush()

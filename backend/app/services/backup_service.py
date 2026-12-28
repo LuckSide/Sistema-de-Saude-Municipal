@@ -17,6 +17,7 @@ from app.models.apac import (  # noqa: F401
     ProcedimentoSecundarioAPAC,
     SolicitacaoAPAC,
 )
+from app.core.datas import agora_local_naive
 from app.models.audit import AuditLog
 from app.models.cadastros_saude import (
     EquipeProfissional,
@@ -751,7 +752,7 @@ def restaurar_dump_dados(session: Session, dump: dict[str, Any], autor_id: int) 
                 },
                 ensure_ascii=False,
             ),
-            timestamp=datetime.utcnow(),
+            timestamp=agora_local_naive(),
         )
         session.add(log_auditoria)
         session.flush()

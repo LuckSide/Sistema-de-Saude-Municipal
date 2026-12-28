@@ -8,7 +8,9 @@
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime
+
+from app.core.datas import agora_local_naive
 
 MAX_REQ_BODY = 64 * 1024 * 1024
 MAX_RESP_BODY = 64 * 1024
@@ -229,6 +231,15 @@ def parse_device_from_ua(ua: str) -> str:
     return f"{browser} ({form})"
 
 
+def _agora_auditoria() -> datetime:
+    """Horário local (Brasília) sem tzinfo, igual ao restante do sistema.
+
+    Antes gravava em UTC; os contêineres rodam em UTC, então o log aparecia
+    3 horas adiantado na tela de Auditoria (ex.: 8:51 local virava 11:51).
+    """
+    return agora_local_naive()
+
+
 def registrar_log_pesquisa(
     modulo: str,
     termo: str,
@@ -266,7 +277,7 @@ def registrar_log_pesquisa(
                 entity_id=None,
                 device=device[:150],
                 details=json.dumps(detalhes, ensure_ascii=False)[:MAX_DETAILS],
-                timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+                timestamp=_agora_auditoria(),
             ))
             db.commit()
     except Exception:
@@ -305,7 +316,7 @@ def registrar_log_exportacao(
                 entity_id=None,
                 device=device[:150],
                 details=json.dumps(detalhes, ensure_ascii=False)[:MAX_DETAILS],
-                timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+                timestamp=_agora_auditoria(),
             ))
             db.commit()
     except Exception:
@@ -541,7 +552,7 @@ class AuditMiddleware:
                     entity_id=entity_id,
                     device=device[:150],
                     details=json.dumps(details, ensure_ascii=False)[:MAX_DETAILS],
-                    timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+                    timestamp=_agora_auditoria(),
                 ))
                 db.commit()
         except Exception:

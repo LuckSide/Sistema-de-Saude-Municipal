@@ -34,6 +34,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from app.core.datas import agora_local_naive
 from app.core.security import validar_url_externa_segura
 from app.models.audit import AuditLog
 from app.services.rnds_service import (
@@ -895,7 +896,7 @@ def _auditar(
                 entity=entidade[:40],
                 entity_id=entidade_id,
                 details=json.dumps(detalhes, ensure_ascii=False)[:20000],
-                timestamp=datetime.utcnow(),
+                timestamp=agora_local_naive(),
             )
         )
         db.commit()

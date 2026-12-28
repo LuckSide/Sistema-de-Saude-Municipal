@@ -3,6 +3,8 @@ from datetime import datetime
 from sqlalchemy import Column, DateTime, Index
 from sqlmodel import Field, SQLModel
 
+from app.core.datas import agora_local_naive
+
 
 class AuditLog(SQLModel, table=True):
     """Trilha de auditoria de ações críticas, exportações e pesquisas.
@@ -23,7 +25,7 @@ class AuditLog(SQLModel, table=True):
     device: str = Field(default="", max_length=150, index=True)
     details: str = Field(default="", max_length=20000)
     timestamp: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=agora_local_naive,
         sa_column=Column(DateTime(timezone=False), index=True),
     )
 

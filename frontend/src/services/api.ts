@@ -2142,8 +2142,32 @@ export type ExameLotePayload = {
   enviar_whatsapp?: boolean;
   instrucoes_transporte?: string;
 };
-export const tfdAtualizarExamesLote = (p: ExameLotePayload) =>
-  api.put<{ atualizados: number; nao_encontrados: number[] }>("/api/tfd/exames/lote", p).then((r) => r.data);
+/** Lotes grandes (selecionar centenas de exames) são fracionados para não
+ * estourar o limite por requisição do backend nem timeouts — ex.: marcar o
+ * dia inteiro como realizado. */
+const LOTE_IDS_TAMANHO = 200;
+
+function dividirEmLotes<T>(itens: T[], tamanho = LOTE_IDS_TAMANHO): T[][] {
+  const lotes: T[][] = [];
+  for (let i = 0; i < itens.length; i += tamanho) {
+    lotes.push(itens.slice(i, i + tamanho));
+  }
+  return lotes;
+}
+
+export const tfdAtualizarExamesLote = async (p: ExameLotePayload) => {
+  const ids = Array.from(new Set(p.ids ?? []));
+  let atualizados = 0;
+  const nao_encontrados: number[] = [];
+  for (const lote of dividirEmLotes(ids)) {
+    const r = await api
+      .put<{ atualizados: number; nao_encontrados: number[] }>("/api/tfd/exames/lote", { ...p, ids: lote })
+      .then((res) => res.data);
+    atualizados += r.atualizados ?? 0;
+    nao_encontrados.push(...(r.nao_encontrados ?? []));
+  }
+  return { atualizados, nao_encontrados };
+};
 
 export type PedidoInelegivelItem = {
   id: number;
@@ -2495,34 +2519,53 @@ export const tfdAtendimentoStatus = (
       devolver_para_fila: devolver_para_fila ?? false,
     })
     .then((r) => r.data);
-export const tfdRecepcionarLote = (
+export const tfdRecepcionarLote = async (
   ids: number[],
   itens?: { id: number; cid_codigo?: string; cid_descricao?: string }[],
   cids?: Record<string, string>,
-) =>
-  api
-    .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/recepcionar-lote", {
-      ids,
-      itens: itens ?? [],
-      cids: cids ?? {},
-    })
-    .then((r) => r.data);
-export const tfdAtendimentoStatusLote = (
+) => {
+  let atualizados = 0;
+  let total = 0;
+  for (const lote of dividirEmLotes(Array.from(new Set(ids ?? [])))) {
+    const noLote = new Set(lote);
+    const r = await api
+      .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/recepcionar-lote", {
+        ids: lote,
+        itens: (itens ?? []).filter((i) => noLote.has(i.id)),
+        cids: Object.fromEntries(
+          Object.entries(cids ?? {}).filter(([k]) => noLote.has(Number(k))),
+        ),
+      })
+      .then((res) => res.data);
+    atualizados += r.atualizados ?? 0;
+    total += r.total ?? 0;
+  }
+  return { ok: true, atualizados, total };
+};
+export const tfdAtendimentoStatusLote = async (
   ids: number[],
   status: "faltou" | "realizado" | "cancelado" | "desistiu",
   resultado?: string,
   motivo_cancelamento?: string,
   devolver_para_fila?: boolean,
-) =>
-  api
-    .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/atendimento-status-lote", {
-      ids,
-      status,
-      resultado: resultado ?? "",
-      motivo_cancelamento: motivo_cancelamento ?? "",
-      devolver_para_fila: devolver_para_fila ?? false,
-    })
-    .then((r) => r.data);
+) => {
+  let atualizados = 0;
+  let total = 0;
+  for (const lote of dividirEmLotes(Array.from(new Set(ids ?? [])))) {
+    const r = await api
+      .post<{ ok: boolean; atualizados: number; total: number }>("/api/tfd/exames/atendimento-status-lote", {
+        ids: lote,
+        status,
+        resultado: resultado ?? "",
+        motivo_cancelamento: motivo_cancelamento ?? "",
+        devolver_para_fila: devolver_para_fila ?? false,
+      })
+      .then((res) => res.data);
+    atualizados += r.atualizados ?? 0;
+    total += r.total ?? 0;
+  }
+  return { ok: true, atualizados, total };
+};
 
 export interface MetricasAgendados {
   total: number;

@@ -14,6 +14,7 @@ from calendar import monthrange
 
 import re as _re
 
+from app.core.datas import agora_local_naive
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db
 from app.models.cadastros_saude import Medico, UnidadeSaude
 from app.models.lab_exames import SigtapCid
@@ -2394,7 +2395,7 @@ def remover_passageiro(
                         "viagem_paciente_id": vpid,
                         "paciente_id": obj.paciente_id,
                     }, ensure_ascii=False)[:2000],
-                    timestamp=datetime.now(),
+                    timestamp=agora_local_naive(),
                 ))
             else:
                 fila.status = "aguardando"
@@ -2415,7 +2416,7 @@ def remover_passageiro(
                 "viagem_id": vid,
                 "paciente_id": obj.paciente_id,
             }, ensure_ascii=False)[:2000],
-            timestamp=datetime.now(),
+            timestamp=agora_local_naive(),
         ))
     db.delete(obj)
     db.commit()
@@ -5431,7 +5432,7 @@ def atualizar_exames_lote(
                 import json as _json
                 from app.models.audit import AuditLog
 
-                agora = datetime.now()
+                agora = agora_local_naive()
                 usuario_nome = (ator.nome or ator.username or "Operador")[:120]
                 obj.status_anterior = status_anterior
                 obj.motivo_remocao = motivo_cancel[:500]
@@ -6569,7 +6570,7 @@ def atualizar_exame(
         import json as _json
         from app.models.audit import AuditLog
 
-        agora = datetime.now()
+        agora = agora_local_naive()
         usuario_nome = (ator.nome or ator.username or "Operador")[:120]
         obj.motivo_remocao = motivo_cancel[:500]
         obj.removido_em = agora
@@ -6669,7 +6670,7 @@ def recepcionar_exame(
 
     obj.status_anterior = obj.status or ""
     obj.status = "recepcionado"
-    obj.recepcionado_em = datetime.now()
+    obj.recepcionado_em = agora_local_naive()
     obj.recepcionado_por = (ator.nome or ator.username or "")[:120]
     db.add(obj)
     db.commit()
@@ -6751,7 +6752,7 @@ def marcar_pedido_fisico_recebido(
 
     validar_acesso_tipo_fila_tfd(db, ator, fila_id=obj.fila_id, tipo_fila_nome=obj.tipo_fila)
     if data.recebido:
-        obj.pedido_fisico_recebido_em = datetime.now()
+        obj.pedido_fisico_recebido_em = agora_local_naive()
         obj.pedido_fisico_recebido_por = (ator.nome or ator.username or "")[:120]
     else:
         obj.pedido_fisico_recebido_em = None
@@ -6827,7 +6828,7 @@ def definir_status_atendimento(
         import json as _json
         from app.models.audit import AuditLog
 
-        agora = datetime.now()
+        agora = agora_local_naive()
         usuario_nome = (ator.nome or ator.username or "Operador")[:120]
         if data.devolver_para_fila:
             # Cancela o agendamento, mas o pedido volta à fila de espera:
@@ -6877,7 +6878,9 @@ class ExameIdsIn(BaseModel):
 
 
 class AtendimentoStatusLoteIn(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=500)
+    # 500 era baixo: selecionar mais que isso (ex.: dia inteiro) retornava 422.
+    # A tela agora fraciona em lotes de 200, mas a API aceita até 2000.
+    ids: list[int] = Field(min_length=1, max_length=2000)
     status: str
     resultado: str = ""
     motivo_cancelamento: str = Field(default="", max_length=500)
@@ -6907,7 +6910,7 @@ def recepcionar_exames_lote(
     objs = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all())
 
     atualizados = 0
-    agora = datetime.now()
+    agora = agora_local_naive()
     nome_ator = (ator.nome or ator.username or "")[:120]
     for obj in objs:
         if (obj.status or "") in ("agendado", "aguardando"):
@@ -6953,7 +6956,7 @@ def definir_status_atendimento_lote(
     ids = sorted(set(data.ids))
     objs = list(db.exec(select(ExameFila).where(ExameFila.id.in_(ids), ExameFila.ativo == True)).all())
     atualizados = 0
-    agora = datetime.now() if alvo == "cancelado" else None
+    agora = agora_local_naive() if alvo == "cancelado" else None
     usuario_nome = (ator.nome or ator.username or "Operador")[:120]
     for obj in objs:
         if (obj.status or "") in ("agendado", "recepcionado"):
@@ -7330,7 +7333,7 @@ def excluir_exame(
     motivo_limpo = (motivo or "").strip()
     if not motivo_limpo:
         raise HTTPException(400, "Informe o motivo da remoção da fila.")
-    agora = datetime.now()
+    agora = agora_local_naive()
     perfil = (
         "Superuser" if bool(getattr(ator, "is_superuser", False))
         else ("Médico" if tem_tela(ator, "tfd_medico") else "Operador")
@@ -7388,7 +7391,7 @@ def reativar_exame(
     import json as _json
     from app.models.audit import AuditLog
 
-    agora = datetime.now()
+    agora = agora_local_naive()
     usuario_nome = (ator.nome or ator.username or "Operador")[:120]
     motivo_anterior = (obj.motivo_remocao or "").strip()
     status_anterior = obj.status or ""
@@ -9642,7 +9645,7 @@ def excluir_fila_viagem(
             "paciente_id": obj.paciente_id,
             "destino": obj.destino,
         }, ensure_ascii=False)[:2000],
-        timestamp=datetime.now(),
+        timestamp=agora_local_naive(),
     ))
     db.commit()
 

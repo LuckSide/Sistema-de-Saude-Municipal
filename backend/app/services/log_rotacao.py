@@ -12,6 +12,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, delete, select
 from sqlmodel import Session
+from app.core.datas import agora_local_naive
 from app.models.audit import AuditLog
 
 
@@ -168,7 +169,7 @@ def executar_rotacao_logs(
             entity_id=None,
             device="Servidor / Background Worker",
             details=json.dumps(detalhes_rotacao, ensure_ascii=False),
-            timestamp=datetime.now(timezone.utc).replace(tzinfo=None),
+            timestamp=agora_local_naive(),
         ))
         db.commit()
     except Exception:

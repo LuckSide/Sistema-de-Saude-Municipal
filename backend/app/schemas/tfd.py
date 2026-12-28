@@ -534,7 +534,8 @@ class ExameUpdateIn(ExameIn):
 class ExameLoteIn(BaseModel):
     """Atualização em lote: só campos enviados são aplicados."""
 
-    ids: list[int] = Field(min_length=1, max_length=200)
+    # A tela fraciona em lotes de 200; a API aceita até 2000 por chamada.
+    ids: list[int] = Field(min_length=1, max_length=2000)
     status: str = Field(default="", pattern="^(|aguardando|agendado|recepcionado|realizado|faltou|cancelado|desistiu)$")
     motivo_cancelamento: str = Field(default="", max_length=500)
     data_agendada: date | None = None
