@@ -138,6 +138,12 @@ export default function TiposMarcacaoDireta() {
     return parseValor(limitesLab[labId] || "");
   }
 
+  function saldoEfetivo(limite: number | null, consumido: number): number | null {
+    if (limite === null) return null;
+    const s = limite - consumido;
+    return s > 0 ? s : 0;
+  }
+
   const somatorios = useMemo(() => {
     let limite = 0;
     let consumido = 0;
@@ -609,7 +615,7 @@ export default function TiposMarcacaoDireta() {
                       const permitido = !!permitidos[lab.id];
                       const consumido = Number(st?.valor_consumido ?? 0);
                       const limiteMes = limiteEfetivoDigitado(lab.id);
-                      const saldo = limiteMes !== null ? limiteMes - consumido : null;
+                      const saldo = saldoEfetivo(limiteMes, consumido);
                       const semSaldo = saldo !== null && saldo <= 0;
                       return (
                         <tr key={lab.id} className="hover:bg-sand/20">
@@ -655,7 +661,13 @@ export default function TiposMarcacaoDireta() {
                               saldo === null ? "text-ink/45" : semSaldo ? "text-rose-700" : "text-emerald-700"
                             }`}
                           >
-                            {saldo === null ? "Sem limite" : fmtSaldo(saldo)}
+                            {saldo === null
+                              ? "Sem limite"
+                              : semSaldo
+                              ? <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                  Sem saldo
+                                </span>
+                              : fmtSaldo(saldo)}
                           </td>
                           <td className="px-3 py-2.5">
                             {!permitido ? (
