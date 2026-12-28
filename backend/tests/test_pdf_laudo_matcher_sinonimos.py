@@ -699,3 +699,26 @@ def test_coagulograma_sem_resultado_nao_libera_tap_ttpa():
     assert r["exames_faltantes"] == [
         "DETERMINAÇÃO DE TEMPO E ATIVIDADE DA PROTROMBINA (TAP)"
     ]
+
+
+def test_beta_hcg_com_pontos_qualitativo_libera_dosagem_gonadotrofina():
+    # Grafia com pontos entre as letras ("BETA H.C.G QUALITATIVO") não casa
+    # com o termo "BETA HCG" — precisa do sinônimo explícito.
+    r = _rodar_pedido(
+        ["DOSAGEM DE GONADOTROFINA CORIONICA HUMANA (HCG, BETA HCG)"],
+        "BETA H.C.G QUALITATIVO\nMaterial: Soro\nMetodo: Imunocromatografia\nRESULTADO: Negativo",
+    )
+    assert r["exames_faltantes"] == []
+    assert r["total_encontrados"] == 1
+
+
+@pytest.mark.parametrize(
+    "titulo",
+    ["BETA H.C.G", "BETA-H.C.G QUALITATIVO", "BETA H C G", "H.C.G QUALITATIVO"],
+)
+def test_variacoes_beta_hcg_com_pontos(titulo):
+    r = _rodar_pedido(
+        ["DOSAGEM DE GONADOTROFINA CORIONICA HUMANA (HCG, BETA HCG)"],
+        f"{titulo}\nRESULTADO: Positivo",
+    )
+    assert r["exames_faltantes"] == []

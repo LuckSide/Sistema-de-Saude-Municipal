@@ -1651,8 +1651,12 @@ def api_aprovar_faturamento_secretaria(
     return {
         "ok": True,
         "status": fech.status,
+        "laboratorio_id": fech.laboratorio_id,
+        "competencia": fech.competencia,
         "liberado_visualizacao_lab": fech.liberado_visualizacao_lab,
         "aprovado_por": fech.aprovado_por,
+        "aprovado_em": fech.aprovado_em.isoformat() if fech.aprovado_em else None,
+        "congelado_em": fech.congelado_em.isoformat() if fech.congelado_em else None,
         "parecer": fech.parecer_secretaria,
     }
 

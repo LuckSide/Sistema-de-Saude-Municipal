@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -74,6 +74,12 @@ import { useConfirm } from "../../components/ConfirmDialog";
 
 type AbaFaturamento = "contratos" | "espelho" | "fpo" | "bi_pacientes" | "consolidado" | "nominal";
 
+/** "2026-12" -> "12/2026". */
+function formatarCompetencia(comp: string): string {
+  const [ano, mes] = (comp || "").split("-");
+  return ano && mes ? `${mes}/${ano}` : comp;
+}
+
 /** "2026-12-20" -> "20/12/2026" (sem deslocamento de fuso). */
 function formatarDataCurta(iso: string): string {
   const [ano, mes, dia] = (iso || "").split("-");
@@ -126,6 +132,17 @@ export default function LabFaturamento() {
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
   const [busy, setBusy] = useState(false);
+  const [aprovando, setAprovando] = useState(false);
+  /** Resumo visível da homologação recém-concluída (painel junto ao botão). */
+  const [homologacaoConcluida, setHomologacaoConcluida] = useState<{
+    competencia: string;
+    laboratorioNome: string;
+    valorTotal: number;
+    totalExames: number;
+    liberado: boolean;
+    quando: string;
+  } | null>(null);
+  const governancaRef = useRef<HTMLDivElement | null>(null);
 
   // Laboratórios disponíveis
   const [labs, setLabs] = useState<Laboratorio[]>([]);
@@ -219,6 +236,9 @@ export default function LabFaturamento() {
 
   // Carregamentos conforme aba ativa
   useEffect(() => {
+    // Trocar laboratório/competência/aba limpa o painel de "homologado agora"
+    // (o estado homologado continua visível pelos selos do espelho).
+    setHomologacaoConcluida(null);
     if (aba === "contratos") {
       carregarPainelContratos();
     } else if (aba === "espelho") {
@@ -507,23 +527,74 @@ export default function LabFaturamento() {
 
   // --- Handlers Aprovação de Faturamento Secretaria ---
   async function aprovarFaturamento() {
-    if (!relatorioPrestador) return;
+    const rel = relatorioPrestador;
+    if (!rel) return;
+    const valorTotal = Number(rel.valor_total_contrato ?? rel.valor_total ?? 0);
+    const jaHomologado = Boolean(rel.congelado_em);
+    const conf = await confirmar({
+      titulo: jaHomologado
+        ? "Atualizar homologação da produção mensal?"
+        : "Homologar produção mensal?",
+      descricao: (
+        <span className="block space-y-1.5 text-left">
+          <span className="block font-semibold text-sus-950">
+            {rel.laboratorio_nome} · Competência {formatarCompetencia(rel.competencia)}
+          </span>
+          <span className="block">
+            Valor:{" "}
+            <b>{valorTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</b>{" "}
+            · {rel.total_exames} exame(s)
+          </span>
+          <span className="block">
+            {jaHomologado
+              ? "Esta competência já foi homologada: salvar de novo só atualiza o parecer e a liberação do portal — os exames e valores homologados não mudam."
+              : "Ao confirmar, os exames e valores desta competência ficam congelados (homologados). Laudos concluídos depois entram automaticamente na próxima competência."}
+          </span>
+          <span className="block">
+            Portal do prestador:{" "}
+            <b>{liberarVisualizacaoLab ? "será LIBERADO" : "NÃO será liberado"}</b>
+          </span>
+        </span>
+      ),
+      textoConfirmar: jaHomologado ? "Atualizar homologação" : "Sim, homologar produção",
+    });
+    if (!conf) return;
     setBusy(true);
+    setAprovando(true);
     setErro("");
     setOk("");
+    setHomologacaoConcluida(null);
     try {
-      await labFaturamentoAprovar({
-        laboratorio_id: relatorioPrestador.laboratorio_id,
-        competencia: relatorioPrestador.competencia,
+      const res = await labFaturamentoAprovar({
+        laboratorio_id: rel.laboratorio_id,
+        competencia: rel.competencia,
         liberado_visualizacao_lab: liberarVisualizacaoLab,
         parecer_secretaria: parecerAprovacao.trim(),
       });
-      setOk("Faturamento aprovado com sucesso pela Secretaria de Saúde.");
+      const quando = res?.congelado_em || res?.aprovado_em || new Date().toISOString();
+      setHomologacaoConcluida({
+        competencia: rel.competencia,
+        laboratorioNome: rel.laboratorio_nome,
+        valorTotal,
+        totalExames: rel.total_exames,
+        liberado: liberarVisualizacaoLab,
+        quando,
+      });
+      setOk(
+        `Produção mensal de ${formatarCompetencia(rel.competencia)} HOMOLOGADA com sucesso para ${rel.laboratorio_nome}: ${valorTotal.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} (${rel.total_exames} exame(s)).`
+      );
       await carregarEspelhoPrestador();
+      // A mensagem do topo ficava fora da viewport (o botão está no fim da
+      // página) e parecia que nada tinha acontecido: rola até o painel de
+      // homologação recém-concluído, logo acima do botão.
+      window.setTimeout(() => {
+        governancaRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 80);
     } catch (e: any) {
       setErro(e?.response?.data?.detail || "Erro ao aprovar faturamento.");
     } finally {
       setBusy(false);
+      setAprovando(false);
     }
   }
 
@@ -747,8 +818,11 @@ export default function LabFaturamento() {
       )}
 
       {ok && (
-        <div className="flex items-center gap-2 p-3 bg-teal/10 border border-teal/20 text-teal rounded-xl text-xs font-semibold print:hidden">
-          <Check className="h-4 w-4 shrink-0" />
+        <div
+          role="status"
+          className="flex items-center gap-2.5 p-3.5 bg-emerald-50 border-2 border-emerald-400 text-emerald-900 rounded-xl text-sm font-bold shadow-sm print:hidden"
+        >
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
           <span>{ok}</span>
         </div>
       )}
@@ -1220,21 +1294,35 @@ export default function LabFaturamento() {
                     <span className="font-display font-bold text-lg text-sus-950">
                       {relatorioPrestador.laboratorio_nome}
                     </span>
-                    <Badge variant={relatorioPrestador.liberado_visualizacao_lab ? "success" : "warning"}>
-                      {relatorioPrestador.liberado_visualizacao_lab ? "Liberado pela Secretaria" : "Pendente Aprovação"}
+                    <Badge
+                      variant={
+                        relatorioPrestador.congelado_em || relatorioPrestador.liberado_visualizacao_lab
+                          ? "success"
+                          : "warning"
+                      }
+                    >
+                      {relatorioPrestador.congelado_em
+                        ? "✓ Homologado pela Secretaria"
+                        : relatorioPrestador.liberado_visualizacao_lab
+                          ? "Liberado pela Secretaria"
+                          : "Pendente Homologação"}
                     </Badge>
                     <Badge variant={visaoFaturamento === "concluidos" ? "default" : "outline"}>
                       {visaoFaturamento === "concluidos" ? "Faturamento Final" : "Faturamento Projetado"}
                     </Badge>
                     {relatorioPrestador.congelado_em && (
-                      <Badge variant="default">
-                        Congelado em {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}
+                      <Badge variant="success">
+                        Homologado/Congelado em {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}
                       </Badge>
                     )}
                   </div>
                   {relatorioPrestador.congelado_em && (
-                    <p className="text-xs text-ink/65 mt-2">
-                      Esta competência foi definida no momento da aprovação e não muda mais.
+                    <p className="text-xs text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 mt-2">
+                      <b className="font-bold">Produção mensal HOMOLOGADA</b> em{" "}
+                      {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")} — esta
+                      competência foi definida no momento da aprovação e não muda mais. Portal do
+                      prestador:{" "}
+                      <b>{relatorioPrestador.liberado_visualizacao_lab ? "LIBERADO" : "não liberado"}</b>.
                       {Number(relatorioPrestador.qtd_solicitacoes_pos_congelamento ?? 0) > 0 ? (
                         <>
                           {" "}Exames concluídos depois disso já estão anotados para a próxima
@@ -1445,7 +1533,7 @@ export default function LabFaturamento() {
 
               {/* BLOCO DE GOVERNANÇA E APROVAÇÃO SECRETARIA */}
               {!ehPerfilLaboratorio && (
-                <div className="p-4 bg-sand/30 border border-sus-900/10 rounded-xl space-y-3 print:hidden">
+                <div ref={governancaRef} className="p-4 bg-sand/30 border border-sus-900/10 rounded-xl space-y-3 print:hidden scroll-mt-24">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-bold text-sus-950 flex items-center gap-1.5">
                       <FileCheck className="h-4 w-4 text-teal" /> Parecer e Homologação da Secretaria Municipal de Saúde
@@ -1462,10 +1550,18 @@ export default function LabFaturamento() {
                   </div>
 
                   {relatorioPrestador.congelado_em ? (
-                    <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                      Competência já congelada em {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}:
-                      salvar de novo só atualiza a liberação/parecer — os exames e valores aprovados
-                      não são recapturados. Laudos novos entram na competência seguinte.
+                    <p className="text-xs font-semibold text-emerald-900 bg-emerald-50 border-2 border-emerald-300 rounded-lg px-3 py-2 flex items-start gap-2">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-px" />
+                      <span>
+                        <b>✓ Produção mensal já HOMOLOGADA</b> em{" "}
+                        {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}
+                        {relatorioPrestador.aprovado_por
+                          ? ` por ${relatorioPrestador.aprovado_por}`
+                          : ""}
+                        . Salvar de novo só atualiza a liberação do portal/parecer — os exames e
+                        valores homologados não são recapturados. Laudos novos entram na
+                        competência seguinte.
+                      </span>
                     </p>
                   ) : (
                     <p className="text-xs text-ink/60">
@@ -1482,14 +1578,64 @@ export default function LabFaturamento() {
                     className="text-xs bg-white"
                   />
 
-                  <div className="flex justify-end">
+                  {homologacaoConcluida && (
+                    <div
+                      role="status"
+                      className="rounded-xl border-2 border-emerald-500 bg-emerald-50 px-4 py-3.5 text-emerald-950 flex items-start gap-3 shadow-sm"
+                    >
+                      <CheckCircle2 className="h-9 w-9 text-emerald-600 shrink-0" />
+                      <div className="space-y-1">
+                        <p className="font-display text-base font-bold">
+                          ✓ Produção mensal HOMOLOGADA com sucesso!
+                        </p>
+                        <p className="text-xs">
+                          <b>{homologacaoConcluida.laboratorioNome}</b> · Competência{" "}
+                          {formatarCompetencia(homologacaoConcluida.competencia)} ·{" "}
+                          {homologacaoConcluida.valorTotal.toLocaleString("pt-BR", {
+                            style: "currency",
+                            currency: "BRL",
+                          })}{" "}
+                          · {homologacaoConcluida.totalExames} exame(s) homologado(s).
+                        </p>
+                        <p className="text-xs">
+                          Homologado em {new Date(homologacaoConcluida.quando).toLocaleString("pt-BR")}.{" "}
+                          {homologacaoConcluida.liberado
+                            ? "O laboratório já consegue visualizar esta produção no portal do prestador."
+                            : "O portal do prestador NÃO foi liberado — marque “Liberar visualização” acima e clique novamente em atualizar se desejar liberar."}
+                        </p>
+                        <p className="text-xs text-emerald-900/80">
+                          Os exames e valores desta competência estão congelados: laudos concluídos
+                          a partir de agora entram automaticamente na próxima competência.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-3">
+                    {relatorioPrestador.congelado_em && !homologacaoConcluida && (
+                      <span className="text-xs font-bold text-emerald-700 flex items-center gap-1.5 mr-auto">
+                        <CheckCircle2 className="h-4 w-4" /> Homologação concluída — abaixo só
+                        atualiza parecer/liberação
+                      </span>
+                    )}
                     <Button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || aprovando}
                       onClick={aprovarFaturamento}
-                      className="bg-teal hover:bg-teal/90 text-white font-bold text-xs"
+                      className={
+                        homologacaoConcluida || relatorioPrestador.congelado_em
+                          ? "bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 font-bold text-xs"
+                          : "bg-teal hover:bg-teal/90 text-white font-bold text-xs"
+                      }
                     >
-                      <CheckCircle2 className="h-4 w-4 mr-1.5" /> Aprovar e Homologar Produção Mensal
+                      <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                      {aprovando
+                        ? "Homologando..."
+                        : homologacaoConcluida
+                          ? "Homologado ✓ — Atualizar parecer/liberação"
+                          : relatorioPrestador.congelado_em
+                            ? "Atualizar Homologação (parecer/liberação)"
+                            : "Aprovar e Homologar Produção Mensal"}
                     </Button>
                   </div>
                 </div>
