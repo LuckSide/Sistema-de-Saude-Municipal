@@ -703,7 +703,7 @@ export default function AuditoriaLaudos() {
                       {temFaltantes && (
                         <div className="flex items-center gap-1.5 rounded-lg bg-red-50 border border-red-200 px-2.5 py-1 text-red-900">
                           <span className="font-bold text-[10px] uppercase">Faltam ({item.exames_faltantes.length}):</span>
-                          <span className="truncate max-w-xs">{item.exames_faltantes.join(", ")}</span>
+                          <span className="break-words">{item.exames_faltantes.join(", ")}</span>
                         </div>
                       )}
 
@@ -713,7 +713,7 @@ export default function AuditoriaLaudos() {
                           title="Exames feitos pelo laboratório no mesmo material, fora do pedido SUS. Não bloqueiam a liberação."
                         >
                           <span className="font-bold text-[10px] uppercase">No laudo fora do pedido ({item.exames_adicionais.length}):</span>
-                          <span className="truncate max-w-xs">{item.exames_adicionais.join(", ")}</span>
+                          <span className="break-words">{item.exames_adicionais.join(", ")}</span>
                           <span className="text-[9px] font-semibold uppercase opacity-70">informativo</span>
                         </div>
                       )}
@@ -1006,6 +1006,106 @@ export default function AuditoriaLaudos() {
                     <p className="text-[10px] text-amber-800/60 pt-1">
                       Data: {new Date(itemSelecionado.justificado_em).toLocaleString("pt-BR")}
                     </p>
+                  )}
+                </div>
+
+                {/* Problemas do pedido: faltantes (pedidos não encontrados no PDF)
+                    e extras (encontrados no PDF fora do pedido) */}
+                <div className="rounded-xl border border-sus-900/10 bg-white p-3.5 space-y-2.5">
+                  <p className="font-bold text-sus-950 flex items-center gap-1.5">
+                    <FlaskConical className="h-4 w-4 text-indigo-600" />
+                    Problemas do pedido — conferência do PDF
+                  </p>
+                  <p className="text-[11px] text-ink/60 -mt-1">
+                    {(itemSelecionado.exames_encontrados || []).length} encontrado(s) no PDF ·{" "}
+                    {(itemSelecionado.exames_faltantes || []).length} faltante(s) ·{" "}
+                    {(itemSelecionado.exames_adicionais || []).length} extra(s) fora do pedido
+                  </p>
+
+                  {!itemSelecionado.conferencia_id ? (
+                    <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-amber-950">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                        Sem registro de conferência automática deste laudo.
+                      </p>
+                      <p className="mt-0.5 text-[11px]">
+                        Reconferira o PDF para gerar as listas de faltantes e extras antes de decidir.
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() => void reconferirLaudo(itemSelecionado)}
+                        disabled={
+                          reconferindoId !== null ||
+                          reprocessandoLote ||
+                          itemSelecionado.arquivo_disponivel === false
+                        }
+                        className="mt-2 !h-8 text-[11px] border border-teal/40 bg-teal/10 text-teal hover:bg-teal/20 font-bold flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`h-3.5 w-3.5 ${reconferindoId === itemSelecionado.solicitacao_id ? "animate-spin" : ""}`} />
+                        {reconferindoId === itemSelecionado.solicitacao_id ? "Reconferindo..." : "Reconferir laudo agora"}
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      {(itemSelecionado.exames_faltantes || []).length > 0 ? (
+                        <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-red-950">
+                          <p className="font-bold flex items-center gap-1.5 text-red-900">
+                            <AlertCircle className="h-4 w-4 text-red-600 shrink-0" />
+                            Faltam no laudo ({(itemSelecionado.exames_faltantes || []).length})
+                          </p>
+                          <p className="text-[11px] text-red-900/70">
+                            Exames do pedido que NÃO foram encontrados no PDF:
+                          </p>
+                          <ul className="mt-1 space-y-0.5 max-h-36 overflow-y-auto pr-1">
+                            {(itemSelecionado.exames_faltantes || []).map((ex) => (
+                              <li key={ex} className="text-xs font-semibold break-words">
+                                • {ex}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] font-semibold text-emerald-800 flex items-center gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                          Nenhum exame do pedido faltando no PDF.
+                        </p>
+                      )}
+
+                      {(itemSelecionado.exames_adicionais || []).length > 0 && (
+                        <div className="rounded-lg bg-sky-50 border border-sky-200 px-3 py-2 text-sky-950">
+                          <p className="font-bold flex items-center gap-1.5 text-sky-900">
+                            <AlertTriangle className="h-4 w-4 text-sky-600 shrink-0" />
+                            Extras no laudo ({(itemSelecionado.exames_adicionais || []).length})
+                          </p>
+                          <p className="text-[11px] text-sky-900/70">
+                            Encontrados no PDF fora do pedido — não entram no faturamento SUS
+                            (informativo, não bloqueia a liberação):
+                          </p>
+                          <ul className="mt-1 space-y-0.5 max-h-36 overflow-y-auto pr-1">
+                            {(itemSelecionado.exames_adicionais || []).map((ex) => (
+                              <li key={ex} className="text-xs font-semibold break-words">
+                                • {ex}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {(itemSelecionado.exames_encontrados || []).length > 0 && (
+                        <details className="rounded-lg bg-sand/30 border border-sus-900/10 px-3 py-2">
+                          <summary className="cursor-pointer text-[11px] font-bold text-sus-900/80">
+                            Exames encontrados no PDF ({(itemSelecionado.exames_encontrados || []).length})
+                          </summary>
+                          <ul className="mt-1 space-y-0.5 max-h-36 overflow-y-auto pr-1">
+                            {(itemSelecionado.exames_encontrados || []).map((ex) => (
+                              <li key={ex} className="text-[11px] text-ink/75 break-words">
+                                • {ex}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </>
                   )}
                 </div>
 
