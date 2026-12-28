@@ -33,14 +33,6 @@ function mesAtual(): string {
   return `${y}-${m}`;
 }
 
-function mesAnterior(): string {
-  const d = new Date();
-  d.setMonth(d.getMonth() - 1);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  return `${y}-${m}`;
-}
-
 function formatBRL(valor: number): string {
   return new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -54,7 +46,10 @@ export default function PortalLaboratorio() {
   const [currentUser, setCurrentUser] = useState<Usuario | null>(null);
   const [laboratorios, setLaboratorios] = useState<Laboratorio[]>([]);
   const [labId, setLabId] = useState<number>(0);
-  const [competencia, setCompetencia] = useState<string>(mesAnterior());
+  // Abre na competência atual: a Secretaria pode homologar e liberar a
+  // produção do próprio mês ("Liberar visualização imediata"), e abrir no mês
+  // anterior mostrava a competência antiga ainda em auditoria.
+  const [competencia, setCompetencia] = useState<string>(mesAtual());
   const [relatorio, setRelatorio] = useState<LabFaturamentoRelatorio | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [erroBloqueio, setErroBloqueio] = useState<string>("");
@@ -193,8 +188,8 @@ export default function PortalLaboratorio() {
             {erroBloqueio}
           </p>
           <div className="pt-2 text-[11px] text-amber-800/60 font-medium">
-            Por determinação da Secretaria Municipal de Saúde, o espelho final de faturamento é liberado apenas após a
-            conclusão da conferência dos laudos, fechamento da competência e emissão do parecer formal da pasta.
+            Por determinação da Secretaria Municipal de Saúde, o espelho final de faturamento é liberado após a
+            conclusão da conferência dos laudos, homologação da produção mensal e emissão do parecer formal da pasta.
           </div>
         </Card>
       )}

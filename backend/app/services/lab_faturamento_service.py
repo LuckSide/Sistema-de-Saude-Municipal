@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import or_
 from sqlmodel import Session, func, select
 
+from app.core.datas import hoje_local
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
     ItemSolic,
@@ -457,22 +458,27 @@ def obter_relatorio_prestador(
     # Garante apuração atualizada
     fechamento = apurar_faturamento_competencia(db, laboratorio_id, competencia)
 
-    # Aplicação estrita da trava de segurança para o perfil do Laboratório
-    if eh_perfil_laboratorio:
-        hoje = date.today()
+    # Aplicação estrita da trava de segurança para o perfil do Laboratório.
+    # A liberação explícita da Secretaria ("Liberar visualização imediata")
+    # prevalece sobre o bloqueio do mês vigente: a homologação pode ocorrer
+    # antes do encerramento do mês (ex.: produção de dezembro homologada em
+    # 28/12) e o prestador precisa enxergar imediatamente o que foi liberado.
+    if eh_perfil_laboratorio and not fechamento.liberado_visualizacao_lab:
+        hoje = hoje_local()
         ano, mes = map(int, competencia.split("-"))
         eh_mes_vigente = (hoje.year == ano and hoje.month == mes)
 
         if eh_mes_vigente:
             raise HTTPException(
                 403,
-                f"A competência {competencia} ainda está em aberto. O relatório final de faturamento só é liberado no encerramento do mês.",
+                f"A competência {competencia} ainda está em aberto e não foi homologada/liberada "
+                "pela Secretaria de Saúde. O relatório fica disponível após a homologação da "
+                "produção mensal e a liberação para o prestador.",
             )
-        if not fechamento.liberado_visualizacao_lab:
-            raise HTTPException(
-                403,
-                f"O relatório de faturamento de {competencia} está em auditoria pela Secretaria de Saúde e ainda não foi liberado para o prestador.",
-            )
+        raise HTTPException(
+            403,
+            f"O relatório de faturamento de {competencia} está em auditoria pela Secretaria de Saúde e ainda não foi liberado para o prestador.",
+        )
 
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)

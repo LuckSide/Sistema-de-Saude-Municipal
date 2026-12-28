@@ -2,8 +2,11 @@
 
 from datetime import date, datetime
 
+import pytest
+from fastapi import HTTPException
 from sqlmodel import Session, SQLModel, create_engine, select
 
+from app.core.datas import hoje_local
 from app.models.cadastros_saude import Medico, UnidadeSaude
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import (
@@ -222,3 +225,60 @@ def test_bpa_registra_corte_e_nao_repete_itens():
         dados3 = gerar_bpa_completo_municipio(db, "2026-10")
         assert dados3["total_ambulatorial"] == 0
         assert dados3["total_linhas"] == 1  # só o header 01
+
+
+def test_liberacao_imediata_permite_ver_competencia_do_mes_corrente():
+    """Homologar a produção do mês e marcar liberação imediata deve abrir o
+    relatório no Portal do Prestador mesmo antes do encerramento do mês."""
+    engine = _engine()
+    with Session(engine) as db:
+        lab = Laboratorio(nome="Laboratório Portal", ativo=True)
+        db.add(lab)
+        db.commit()
+        db.refresh(lab)
+        comp_atual = hoje_local().strftime("%Y-%m")
+
+        # Sem liberação, o mês vigente segue bloqueado para o perfil do lab.
+        with pytest.raises(HTTPException) as exc:
+            obter_relatorio_prestador(
+                db, lab.id, comp_atual, eh_perfil_laboratorio=True, visao="concluidos"
+            )
+        assert exc.value.status_code == 403
+        assert "em aberto" in exc.value.detail
+
+        dados = LabAprovarFaturamentoIn(
+            laboratorio_id=lab.id,
+            competencia=comp_atual,
+            liberar_visualizacao_lab=True,
+            parecer="Produção do mês homologada e liberada.",
+        )
+        fech = aprovar_faturamento_secretaria(db, lab.id, comp_atual, dados, "Secretaria")
+        assert fech.liberado_visualizacao_lab is True
+
+        # Com a liberação explícita, o lab visualiza o mês corrente.
+        rel = obter_relatorio_prestador(
+            db, lab.id, comp_atual, eh_perfil_laboratorio=True, visao="concluidos"
+        )
+        assert rel.liberado_visualizacao_lab is True
+        assert rel.competencia == comp_atual
+
+        # Se a Secretaria retirar a liberação, volta a bloquear.
+        dados_sem = LabAprovarFaturamentoIn(
+            laboratorio_id=lab.id,
+            competencia=comp_atual,
+            liberar_visualizacao_lab=False,
+            parecer="",
+        )
+        aprovar_faturamento_secretaria(db, lab.id, comp_atual, dados_sem, "Secretaria")
+        with pytest.raises(HTTPException) as exc2:
+            obter_relatorio_prestador(
+                db, lab.id, comp_atual, eh_perfil_laboratorio=True, visao="concluidos"
+            )
+        assert exc2.value.status_code == 403
+
+        # Competência passada continua bloqueada sem liberação.
+        with pytest.raises(HTTPException) as exc3:
+            obter_relatorio_prestador(
+                db, lab.id, "2026-11", eh_perfil_laboratorio=True, visao="concluidos"
+            )
+        assert "em auditoria" in exc3.value.detail
