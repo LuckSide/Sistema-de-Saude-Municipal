@@ -149,9 +149,10 @@ export default function FaturamentoBpa() {
       await downloadBpaOut(competencia, unidadeSelecionadaId, forcar);
       setSucesso(
         forcar
-          ? "Arquivo BPA gerado em modo auditoria (forçado)!"
-          : "Arquivo oficial PA312810.OUT gerado com sucesso para importação no SIA-SUS!"
+          ? "Arquivo BPA gerado em modo auditoria (forçado)! Remessa registrada: estes itens não serão repetidos na próxima geração."
+          : "Arquivo oficial PA312810.OUT gerado e remessa registrada neste momento para importação no SIA-SUS. Lançamentos posteriores ao corte sairão apenas na próxima remessa."
       );
+      carregarDados(competencia, unidadeSelecionadaId);
       setTimeout(() => setSucesso(""), 6000);
     } catch (err: any) {
       const detalhe = err?.response?.data?.detail || "Falha ao gerar arquivo .OUT";
@@ -471,6 +472,28 @@ export default function FaturamentoBpa() {
                 {resumo?.controle_verificador ?? "----"}
               </span>
             </p>
+            {resumo?.ultima_remessa ? (
+              <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mt-2">
+                Última remessa oficial gerada em{" "}
+                <b>
+                  {resumo.ultima_remessa.gerado_em
+                    ? new Date(resumo.ultima_remessa.gerado_em).toLocaleString("pt-BR")
+                    : resumo.ultima_remessa.corte_data}
+                </b>{" "}
+                ({resumo.ultima_remessa.total_linhas} linhas · controle {resumo.ultima_remessa.controle_verificador}).
+                Itens já exportados não são repetidos — lançamentos feitos depois desse corte
+                aparecem aqui e sairão somente na próxima remessa.
+                {Number(resumo.total_itens_ja_exportados ?? 0) > 0 && (
+                  <> Já exportados nesta competência: <b>{resumo.total_itens_ja_exportados}</b>.</>
+                )}
+              </p>
+            ) : (
+              <p className="text-xs text-ink/55 mt-2">
+                Nenhuma remessa .OUT registrada nesta competência ainda. Ao baixar o arquivo
+                oficial, o sistema registra o corte (data/hora) e não repete estes itens na
+                próxima geração.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">

@@ -18,7 +18,9 @@ Padrão DATASUS / SIA-SUS:
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
 import re
 import unicodedata
 from calendar import monthrange
@@ -30,7 +32,7 @@ from sqlmodel import Session, select
 from app.models.cadastros_saude import EquipeSaude, Medico, UnidadeSaude
 from app.models.lab_exames import SigtapProcedimento
 from app.models.lab_fase6 import ItemSolic, SolicitacaoMestre
-from app.models.producao_ambulatorial import ProducaoAmbulatorial
+from app.models.producao_ambulatorial import BpaRemessaExportada, ProducaoAmbulatorial
 from app.models.settings import SystemSettings
 from app.models.tfd import Paciente, Viagem, ViagemPaciente
 from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
@@ -575,6 +577,98 @@ def normalizar_competencia(competencia_in: str) -> tuple[str, str, date, date]:
     return aaaamm, yyyy_mm, de, ate
 
 
+def _chave_item_exportado(entrada: dict) -> tuple:
+    tipo = entrada.get("tipo")
+    if tipo == "tfd":
+        return (
+            "tfd",
+            entrada.get("viagem_paciente_id"),
+            entrada.get("codigo"),
+            entrada.get("paciente_id") or entrada.get("paciente_nome"),
+        )
+    return (tipo, entrada.get("id"))
+
+
+def _itens_ja_exportados(db: Session) -> tuple[set, int]:
+    """Chaves das fontes já incluídas em remessas .OUT registradas + contagem."""
+    chaves: set[tuple] = set()
+    total = 0
+    try:
+        remessas = db.exec(select(BpaRemessaExportada)).all()
+    except Exception:
+        return chaves, 0
+    for r in remessas:
+        try:
+            itens = json.loads(r.itens_json or "[]")
+        except Exception:
+            continue
+        for entrada in itens:
+            if isinstance(entrada, dict):
+                chaves.add(_chave_item_exportado(entrada))
+                total += 1
+    return chaves, total
+
+
+def registrar_remessa_bpa(
+    db: Session,
+    dados: dict[str, Any],
+    gerado_por: str = "",
+    gerado_em: datetime | None = None,
+) -> BpaRemessaExportada:
+    """Registra o corte da remessa .OUT recém-gerada (dia/hora + itens inclusos).
+
+    Chamado somente no download oficial do .OUT. A partir do registro, as
+    próximas gerações excluem esses itens: lançamentos posteriores ao corte
+    saem apenas na remessa seguinte.
+    """
+    quando = gerado_em or datetime.utcnow()
+    registro = BpaRemessaExportada(
+        competencia=dados.get("competencia_aaaamm", ""),
+        cnes_exportado=dados.get("cnes_exportado", ""),
+        unidade_saude_id=dados.get("unidade_saude_id"),
+        gerado_em=quando,
+        corte_data=quando.date(),
+        gerado_por=gerado_por or "",
+        total_linhas=int(dados.get("total_linhas") or 0),
+        total_folhas=int(dados.get("total_folhas") or 0),
+        controle_verificador=int(dados.get("controle_verificador") or 0),
+        arquivo_nome=dados.get("arquivo_nome_out", ""),
+        sha256_conteudo=hashlib.sha256(dados.get("conteudo_out_bytes") or b"").hexdigest(),
+        itens_json=json.dumps(dados.get("itens_remessa") or []),
+    )
+    db.add(registro)
+    db.commit()
+    db.refresh(registro)
+    return registro
+
+
+def obter_ultima_remessa_bpa(db: Session, competencia: str) -> dict[str, Any] | None:
+    aaaamm, _, _, _ = normalizar_competencia(competencia)
+    try:
+        linhas = db.exec(
+            select(BpaRemessaExportada)
+            .where(BpaRemessaExportada.competencia == aaaamm)
+            .order_by(BpaRemessaExportada.id.desc())
+        ).all()
+    except Exception:
+        return None
+    if not linhas:
+        return None
+    r = linhas[0]
+    return {
+        "id": r.id,
+        "competencia": r.competencia,
+        "cnes_exportado": r.cnes_exportado,
+        "gerado_em": r.gerado_em.isoformat() if r.gerado_em else None,
+        "corte_data": r.corte_data.isoformat() if r.corte_data else None,
+        "gerado_por": r.gerado_por or "",
+        "total_linhas": r.total_linhas,
+        "total_folhas": r.total_folhas,
+        "controle_verificador": r.controle_verificador,
+        "arquivo_nome": r.arquivo_nome or "",
+    }
+
+
 def gerar_bpa_completo_municipio(
     db: Session,
     competencia: str,
@@ -598,6 +692,12 @@ def gerar_bpa_completo_municipio(
     """
     aaaamm, yyyy_mm, dt_inicio, dt_fim = normalizar_competencia(competencia)
     cfg = _carregar_parametros_institucionais_bpa(db)
+    corte_geracao = datetime.utcnow()
+    chaves_ja_exportadas, total_ja_exportados = _itens_ja_exportados(db)
+    itens_remessa: list[dict] = []
+
+    def _ja_exportado(entrada: dict) -> bool:
+        return _chave_item_exportado(entrada) in chaves_ja_exportadas
 
     # Garante que viagens de dias anteriores já estejam concluídas e com os
     # passageiros pendentes confirmados antes de montar a remessa. O worker
@@ -712,12 +812,12 @@ def gerar_bpa_completo_municipio(
     # =========================================================================
     # 1. COLETA PRODUÇÃO AMBULATORIAL (ProducaoAmbulatorial)
     # =========================================================================
+    # O BPA respeita a própria data do atendimento: só entra produção com
+    # data_atendimento dentro da competência (como no arquivo oficial, em
+    # que todo registro 03 tem a data no mês da competência do arquivo).
     query_prod = select(ProducaoAmbulatorial).where(
-        ProducaoAmbulatorial.competencia.in_([aaaamm, yyyy_mm])
-        | (
-            (ProducaoAmbulatorial.data_atendimento >= dt_inicio)
-            & (ProducaoAmbulatorial.data_atendimento <= dt_fim)
-        )
+        ProducaoAmbulatorial.data_atendimento >= dt_inicio,
+        ProducaoAmbulatorial.data_atendimento <= dt_fim,
     )
     if unidade_saude_id:
         query_prod = query_prod.where(ProducaoAmbulatorial.unidade_saude_id == unidade_saude_id)
@@ -733,6 +833,10 @@ def gerar_bpa_completo_municipio(
         producoes_amb = []
 
     for p_amb in producoes_amb:
+        if p_amb.id is not None and _ja_exportado(
+            {"tipo": "producao_ambulatorial", "id": int(p_amb.id)}
+        ):
+            continue
         pac = get_paciente(p_amb.paciente_id)
         if eh_paciente_teste(pac):
             continue
@@ -784,6 +888,8 @@ def gerar_bpa_completo_municipio(
         desc_proc = p_amb.procedimento_nome or (proc_orig.descricao if proc_orig else (proc.descricao if proc else f"PROCEDIMENTO {cod_proc}"))
         qtd = p_amb.quantidade or 1
         total_ambulatorial_count += qtd
+        if p_amb.id is not None:
+            itens_remessa.append({"tipo": "producao_ambulatorial", "id": int(p_amb.id)})
 
         v_sa_comp = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map)[0] if proc else 0.0
         vl_unit = float(
@@ -889,6 +995,8 @@ def gerar_bpa_completo_municipio(
 
         itens = list(db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id == solic.id)).all())
         for it in itens:
+            if it.id is not None and _ja_exportado({"tipo": "lab_item", "id": int(it.id)}):
+                continue
             proc_orig = get_procedimento(it.sigtap_id)
             if not proc_orig:
                 continue
@@ -901,6 +1009,14 @@ def gerar_bpa_completo_municipio(
                 continue
             proc = get_procedimento_por_codigo(codigo_proc) or proc_orig
             total_exames_count += qtd
+            if it.id is not None:
+                itens_remessa.append(
+                    {
+                        "tipo": "lab_item",
+                        "id": int(it.id),
+                        "solicitacao_id": int(solic.id) if solic.id is not None else None,
+                    }
+                )
 
             v_sa_comp = resolver_valor_sigtap_competencia(db, proc, yyyy_mm, mapa_comp=sigtap_comp_map)[0] if proc else 0.0
             vl_unit = float(
@@ -1004,12 +1120,16 @@ def gerar_bpa_completo_municipio(
             valor_unitario: float,
             origem_tipo: str,
             descricao: str,
+            registro_exportacao: dict,
         ) -> bool:
             pid = int(paciente.id) if getattr(paciente, "id", None) else id(paciente)
             chave = (int(v.id or 0), pid, codigo)
             if chave in vistos_tfd:
                 return False
+            if _ja_exportado(registro_exportacao):
+                return False
             vistos_tfd.add(chave)
+            itens_remessa.append(registro_exportacao)
             raw_bpai.append({
                 "origem_tipo": origem_tipo,
                 "cnes": cfg["cnes_tfd"],
@@ -1059,6 +1179,12 @@ def gerar_bpa_completo_municipio(
                         valor_unitario=vl_tfd_acomp,
                         origem_tipo="TFD - Deslocamento Acompanhante",
                         descricao=descricao_deslocamento(v.destino, True),
+                        registro_exportacao={
+                            "tipo": "tfd",
+                            "viagem_paciente_id": int(vp.id) if vp.id is not None else None,
+                            "codigo": COD_DESLOC_ACOMPANHANTE,
+                            "paciente_id": int(pac.id) if pac.id is not None else None,
+                        },
                     ):
                         total_viagens_passageiros += 1
                     continue
@@ -1070,6 +1196,12 @@ def gerar_bpa_completo_municipio(
                     valor_unitario=vl_tfd_user,
                     origem_tipo="TFD - Deslocamento Usuário",
                     descricao=descricao_deslocamento(v.destino, False),
+                    registro_exportacao={
+                        "tipo": "tfd",
+                        "viagem_paciente_id": int(vp.id) if vp.id is not None else None,
+                        "codigo": COD_DESLOC_PACIENTE,
+                        "paciente_id": int(pac.id) if pac.id is not None else None,
+                    },
                 ):
                     total_viagens_passageiros += 1
 
@@ -1108,6 +1240,14 @@ def gerar_bpa_completo_municipio(
                     valor_unitario=vl_tfd_acomp,
                     origem_tipo="TFD - Deslocamento Acompanhante",
                     descricao=descricao_deslocamento(v.destino, True),
+                    registro_exportacao={
+                        "tipo": "tfd",
+                        "viagem_paciente_id": int(vp.id) if vp.id is not None else None,
+                        "codigo": COD_DESLOC_ACOMPANHANTE,
+                        # Acompanhante sintético (sem cadastro) é identificado pelo nome.
+                        "paciente_id": int(pac_acomp.id) if getattr(pac_acomp, "id", None) is not None else None,
+                        "paciente_nome": getattr(pac_acomp, "nome", "") or "",
+                    },
                 ):
                     total_viagens_passageiros += 1
 
@@ -1399,6 +1539,11 @@ def gerar_bpa_completo_municipio(
         "conteudo_csv_bytes": conteudo_csv_bytes,
         "arquivo_nome_out": f"PA{cfg['ibge'][:6]}{sufixo_arq}.OUT",
         "arquivo_nome_csv": f"bpa_conferencia_{aaaamm}{sufixo_arq}.csv",
+        "corte_em": corte_geracao.isoformat(),
+        "corte_data": corte_geracao.date().isoformat(),
+        "itens_remessa": itens_remessa,
+        "total_itens_remessa": len(itens_remessa),
+        "total_itens_ja_exportados": total_ja_exportados,
     }
 
 
@@ -1544,13 +1689,10 @@ def obter_demonstrativo_faturamento(
             sigtap_cache[c_limpo] = proc
         return sigtap_cache[c_limpo]
 
-    # 1. Produções Ambulatoriais Clínicas
+    # 1. Produções Ambulatoriais Clínicas (pela data do atendimento, como no .OUT)
     query_prod = select(ProducaoAmbulatorial).where(
-        ProducaoAmbulatorial.competencia.in_([aaaamm, yyyy_mm])
-        | (
-            (ProducaoAmbulatorial.data_atendimento >= dt_inicio)
-            & (ProducaoAmbulatorial.data_atendimento <= dt_fim)
-        )
+        ProducaoAmbulatorial.data_atendimento >= dt_inicio,
+        ProducaoAmbulatorial.data_atendimento <= dt_fim,
     )
     if unidade_saude_id:
         query_prod = query_prod.where(ProducaoAmbulatorial.unidade_saude_id == unidade_saude_id)

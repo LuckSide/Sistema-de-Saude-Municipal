@@ -6260,6 +6260,10 @@ export type LabFaturamentoRelatorio = {
   valor_pendente_contrato: number;
   status_fechamento: string;
   liberado_visualizacao_lab: boolean;
+  congelado_em?: string | null;
+  qtd_solicitacoes_pos_congelamento?: number;
+  qtd_exames_pos_congelamento?: number;
+  valor_pos_congelamento?: number;
   aprovado_por: string;
   aprovado_em?: string | null;
   parecer_secretaria: string;
@@ -6945,6 +6949,19 @@ export interface BpaPreviewExportacao {
   valor_total_geral: number;
 }
 
+export interface BpaUltimaRemessa {
+  id: number;
+  competencia: string;
+  cnes_exportado?: string;
+  gerado_em?: string | null;
+  corte_data?: string | null;
+  gerado_por?: string;
+  total_linhas: number;
+  total_folhas: number;
+  controle_verificador: number;
+  arquivo_nome?: string;
+}
+
 export interface BpaResumoCompleto {
   competencia: string;
   competencia_aaaamm: string;
@@ -6965,6 +6982,11 @@ export interface BpaResumoCompleto {
   preview_exportacao?: BpaPreviewExportacao;
   arquivo_nome_out: string;
   arquivo_nome_csv: string;
+  corte_em?: string | null;
+  corte_data?: string | null;
+  total_itens_ja_exportados?: number;
+  total_itens_nesta_remessa?: number;
+  ultima_remessa?: BpaUltimaRemessa | null;
 }
 
 export interface BpaCritica {

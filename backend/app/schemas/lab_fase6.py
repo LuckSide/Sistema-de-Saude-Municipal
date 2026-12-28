@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 # ---------- Laboratórios ----------
@@ -1096,6 +1096,10 @@ class LabFaturamentoRelatorioPrestadorOut(BaseModel):
     valor_pendente_contrato: float = 0.0
     status_fechamento: str  # em_apuracao | aguardando_aprovacao | aprovado_secretaria | fechado
     liberado_visualizacao_lab: bool
+    congelado_em: datetime | None = None
+    qtd_solicitacoes_pos_congelamento: int = 0
+    qtd_exames_pos_congelamento: int = 0
+    valor_pos_congelamento: float = 0.0
     aprovado_por: str
     aprovado_em: datetime | None
     parecer_secretaria: str
@@ -1104,10 +1108,21 @@ class LabFaturamentoRelatorioPrestadorOut(BaseModel):
 
 
 class LabAprovarFaturamentoIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     laboratorio_id: int
     competencia: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
-    liberar_visualizacao_lab: bool = True
-    parecer: str = Field(default="", max_length=1000)
+    # A tela envia `liberado_visualizacao_lab`/`parecer_secretaria`; o backend
+    # aceita os dois nomes para o toggle e o parecer não serem ignorados.
+    liberar_visualizacao_lab: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("liberar_visualizacao_lab", "liberado_visualizacao_lab"),
+    )
+    parecer: str = Field(
+        default="",
+        max_length=1000,
+        validation_alias=AliasChoices("parecer", "parecer_secretaria"),
+    )
 
 
 class LabFPOCompetenciaIn(BaseModel):

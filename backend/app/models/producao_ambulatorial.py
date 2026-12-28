@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from sqlalchemy import Column, Date, DateTime, UniqueConstraint
+from sqlalchemy import Column, Date, DateTime, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from app.models.user import User  # noqa: F401
@@ -60,6 +60,34 @@ class ProducaoAmbulatorial(SQLModel, table=True):
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False), nullable=False),
     )
+
+
+class BpaRemessaExportada(SQLModel, table=True):
+    """Registro de cada remessa oficial .OUT já gerada para o SIA-SUS.
+
+    Guarda o corte (data/hora da geração) e os ids das fontes incluídas, para
+    que a próxima remessa não repita itens já exportados: lançamentos
+    posteriores ao corte saem somente na remessa seguinte.
+    """
+
+    __tablename__ = "bpa_remessas_exportadas"
+
+    id: int | None = Field(default=None, primary_key=True)
+    competencia: str = Field(max_length=6, index=True)  # AAAAMM
+    cnes_exportado: str = Field(default="", max_length=10, index=True)
+    unidade_saude_id: int | None = Field(default=None, index=True)
+    gerado_em: datetime = Field(
+        default_factory=datetime.utcnow,
+        sa_column=Column(DateTime(timezone=False), index=True, nullable=False),
+    )
+    corte_data: date | None = Field(default=None, sa_column=Column(Date, nullable=True))
+    gerado_por: str = Field(default="", max_length=120)
+    total_linhas: int = Field(default=0)
+    total_folhas: int = Field(default=0)
+    controle_verificador: int = Field(default=0)
+    arquivo_nome: str = Field(default="", max_length=120)
+    sha256_conteudo: str = Field(default="", max_length=64)
+    itens_json: str = Field(default="[]", sa_column=Column(Text, default="[]"))
 
 
 class ProducaoGrupo(SQLModel, table=True):

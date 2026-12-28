@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Column, Date, DateTime, LargeBinary, Numeric, UniqueConstraint
+from sqlalchemy import Column, Date, DateTime, LargeBinary, Numeric, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 STATUS_FILA = ("na_fila", "agendado", "cancelado")
@@ -645,6 +645,14 @@ class LabFechamentoFaturamento(SQLModel, table=True):
     aprovado_por: str = Field(default="", max_length=120)
     aprovado_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
     parecer_secretaria: str = Field(default="", max_length=1000)
+
+    # Congelamento no ato da aprovação/liberação: a partir daí o relatório
+    # oficial usa somente este snapshot (ids de solicitações/itens e valores),
+    # não muda mais com novos laudos do mês. Pedidos concluídos depois são
+    # carregados para a competência seguinte ainda não congelada.
+    congelado_em: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=False)))
+    solicitacoes_snapshot_json: str = Field(default="[]", sa_column=Column(Text, default="[]"))
+    itens_snapshot_json: str = Field(default="[]", sa_column=Column(Text, default="[]"))
 
     created_at: datetime = Field(
         default_factory=datetime.utcnow, sa_column=Column(DateTime(timezone=False))

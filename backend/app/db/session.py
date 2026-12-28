@@ -2396,8 +2396,26 @@ def _init_db_impl() -> None:
                 aprovado_por VARCHAR(120) DEFAULT '' NOT NULL,
                 aprovado_em TIMESTAMP,
                 parecer_secretaria VARCHAR(1000) DEFAULT '' NOT NULL,
+                congelado_em TIMESTAMP,
+                solicitacoes_snapshot_json TEXT DEFAULT '[]' NOT NULL,
+                itens_snapshot_json TEXT DEFAULT '[]' NOT NULL,
                 created_at TIMESTAMP,
                 updated_at TIMESTAMP
+            )""",
+            f"""CREATE TABLE IF NOT EXISTS bpa_remessas_exportadas (
+                id {pk_type},
+                competencia VARCHAR(6) NOT NULL,
+                cnes_exportado VARCHAR(10) DEFAULT '' NOT NULL,
+                unidade_saude_id INTEGER,
+                gerado_em TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                corte_data DATE,
+                gerado_por VARCHAR(120) DEFAULT '' NOT NULL,
+                total_linhas INTEGER DEFAULT 0 NOT NULL,
+                total_folhas INTEGER DEFAULT 0 NOT NULL,
+                controle_verificador INTEGER DEFAULT 0 NOT NULL,
+                arquivo_nome VARCHAR(120) DEFAULT '' NOT NULL,
+                sha256_conteudo VARCHAR(64) DEFAULT '' NOT NULL,
+                itens_json TEXT DEFAULT '[]' NOT NULL
             )""",
             f"""CREATE TABLE IF NOT EXISTS lab_feriados_bloqueios (
                 id {pk_type},
@@ -2453,6 +2471,11 @@ def _init_db_impl() -> None:
             "CREATE INDEX IF NOT EXISTS ix_lab_fpo_competencias_competencia ON lab_fpo_competencias (competencia)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_lab_fpo_item_proc ON lab_fpo_itens (fpo_id, sigtap_id)",
             "CREATE INDEX IF NOT EXISTS ix_lab_fpo_itens_fpo_id ON lab_fpo_itens (fpo_id)",
+            "ALTER TABLE lab_faturamento_fechamentos ADD COLUMN IF NOT EXISTS congelado_em TIMESTAMP",
+            "ALTER TABLE lab_faturamento_fechamentos ADD COLUMN IF NOT EXISTS solicitacoes_snapshot_json TEXT DEFAULT '[]'",
+            "ALTER TABLE lab_faturamento_fechamentos ADD COLUMN IF NOT EXISTS itens_snapshot_json TEXT DEFAULT '[]'",
+            "CREATE INDEX IF NOT EXISTS ix_bpa_remessas_competencia ON bpa_remessas_exportadas (competencia)",
+            "CREATE INDEX IF NOT EXISTS ix_bpa_remessas_gerado_em ON bpa_remessas_exportadas (gerado_em)",
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_lab_fat_fechamento_lab_comp ON lab_faturamento_fechamentos (laboratorio_id, competencia)",
             "CREATE INDEX IF NOT EXISTS ix_lab_fat_fechamentos_competencia ON lab_faturamento_fechamentos (competencia)",
             """

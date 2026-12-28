@@ -1226,7 +1226,27 @@ export default function LabFaturamento() {
                     <Badge variant={visaoFaturamento === "concluidos" ? "default" : "outline"}>
                       {visaoFaturamento === "concluidos" ? "Faturamento Final" : "Faturamento Projetado"}
                     </Badge>
+                    {relatorioPrestador.congelado_em && (
+                      <Badge variant="default">
+                        Congelado em {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}
+                      </Badge>
+                    )}
                   </div>
+                  {relatorioPrestador.congelado_em && (
+                    <p className="text-xs text-ink/65 mt-2">
+                      Esta competência foi definida no momento da aprovação e não muda mais.
+                      {Number(relatorioPrestador.qtd_solicitacoes_pos_congelamento ?? 0) > 0 ? (
+                        <>
+                          {" "}Exames concluídos depois disso já estão anotados para a próxima
+                          competência: <b>{relatorioPrestador.qtd_solicitacoes_pos_congelamento}</b> pedido(s),{" "}
+                          <b>{relatorioPrestador.qtd_exames_pos_congelamento}</b> exame(s) (
+                          {Number(relatorioPrestador.valor_pos_congelamento ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}).
+                        </>
+                      ) : (
+                        " Novos laudos passam a valer na competência seguinte."
+                      )}
+                    </p>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1 text-xs text-ink/65 mt-2">
                     <p><span className="font-semibold text-sus-950">CNES:</span> {relatorioPrestador.cnes_laboratorio || "—"}</p>
                     <p><span className="font-semibold text-sus-950">Responsável:</span> {relatorioPrestador.responsavel_tecnico || "—"}</p>
@@ -1440,6 +1460,19 @@ export default function LabFaturamento() {
                       Liberar visualização imediata no Portal do Prestador
                     </label>
                   </div>
+
+                  {relatorioPrestador.congelado_em ? (
+                    <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      Competência já congelada em {new Date(relatorioPrestador.congelado_em).toLocaleString("pt-BR")}:
+                      salvar de novo só atualiza a liberação/parecer — os exames e valores aprovados
+                      não são recapturados. Laudos novos entram na competência seguinte.
+                    </p>
+                  ) : (
+                    <p className="text-xs text-ink/60">
+                      Ao aprovar, os exames e valores desta competência são congelados: laudos
+                      concluídos depois entram automaticamente na próxima competência.
+                    </p>
+                  )}
 
                   <Input
                     type="text"

@@ -5,6 +5,7 @@ Implementa apuração financeira, trava de liberação no fim do mês e
 conferência com a Ficha de Programação Orçamentária (FPO).
 """
 
+import json
 from datetime import date, datetime, timezone
 from typing import Optional
 
@@ -93,6 +94,114 @@ def _data_conclusao_faturamento(
     return s.data_agendada
 
 
+def _comp_de_data(d: date) -> str:
+    return f"{d.year:04d}-{d.month:02d}"
+
+
+def _proxima_competencia(comp: str) -> str:
+    ano, mes = map(int, comp.split("-"))
+    if mes == 12:
+        return f"{ano + 1:04d}-01"
+    return f"{ano:04d}-{mes + 1:02d}"
+
+
+def _competencias_entre(comp_inicio: str, comp_fim_exclusiva: str) -> list[str]:
+    """Competências de comp_inicio (inclusive) até antes de comp_fim_exclusiva."""
+    meses: list[str] = []
+    atual = comp_inicio
+    while atual < comp_fim_exclusiva and len(meses) < 120:
+        meses.append(atual)
+        atual = _proxima_competencia(atual)
+    return meses
+
+
+def _snapshot_ids(fechamento) -> set[int] | None:
+    """Ids congelados do fechamento; None quando ainda não congelou."""
+    if fechamento is None or not getattr(fechamento, "congelado_em", None):
+        return None
+    try:
+        bruto = json.loads(getattr(fechamento, "solicitacoes_snapshot_json", "[]") or "[]")
+        return {int(x) for x in bruto}
+    except Exception:
+        return set()
+
+
+def _fechamentos_por_competencia(db: Session, laboratorio_id: int) -> dict[str, object]:
+    linhas = db.exec(
+        select(LabFechamentoFaturamento).where(
+            LabFechamentoFaturamento.laboratorio_id == laboratorio_id
+        )
+    ).all()
+    return {str(f.competencia): f for f in linhas}
+
+
+def _montar_snapshot(
+    db: Session,
+    laboratorio_id: int,
+    competencia: str,
+    solics_concluidas: list[SolicitacaoMestre],
+) -> tuple[str, str]:
+    """Fotografa ids/itens/valores que passam a valer oficialmente na aprovação."""
+    ids = [int(s.id) for s in solics_concluidas if s.id is not None]
+    itens_out: list[dict] = []
+    if ids:
+        from app.services.sigtap_competencia_service import (
+            carregar_mapa_sigtap_competencia,
+            resolver_valor_sigtap_competencia,
+        )
+
+        sigtap_comp_map = carregar_mapa_sigtap_competencia(db, competencia)
+        itens = db.exec(select(ItemSolic).where(ItemSolic.solicitacao_id.in_(ids))).all()
+        for it in itens:
+            if it.status_auditoria == "removido_laboratorio" or not it.sigtap_id:
+                continue
+            proc = db.get(SigtapProcedimento, it.sigtap_id)
+            proc_sus = proc
+            if proc:
+                cod_fat = (getattr(proc, "codigo_faturamento_sigtap", "") or "").strip()
+                if len(cod_fat) == 10 and cod_fat.isdigit() and not cod_fat.startswith("99") and cod_fat != proc.codigo:
+                    alt = db.exec(
+                        select(SigtapProcedimento).where(SigtapProcedimento.codigo == cod_fat)
+                    ).first()
+                    if alt is not None:
+                        proc_sus = alt
+            v_sa, v_sp, _ = resolver_valor_sigtap_competencia(
+                db, proc_sus, competencia, mapa_comp=sigtap_comp_map
+            )
+            itens_out.append(
+                {
+                    "solicitacao_id": int(it.solicitacao_id),
+                    "item_id": int(it.id) if it.id is not None else None,
+                    "sigtap_id": int(it.sigtap_id),
+                    "codigo": proc.codigo if proc else "",
+                    "descricao": proc.descricao if proc else "",
+                    "quantidade": int(it.quantidade or 1),
+                    "valor_unitario_contrato": round(float(it.valor_unitario_aplicado or 0.0), 2),
+                    "valor_unitario_sigtap": round(float(v_sa or v_sp or 0.0), 2),
+                    "status_auditoria": it.status_auditoria or "",
+                    "origem_preco": it.origem_preco or "",
+                }
+            )
+    return json.dumps(ids), json.dumps(itens_out)
+
+
+def _congelar_fechamento(
+    db: Session,
+    fechamento,
+    laboratorio_id: int,
+    competencia: str,
+    solics_concluidas: list[SolicitacaoMestre],
+    quando: datetime | None = None,
+) -> None:
+    """Congela uma única vez; reaprovagens apenas reusam o snapshot original."""
+    if getattr(fechamento, "congelado_em", None):
+        return
+    ids_json, itens_json = _montar_snapshot(db, laboratorio_id, competencia, solics_concluidas)
+    fechamento.solicitacoes_snapshot_json = ids_json
+    fechamento.itens_snapshot_json = itens_json
+    fechamento.congelado_em = quando or datetime.utcnow()
+
+
 def _carregar_solicitacoes_competencia(
     db: Session,
     laboratorio_id: int,
@@ -105,6 +214,13 @@ def _carregar_solicitacoes_competencia(
     um pedido agendado em novembro que só ficou pronto em dezembro continua no
     sistema e entra no faturamento de dezembro. A visão projetada continua
     usando os pedidos agendados no próprio mês.
+
+    Congelamento: se a competência da conclusão já foi homologada/liberada,
+    o pedido só entra nela se estiver no snapshot da aprovação. Concluído
+    depois do congelamento, ele é arrastado para a primeira competência
+    seguinte ainda não congelada (em que todos os meses intermediários
+    estavam congelados e o pedido não constava em nenhum snapshot) — assim
+    o valor já entregue ao laboratório nunca muda e nada se perde.
     """
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)
@@ -146,13 +262,32 @@ def _carregar_solicitacoes_competencia(
     )
     datas_laudos = _datas_envio_dos_laudos(db, candidatas)
 
+    fechamentos = _fechamentos_por_competencia(db, laboratorio_id)
+    snapshots: dict[str, set[int] | None] = {
+        comp: _snapshot_ids(f) for comp, f in fechamentos.items()
+    }
+
+    def _pertence_a_competencia(sid: int | None, comp_conclusao: str) -> bool:
+        if sid is None or comp_conclusao > competencia:
+            return False
+        # Da conclusão até a competência alvo (exclusive): cada mês precisa
+        # estar congelado sem o pedido no snapshot para ele seguir adiante.
+        for comp in _competencias_entre(comp_conclusao, competencia):
+            snap = snapshots.get(comp)
+            if snap is None or sid in snap:
+                return False
+        snap_alvo = snapshots.get(competencia)
+        if snap_alvo is not None and sid not in snap_alvo:
+            return False
+        return True
+
     concluidas: list[SolicitacaoMestre] = []
     datas_conclusao: dict[int, date] = {}
     for s in candidatas:
         if not _pedido_concluido_para_faturamento(s):
             continue
         data_conclusao = _data_conclusao_faturamento(s, datas_laudos)
-        if data_inicio <= data_conclusao < data_fim:
+        if _pertence_a_competencia(s.id, _comp_de_data(data_conclusao)):
             concluidas.append(s)
             if s.id is not None:
                 datas_conclusao[int(s.id)] = data_conclusao
@@ -274,6 +409,25 @@ def apurar_faturamento_competencia(
             fechamento.valor_total_aprovado = total_aprovado
             fechamento.updated_at = datetime.utcnow()
             db.add(fechamento)
+        elif not getattr(fechamento, "congelado_em", None):
+            # Legado já aprovado antes do congelamento: fotografia única a
+            # partir do conjunto apurado neste momento, alinhando os totais.
+            fechamento.qtd_solicitacoes = len(solics_concluidas)
+            fechamento.qtd_exames = qtd_exames
+            fechamento.valor_total_apurado = total_apurado
+            fechamento.valor_total_glosado = round(total_glosado, 2)
+            fechamento.valor_total_aprovado = total_aprovado
+            _congelar_fechamento(
+                db,
+                fechamento,
+                laboratorio_id,
+                competencia,
+                solics_concluidas,
+                quando=getattr(fechamento, "aprovado_em", None) or datetime.utcnow(),
+            )
+            fechamento.updated_at = datetime.utcnow()
+            db.add(fechamento)
+        # Congelado: os totais oficiais nunca mais são recalculados aqui.
 
     db.commit()
     db.refresh(fechamento)
@@ -452,6 +606,107 @@ def obter_relatorio_prestador(
         for d in sorted(itens_agrupados.values(), key=lambda x: x["codigo"])
     ]
 
+    # --- Congelamento: a visão oficial sai somente do snapshot da aprovação ---
+    congelado_em = getattr(fechamento, "congelado_em", None)
+    qtd_pos_congelamento = 0
+    qtd_exames_pos_congelamento = 0
+    valor_pos_congelamento = 0.0
+    if congelado_em:
+        try:
+            snapshot_itens = json.loads(fechamento.itens_snapshot_json or "[]")
+        except Exception:
+            snapshot_itens = []
+        snap_ids = _snapshot_ids(fechamento) or set()
+        # Exames concluídos na competência DEPOIS do congelamento: ficam
+        # anotados para a primeira competência seguinte ainda aberta.
+        comp_cursor = _proxima_competencia(competencia)
+        for _ in range(12):
+            _, concl_cursor, datas_cursor = _carregar_solicitacoes_competencia(
+                db, laboratorio_id, comp_cursor
+            )
+            sel_pos = [
+                s
+                for s in concl_cursor
+                if s.id is not None
+                and s.id not in snap_ids
+                and datas_cursor.get(int(s.id)) is not None
+                and _comp_de_data(datas_cursor[int(s.id)]) == competencia
+            ]
+            if sel_pos:
+                qtd_pos_congelamento = len(sel_pos)
+                itens_pos = db.exec(
+                    select(ItemSolic).where(
+                        ItemSolic.solicitacao_id.in_([int(s.id) for s in sel_pos if s.id is not None])
+                    )
+                ).all()
+                for it_pos in itens_pos:
+                    if it_pos.status_auditoria == "removido_laboratorio":
+                        continue
+                    qtd_pos_it = int(it_pos.quantidade or 1)
+                    qtd_exames_pos_congelamento += qtd_pos_it
+                    if it_pos.status_auditoria not in ("divergente", "rejeitado", "glosado"):
+                        valor_pos_congelamento += round(
+                            float(it_pos.valor_unitario_aplicado or 0.0) * qtd_pos_it, 2
+                        )
+                break
+            comp_cursor = _proxima_competencia(comp_cursor)
+
+        def _resumos_do_snapshot():
+            agrup: dict[int, dict] = {}
+            qtd_c = 0
+            v_contrato_c = 0.0
+            v_sigtap_c = 0.0
+            for sit in snapshot_itens:
+                sid = int(sit.get("sigtap_id") or 0)
+                qtd_i = int(sit.get("quantidade") or 1)
+                tot_c = round(float(sit.get("valor_unitario_contrato") or 0.0) * qtd_i, 2)
+                tot_s = round(float(sit.get("valor_unitario_sigtap") or 0.0) * qtd_i, 2)
+                if (sit.get("status_auditoria") or "") not in ("divergente", "rejeitado", "glosado"):
+                    qtd_c += qtd_i
+                    v_contrato_c += tot_c
+                    v_sigtap_c += tot_s
+                if sid not in agrup:
+                    agrup[sid] = {
+                        "sigtap_id": sid,
+                        "codigo": sit.get("codigo", ""),
+                        "descricao": sit.get("descricao", ""),
+                        "quantidade": 0,
+                        "valor_unitario": float(sit.get("valor_unitario_contrato") or 0.0),
+                        "origem_preco": sit.get("origem_preco") or "",
+                        "valor_unitario_sigtap": float(sit.get("valor_unitario_sigtap") or 0.0),
+                        "valor_unitario_contrato": float(sit.get("valor_unitario_contrato") or 0.0),
+                        "valor_total_sigtap": 0.0,
+                        "valor_total_contrato": 0.0,
+                    }
+                agrup[sid]["quantidade"] += qtd_i
+                agrup[sid]["valor_total_sigtap"] = round(agrup[sid]["valor_total_sigtap"] + tot_s, 2)
+                agrup[sid]["valor_total_contrato"] = round(agrup[sid]["valor_total_contrato"] + tot_c, 2)
+            return agrup, qtd_c, v_contrato_c, v_sigtap_c
+
+        agrup_snap, qtd_c_snap, v_contrato_snap, v_sigtap_snap = _resumos_do_snapshot()
+        qtd_exames_concluidos = qtd_c_snap
+        valor_concluido_contrato = v_contrato_snap
+        valor_concluido_sigtap = v_sigtap_snap
+        if visao != "projetado":
+            ids_detalhe = set(snap_ids)
+            lista_itens_out = [
+                LabFaturamentoItemRelatorioOut(
+                    sigtap_id=d["sigtap_id"],
+                    codigo_procedimento=d["codigo"],
+                    descricao_procedimento=d["descricao"],
+                    quantidade_executada=d["quantidade"],
+                    quantidade=d["quantidade"],
+                    valor_unitario=round(d["valor_unitario"], 2),
+                    valor_total=round(d["valor_total_contrato"], 2),
+                    valor_unitario_sigtap=round(d["valor_unitario_sigtap"], 2),
+                    valor_total_sigtap=round(d["valor_total_sigtap"], 2),
+                    valor_unitario_contrato=round(d["valor_unitario_contrato"], 2),
+                    valor_total_contrato=round(d["valor_total_contrato"], 2),
+                    origem_preco=d["origem_preco"],
+                )
+                for d in sorted(agrup_snap.values(), key=lambda x: x["codigo"])
+            ]
+
     contrato = db.get(LabContrato, fechamento.contrato_id) if fechamento.contrato_id else None
     num_contrato = contrato.numero_contrato if contrato else "SEM CONTRATO VINCULADO"
 
@@ -492,6 +747,10 @@ def obter_relatorio_prestador(
         ),
         status_fechamento=fechamento.status,
         liberado_visualizacao_lab=bool(fechamento.liberado_visualizacao_lab),
+        congelado_em=congelado_em,
+        qtd_solicitacoes_pos_congelamento=qtd_pos_congelamento,
+        qtd_exames_pos_congelamento=qtd_exames_pos_congelamento,
+        valor_pos_congelamento=round(valor_pos_congelamento, 2),
         aprovado_por=fechamento.aprovado_por or "",
         aprovado_em=fechamento.aprovado_em,
         parecer_secretaria=fechamento.parecer_secretaria or "",
@@ -507,8 +766,19 @@ def aprovar_faturamento_secretaria(
     dados: LabAprovarFaturamentoIn,
     usuario_nome: str = "",
 ) -> LabFechamentoFaturamento:
-    """Aprova formalmente o faturamento do laboratório e libera acesso à fatura."""
+    """Aprova formalmente o faturamento do laboratório e libera acesso à fatura.
+
+    O primeiro ato de aprovação é o marco de definição da competência:
+    fotografa solicitações/itens/valores. Reaprovar (ex.: só alternar a
+    liberação de visualização) NÃO recaptura o snapshot — exames concluídos
+    depois ficam registrados para a competência seguinte.
+    """
     fechamento = apurar_faturamento_competencia(db, laboratorio_id, competencia)
+    if not getattr(fechamento, "congelado_em", None):
+        _, solics_concluidas, _ = _carregar_solicitacoes_competencia(
+            db, laboratorio_id, competencia
+        )
+        _congelar_fechamento(db, fechamento, laboratorio_id, competencia, solics_concluidas)
     fechamento.status = "aprovado_secretaria"
     fechamento.liberado_visualizacao_lab = dados.liberar_visualizacao_lab
     fechamento.aprovado_por = usuario_nome or "Secretaria Municipal de Saúde"
@@ -542,6 +812,19 @@ def recalcular_precos_competencia(
     lab = db.get(Laboratorio, laboratorio_id)
     if not lab:
         raise HTTPException(404, "Laboratório não encontrado.")
+
+    fech_existente = db.exec(
+        select(LabFechamentoFaturamento).where(
+            LabFechamentoFaturamento.laboratorio_id == laboratorio_id,
+            LabFechamentoFaturamento.competencia == competencia,
+        )
+    ).first()
+    if fech_existente is not None and getattr(fech_existente, "congelado_em", None):
+        raise HTTPException(
+            422,
+            "Competência já homologada e congelada: os preços aprovados não podem ser recalculados. "
+            "Exames concluídos depois do congelamento entram na competência seguinte.",
+        )
 
     ano, mes = map(int, competencia.split("-"))
     data_inicio = date(ano, mes, 1)

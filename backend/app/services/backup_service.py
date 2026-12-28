@@ -101,6 +101,7 @@ from app.models.oxigenio import (  # noqa: F401
 )
 from app.models.paciente_documento import PacienteDocumento
 from app.models.producao_ambulatorial import (
+    BpaRemessaExportada,
     ProducaoAmbulatorial,
     ProducaoGrupo,
     ProducaoGrupoPaciente,
@@ -240,6 +241,7 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     EquipeProfissional,
     Prestador,
     ProducaoAmbulatorial,
+    BpaRemessaExportada,
     ProducaoGrupo,
     ProducaoGrupoPaciente,
     TicketSuporte,

@@ -19,6 +19,8 @@ from app.services.bpa_export_service import (
     gerar_bpa_completo_municipio,
     montar_preview_exportacao,
     obter_demonstrativo_faturamento,
+    obter_ultima_remessa_bpa,
+    registrar_remessa_bpa,
 )
 from app.services.cnes_criticas_service import auditar_criticas_bpa_competencia
 
@@ -70,6 +72,11 @@ def obter_resumo_bpa(
             "preview_exportacao": montar_preview_exportacao(dados),
             "arquivo_nome_out": dados["arquivo_nome_out"],
             "arquivo_nome_csv": dados["arquivo_nome_csv"],
+            "corte_em": dados.get("corte_em"),
+            "corte_data": dados.get("corte_data"),
+            "total_itens_ja_exportados": dados.get("total_itens_ja_exportados", 0),
+            "total_itens_nesta_remessa": dados.get("total_itens_remessa", 0),
+            "ultima_remessa": obter_ultima_remessa_bpa(db, competencia),
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Erro ao processar BPA: {exc}")
@@ -158,6 +165,10 @@ def download_arquivo_bpa_out(
             forcar=forcar,
             verificar_criticas=True,
         )
+        # O download oficial registra o corte: esta remessa fica marcada e
+        # os mesmos itens não saem de novo. Lançamentos posteriores ao corte
+        # aparecem somente na próxima remessa gerada.
+        remessa = registrar_remessa_bpa(db, dados)
         nome_arquivo = dados["arquivo_nome_out"]
         return Response(
             content=dados["conteudo_out_bytes"],
@@ -168,6 +179,9 @@ def download_arquivo_bpa_out(
                 "X-BPA-Linhas": str(dados["total_linhas"]),
                 "X-BPA-Folhas": str(dados["total_folhas"]),
                 "X-BPA-Controle": str(dados["controle_verificador"]),
+                "X-BPA-Remessa-Id": str(remessa.id),
+                "X-BPA-Corte-Em": remessa.gerado_em.isoformat() if remessa.gerado_em else "",
+                "X-BPA-Itens": str(dados.get("total_itens_remessa", 0)),
             },
         )
     except ValueError as val_err:
