@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Building2, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Building2, Pencil, Plus, Search, Stethoscope, Trash2, X } from "lucide-react";
 import {
   type Medico,
   type SigtapCbo,
@@ -28,13 +29,14 @@ import {
   validaTelefone,
   UFS,
 } from "../utils/validacoes";
-import { Button, Card, Input, Label } from "../components/ui/primitives";
+import { Badge, Button, Card, Input, Label, Select } from "../components/ui/primitives";
+import BuscaMultipla, { type ItemBuscaMultipla } from "../components/BuscaMultipla";
 import { useUndo } from "../components/UndoToast";
 import { useConfirm } from "../components/ConfirmDialog";
 import ExportarExcel from "../components/ExportarExcel";
 import { useBackdropClose } from "../hooks/useBackdropClose";
 import { medicosPorCbo, normalizarCodigoCbo } from "../utils/medicos";
-import { incluiBusca, normalizarBusca } from "../utils/busca";
+import { normalizarBusca } from "../utils/busca";
 
 const CONSELHOS = ["CRM", "COREN", "CRF", "CRO", "CREFITO", "CRP", "CRESS", "CRN", "CRFa", "OUTROS"];
 const VINCULOS = [
@@ -84,8 +86,6 @@ export default function Medicos() {
   const [ok, setOk] = useState("");
   const [cbos, setCbos] = useState<SigtapCbo[]>([]);
   const [buscaCbo, setBuscaCbo] = useState("");
-  const [buscaUnidade, setBuscaUnidade] = useState("");
-  const [buscaEsp, setBuscaEsp] = useState("");
   const [especialidadesCadastradas, setEspecialidadesCadastradas] = useState<EspecialidadeCat[]>([]);
   const [espsPorCbo, setEspsPorCbo] = useState<{ codigo_cbo: string; nome: string }[]>([]);
 
@@ -109,6 +109,19 @@ export default function Medicos() {
       return texto.includes(termo);
     });
   }, [lista, buscaTabela, filtroStatus, unidades]);
+
+  const unidadesBuscaItens = useMemo<ItemBuscaMultipla[]>(
+    () =>
+      unidades
+        .filter((u) => u.ativo || form.unidades_ids.includes(u.id))
+        .map((u) => ({
+          id: u.id,
+          titulo: u.nome,
+          subtitulo: [u.cnes ? `CNES ${u.cnes}` : "", u.municipio].filter(Boolean).join(" · "),
+          busca: [u.cnes, u.municipio, u.bairro, u.tipo_estabelecimento].filter(Boolean).join(" "),
+        })),
+    [unidades, form.unidades_ids]
+  );
 
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(formInicial), [form, formInicial]);
   const backdrop = useBackdropClose({ onClose: fechar, aberto: modal, isDirty });
@@ -268,8 +281,6 @@ export default function Medicos() {
     setErroModal("");
     setErros({});
     setBuscaCbo("");
-    setBuscaUnidade("");
-    setBuscaEsp("");
   }
 
   async function salvar() {
@@ -523,407 +534,578 @@ export default function Medicos() {
         </div>
       </Card>
 
-      {modal && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4" {...backdrop}>
-          <div className="rise max-h-[90vh] w-full max-w-2xl overflow-auto rounded-2xl bg-white p-6 shadow-card" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <p className="font-display text-base font-bold text-sus-950">{editId ? "Editar profissional" : "Novo profissional"}</p>
-              <button onClick={fechar} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              <div className="md:col-span-2"><Label>Nome completo *</Label><Input value={form.nome} onChange={(e) => setForm({ ...form, nome: e.target.value })} className={borda("nome")} />{msg("nome")}</div>
-              <div>
-                <Label>CPF *</Label>
-                <Input
-                  value={form.cpf}
-                  onChange={(e) => setForm({ ...form, cpf: e.target.value })}
-                  placeholder="Somente números"
-                  inputMode="numeric"
-                  className={borda("cpf")}
-                />
-                {msg("cpf")}
-              </div>
-
-              <div>
-                <Label>Cartão Nacional de Saúde (CNS)</Label>
-                <Input
-                  value={form.cns}
-                  onChange={(e) => setForm({ ...form, cns: e.target.value.replace(/\D/g, "").slice(0, 15) })}
-                  placeholder="15 dígitos numéricos"
-                  inputMode="numeric"
-                  className={borda("cns")}
-                />
-                {msg("cns")}
-                {form.cns && !erros.cns && validaCns(form.cns) === "" && (
-                  <p className="mt-0.5 text-[10px] font-medium text-teal">✓ CNS válido ({formataCns(form.cns)})</p>
-                )}
-              </div>
-
-              {/* Registro no Conselho de Classe */}
-              <div className="md:col-span-2 rounded-xl border border-sus-900/10 bg-sand/20 p-3">
-                <Label className="!mb-2 font-bold text-sus-950">Registro no Conselho Profissional *</Label>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">Conselho</label>
-                    <select
-                      value={form.conselho_tipo}
-                      onChange={(e) => setForm({ ...form, conselho_tipo: e.target.value })}
-                      className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-sm outline-none focus:border-teal"
-                    >
-                      {CONSELHOS.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </select>
+      {modal &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-sus-950/60 p-3 sm:p-4 md:p-6 overflow-y-auto print:hidden"
+            onMouseDown={backdrop.onMouseDown}
+            onMouseUp={backdrop.onMouseUp}
+            onClick={backdrop.onClick}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="medico-modal-titulo"
+          >
+            <div
+              className="relative my-auto flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-sus-900/10 bg-white shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Cabeçalho fixo do modal */}
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-sus-900/10 bg-sand/30 px-4 py-4 sm:px-6 sm:py-5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div
+                    className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-teal/15 text-teal"
+                    aria-hidden="true"
+                  >
+                    <Stethoscope className="h-5 w-5" />
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">UF</label>
-                    <select
-                      value={form.conselho_uf}
-                      onChange={(e) => setForm({ ...form, conselho_uf: e.target.value })}
-                      className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-sm outline-none focus:border-teal"
-                    >
-                      {Array.from(UFS).sort().map((uf) => (
-                        <option key={uf} value={uf}>{uf}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">Número do Registro *</label>
-                    <Input
-                      value={form.crm}
-                      onChange={(e) => setForm({ ...form, crm: e.target.value })}
-                      placeholder="Ex: 123456"
-                      className={borda("crm")}
-                    />
-                    {msg("crm")}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2
+                        id="medico-modal-titulo"
+                        className="font-display text-lg font-bold text-sus-950"
+                      >
+                        {editId ? "Editar profissional" : "Novo profissional"}
+                      </h2>
+                      {editId && (
+                        <Badge variant={form.ativo ? "success" : "danger"}>
+                          {form.ativo ? "Ativo" : "Inativo"}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink/60">
+                      {editId
+                        ? "Atualize os dados cadastrais, o vínculo e as unidades de atuação."
+                        : "Cadastre o profissional de saúde, defina o vínculo e as unidades de atuação."}
+                    </p>
                   </div>
                 </div>
-              </div>
-
-              {/* Vínculo e Carga Horária Semanal (CHS) */}
-              <div className="md:col-span-2 rounded-xl border border-sus-900/10 bg-sand/20 p-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <Label className="!mb-0 font-bold text-sus-950">Vínculo e Carga Horária Semanal (CHS)</Label>
-                  <span className="text-[11px] text-ink/50">Diretrizes oficiais do CNES</span>
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                  <div className="sm:col-span-2 lg:col-span-2">
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">Vínculo</label>
-                    <select
-                      value={form.vinculo}
-                      onChange={(e) => setForm({ ...form, vinculo: e.target.value })}
-                      className="w-full rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-sm outline-none focus:border-teal"
-                    >
-                      {VINCULOS.map((v) => (
-                        <option key={v.valor} value={v.valor}>{v.rotulo}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">CHS Total</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={168}
-                      value={form.chs_total}
-                      onChange={(e) => setForm({ ...form, chs_total: parseInt(e.target.value, 10) || 0 })}
-                      className={borda("chs_total")}
-                    />
-                    {msg("chs_total")}
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">Ambulatorial</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={168}
-                      value={form.chs_ambulatorial}
-                      onChange={(e) => {
-                        const amb = parseInt(e.target.value, 10) || 0;
-                        setForm({
-                          ...form,
-                          chs_ambulatorial: amb,
-                          chs_total: amb + form.chs_hospitalar + form.chs_outros,
-                        });
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink/70">Hospitalar</label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={168}
-                      value={form.chs_hospitalar}
-                      onChange={(e) => {
-                        const hosp = parseInt(e.target.value, 10) || 0;
-                        setForm({
-                          ...form,
-                          chs_hospitalar: hosp,
-                          chs_total: form.chs_ambulatorial + hosp + form.chs_outros,
-                        });
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-              <div>
-                <Label>CBO (código)</Label>
-                <Input
-                  value={form.cbo_codigo}
-                  onChange={(e) => {
-                    const codLimpo = normalizarCodigoCbo(e.target.value);
-                    setForm({ ...form, cbo_codigo: codLimpo });
-                    setBuscaCbo(codLimpo);
+                <button
+                  type="button"
+                  onClick={() => {
+                    void backdrop.fecharProtegido();
                   }}
-                  placeholder="Ex: 225125 ou 5151F1"
-                />
+                  className="rounded-xl p-1.5 text-ink/40 transition hover:bg-sus-900/10 hover:text-ink"
+                  aria-label="Fechar"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-              <div className="md:col-span-2"><Label>CBO (descrição — SIGTAP)</Label><Input value={buscaCbo || form.cbo_descricao} onChange={(e) => { setBuscaCbo(e.target.value); setForm({ ...form, cbo_descricao: e.target.value }); }} placeholder="Buscar CBO na tabela SIGTAP…" list="cbo-sigtap-list" /></div>
-              {cbos.length > 0 && (
-                <div className="md:col-span-2 -mt-1 max-h-44 overflow-y-auto rounded-xl border border-sus-900/10 bg-white">
-                  {cbos.slice(0, 30).map((c) => {
-                    const profsCbo = c.profissionais ?? medicosPorCbo(lista, c.cbo, c.descricao);
-                    return (
-                      <button key={`${c.cbo}-${c.descricao}`} type="button" onClick={() => { setForm({ ...form, cbo_codigo: c.cbo, cbo_descricao: c.descricao }); setBuscaCbo(""); setCbos([]); }} className="block w-full border-b border-sus-900/5 px-3 py-2 text-left text-sm hover:bg-sand last:border-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span><b>{c.cbo}</b> <span className="text-xs text-ink/70">{c.descricao}</span></span>
-                          <span className="text-[11px] font-semibold text-teal shrink-0">
-                            {profsCbo.length > 0 ? `${profsCbo.length} prof.` : c.origem}
-                          </span>
-                        </div>
-                        {profsCbo.length > 0 && (
-                          <p className="mt-0.5 text-[11px] text-ink/50 truncate">
-                            Profissionais: {profsCbo.slice(0, 4).map((p) => p.nome).join(", ")}{profsCbo.length > 4 ? ` (+${profsCbo.length - 4})` : ""}
-                          </p>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {normalizarCodigoCbo(form.cbo_codigo).length >= 5 && (() => {
-                const profsMesmoCbo = medicosPorCbo(lista, form.cbo_codigo, form.cbo_descricao).filter((p) => p.id !== editId);
-                if (profsMesmoCbo.length === 0) return null;
-                return (
-                  <div className="md:col-span-2 rounded-xl border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-sus-950">
-                    <span className="font-bold text-teal-900">
-                      Outros profissionais ativos com CBO {normalizarCodigoCbo(form.cbo_codigo)} ({profsMesmoCbo.length}):
-                    </span>{" "}
-                    {profsMesmoCbo.slice(0, 8).map((p) => p.nome).join(", ")}
-                    {profsMesmoCbo.length > 8 ? ` e mais ${profsMesmoCbo.length - 8}` : ""}.
+
+              {/* Corpo rolável */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div className="md:col-span-2">
+                    <Label>Nome completo *</Label>
+                    <Input
+                      value={form.nome}
+                      onChange={(e) => setForm({ ...form, nome: e.target.value })}
+                      className={borda("nome")}
+                    />
+                    {msg("nome")}
                   </div>
-                );
-              })()}
-              <div className="md:col-span-2">
-                <Label>Especialidade Principal (Atuação primária)</Label>
-                <Input
-                  value={form.especialidade}
-                  onChange={(e) => setForm({ ...form, especialidade: e.target.value })}
-                  placeholder="Ex: Clínico Geral, Cardiologia, Pediatria, Ginecologia..."
-                />
-                <span className="text-[11px] text-ink/50">
-                  Preenchida automaticamente nos formulários e filas ao selecionar este profissional.
-                </span>
-              </div>
-              <div className="md:col-span-2">
-                <Label>
-                  Especialidade(s){" "}
-                  {normalizarCodigoCbo(form.cbo_codigo).length >= 4 && (
-                    <span className="ml-1 text-[10px] font-normal text-teal">
-                      (vinculadas ao CBO {form.cbo_codigo})
-                    </span>
-                  )}
-                </Label>
-                <div className="relative">
-                  <Input
-                    value={form.especialidades}
-                    onChange={(e) => setForm({ ...form, especialidades: e.target.value })}
-                    placeholder="Digite ou selecione uma especialidade (separar por vírgula)"
-                  />
+                  <div>
+                    <Label>CPF *</Label>
+                    <Input
+                      value={form.cpf}
+                      onChange={(e) => setForm({ ...form, cpf: e.target.value })}
+                      placeholder="Somente números"
+                      inputMode="numeric"
+                      className={borda("cpf")}
+                    />
+                    {msg("cpf")}
+                  </div>
+                  <div>
+                    <Label>Cartão Nacional de Saúde (CNS)</Label>
+                    <Input
+                      value={form.cns}
+                      onChange={(e) =>
+                        setForm({ ...form, cns: e.target.value.replace(/\D/g, "").slice(0, 15) })
+                      }
+                      placeholder="15 dígitos numéricos"
+                      inputMode="numeric"
+                      className={borda("cns")}
+                    />
+                    {msg("cns")}
+                    {form.cns && !erros.cns && validaCns(form.cns) === "" && (
+                      <p className="mt-0.5 text-[10px] font-medium text-teal">
+                        ✓ CNS válido ({formataCns(form.cns)})
+                      </p>
+                    )}
+                  </div>
                 </div>
-                {(() => {
-                  const cboClean = normalizarCodigoCbo(form.cbo_codigo);
-                  if (cboClean.length < 4 || !form.especialidades.trim()) return null;
-                  const selecionadas = form.especialidades.split(",").map((s) => s.trim()).filter(Boolean);
-                  const autorizadasNomes = new Set(especialidadesFiltradasModal.map((x) => x.nome.trim().toLowerCase()));
-                  if (autorizadasNomes.size === 0) return null;
-                  const invalidas = selecionadas.filter((s) => !autorizadasNomes.has(s.toLowerCase()));
-                  if (invalidas.length === 0) return null;
-                  return (
-                    <div className="mt-1.5 flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
-                      <span>
-                        ⚠️ Especialidade(s) não autorizada(s) para este CBO: <b>{invalidas.join(", ")}</b>
-                      </span>
+
+                {/* Registro no Conselho de Classe */}
+                <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
+                  <Label className="!mb-2 font-bold text-sus-950">
+                    Registro no Conselho Profissional *
+                  </Label>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <Label className="!mb-1">Conselho</Label>
+                      <Select
+                        value={form.conselho_tipo}
+                        onChange={(e) => setForm({ ...form, conselho_tipo: e.target.value })}
+                      >
+                        {CONSELHOS.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="!mb-1">UF</Label>
+                      <Select
+                        value={form.conselho_uf}
+                        onChange={(e) => setForm({ ...form, conselho_uf: e.target.value })}
+                      >
+                        {Array.from(UFS)
+                          .sort()
+                          .map((uf) => (
+                            <option key={uf} value={uf}>
+                              {uf}
+                            </option>
+                          ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="!mb-1">Número do Registro *</Label>
+                      <Input
+                        value={form.crm}
+                        onChange={(e) => setForm({ ...form, crm: e.target.value })}
+                        placeholder="Ex: 123456"
+                        className={borda("crm")}
+                      />
+                      {msg("crm")}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Vínculo e Carga Horária Semanal (CHS) */}
+                <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+                    <Label className="!mb-0 font-bold text-sus-950">
+                      Vínculo e Carga Horária Semanal (CHS)
+                    </Label>
+                    <span className="text-[11px] text-ink/50">Diretrizes oficiais do CNES</span>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                    <div className="sm:col-span-2">
+                      <Label className="!mb-1">Vínculo</Label>
+                      <Select
+                        value={form.vinculo}
+                        onChange={(e) => setForm({ ...form, vinculo: e.target.value })}
+                      >
+                        {VINCULOS.map((v) => (
+                          <option key={v.valor} value={v.valor}>
+                            {v.rotulo}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="!mb-1">CHS Total</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={168}
+                        value={form.chs_total}
+                        onChange={(e) =>
+                          setForm({ ...form, chs_total: parseInt(e.target.value, 10) || 0 })
+                        }
+                        className={borda("chs_total")}
+                      />
+                      {msg("chs_total")}
+                    </div>
+                    <div>
+                      <Label className="!mb-1">Ambulatorial</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={168}
+                        value={form.chs_ambulatorial}
+                        onChange={(e) => {
+                          const amb = parseInt(e.target.value, 10) || 0;
+                          setForm({
+                            ...form,
+                            chs_ambulatorial: amb,
+                            chs_total: amb + form.chs_hospitalar + form.chs_outros,
+                          });
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <Label className="!mb-1">Hospitalar</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={168}
+                        value={form.chs_hospitalar}
+                        onChange={(e) => {
+                          const hosp = parseInt(e.target.value, 10) || 0;
+                          setForm({
+                            ...form,
+                            chs_hospitalar: hosp,
+                            chs_total: form.chs_ambulatorial + hosp + form.chs_outros,
+                          });
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Atuação e Especialidades */}
+                <div className="space-y-3 rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
+                  <Label className="!mb-0 font-bold text-sus-950">
+                    Atuação e Especialidades
+                  </Label>
+                  <div className="grid gap-3 sm:grid-cols-[minmax(0,11rem)_minmax(0,1fr)]">
+                    <div>
+                      <Label className="!mb-1">CBO (código)</Label>
+                      <Input
+                        value={form.cbo_codigo}
+                        onChange={(e) => {
+                          const codLimpo = normalizarCodigoCbo(e.target.value);
+                          setForm({ ...form, cbo_codigo: codLimpo });
+                          setBuscaCbo(codLimpo);
+                        }}
+                        placeholder="Ex: 225125 ou 5151F1"
+                      />
+                    </div>
+                    <div>
+                      <Label className="!mb-1">CBO (descrição — SIGTAP)</Label>
+                      <Input
+                        value={buscaCbo || form.cbo_descricao}
+                        onChange={(e) => {
+                          setBuscaCbo(e.target.value);
+                          setForm({ ...form, cbo_descricao: e.target.value });
+                        }}
+                        placeholder="Buscar CBO na tabela SIGTAP…"
+                        list="cbo-sigtap-list"
+                      />
+                    </div>
+                  </div>
+                  {cbos.length > 0 && (
+                    <div className="max-h-44 overflow-y-auto rounded-xl border border-sus-900/10 bg-white">
+                      {cbos.slice(0, 30).map((c) => {
+                        const profsCbo =
+                          c.profissionais ?? medicosPorCbo(lista, c.cbo, c.descricao);
+                        return (
+                          <button
+                            key={`${c.cbo}-${c.descricao}`}
+                            type="button"
+                            onClick={() => {
+                              setForm({ ...form, cbo_codigo: c.cbo, cbo_descricao: c.descricao });
+                              setBuscaCbo("");
+                              setCbos([]);
+                            }}
+                            className="block w-full border-b border-sus-900/5 px-3 py-2 text-left text-sm transition hover:bg-sand last:border-0"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="min-w-0">
+                                <b>{c.cbo}</b>{" "}
+                                <span className="text-xs text-ink/70">{c.descricao}</span>
+                              </span>
+                              <span className="shrink-0 text-[11px] font-semibold text-teal">
+                                {profsCbo.length > 0 ? `${profsCbo.length} prof.` : c.origem}
+                              </span>
+                            </div>
+                            {profsCbo.length > 0 && (
+                              <p className="mt-0.5 truncate text-[11px] text-ink/50">
+                                Profissionais:{" "}
+                                {profsCbo
+                                  .slice(0, 4)
+                                  .map((p) => p.nome)
+                                  .join(", ")}
+                                {profsCbo.length > 4 ? ` (+${profsCbo.length - 4})` : ""}
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {normalizarCodigoCbo(form.cbo_codigo).length >= 5 && (() => {
+                    const profsMesmoCbo = medicosPorCbo(
+                      lista,
+                      form.cbo_codigo,
+                      form.cbo_descricao
+                    ).filter((p) => p.id !== editId);
+                    if (profsMesmoCbo.length === 0) return null;
+                    return (
+                      <div className="rounded-xl border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-sus-950">
+                        <span className="font-bold text-teal-900">
+                          Outros profissionais ativos com CBO{" "}
+                          {normalizarCodigoCbo(form.cbo_codigo)} ({profsMesmoCbo.length}):
+                        </span>{" "}
+                        {profsMesmoCbo
+                          .slice(0, 8)
+                          .map((p) => p.nome)
+                          .join(", ")}
+                        {profsMesmoCbo.length > 8
+                          ? ` e mais ${profsMesmoCbo.length - 8}`
+                          : ""}
+                        .
+                      </div>
+                    );
+                  })()}
+                  <div>
+                    <Label className="!mb-1">Especialidade Principal (Atuação primária)</Label>
+                    <Input
+                      value={form.especialidade}
+                      onChange={(e) => setForm({ ...form, especialidade: e.target.value })}
+                      placeholder="Ex: Clínico Geral, Cardiologia, Pediatria, Ginecologia..."
+                    />
+                    <span className="mt-0.5 block text-[11px] text-ink/50">
+                      Preenchida automaticamente nos formulários e filas ao selecionar este
+                      profissional.
+                    </span>
+                  </div>
+                  <div>
+                    <Label>
+                      Especialidade(s){" "}
+                      {normalizarCodigoCbo(form.cbo_codigo).length >= 4 && (
+                        <span className="ml-1 text-[10px] font-normal text-teal">
+                          (vinculadas ao CBO {form.cbo_codigo})
+                        </span>
+                      )}
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        value={form.especialidades}
+                        onChange={(e) =>
+                          setForm({ ...form, especialidades: e.target.value })
+                        }
+                        placeholder="Digite ou selecione uma especialidade (separar por vírgula)"
+                      />
+                    </div>
+                    {(() => {
+                      const cboClean = normalizarCodigoCbo(form.cbo_codigo);
+                      if (cboClean.length < 4 || !form.especialidades.trim()) return null;
+                      const selecionadas = form.especialidades
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const autorizadasNomes = new Set(
+                        especialidadesFiltradasModal.map((x) =>
+                          x.nome.trim().toLowerCase()
+                        )
+                      );
+                      if (autorizadasNomes.size === 0) return null;
+                      const invalidas = selecionadas.filter(
+                        (s) => !autorizadasNomes.has(s.toLowerCase())
+                      );
+                      if (invalidas.length === 0) return null;
+                      return (
+                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900">
+                          <span>
+                            ⚠️ Especialidade(s) não autorizada(s) para este CBO:{" "}
+                            <b>{invalidas.join(", ")}</b>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const validas = selecionadas.filter((s) =>
+                                autorizadasNomes.has(s.toLowerCase())
+                              );
+                              setForm({ ...form, especialidades: validas.join(", ") });
+                            }}
+                            className="ml-2 shrink-0 cursor-pointer font-bold text-amber-950 underline"
+                          >
+                            Remover incompatíveis
+                          </button>
+                        </div>
+                      );
+                    })()}
+                    {especialidadesFiltradasModal.length > 0 ? (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {especialidadesFiltradasModal.slice(0, 12).map((esp) => {
+                          const jaTem = (form.especialidades || "")
+                            .split(",")
+                            .map((s) => s.trim().toLowerCase())
+                            .includes(esp.nome.toLowerCase());
+                          return (
+                            <button
+                              key={esp.id}
+                              type="button"
+                              onClick={() => {
+                                const atuais = form.especialidades
+                                  ? form.especialidades
+                                      .split(",")
+                                      .map((s) => s.trim())
+                                      .filter(Boolean)
+                                  : [];
+                                if (jaTem) {
+                                  const novas = atuais.filter(
+                                    (s) => s.toLowerCase() !== esp.nome.toLowerCase()
+                                  );
+                                  setForm({
+                                    ...form,
+                                    especialidades: novas.join(", "),
+                                    especialidade:
+                                      form.especialidade.toLowerCase() ===
+                                      esp.nome.toLowerCase()
+                                        ? novas[0] || ""
+                                        : form.especialidade,
+                                  });
+                                } else {
+                                  setForm({
+                                    ...form,
+                                    especialidade: form.especialidade || esp.nome,
+                                    especialidades: [...atuais, esp.nome].join(", "),
+                                  });
+                                }
+                              }}
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
+                                jaTem
+                                  ? "bg-teal text-white shadow-2xs"
+                                  : "border border-sus-900/10 bg-sand text-sus-900 hover:bg-teal/15"
+                              }`}
+                            >
+                              {jaTem ? "✓ " : "+ "}
+                              {esp.nome}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : form.cbo_codigo.replace(/\D/g, "").length >= 4 ? (
+                      <p className="mt-1 text-[11px] text-ink/55">
+                        Nenhuma especialidade correspondente encontrada para o CBO{" "}
+                        {form.cbo_codigo}.
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Contato */}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label>Telefone</Label>
+                    <Input
+                      value={form.telefone}
+                      onChange={(e) => setForm({ ...form, telefone: e.target.value })}
+                      placeholder="DDD + número"
+                      className={borda("telefone")}
+                    />
+                    {msg("telefone")}
+                  </div>
+                  <div>
+                    <Label>E-mail</Label>
+                    <Input
+                      value={form.email}
+                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      placeholder="usuario@dominio.ext"
+                      className={borda("email")}
+                    />
+                    {msg("email")}
+                  </div>
+                </div>
+
+                {/* Vínculo com Unidades de Saúde / PSF */}
+                <div className="rounded-2xl border border-sus-900/10 bg-sand/30 p-3.5">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <Label className="!mb-0 flex items-center gap-1.5 font-bold text-sus-950">
+                      <Building2 className="h-3.5 w-3.5 text-teal" />
+                      Unidades de Saúde / PSF de Atuação
+                    </Label>
+                    <div className="flex items-center gap-2 text-xs">
                       <button
                         type="button"
-                        onClick={() => {
-                          const validas = selecionadas.filter((s) => autorizadasNomes.has(s.toLowerCase()));
-                          setForm({ ...form, especialidades: validas.join(", ") });
-                        }}
-                        className="font-bold underline text-amber-950 ml-2 cursor-pointer"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            unidades_ids: unidades.filter((u) => u.ativo).map((u) => u.id),
+                          })
+                        }
+                        className="font-bold text-teal hover:underline"
                       >
-                        Remover incompatíveis
+                        Todas
+                      </button>
+                      <span className="text-ink/30">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, unidades_ids: [] })}
+                        className="font-bold text-red-600 hover:underline"
+                      >
+                        Nenhuma
                       </button>
                     </div>
-                  );
-                })()}
-                {especialidadesFiltradasModal.length > 0 ? (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {especialidadesFiltradasModal.slice(0, 12).map((esp) => {
-                      const jaTem = (form.especialidades || "")
-                        .split(",")
-                        .map((s) => s.trim().toLowerCase())
-                        .includes(esp.nome.toLowerCase());
-                      return (
-                        <button
-                          key={esp.id}
-                          type="button"
-                          onClick={() => {
-                            const atuais = form.especialidades
-                              ? form.especialidades.split(",").map((s) => s.trim()).filter(Boolean)
-                              : [];
-                            if (jaTem) {
-                              const novas = atuais.filter((s) => s.toLowerCase() !== esp.nome.toLowerCase());
-                              setForm({
-                                ...form,
-                                especialidades: novas.join(", "),
-                                especialidade: form.especialidade.toLowerCase() === esp.nome.toLowerCase() ? (novas[0] || "") : form.especialidade,
-                              });
-                            } else {
-                              setForm({
-                                ...form,
-                                especialidade: form.especialidade || esp.nome,
-                                especialidades: [...atuais, esp.nome].join(", "),
-                              });
-                            }
-                          }}
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                            jaTem
-                              ? "bg-teal text-white shadow-2xs"
-                              : "bg-sand hover:bg-teal/15 text-sus-900 border border-sus-900/10"
-                          }`}
-                        >
-                          {jaTem ? "✓ " : "+ "}{esp.nome}
-                        </button>
-                      );
-                    })}
                   </div>
-                ) : form.cbo_codigo.replace(/\D/g, "").length >= 4 ? (
-                  <p className="mt-1 text-[11px] text-ink/55">
-                    Nenhuma especialidade correspondente encontrada para o CBO {form.cbo_codigo}.
+                  <p className="mb-2 text-[11px] text-ink/55">
+                    Selecione as unidades em que o profissional atua. Sem unidades selecionadas,
+                    o cadastro fica disponível para todas.
                   </p>
-                ) : null}
-              </div>
-              <div><Label>Telefone</Label><Input value={form.telefone} onChange={(e) => setForm({ ...form, telefone: e.target.value })} placeholder="DDD + número" className={borda("telefone")} />{msg("telefone")}</div>
-              <div><Label>E-mail</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="usuario@dominio.ext" className={borda("email")} />{msg("email")}</div>
-
-              {/* Vínculo com Unidades de Saúde / PSF */}
-              <div className="md:col-span-2">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <Label className="!mb-0 flex items-center gap-1.5">
-                    <Building2 className="h-3.5 w-3.5 text-teal" />
-                    Unidades de Saúde / PSF de Atuação ({form.unidades_ids.length} selecionada{form.unidades_ids.length === 1 ? "" : "s"})
-                  </Label>
-                  <div className="flex gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setForm({ ...form, unidades_ids: unidades.filter((u) => u.ativo).map((u) => u.id) })}
-                      className="font-bold text-teal hover:underline"
-                    >
-                      Todas
-                    </button>
-                    <span className="text-ink/30">|</span>
-                    <button
-                      type="button"
-                      onClick={() => setForm({ ...form, unidades_ids: [] })}
-                      className="font-bold text-red-600 hover:underline"
-                    >
-                      Nenhuma
-                    </button>
-                  </div>
-                </div>
-
-                {/* Campo de pesquisa por digitação para unidades */}
-                <div className="relative mb-2">
-                  <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
-                  <Input
-                    value={buscaUnidade}
-                    onChange={(e) => setBuscaUnidade(e.target.value)}
-                    placeholder="Pesquisar unidade por nome ou CNES…"
-                    className="pl-8 !py-1 text-xs"
+                  <BuscaMultipla
+                    itens={unidadesBuscaItens}
+                    selecionados={form.unidades_ids}
+                    onChange={(ids) => setForm((f) => ({ ...f, unidades_ids: ids }))}
+                    placeholder="Buscar unidade por nome ou CNES…"
+                    contagemLabel="unidade(s) de atuação selecionada(s)"
+                    vazioTexto="Nenhuma unidade encontrada"
+                    dicaBusca="A busca considera nome, CNES, município e bairro."
                   />
-                  {buscaUnidade && (
-                    <button
-                      type="button"
-                      onClick={() => setBuscaUnidade("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink/40 hover:text-ink"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
                 </div>
 
-                <div className="grid max-h-40 grid-cols-1 gap-2 overflow-y-auto rounded-xl border border-sus-900/10 bg-sand/30 p-2.5 sm:grid-cols-2">
-                  {unidades
-                    .filter(
-                      (u) =>
-                        u.ativo &&
-                        (incluiBusca(u.nome, buscaUnidade) ||
-                          !buscaUnidade.trim() ||
-                          (u.cnes && u.cnes.includes(buscaUnidade.trim())))
-                    )
-                    .map((u) => {
-                      const marcado = form.unidades_ids.includes(u.id);
-                      return (
-                        <label
-                          key={u.id}
-                          className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-xs transition ${
-                            marcado ? "border-teal bg-teal/10 font-bold text-teal" : "border-sus-900/10 bg-white text-ink/75 hover:bg-sand"
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={marcado}
-                            onChange={(e) => {
-                              const checked = e.target.checked;
-                              setForm((f) => ({
-                                ...f,
-                                unidades_ids: checked
-                                  ? [...f.unidades_ids, u.id]
-                                  : f.unidades_ids.filter((id) => id !== u.id),
-                              }));
-                            }}
-                            className="mt-0.5 h-3.5 w-3.5 cursor-pointer accent-teal"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate leading-tight">{u.nome}</p>
-                            {u.cnes && <p className="text-[10px] font-normal text-ink/45">CNES: {u.cnes}</p>}
-                          </div>
-                        </label>
-                      );
-                    })}
-                  {unidades.filter(
-                    (u) =>
-                      u.ativo &&
-                      (incluiBusca(u.nome, buscaUnidade) ||
-                        !buscaUnidade.trim() ||
-                        (u.cnes && u.cnes.includes(buscaUnidade.trim())))
-                  ).length === 0 && (
-                    <p className="col-span-2 py-3 text-center text-xs text-ink/45">
-                      {buscaUnidade ? "Nenhuma unidade encontrada para esta busca." : "Nenhuma unidade de saúde cadastrada."}
-                    </p>
-                  )}
-                </div>
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-sus-900/10 bg-sand/30 px-3.5 py-3">
+                  <span>
+                    <span className="block font-display text-xs font-semibold uppercase tracking-wide text-sus-900/70">
+                      Status do cadastro
+                    </span>
+                    <span className="text-[11px] text-ink/55">
+                      Desmarque para inativar o profissional sem excluir o histórico.
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-sus-950">
+                    <input
+                      type="checkbox"
+                      checked={form.ativo}
+                      onChange={(e) => setForm({ ...form, ativo: e.target.checked })}
+                      className="h-4 w-4 accent-teal"
+                    />
+                    {form.ativo ? "Ativo" : "Inativo"}
+                  </span>
+                </label>
               </div>
 
-              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.ativo} onChange={(e) => setForm({ ...form, ativo: e.target.checked })} className="h-4 w-4 accent-teal" /> Ativo</label>
+              {/* Rodapé fixo do modal */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-sus-900/10 bg-sand/30 px-4 py-4 sm:px-6">
+                <div className="min-w-0 flex-1">
+                  {erroModal ? (
+                    <p className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+                      {erroModal}
+                    </p>
+                  ) : isDirty ? (
+                    <p className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-950">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
+                      Alterações não salvas
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      void backdrop.fecharProtegido();
+                    }}
+                    disabled={salvando}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button type="button" onClick={salvar} disabled={salvando}>
+                    {editId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                    {salvando
+                      ? "Salvando…"
+                      : editId
+                      ? "Salvar Alterações"
+                      : "Cadastrar profissional"}
+                  </Button>
+                </div>
+              </div>
             </div>
-            {erroModal && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{erroModal}</p>}
-            <Button onClick={salvar} disabled={salvando} className="mt-4 w-full">{salvando ? "Salvando…" : editId ? "Atualizar" : "Cadastrar"}</Button>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

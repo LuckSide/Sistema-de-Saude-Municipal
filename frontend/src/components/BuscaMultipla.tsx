@@ -123,7 +123,7 @@ export default function BuscaMultipla({
             return (
               <span
                 key={item.id}
-                className="inline-flex items-center gap-1 rounded-full border border-teal/25 bg-teal/10 px-2.5 py-1 text-[11px] font-semibold text-sus-950"
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-teal/25 bg-teal/10 px-2.5 py-1 text-left text-[11px] font-semibold text-sus-950"
               >
                 {item.titulo}
                 {item.subtituloChip ? (
@@ -200,10 +200,13 @@ export default function BuscaMultipla({
                       <Check className="h-3 w-3" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-sus-950">
+                      <span
+                        className="block whitespace-normal break-words text-sm font-semibold text-sus-950"
+                        title={item.titulo}
+                      >
                         {item.titulo}
                       </span>
-                      <span className="block truncate text-[11px] text-ink/55">
+                      <span className="block whitespace-normal break-words text-[11px] text-ink/55">
                         {item.subtitulo || "—"}
                       </span>
                     </span>
