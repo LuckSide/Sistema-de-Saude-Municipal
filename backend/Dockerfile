@@ -18,7 +18,11 @@ WORKDIR /code
 RUN apk update && apk upgrade --no-cache \
     && apk add --no-cache libpq libffi openssh-client p7zip poppler-utils qpdf libjpeg-turbo-utils \
     && rm -rf /var/cache/apk/* \
-    && addgroup -S appgroup && adduser -S appuser -G appgroup
+    # IDs fixos (100:101) para continuar compatível com o volume app_storage
+    # existente. Pacotes/base podem criar usuários de sistema (ex.: klogd) que
+    # deslocariam o UID/GID dinâmico do appuser e quebrariam a escrita no storage.
+    && sed -i '/^klogd:/d' /etc/passwd /etc/group \
+    && addgroup -S -g 101 appgroup && adduser -S -u 100 -G appgroup appuser
 
 COPY --from=build /usr/local/lib/python3.13/site-packages /usr/local/lib/python3.13/site-packages
 COPY --from=build /usr/local/bin /usr/local/bin
