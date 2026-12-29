@@ -703,6 +703,26 @@ def _obter_caminho(record, tipo: str) -> Optional[Path]:
     return obter_caminho_arquivo_laudo(record)
 
 
+def _caminho_ainda_referenciado(
+    db: Session, tipo: str, item_id: int, caminho: Path
+) -> bool:
+    """Indica se outro registro ativo ainda aponta para o mesmo arquivo físico."""
+    caminho_str = str(caminho)
+    for model, tipo_registro in (
+        (PacienteDocumento, "documento"),
+        (LabResultadoArquivo, "laudo"),
+    ):
+        conds = [
+            model.ativo == True,  # noqa: E712
+            model.caminho_storage == caminho_str,
+        ]
+        if tipo_registro == tipo:
+            conds.append(model.id != item_id)
+        if db.exec(select(model.id).where(*conds).limit(1)).first() is not None:
+            return True
+    return False
+
+
 def _processar_item(
     db: Session,
     tipo: str,
@@ -890,17 +910,25 @@ def _processar_item(
                 pass
         raise
 
-    # Novo arquivo já persistido no banco: remove o antigo somente agora.
+    # Novo arquivo já persistido no banco: remove o antigo somente agora,
+    # e apenas se nenhum outro registro ativo (ex.: laudo duplicado na mesma
+    # solicitação) ainda depender do mesmo caminho físico.
     if (
         status_final == STATUS_COMPRIMIDO
         and caminho_antigo is not None
         and caminho_novo is not None
         and caminho_antigo != caminho_novo
     ):
-        try:
-            caminho_antigo.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("Não foi possível remover arquivo antigo %s: %s", caminho_antigo, exc)
+        if _caminho_ainda_referenciado(db, tipo, item_id, caminho_antigo):
+            logger.info(
+                "Arquivo antigo %s mantido: outro registro ativo referencia o mesmo caminho.",
+                caminho_antigo,
+            )
+        else:
+            try:
+                caminho_antigo.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("Não foi possível remover arquivo antigo %s: %s", caminho_antigo, exc)
     elif deve_apagar_novo and caminho_novo is not None and caminho_novo.exists():
         try:
             caminho_novo.unlink(missing_ok=True)

@@ -474,6 +474,35 @@ def test_worker_processa_documento_e_laudo_sem_reprocessar(ctx):
     assert dup[0].id == arq.id
 
 
+def test_worker_laudo_duplicado_mesmo_caminho_nao_quebra_irmao(ctx):
+    db: Session = ctx["db"]
+    arq1 = _criar_laudo_texto(db, ctx["storage_laudos"])
+    arq2 = _criar_laudo_texto(db, ctx["storage_laudos"])
+    assert arq1.caminho_storage == arq2.caminho_storage
+    caminho_antigo = Path(arq1.caminho_storage)
+
+    cfg = worker.obter_settings(db)
+    cfg.hora_inicio = "00:00"
+    cfg.hora_fim = "23:59"
+    db.add(cfg)
+    db.commit()
+
+    run = worker.executar_ciclo(db, sleep_fn=lambda _s: None)
+    assert run is not None
+    assert run.status == "CONCLUIDA"
+    assert run.comprimidos == 2
+    assert run.erros == 0
+
+    db.expire_all()
+    arq1 = db.get(LabResultadoArquivo, arq1.id)
+    arq2 = db.get(LabResultadoArquivo, arq2.id)
+    assert arq1.status_compressao == "COMPRIMIDO"
+    assert arq2.status_compressao == "COMPRIMIDO"
+    assert Path(arq1.caminho_storage).exists()
+    assert Path(arq2.caminho_storage).exists()
+    assert not caminho_antigo.exists()
+
+
 def test_worker_erro_com_retentativa_limitada(ctx):
     db: Session = ctx["db"]
     doc = _criar_documento_papel(db, ctx["storage_docs"])
