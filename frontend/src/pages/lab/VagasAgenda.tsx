@@ -36,7 +36,9 @@ import {
   vagasExcluir,
   vagasGrade,
   vagasListar,
+  vagasDiretasLivresParaTipo,
   vagasLoteMesMulti,
+  resumoVagasPorTipo,
   type FilaPsfItem,
   type LabFeriado,
   type LabTipoMarcacaoDireta,
@@ -95,10 +97,8 @@ export default function VagasAgenda() {
   const [buscaSig, setBuscaSig] = useState("");
   const [sigtap, setSigtap] = useState<SigtapProc[]>([]);
   const [itens, setItens] = useState<ItemLote[]>([]);
-  const [vagaDiretas, setVagaDiretas] = useState("0");
-
-  const [vagaTipoServico, setVagaTipoServico] = useState("rotina");
-  const [vagaTipoMarcacaoId, setVagaTipoMarcacaoId] = useState("");
+  // Cotas diretas do dia por tipo de marcação: chave = tipo_id ("" = legada sem tipo).
+  const [vagaDiretasPorTipo, setVagaDiretasPorTipo] = useState<Record<string, string>>({});
   const [tiposMarcacao, setTiposMarcacao] = useState<LabTipoMarcacaoDireta[]>([]);
   const [tipoMarcacaoId, setTipoMarcacaoId] = useState("");
   const [carregando, setCarregando] = useState(false);
@@ -337,7 +337,11 @@ export default function VagasAgenda() {
 
   const mapa = useMemo(() => {
     const m = new Map<string, VagaDia>();
-    for (const g of grade) m.set(g.data.slice(0, 10), g);
+    for (const g of grade)
+      m.set(g.data.slice(0, 10), {
+        ...g,
+        detalhe: resumoVagasPorTipo(g.vagas_diretas_por_tipo),
+      });
     return m;
   }, [grade]);
 
@@ -405,9 +409,17 @@ export default function VagasAgenda() {
       setModoDia("agendar");
     }
     const v = vagaPorDia.get(d);
-    setVagaDiretas(String(v?.vagas_diretas_totais || 0));
-    setVagaTipoServico((v?.tipo_servico as string) || "rotina");
-    setVagaTipoMarcacaoId(v?.tipo_marcacao_direta_id ? String(v.tipo_marcacao_direta_id) : "");
+    const cotasDia: Record<string, string> = {};
+    for (const cota of v?.vagas_diretas_por_tipo ?? []) {
+      cotasDia[cota.tipo_marcacao_direta_id ? String(cota.tipo_marcacao_direta_id) : ""] =
+        String(cota.vagas_totais ?? 0);
+    }
+    if (!v?.vagas_diretas_por_tipo?.length && v) {
+      cotasDia[v.tipo_marcacao_direta_id ? String(v.tipo_marcacao_direta_id) : ""] = String(
+        v.vagas_diretas_totais || 0,
+      );
+    }
+    setVagaDiretasPorTipo(cotasDia);
     setErro("");
     setOk("");
   }
@@ -491,10 +503,23 @@ export default function VagasAgenda() {
       return;
     }
     // A fila de espera abre a própria vaga automaticamente no backend.
-    // Somente o agendamento direto depende de cota manual já existente.
-    if (!origemFilaId && sel && sel.total > 0 && sel.livres <= 0) {
-      setErro("Dia sem vaga direta livre. Escolha outro dia ou amplie as vagas na aba Vagas.");
-      return;
+    // Somente o agendamento direto depende de cota manual já existente — e
+    // somente a cota do tipo de marcação escolhido pode ser consumida.
+    if (!origemFilaId) {
+      const livresTipo = vagasDiretasLivresParaTipo(sel, tipoMarcacaoId || null);
+      if (livresTipo !== null && livresTipo <= 0) {
+        const nomeTipo = tiposMarcacao.find((x) => String(x.id) === tipoMarcacaoId)?.nome;
+        setErro(
+          nomeTipo
+            ? `Sem vaga direta livre para o tipo "${nomeTipo}" neste dia. Abra vagas deste tipo na aba Ajustar Vagas ou escolha outro dia/liberação.`
+            : "Dia sem vaga direta livre. Escolha outro dia ou amplie as vagas na aba Ajustar Vagas.",
+        );
+        return;
+      }
+      if (livresTipo === null && sel && sel.total > 0 && sel.livres <= 0) {
+        setErro("Dia sem vaga direta livre. Escolha outro dia ou amplie as vagas na aba Vagas.");
+        return;
+      }
     }
     try {
       await examesSolicitarLote({
@@ -520,33 +545,57 @@ export default function VagasAgenda() {
   async function salvarVagaDia() {
     setErro("");
     setOk("");
-    const diretas = Number(vagaDiretas);
     if (diaSel && diaSel < hojeISO()) {
       setErro("Dia passado: as vagas de laboratório foram encerradas. Escolha hoje ou uma data futura.");
       return;
     }
-    if (!diaSel || !labId || !Number.isFinite(diretas) || diretas < 0) {
+    if (!diaSel || !labId) {
       setErro("Escolha laboratório e informe um quantitativo válido de vagas diretas.");
       return;
     }
+    // Cada tipo de marcação salva somente a própria cota no dia; abrir ou
+    // editar um tipo nunca apaga as cotas dos demais tipos nem a da fila.
+    const existentes = vagaDiaSel?.vagas_diretas_por_tipo ?? [];
+    const chaves = new Set<string>([
+      ...Object.keys(vagaDiretasPorTipo).filter((k) => (vagaDiretasPorTipo[k] ?? "") !== ""),
+      ...existentes.map((c) => (c.tipo_marcacao_direta_id ? String(c.tipo_marcacao_direta_id) : "")),
+    ]);
+    if (chaves.size === 0) {
+      setErro("Informe o quantitativo de vagas diretas de ao menos um tipo de marcação.");
+      return;
+    }
     try {
-      const payload = {
-        data: diaSel,
-        laboratorio_id: Number(labId),
-        // Abertura manual exclusiva de agendamento direto. A fila de espera
-        // abre a própria vaga automaticamente na marcação.
-        vagas_totais: diretas,
-        vagas_diretas_totais: diretas,
-        vagas_fila_totais: 0,
-        tipo_servico: vagaTipoServico,
-        tipo_marcacao_direta_id: vagaTipoMarcacaoId ? Number(vagaTipoMarcacaoId) : null,
-      };
-      if (vagaDiaSel) {
-        await vagasAtualizar(vagaDiaSel.id, payload);
-      } else {
-        await vagasCriar(payload);
+      let vagaId: number | undefined = vagaDiaSel?.id;
+      for (const chave of chaves) {
+        const atual = existentes.find(
+          (c) => (c.tipo_marcacao_direta_id ? String(c.tipo_marcacao_direta_id) : "") === chave,
+        );
+        const digitado = vagaDiretasPorTipo[chave];
+        const qtd =
+          digitado !== undefined && digitado !== "" ? Number(digitado) : atual?.vagas_totais ?? 0;
+        if (!Number.isFinite(qtd) || qtd < 0) {
+          setErro("Informe quantitativos válidos (0 ou mais) para as vagas diretas.");
+          return;
+        }
+        const payload = {
+          data: diaSel,
+          laboratorio_id: Number(labId),
+          // Abertura manual exclusiva de agendamento direto, por tipo. A fila
+          // de espera abre a própria vaga automaticamente na marcação.
+          vagas_totais: qtd,
+          vagas_diretas_totais: qtd,
+          vagas_fila_totais: 0,
+          tipo_servico: "rotina",
+          tipo_marcacao_direta_id: chave ? Number(chave) : null,
+        };
+        if (vagaId) {
+          await vagasAtualizar(vagaId, payload);
+        } else {
+          const criada = await vagasCriar(payload);
+          vagaId = criada.id;
+        }
       }
-      setOk(vagaDiaSel ? "Vagas do dia atualizadas." : "Vagas do dia criadas.");
+      setOk(vagaDiaSel ? "Vagas do dia atualizadas por tipo." : "Vagas do dia criadas por tipo.");
       await carregar();
     } catch (e: any) {
       setErro(e?.response?.data?.detail ?? "Erro ao salvar vagas do dia.");
@@ -994,55 +1043,110 @@ export default function VagasAgenda() {
                     <b>Data Histórica:</b> Este dia pertence a um período anterior a hoje. Consulte a aba <b>Agendados</b> para ver os exames realizados/marcados nesta data.
                   </div>
                 )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <Label>Vagas para agendamento direto *</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      placeholder="Ex: 5"
-                      value={vagaDiretas}
-                      onChange={(e) => setVagaDiretas(e.target.value)}
-                      disabled={diaSel < hojeISO()}
-                    />
-                    <p className="mt-1 text-[11px] text-ink/55">
-                      Usadas na marcação direta, sem origem em fila de rotina.
-                    </p>
+                <div>
+                  <Label>Vagas diretas por tipo de marcação *</Label>
+                  <p className="mb-2 text-[11px] text-ink/55">
+                    Cada tipo consome somente a própria cota — abrir vagas para um
+                    tipo não ocupa nem apaga as vagas dos demais tipos no mesmo dia.
+                  </p>
+                  <div className="space-y-2">
+                    {tiposMarcacao.length > 0 ? (
+                      tiposMarcacao.map((t) => {
+                        const chave = String(t.id);
+                        const atual = vagaDiaSel?.vagas_diretas_por_tipo?.find(
+                          (c) => c.tipo_marcacao_direta_id === t.id,
+                        );
+                        return (
+                          <div key={t.id} className="grid grid-cols-[1fr_110px] items-end gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-sus-950">
+                                {t.nome} <span className="font-normal text-ink/50">({t.codigo})</span>
+                              </p>
+                              <p className="text-[11px] text-ink/55">
+                                {atual
+                                  ? `${atual.vagas_totais} abertas · ${atual.vagas_ocupadas} ocup. · ${atual.vagas_livres} livres`
+                                  : "Nenhuma vaga aberta para este tipo neste dia"}
+                              </p>
+                            </div>
+                            <Input
+                              type="number"
+                              min={0}
+                              placeholder="0"
+                              value={vagaDiretasPorTipo[chave] ?? ""}
+                              onChange={(e) =>
+                                setVagaDiretasPorTipo((prev) => ({ ...prev, [chave]: e.target.value }))
+                              }
+                              disabled={diaSel < hojeISO()}
+                            />
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="grid grid-cols-[1fr_110px] items-end gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-sus-950">Sem tipo específico</p>
+                          <p className="text-[11px] text-ink/55">Qualquer marcação direta</p>
+                        </div>
+                        <Input
+                          type="number"
+                          min={0}
+                          placeholder="0"
+                          value={vagaDiretasPorTipo[""] ?? ""}
+                          onChange={(e) =>
+                            setVagaDiretasPorTipo((prev) => ({ ...prev, "": e.target.value }))
+                          }
+                          disabled={diaSel < hojeISO()}
+                        />
+                      </div>
+                    )}
+                    {tiposMarcacao.length > 0 &&
+                      vagaDiaSel?.vagas_diretas_por_tipo?.some(
+                        (c) => c.tipo_marcacao_direta_id === null,
+                      ) && (
+                        <div className="grid grid-cols-[1fr_110px] items-end gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-sus-950">Sem tipo específico (legado)</p>
+                            <p className="text-[11px] text-ink/55">
+                              Cota aberta sem tipo, mantida como estava.
+                            </p>
+                          </div>
+                          <Input
+                            type="number"
+                            min={0}
+                            placeholder="0"
+                            value={vagaDiretasPorTipo[""] ?? ""}
+                            onChange={(e) =>
+                              setVagaDiretasPorTipo((prev) => ({ ...prev, "": e.target.value }))
+                            }
+                            disabled={diaSel < hojeISO()}
+                          />
+                        </div>
+                      )}
                   </div>
-                  <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/70">
-                    <b className="text-sus-950">Vagas da fila de espera</b>
-                    <p className="mt-1">
-                      Abertas automaticamente pelo sistema no momento em que o pedido
-                      da fila é marcado, sem necessidade de reservar cota manual.
-                    </p>
-                  </div>
+                </div>
+                <div className="rounded-xl border border-teal/25 bg-teal/5 p-3 text-[11px] text-ink/70">
+                  <b className="text-sus-950">Vagas da fila de espera</b>
+                  <p className="mt-1">
+                    Abertas automaticamente pelo sistema no momento em que o pedido
+                    da fila é marcado, sem necessidade de reservar cota manual — e
+                    sem consumir as vagas diretas de nenhum tipo.
+                  </p>
                 </div>
                 {vagaDiaSel && (
                   <p className="rounded-xl bg-sand/60 px-3 py-2 text-xs text-ink/65">
-                    Atual: {Number(vagaDiretas) || 0} diretas ·{" "}
-                    {vagaDiaSel.vagas_diretas_totais ?? 0} diretas ({vagaDiaSel.vagas_diretas_ocupadas ?? 0} ocup.) ·{" "}
-                    {vagaDiaSel.vagas_fila_totais ?? vagaDiaSel.vagas_totais ?? vagaDiaSel.total} fila ({vagaDiaSel.vagas_fila_ocupadas ?? vagaDiaSel.vagas_ocupadas ?? vagaDiaSel.ocupadas} ocup.) ·{" "}
-                    {vagaDiaSel.vagas_livres} livres.
+                    Atual:{" "}
+                    {vagaDiaSel.vagas_diretas_por_tipo?.length
+                      ? vagaDiaSel.vagas_diretas_por_tipo
+                          .map(
+                            (c) =>
+                              `${c.tipo_marcacao_nome || "Sem tipo"} ${c.vagas_totais} (${c.vagas_ocupadas} ocup., ${c.vagas_livres} livres)`,
+                          )
+                          .join(" · ")
+                      : `${vagaDiaSel.vagas_diretas_totais ?? 0} diretas (${vagaDiaSel.vagas_diretas_ocupadas ?? 0} ocup.)`}{" "}
+                    · {vagaDiaSel.vagas_fila_totais ?? vagaDiaSel.vagas_totais ?? vagaDiaSel.total} fila ({vagaDiaSel.vagas_fila_ocupadas ?? vagaDiaSel.vagas_ocupadas ?? vagaDiaSel.ocupadas} ocup.) ·{" "}
+                    {vagaDiaSel.vagas_livres} livres no total.
                   </p>
                 )}
-                <div>
-                  <Label>Tipo de Marcação Direta da cota</Label>
-                  <Select
-                    value={vagaTipoMarcacaoId}
-                    onChange={(e) => setVagaTipoMarcacaoId(e.target.value)}
-                    disabled={diaSel < hojeISO()}
-                  >
-                    <option value="">Sem tipo específico (qualquer marcação direta)</option>
-                    {tiposMarcacao.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.nome} ({t.codigo})
-                      </option>
-                    ))}
-                  </Select>
-                  <p className="mt-1 text-[11px] text-ink/55">
-                    Quando definido, só este tipo poderá consumir as vagas do dia.
-                  </p>
-                </div>
                 {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
                 <Button onClick={salvarVagaDia} disabled={diaSel < hojeISO()} className="w-full">
                   <Plus className="h-4 w-4" /> {vagaDiaSel ? "Atualizar vagas do dia" : "Abrir vagas do dia"}
@@ -1761,6 +1865,16 @@ export default function VagasAgenda() {
                     </td>
                     <td className="px-4 py-3 font-medium capitalize text-teal">
                       {v.tipo_marcacao_nome || v.tipo_servico || "Rotina"}
+                      {v.vagas_diretas_por_tipo && v.vagas_diretas_por_tipo.length > 0 && (
+                        <span className="mt-0.5 block text-[11px] font-normal normal-case text-ink/55">
+                          {v.vagas_diretas_por_tipo
+                            .map(
+                              (c) =>
+                                `${c.tipo_marcacao_nome || "Sem tipo"}: ${c.vagas_livres}/${c.vagas_totais} livres`,
+                            )
+                            .join(" · ")}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3">{v.vagas_totais ?? v.total}</td>
                     <td className="px-4 py-3">{v.vagas_ocupadas ?? v.ocupadas}</td>

@@ -2217,6 +2217,13 @@ def _init_db_impl() -> None:
             except Exception:
                 pass
 
+        if "vagas_diretas_por_tipo_json" not in cols_vagas and cols_vagas:
+            try:
+                with conn.begin_nested():
+                    conn.execute(text("ALTER TABLE lab_vagas ADD COLUMN vagas_diretas_por_tipo_json VARCHAR DEFAULT '{}' NOT NULL"))
+            except Exception:
+                pass
+
         if "data_pedido" not in cols_fila_psf and cols_fila_psf:
             try:
                 with conn.begin_nested():

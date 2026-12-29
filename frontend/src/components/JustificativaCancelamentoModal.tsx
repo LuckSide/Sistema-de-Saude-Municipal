@@ -24,7 +24,11 @@ export function comporJustificativaCancelamento({
   motivo,
   observacao,
 }: JustificativaCancelamentoValor): string {
-  return observacao ? `${motivo} — ${observacao}` : motivo;
+  // Os endpoints de cancelamento aceitam no máximo 500 caracteres no motivo;
+  // a observação do modal pode ter 500 sozinha, e o prefixo estouraria o
+  // limite (422) ao cancelar qualquer pedido, inclusive em lote.
+  const texto = observacao ? `${motivo} — ${observacao}` : motivo;
+  return texto.length > 500 ? texto.slice(0, 500) : texto;
 }
 
 export interface JustificativaCancelamentoModalProps {

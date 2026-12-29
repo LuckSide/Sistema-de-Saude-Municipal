@@ -280,6 +280,82 @@ def test_restricao_fila_tfd_listagem_e_bloqueio_403(session: Session):
         app.dependency_overrides.clear()
 
 
+def test_lote_status_cancelamento_misto_processa_autorizados_e_reporta_pulados(
+    session: Session,
+):
+    """Cancelar 37 pedidos de filas mistas como restrito não pode falhar tudo.
+
+    A visualização da fila é livre, então a seleção mistura tipos fora da
+    allowlist. O lote cancela os autorizados, mantém os demais intactos e
+    devolve ``nao_autorizados``; se nenhum for autorizado, segue 403 total.
+    """
+    op = User(
+        id=2,
+        username="op.mamo.lote",
+        password_hash="hash",
+        nome="Operador Mamografia",
+        telas="tfd_exames",
+        acoes='{"tfd_exames": ["editar", "criar"]}',
+        is_superuser=False,
+        ativo=True,
+        restringir_tipos_fila_tfd=True,
+    )
+    session.add(op)
+    session.add(UsuarioTipoFila(usuario_id=2, tipo_fila_id=1))
+    pedidos = []
+    for i in range(37):
+        eh_mamo = i < 29
+        pedidos.append(
+            ExameFila(
+                id=300 + i,
+                paciente_id=10,
+                exame=f"Exame {i}",
+                tipo_fila="MAMOGRAFIA" if eh_mamo else "ULTRASSONOGRAFIA",
+                fila_id=1 if eh_mamo else 2,
+                data_pedido=date.today(),
+                status="aguardando",
+                ativo=True,
+            )
+        )
+    session.add_all(pedidos)
+    session.commit()
+
+    _override_ator(session, op)
+    try:
+        client = TestClient(app)
+        ids_mamo = [p.id for p in pedidos if p.fila_id == 1]
+        ids_usg = [p.id for p in pedidos if p.fila_id == 2]
+        r = client.put(
+            "/api/tfd/exames/lote",
+            json={
+                "ids": [p.id for p in pedidos],
+                "status": "cancelado",
+                "motivo_cancelamento": "Pedido duplicado",
+            },
+        )
+        assert r.status_code == 200, r.text
+        corpo = r.json()
+        assert corpo["atualizados"] == 29
+        assert corpo["nao_autorizados"] == sorted(ids_usg)
+        assert corpo["nao_encontrados"] == []
+        session.expire_all()
+        assert all(session.get(ExameFila, i).status == "cancelado" for i in ids_mamo)
+        assert all(session.get(ExameFila, i).status == "aguardando" for i in ids_usg)
+
+        # Nenhum autorizado: mantém o bloqueio total (403).
+        r2 = client.put(
+            "/api/tfd/exames/lote",
+            json={
+                "ids": ids_usg,
+                "status": "cancelado",
+                "motivo_cancelamento": "Pedido duplicado",
+            },
+        )
+        assert r2.status_code == 403, r2.text
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_lancamento_sem_trava_geral_respeita_perfil(session: Session):
     """Não existe trava geral de lançamento: quem tem permissão pode criar.
 

@@ -1,6 +1,6 @@
 import { cn } from "./ui/primitives";
 
-export type DiaInfo = { total: number; livres: number };
+export type DiaInfo = { total: number; livres: number; detalhe?: string };
 export type FeriadoInfo = { id?: number | null; descricao: string; bloqueado?: boolean };
 
 const SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -90,7 +90,7 @@ export default function GradeDias({
                           : "Dia passado")
                     : semVaga
                       ? "Sem vagas cadastradas"
-                      : `Total ${total} · ${ocup} ocupadas · ${livres} livres`
+                      : `Total ${total} · ${ocup} ocupadas · ${livres} livres${g?.detalhe ? ` — Diretas: ${g.detalhe}` : ""}`
               }
               className={cn(
                 "min-h-[64px] rounded-xl border bg-white p-1.5 text-left font-body transition active:scale-[.98]",

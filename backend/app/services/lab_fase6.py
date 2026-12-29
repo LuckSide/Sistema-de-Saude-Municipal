@@ -164,6 +164,104 @@ def validar_data_sem_feriado_bloqueante(
     )
 
 
+# ---------------------------------------------------------------------------
+# Cotas diretas por tipo de marcação (mesmo dia/laboratório)
+#
+# A linha de VagaLab guarda todas as cotas diretas do dia em JSON:
+#   {"<tipo_id>": {"totais": N, "ocupadas": M}, "": {"totais":..,"ocupadas":..}}
+# A chave "" é a cota legada sem tipo específico. Cada tipo de marcação
+# direta consome somente a própria cota — nunca a de outro tipo. Os campos
+# agregados (vagas_diretas_totais/ocupadas, vagas_totais/ocupadas) são a
+# soma das entradas para compatibilidade com telas/relatórios existentes.
+# Sem JSON (cadastros anteriores), a cota é derivada dos agregados legados.
+# ---------------------------------------------------------------------------
+def cotas_diretas_por_tipo(vaga: VagaLab) -> dict[str, dict[str, int]]:
+    bruto = (getattr(vaga, "vagas_diretas_por_tipo_json", "") or "").strip()
+    cotas: dict[str, dict[str, int]] = {}
+    if bruto and bruto != "{}":
+        try:
+            dados = json.loads(bruto)
+        except (ValueError, TypeError):
+            dados = {}
+        if isinstance(dados, dict):
+            for chave, valor in dados.items():
+                if not isinstance(valor, dict):
+                    continue
+                totais = max(0, int(valor.get("totais") or 0))
+                ocupadas = max(0, min(int(valor.get("ocupadas") or 0), totais))
+                cotas[str(chave)] = {"totais": totais, "ocupadas": ocupadas}
+            if cotas:
+                return cotas
+    # Legado: deriva a partir dos agregados e do tipo único da linha.
+    totais = int(vaga.vagas_diretas_totais or 0)
+    ocupadas = int(vaga.vagas_diretas_ocupadas or 0)
+    if totais > 0 or ocupadas > 0 or vaga.tipo_marcacao_direta_id:
+        chave = str(vaga.tipo_marcacao_direta_id or "")
+        cotas[chave] = {
+            "totais": max(totais, ocupadas),
+            "ocupadas": ocupadas,
+        }
+    return cotas
+
+
+def aplicar_cotas_diretas(vaga: VagaLab, cotas: dict[str, dict[str, int]]) -> None:
+    """Grava as cotas por tipo e recalcula os agregados da linha do dia."""
+    limpas: dict[str, dict[str, int]] = {}
+    for chave, valor in cotas.items():
+        totais = max(0, int(valor.get("totais") or 0))
+        ocupadas = max(0, min(int(valor.get("ocupadas") or 0), totais)) if totais else 0
+        if totais <= 0 and ocupadas <= 0:
+            continue
+        limpas[str(chave)] = {"totais": totais, "ocupadas": ocupadas}
+    vaga.vagas_diretas_por_tipo_json = json.dumps(limpas)
+    vaga.vagas_diretas_totais = sum(c["totais"] for c in limpas.values())
+    vaga.vagas_diretas_ocupadas = sum(c["ocupadas"] for c in limpas.values())
+    # A linha passa a ter separação direta x fila: total é a soma das cotas.
+    vaga.vagas_totais = vaga.vagas_diretas_totais + int(vaga.vagas_fila_totais or 0)
+    vaga.vagas_ocupadas = vaga.vagas_diretas_ocupadas + int(
+        vaga.vagas_fila_ocupadas or 0
+    )
+
+
+def chave_cota_direta(
+    vaga: VagaLab, tipo_marcacao_id: int | None
+) -> str | None:
+    """Chave da cota que um lançamento direto pode consumir (None = nenhuma).
+
+    - Lançamento com tipo: usa a cota do próprio tipo; recai na cota legada
+      sem tipo apenas quando o dia ainda não tem nenhuma cota tipada.
+    - Lançamento sem tipo: usa somente a cota legada sem tipo.
+    """
+    cotas = cotas_diretas_por_tipo(vaga)
+    if tipo_marcacao_id:
+        chave = str(int(tipo_marcacao_id))
+        if chave in cotas:
+            return chave
+        if "" in cotas and not any(k for k in cotas):
+            return ""
+        return None
+    return "" if "" in cotas else None
+
+
+def livres_cota_direta(vaga: VagaLab, tipo_marcacao_id: int | None) -> int:
+    chave = chave_cota_direta(vaga, tipo_marcacao_id)
+    if chave is None:
+        return 0
+    cota = cotas_diretas_por_tipo(vaga)[chave]
+    return max(0, cota["totais"] - cota["ocupadas"])
+
+
+def nomes_tipos_cotas(db: Session, vaga: VagaLab) -> list[str]:
+    nomes: list[str] = []
+    for chave in cotas_diretas_por_tipo(vaga):
+        if not chave:
+            nomes.append("sem tipo específico")
+            continue
+        tipo = db.get(LabTipoMarcacaoDireta, int(chave))
+        nomes.append(getattr(tipo, "nome", None) or f"#{chave}")
+    return nomes
+
+
 def vaga_encerrada(vaga: VagaLab | None, hoje: date | None = None) -> bool:
     """True quando a vaga pertence a um dia passado e não aceita mais marcações.
 
@@ -176,25 +274,48 @@ def vaga_encerrada(vaga: VagaLab | None, hoje: date | None = None) -> bool:
     return vaga.data < (hoje or hoje_local())
 
 
-def _livres_por_tipo(vaga: VagaLab, origem: str) -> int:
-    """Livres na cota solicitada ('direta' ou 'fila')."""
+def _livres_por_tipo(
+    vaga: VagaLab,
+    origem: str,
+    tipo_marcacao_id: int | None = None,
+    cotas: dict[str, dict[str, int]] | None = None,
+) -> int:
+    """Livres na cota solicitada ('direta' ou 'fila').
+
+    Na direta, a reserva é por tipo de marcação: o lançamento só enxerga a
+    própria cota (ou a legada sem tipo, quando ainda não há cotas tipadas).
+    """
     if vaga_encerrada(vaga):
         return 0
+    if origem == "direta" and cotas is not None:
+        chave = chave_cota_direta(vaga, tipo_marcacao_id)
+        if chave is None:
+            return 0
+        cota = cotas[chave]
+        return max(0, cota["totais"] - cota["ocupadas"])
     tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
     if not tem_separacao:
         return max(0, int(vaga.vagas_totais or 0) - int(vaga.vagas_ocupadas or 0))
     if origem == "direta":
-        return max(
-            0,
-            int(vaga.vagas_diretas_totais or 0) - int(vaga.vagas_diretas_ocupadas or 0),
-        )
+        # Sem cotas por tipo deriváveis, mantém o agregado como fallback.
+        if not cotas_diretas_por_tipo(vaga):
+            return max(
+                0,
+                int(vaga.vagas_diretas_totais or 0)
+                - int(vaga.vagas_diretas_ocupadas or 0),
+            )
+        return livres_cota_direta(vaga, tipo_marcacao_id)
     return max(
         0, int(vaga.vagas_fila_totais or 0) - int(vaga.vagas_fila_ocupadas or 0)
     )
 
 
 def vaga_livre(
-    db: Session, laboratorio_id: int, data: date, origem: str = "fila"
+    db: Session,
+    laboratorio_id: int,
+    data: date,
+    origem: str = "fila",
+    tipo_marcacao_id: int | None = None,
 ) -> VagaLab:
     if data < hoje_local():
         raise HTTPException(
@@ -215,7 +336,20 @@ def vaga_livre(
             "Dia passado: as vagas de laboratório foram encerradas. "
             "Escolha hoje ou uma data futura.",
         )
-    if _livres_por_tipo(vaga, origem) <= 0:
+    if _livres_por_tipo(vaga, origem, tipo_marcacao_id) <= 0:
+        if origem == "direta" and cotas_diretas_por_tipo(vaga):
+            tipo_nome = ""
+            if tipo_marcacao_id:
+                tipo_obj = db.get(LabTipoMarcacaoDireta, int(tipo_marcacao_id))
+                tipo_nome = getattr(tipo_obj, "nome", None) or f"#{tipo_marcacao_id}"
+            abertas = ", ".join(nomes_tipos_cotas(db, vaga)) or "nenhum tipo"
+            alvo = f" para o tipo '{tipo_nome}'" if tipo_nome else ""
+            raise HTTPException(
+                400,
+                f"Sem vaga livre de agendamento direto{alvo} p/ laboratório+data. "
+                f"Vagas diretas abertas hoje: {abertas}. Abra vagas para este tipo "
+                "em Vagas e agenda > Liberar mês ou na edição do dia.",
+            )
         rotulo = "agendamento direto" if origem == "direta" else "fila de rotina"
         raise HTTPException(400, f"Sem vaga livre de {rotulo} p/ laboratório+data")
     return vaga
@@ -347,12 +481,17 @@ def garantir_vaga_fila(
     return vaga
 
 
-def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
+def ocupar_vaga(
+    db: Session,
+    vaga_id: int,
+    origem: str = "fila",
+    tipo_marcacao_id: int | None = None,
+) -> VagaLab:
     """Abate 1 vaga com proteção contra concorrência.
 
-    A cota é separada por origem (agendamento direto x fila de rotina) e o
-    agregado `vagas_ocupadas` é mantido em sincronia. UPDATE atômico só
-    sucede se ainda houver livre na cota correta; rowcount 0 = esgotou.
+    A cota é separada por origem (agendamento direto x fila de rotina) e, na
+    direta, também por tipo de marcação: abate somente a cota do tipo do
+    lançamento. O agregado `vagas_ocupadas` é mantido em sincronia.
     """
     from sqlalchemy import text
 
@@ -365,6 +504,30 @@ def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
             "Dia passado: as vagas de laboratório foram encerradas. "
             "Escolha hoje ou uma data futura.",
         )
+    cotas = cotas_diretas_por_tipo(vaga)
+    if origem == "direta" and cotas:
+        # Lock pessimista serializa lançamentos concorrentes do mesmo dia.
+        vaga = db.exec(
+            select(VagaLab).where(VagaLab.id == vaga_id).with_for_update()
+        ).first()
+        if not vaga:
+            raise HTTPException(400, "Vaga removida durante agendamento")
+        cotas = cotas_diretas_por_tipo(vaga)
+        chave = chave_cota_direta(vaga, tipo_marcacao_id)
+        if chave is None or cotas[chave]["ocupadas"] >= cotas[chave]["totais"]:
+            abertas = ", ".join(nomes_tipos_cotas(db, vaga)) or "nenhum tipo"
+            raise HTTPException(
+                400,
+                "Sem vaga livre de agendamento direto para este tipo de marcação "
+                f"p/ laboratório+data. Vagas diretas abertas hoje: {abertas}.",
+            )
+        cotas[chave]["ocupadas"] += 1
+        aplicar_cotas_diretas(vaga, cotas)
+        db.add(vaga)
+        db.flush()
+        db.refresh(vaga)
+        return vaga
+
     tem_separacao = (vaga.vagas_diretas_totais or 0) + (vaga.vagas_fila_totais or 0) > 0
     if not tem_separacao:
         # Cota legada sem separação: continua compartilhada (compatibilidade),
@@ -402,6 +565,54 @@ def ocupar_vaga(db: Session, vaga_id: int, origem: str = "fila") -> VagaLab:
         rotulo = "agendamento direto" if origem == "direta" else "fila de rotina"
         raise HTTPException(400, f"Sem vaga livre de {rotulo} p/ laboratório+data")
     db.refresh(vaga)
+    return vaga
+
+
+def liberar_vaga(
+    db: Session,
+    laboratorio_id: int,
+    data: date,
+    origem: str = "fila",
+    tipo_marcacao_id: int | None = None,
+) -> VagaLab | None:
+    """Devolve 1 vaga à cota da origem (e do tipo, na direta), sem negativar.
+
+    Usada por cancelamento, transferência e reativação/desativação. Quando
+    o dia tem cotas diretas por tipo, baixa somente a ocupada do tipo do
+    pedido; sem a vaga do dia, não faz nada.
+    """
+    vaga = db.exec(
+        select(VagaLab)
+        .where(VagaLab.laboratorio_id == laboratorio_id, VagaLab.data == data)
+        .with_for_update()
+    ).first()
+    if not vaga:
+        return None
+    if origem == "direta":
+        cotas = cotas_diretas_por_tipo(vaga)
+        if cotas:
+            chave = chave_cota_direta(vaga, tipo_marcacao_id)
+            if chave is not None:
+                if cotas[chave]["ocupadas"] > 0:
+                    cotas[chave]["ocupadas"] -= 1
+                aplicar_cotas_diretas(vaga, cotas)
+                db.add(vaga)
+                db.flush()
+                return vaga
+            # Tipo sem cota registrada (ex.: pedido antigo): baixa do agregado.
+        if (vaga.vagas_diretas_ocupadas or 0) > 0:
+            vaga.vagas_diretas_ocupadas -= 1
+        if (vaga.vagas_ocupadas or 0) > 0:
+            vaga.vagas_ocupadas -= 1
+        db.add(vaga)
+        db.flush()
+        return vaga
+    if (vaga.vagas_fila_ocupadas or 0) > 0:
+        vaga.vagas_fila_ocupadas -= 1
+    if (vaga.vagas_ocupadas or 0) > 0:
+        vaga.vagas_ocupadas -= 1
+    db.add(vaga)
+    db.flush()
     return vaga
 
 
@@ -538,24 +749,20 @@ def criar_solicitacao_mestre(
             tipo_fila_id=getattr(fila, "fila_id", None),
         )
     else:
-        vaga = vaga_livre(db, laboratorio_id, data_agendada, origem=origem_vaga)
+        # Direta: a vaga é conferida na cota do próprio tipo de marcação —
+        # um tipo nunca consome a cota liberada para outro tipo no mesmo dia.
+        vaga = vaga_livre(
+            db,
+            laboratorio_id,
+            data_agendada,
+            origem=origem_vaga,
+            tipo_marcacao_id=tipo_marcacao_direta_id,
+        )
 
     # Verba de marcação direta: bloqueia antes de criar qualquer registro.
     # Fila/lote não consome verba direta, mas também valida a lista de exames
     # autorizada para a fila de origem.
     tipo_marcacao_id = None if origem_fila_id else tipo_marcacao_direta_id
-    # A cota do dia pode ter sido liberada para um tipo específico de marcação
-    # direta. Nesse caso, só o mesmo tipo pode consumi-la.
-    if tipo_marcacao_id and getattr(vaga, "tipo_marcacao_direta_id", None):
-        if int(vaga.tipo_marcacao_direta_id) != int(tipo_marcacao_id):
-            tipo_vaga = db.get(LabTipoMarcacaoDireta, int(vaga.tipo_marcacao_direta_id))
-            nome_vaga = getattr(tipo_vaga, "nome", None) or f"#{vaga.tipo_marcacao_direta_id}"
-            raise HTTPException(
-                400,
-                "As vagas deste dia/laboratório foram liberadas para o tipo de "
-                f"marcação direta '{nome_vaga}'. Selecione esse tipo ou abra vagas "
-                "para o tipo desejado em Vagas e agenda > Liberar mês inteiro.",
-            )
     from app.services.marcacao_direta_service import (
         validar_exames_autorizados_tipo_lancamento,
     )
@@ -678,7 +885,9 @@ def criar_solicitacao_mestre(
             )
         db.flush()
         if vaga is not None:
-            ocupar_vaga(db, vaga.id, origem=origem_vaga)
+            ocupar_vaga(
+                db, vaga.id, origem=origem_vaga, tipo_marcacao_id=tipo_marcacao_id
+            )
         elif fila is not None:
             # Cota própria da fila no dia: abate e valida o limite no mesmo
             # UPDATE atômico, mantendo o comportamento transacional.

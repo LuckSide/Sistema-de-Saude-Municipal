@@ -5329,17 +5329,35 @@ def atualizar_exames_lote(
     trocando_fila = bool(novo_tipo) or novo_fila_id is not None
     # Corrigir fila errada exige acesso à fila de DESTINO (não à de origem):
     # o operador pode tirar o pedido de uma fila que não gerencia.
+    # Pedidos sem permissão na origem são PULADOS (não abortam o lote inteiro):
+    # selecionar 37 pedidos de filas mistas cancelava 0 com um único 403,
+    # embora a maioria pudesse ser processada. Se NENHUM for autorizado,
+    # mantém o 403 total como antes.
+    autorizados_ids: set[int] = set()
+    nao_autorizados: list[int] = []
     for obj_chk in objs.values():
-        validar_acesso_tipo_fila_tfd(
-            db,
-            ator,
-            fila_id=novo_fila_id if trocando_fila else obj_chk.fila_id,
-            tipo_fila_nome=novo_tipo or obj_chk.tipo_fila,
+        try:
+            validar_acesso_tipo_fila_tfd(
+                db,
+                ator,
+                fila_id=novo_fila_id if trocando_fila else obj_chk.fila_id,
+                tipo_fila_nome=novo_tipo or obj_chk.tipo_fila,
+            )
+        except HTTPException:
+            nao_autorizados.append(int(obj_chk.id))
+        else:
+            autorizados_ids.add(int(obj_chk.id))
+    if objs and not autorizados_ids:
+        raise HTTPException(
+            403,
+            "Usuário sem permissão para lançar ou liberar este tipo de fila de procedimentos.",
         )
     if novo_tipo:
         validar_acesso_tipo_fila_tfd(
             db, ator, fila_id=novo_fila_id, tipo_fila_nome=novo_tipo
         )
+    faltando = [i for i in ids if i not in objs]
+    objs = {i: o for i, o in objs.items() if i in autorizados_ids}
     if mudando_procedimento:
         # O procedimento novo precisa ser autorizado na fila de destino
         # (mesma regra do lançamento individual).
@@ -5361,7 +5379,6 @@ def atualizar_exames_lote(
                     else _obj_alvo.fila_id
                 ),
             )
-    faltando = [i for i in ids if i not in objs]
     agendando = data.data_agendada is not None
     # Trava de complementares obrigatórios também no agendamento em lote
     # (tudo-ou-nada: nenhum pedido com pendência é agendado).
@@ -5555,7 +5572,11 @@ def atualizar_exames_lote(
                 )
         except Exception:
             pass
-    return ExameLoteOut(atualizados=n, nao_encontrados=faltando)
+    return ExameLoteOut(
+        atualizados=n,
+        nao_encontrados=faltando,
+        nao_autorizados=sorted(nao_autorizados),
+    )
 
 
 # ---------- Pedidos Inelegíveis da Fila (Óbito / Mudança de Município / Inativo) ----------

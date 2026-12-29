@@ -123,6 +123,16 @@ class VagaIn(BaseModel):
     tipo_marcacao_direta_id: int | None = None
 
 
+class VagaDiretaTipoOut(BaseModel):
+    """Cota de marcação direta de um tipo específico no dia."""
+
+    tipo_marcacao_direta_id: int | None = None
+    tipo_marcacao_nome: str = ""
+    vagas_totais: int = 0
+    vagas_ocupadas: int = 0
+    vagas_livres: int = 0
+
+
 class VagaOut(VagaIn):
     id: int
     vagas_ocupadas: int
@@ -131,6 +141,8 @@ class VagaOut(VagaIn):
     vagas_fila_ocupadas: int = 0
     laboratorio_nome: str = ""
     tipo_marcacao_nome: str = ""
+    # Detalhamento por tipo de marcação direta (cada tipo, sua própria cota).
+    vagas_diretas_por_tipo: list[VagaDiretaTipoOut] = Field(default_factory=list)
     # Dia passado: cota encerrada, sem vagas livres para novas marcações.
     encerrada: bool = False
 

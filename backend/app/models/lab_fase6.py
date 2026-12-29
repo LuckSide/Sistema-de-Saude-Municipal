@@ -59,6 +59,11 @@ class VagaLab(SQLModel, table=True):
     tipo_marcacao_direta_id: int | None = Field(
         default=None, foreign_key="lab_tipos_marcacao_direta.id", index=True
     )
+    # Cotas diretas por tipo de marcação no mesmo dia: JSON
+    # {"<tipo_id>": {"totais": N, "ocupadas": M}, "": {...legado...}}.
+    # Cada tipo consome somente a própria cota; os campos agregados
+    # vagas_diretas_totais/ocupadas são a soma das entradas (compatibilidade).
+    vagas_diretas_por_tipo_json: str = Field(default="{}")
 
 
 class LabVagaFila(SQLModel, table=True):

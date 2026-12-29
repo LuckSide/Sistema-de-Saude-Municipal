@@ -748,13 +748,16 @@ def validar_lancamento_direto(
     excluir_solicitacao_id: int | None = None,
     usuario_admin: bool = False,
 ) -> dict[str, Any]:
-    """Trava o tipo, valida restrição/laboratório e confere o teto do prestador.
+    """Trava o tipo, valida restrição/laboratório e confere os tetos mensais.
 
-    O orçamento é controlado **por laboratório**: não existe um limitador geral
-    do tipo. Levanta ``HTTPException`` 409 com orientação à Secretaria quando o
-    teto do laboratório escolhido seria ultrapassado. O alerta é persistido e
-    comitado antes da exceção para que o administrador receba o ticket mesmo
-    com o lançamento bloqueado.
+    O bloqueio é **preventivo** e vale para os dois tetos configurados: o
+    limite mensal do tipo (ajuste da competência ou limite padrão) e o limite
+    específico do laboratório escolhido. Se o valor do lançamento somado ao
+    já consumido ultrapassar qualquer um dos tetos, o lançamento é recusado
+    (409) antes de gravar qualquer registro — nunca se autoriza um exame que
+    o saldo mensal não consegue pagar. O alerta é persistido e comitado antes
+    da exceção para que o administrador receba o ticket mesmo com o
+    lançamento bloqueado.
     """
     tipo = obter_tipo(db, tipo_marcacao_id, para_atualizar=True)
     obter_laboratorio(db, laboratorio_id)
@@ -776,17 +779,25 @@ def validar_lancamento_direto(
         excluir_solicitacao_id=excluir_solicitacao_id,
     )
     limite_lab = limite_laboratorio_efetivo(db, tipo, laboratorio_id, competencia)
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
 
+    teto_estourado: tuple[str, Decimal, Decimal] | None = None
     if limite_lab is not None and consumido_lab + valor > limite_lab:
+        teto_estourado = ("laboratorio", limite_lab, consumido_lab)
+    elif limite_tipo is not None and consumido_tipo + valor > limite_tipo:
+        teto_estourado = ("tipo", limite_tipo, consumido_tipo)
+
+    if teto_estourado is not None:
+        escopo, limite, consumido = teto_estourado
         registrar_alerta_limite(
             db,
             tipo=tipo,
-            laboratorio_id=laboratorio_id,
+            laboratorio_id=laboratorio_id if escopo == "laboratorio" else None,
             competencia=competencia,
-            escopo="laboratorio",
-            limite=limite_lab,
-            consumido=consumido_lab,
-            excedente=(consumido_lab + valor - limite_lab),
+            escopo=escopo,
+            limite=limite,
+            consumido=consumido,
+            excedente=(consumido + valor - limite),
             tentativa_bloqueada=True,
         )
         db.commit()
@@ -795,9 +806,9 @@ def validar_lancamento_direto(
             _mensagem_bloqueio(
                 tipo,
                 competencia,
-                "laboratorio",
-                limite_lab,
-                consumido_lab,
+                escopo,
+                limite,
+                consumido,
                 valor,
                 mostrar_valores=usuario_admin,
             ),
@@ -806,14 +817,18 @@ def validar_lancamento_direto(
     return {
         "tipo": tipo,
         "competencia": competencia,
-        "limite_tipo": None,
+        "limite_tipo": limite_tipo,
         "limite_laboratorio": limite_lab,
         "consumido_tipo": consumido_tipo,
         "consumido_laboratorio": consumido_lab,
         "valor_novo": valor,
-        "saldo_tipo": None,
+        "saldo_tipo": (
+            max(ZERO, limite_tipo - consumido_tipo)
+            if limite_tipo is not None
+            else None
+        ),
         "saldo_laboratorio": (
-            limite_lab - consumido_lab if limite_lab is not None else None
+            max(ZERO, limite_lab - consumido_lab) if limite_lab is not None else None
         ),
     }
 
@@ -825,7 +840,11 @@ def alertar_se_limite_atingido(
     laboratorio_id: int,
     competencia: str,
 ) -> None:
-    """Após o commit do lançamento, cria o ticket se o teto do laboratório foi alcançado."""
+    """Após o commit do lançamento, cria o ticket se algum teto foi alcançado.
+
+    Cobre o teto do laboratório e o teto mensal do tipo (consumo total do
+    tipo na competência), um ticket idempotente por escopo.
+    """
     tipo = db.get(LabTipoMarcacaoDireta, tipo_marcacao_id)
     if not tipo:
         return
@@ -844,6 +863,20 @@ def alertar_se_limite_atingido(
             consumido=consumido_lab,
         ):
             db.commit()
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
+    if limite_tipo is not None and limite_tipo > ZERO:
+        consumido_tipo = consumo_tipo(db, tipo_marcacao_id, competencia)
+        if consumido_tipo >= limite_tipo:
+            if registrar_alerta_limite(
+                db,
+                tipo=tipo,
+                laboratorio_id=None,
+                competencia=competencia,
+                escopo="tipo",
+                limite=limite_tipo,
+                consumido=consumido_tipo,
+            ):
+                db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -892,7 +925,9 @@ def _serializar_tipo(
                 db, int(tipo.id), competencia, laboratorio_id=int(lab.id)
             )
             saldo_lab = (
-                (limite_lab - consumido_lab) if limite_lab is not None else None
+                max(ZERO, limite_lab - consumido_lab)
+                if limite_lab is not None
+                else None
             )
             labs_status.append(
                 {
@@ -912,8 +947,6 @@ def _serializar_tipo(
 
     permitidos = [s for s in labs_status if s["permitido"]]
     com_limite = [s for s in permitidos if s["limite_efetivo"] is not None]
-    # O teto do tipo agora é apenas a soma informativa dos limites por
-    # laboratório. Não existe limitador geral: cada prestador tem o seu.
     limite_somado = (
         sum((dec(s["limite_efetivo"]) for s in com_limite), ZERO)
         if com_limite
@@ -927,11 +960,25 @@ def _serializar_tipo(
         if com_limite
         else None
     )
-    # Só fica "sem saldo" quando todo laboratório permitido tem limite e já o
-    # esgotou; se algum permitido estiver ilimitado, ainda há como lançar.
-    bloqueado = bool(permitidos) and all(
-        s["limite_efetivo"] is not None and s["bloqueado"] for s in permitidos
+    # Teto mensal do tipo (ajuste da competência ou limite padrão): quando
+    # configurado, é o limitador geral — o bloqueio é preventivo, antes de
+    # autorizar qualquer valor que o saldo do tipo não consiga pagar.
+    limite_tipo = limite_tipo_efetivo(db, tipo, competencia)
+    bloqueado_pelo_tipo = bool(
+        limite_tipo is not None and consumido >= limite_tipo
     )
+    if limite_tipo is not None:
+        limite_efetivo_tipo = limite_tipo
+        saldo_tipo = max(ZERO, limite_tipo - consumido)
+    else:
+        limite_efetivo_tipo = limite_somado
+        saldo_tipo = saldo_somado
+    # Só fica "sem saldo" quando o teto do tipo esgotou ou quando todo
+    # laboratório permitido tem limite e já o esgotou; se algum permitido
+    # estiver ilimitado (e sem teto do tipo), ainda há como lançar.
+    bloqueado = bloqueado_pelo_tipo or (bool(permitidos) and all(
+        s["limite_efetivo"] is not None and s["bloqueado"] for s in permitidos
+    ))
     limites = limites_competencia(db, int(tipo.id), competencia)
 
     # Usuário comum (não admin): quando o limite de um laboratório/tipo foi
@@ -939,9 +986,9 @@ def _serializar_tipo(
     # resposta — resta apenas o sinalizador ``bloqueado`` para a tela mostrar
     # o aviso genérico. Laboratórios não bloqueados mantêm seus valores.
     limite_padrao_out: Any = tipo.limite_padrao_mensal
-    limite_efetivo_out: Any = limite_somado
+    limite_efetivo_out: Any = limite_efetivo_tipo
     valor_consumido_out: Any = consumido
-    saldo_out: Any = saldo_somado
+    saldo_out: Any = saldo_tipo
     if ocultar_valores_bloqueados:
         labs_bloqueados = {
             int(s["laboratorio_id"])
@@ -954,7 +1001,7 @@ def _serializar_tipo(
                 s["limite_efetivo"] = None
                 s["valor_consumido"] = None
                 s["saldo_disponivel"] = None
-        if labs_bloqueados:
+        if labs_bloqueados or bloqueado_pelo_tipo:
             # Os agregados incorporariam o limite/consumo do laboratório
             # bloqueado; com qualquer bloqueio, o tipo não expõe valores.
             limite_efetivo_out = None

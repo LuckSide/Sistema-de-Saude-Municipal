@@ -27,6 +27,8 @@ import {
   labSigtap,
   tfdPacientes,
   vagasGrade,
+  vagasDiretasLivresParaTipo,
+  resumoVagasPorTipo,
   pagData,
   solicitarListar,
   mapMestre,
@@ -399,7 +401,11 @@ export default function LabMarcacao() {
 
   const mapa = useMemo(() => {
     const m = new Map<string, VagaDia>();
-    for (const g of grade) m.set(String(g.data).slice(0, 10), g);
+    for (const g of grade)
+      m.set(String(g.data).slice(0, 10), {
+        ...g,
+        detalhe: resumoVagasPorTipo(g.vagas_diretas_por_tipo),
+      });
     return m;
   }, [grade]);
 
@@ -669,7 +675,17 @@ export default function LabMarcacao() {
       setErro("O laboratório selecionado não está autorizado para este tipo de marcação direta.");
       return;
     }
-    if (sel && sel.total > 0 && sel.livres <= 0) {
+    // A cota é por tipo: só a vaga direta do tipo escolhido conta aqui.
+    const livresDoTipo = vagasDiretasLivresParaTipo(sel, tipoMarcacaoId || null);
+    if (livresDoTipo !== null && livresDoTipo <= 0) {
+      setErro(
+        tipoSelecionado
+          ? `Sem vaga livre para o tipo "${tipoSelecionado.nome}" neste dia. Abra vagas deste tipo (Vagas e agenda) ou escolha outro dia.`
+          : "Dia sem vaga livre no laboratório. Escolha outro dia no calendário.",
+      );
+      return;
+    }
+    if (livresDoTipo === null && sel && sel.total > 0 && sel.livres <= 0) {
       setErro("Dia sem vaga livre no laboratório. Escolha outro dia no calendário.");
       return;
     }
@@ -1499,16 +1515,40 @@ export default function LabMarcacao() {
                     ) : !diaSel ? (
                       <p>Clique em uma data de hoje em diante para selecionar o dia da coleta. Datas passadas ficam encerradas.</p>
                     ) : (
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <p className="font-bold text-sus-950">
-                            Data selecionada: {diaSel.split("-").reverse().join("/")}
-                          </p>
-                          <p className="text-[11px] text-ink/65">{labNome}</p>
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <p className="font-bold text-sus-950">
+                              Data selecionada: {diaSel.split("-").reverse().join("/")}
+                            </p>
+                            <p className="text-[11px] text-ink/65">{labNome}</p>
+                          </div>
+                          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold shadow-sm">
+                            {sel ? `${sel.livres} de ${sel.total} vagas livres` : "Sem dados de vagas"}
+                          </span>
                         </div>
-                        <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold shadow-sm">
-                          {sel ? `${sel.livres} de ${sel.total} vagas livres` : "Sem dados de vagas"}
-                        </span>
+                        {sel?.vagas_diretas_por_tipo && sel.vagas_diretas_por_tipo.length > 0 && (
+                          <div className="mt-2 space-y-1 border-t border-sus-900/10 pt-2">
+                            {sel.vagas_diretas_por_tipo.map((c) => {
+                              const ehSelecionado =
+                                !!tipoMarcacaoId &&
+                                c.tipo_marcacao_direta_id === Number(tipoMarcacaoId);
+                              return (
+                                <p
+                                  key={c.tipo_marcacao_direta_id ?? "sem-tipo"}
+                                  className={ehSelecionado ? "font-bold text-sus-950" : "text-ink/70"}
+                                >
+                                  {c.tipo_marcacao_nome ||
+                                    (c.tipo_marcacao_direta_id
+                                      ? `Tipo #${c.tipo_marcacao_direta_id}`
+                                      : "Sem tipo específico")}
+                                  : {c.vagas_livres} livre(s) de {c.vagas_totais} ({c.vagas_ocupadas} ocup.)
+                                  {ehSelecionado ? " · tipo selecionado" : ""}
+                                </p>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

@@ -2022,6 +2022,41 @@ def processar_linhas(
                         vaga.vagas_diretas_ocupadas = max(
                             0, int(real_count) - int(fila_count)
                         )
+                        # Cotas diretas por tipo: recalcula as ocupadas de cada
+                        # tipo a partir dos pedidos reais do dia.
+                        from app.services.lab_fase6 import (
+                            aplicar_cotas_diretas,
+                            cotas_diretas_por_tipo,
+                        )
+
+                        cotas = cotas_diretas_por_tipo(vaga)
+                        if cotas:
+                            contagens = db.exec(
+                                select(
+                                    SolicitacaoMestre.tipo_marcacao_direta_id,
+                                    sm_func.count(SolicitacaoMestre.id),
+                                )
+                                .where(
+                                    SolicitacaoMestre.laboratorio_id == lab_id_v,
+                                    SolicitacaoMestre.data_agendada == dt_v,
+                                    SolicitacaoMestre.status != "cancelado",
+                                    SolicitacaoMestre.origem_fila_id.is_(None),
+                                )
+                                .group_by(SolicitacaoMestre.tipo_marcacao_direta_id)
+                            ).all()
+                            por_tipo = {
+                                str(tid or ""): int(cnt or 0)
+                                for tid, cnt in contagens
+                            }
+                            for chave in list(cotas):
+                                ocup = por_tipo.pop(chave, 0)
+                                cotas[chave] = {
+                                    "totais": max(cotas[chave]["totais"], ocup),
+                                    "ocupadas": ocup,
+                                }
+                            for chave, ocup in por_tipo.items():
+                                cotas[chave] = {"totais": ocup, "ocupadas": ocup}
+                            aplicar_cotas_diretas(vaga, cotas)
                     db.add(vaga)
 
     n_tipos = n_esps = n_procs = 0

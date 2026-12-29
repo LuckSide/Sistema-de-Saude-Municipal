@@ -382,6 +382,128 @@ def test_dia_passado_encerra_vagas_diretas_na_grade_e_na_listagem(
     assert item["vagas_livres"] == 0
 
 
+def test_tres_tipos_tem_cotas_independentes_no_mesmo_dia(db: Session, client: TestClient):
+    """Abrir vagas para um tipo não apaga nem é consumido pelos demais tipos."""
+    tipo_a = _tipo_com_matriz(db, "TIPO A", "TIPO_A", [1])
+    tipo_b = _tipo_com_matriz(db, "TIPO B", "TIPO_B", [1])
+    tipo_c = _tipo_com_matriz(db, "TIPO C", "TIPO_C", [1])
+    dia = date(date.today().year + 2, 6, 10)
+
+    ids = []
+    for tipo, qtd in ((tipo_a, 1), (tipo_b, 2), (tipo_c, 3)):
+        r = client.post(
+            "/api/vagas",
+            json={
+                "laboratorio_id": 1,
+                "data": dia.isoformat(),
+                "vagas_totais": qtd,
+                "vagas_diretas_totais": qtd,
+                "tipo_marcacao_direta_id": tipo.id,
+            },
+        )
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    # Uma única linha de vaga no dia, com as três cotas somadas no agregado.
+    assert len(set(ids)) == 1
+    vaga = db.exec(select(VagaLab).where(VagaLab.data == dia)).one()
+    assert vaga.vagas_diretas_totais == 6
+
+    grade = client.get(
+        "/api/vagas/grade",
+        params={"month": dia.strftime("%Y-%m"), "laboratorio_id": 1},
+    )
+    assert grade.status_code == 200, grade.text
+    dia_grade = next(x for x in grade.json() if x["data"] == dia.isoformat())
+    por_tipo = {
+        p["tipo_marcacao_direta_id"]: p for p in dia_grade["vagas_diretas_por_tipo"]
+    }
+    assert por_tipo[tipo_a.id]["vagas_totais"] == 1
+    assert por_tipo[tipo_b.id]["vagas_totais"] == 2
+    assert por_tipo[tipo_c.id]["vagas_totais"] == 3
+
+    # Tipo A consome a própria cota e esgota; B e C continuam com as suas.
+    criar_solicitacao_mestre(
+        db, paciente_id=1, data_agendada=dia, laboratorio_id=1,
+        sigtap_ids=[1], tipo_marcacao_direta_id=tipo_a.id,
+    )
+    with pytest.raises(HTTPException) as exc:
+        criar_solicitacao_mestre(
+            db, paciente_id=1, data_agendada=dia, laboratorio_id=1,
+            sigtap_ids=[1], tipo_marcacao_direta_id=tipo_a.id,
+        )
+    assert exc.value.status_code == 400
+    assert "TIPO A" in str(exc.value.detail)
+    criar_solicitacao_mestre(
+        db, paciente_id=1, data_agendada=dia, laboratorio_id=1,
+        sigtap_ids=[1], tipo_marcacao_direta_id=tipo_b.id,
+    )
+    db.refresh(vaga)
+    assert vaga.vagas_diretas_ocupadas == 2
+    assert vaga.vagas_fila_totais == 0
+
+
+def test_lote_mes_segundo_tipo_soma_sem_sobrescrever_o_primeiro(
+    db: Session, client: TestClient
+):
+    tipo_a = _tipo_com_matriz(db, "LOTE A", "LOTE_A", [1])
+    tipo_b = _tipo_com_matriz(db, "LOTE B", "LOTE_B", [1])
+    ano, mes = date.today().year + 2, 7
+    for tipo, qtd in ((tipo_a, 3), (tipo_b, 2)):
+        r = client.post(
+            "/api/vagas/lote-mes/multi",
+            json={
+                "ano": ano,
+                "mes": mes,
+                "tipo_marcacao_direta_id": tipo.id,
+                "laboratorios": [{"laboratorio_id": 1, "vagas_diarias": qtd}],
+                "ignorar_fins_semana": True,
+                "bloquear_feriados": False,
+            },
+        )
+        assert r.status_code == 201, r.text
+    vagas = list(db.exec(select(VagaLab).where(VagaLab.laboratorio_id == 1)).all())
+    assert vagas
+    assert all(v.vagas_diretas_totais == 5 for v in vagas)
+    assert all(v.vagas_fila_totais == 0 for v in vagas)
+
+
+def test_fila_abre_vaga_automatica_sem_consumir_cota_direta(db: Session):
+    from app.models.lab_fase6 import FilaPsf
+
+    tipo = _tipo_com_matriz(db, "DIRETA X", "DIRETA_X", [1])
+    dia = date(date.today().year + 2, 8, 10)
+    db.add(
+        VagaLab(
+            laboratorio_id=1,
+            data=dia,
+            vagas_totais=2,
+            vagas_diretas_totais=2,
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    )
+    fila = FilaPsf(
+        paciente_id=1,
+        especialidade="Sangue",
+        unidade_psf="UBS Centro",
+        data_solicitacao=dia,
+        status="na_fila",
+        sigtap_ids_json="[1]",
+    )
+    db.add(fila)
+    db.commit()
+    db.refresh(fila)
+
+    criar_solicitacao_mestre(
+        db, paciente_id=1, data_agendada=dia, laboratorio_id=1, sigtap_ids=[1],
+        origem_fila_id=fila.id,
+    )
+    vaga = db.exec(select(VagaLab).where(VagaLab.data == dia)).one()
+    assert vaga.vagas_diretas_ocupadas == 0
+    assert vaga.vagas_diretas_totais == 2
+    assert vaga.vagas_fila_ocupadas == 1
+    assert vaga.vagas_fila_totais == 1
+
+
 def test_marcacao_direta_em_dia_passado_rejeitada_mesmo_para_superuser(
     db: Session, client: TestClient
 ):

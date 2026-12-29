@@ -29,16 +29,18 @@ TITULO = "ORDEM DE CIRCULAÇÃO DE VEÍCULOS E PRESTAÇÃO DE CONTAS DE VIAGEM"
 GRID = [457, 2135, 2125, 1971, 2135, 90, 871, 1356]
 LARGURA_TOTAL = sum(GRID)  # 11140
 
-# Alturas das linhas do modelo (twips).
+# Alturas das linhas (twips), compactadas em relação ao modelo em papel:
+# linhas mais baixas entre os campos, como no modelo base impresso, para o
+# documento caber em uma página sem faixas vazias grandes entre os blocos.
 ALTURAS = [
-    739, 378,  # cabeçalho, motorista
-    275, 271, 168, 93, 283,        # bloco 1 (5 linhas)
-    275, 221, 166, 378,            # bloco 2 (4 linhas)
-    275, 221, 166, 377,            # bloco 3 (4 linhas)
-    378, 338, 338, 338, 338, 338, 338,  # despesas cabeçalho + 6
-    257, 30, 224, 30, 365,         # táxi, outros, total
-    217, 211,  # intercorrências, título passageiros
-    317,       # cabeçalho passageiros
+    660, 300,  # cabeçalho, motorista
+    230, 220, 120, 70, 230,        # bloco 1 (5 linhas)
+    230, 190, 120, 260,            # bloco 2 (4 linhas)
+    230, 190, 120, 260,            # bloco 3 (4 linhas)
+    300, 260, 260, 260, 260, 260, 260,  # despesas cabeçalho + 6
+    210, 30, 180, 30, 290,         # táxi, outros, total
+    180, 180,  # intercorrências, título passageiros
+    250,       # cabeçalho passageiros
 ]
 
 UF_PARA_ESTADO = {
@@ -155,6 +157,12 @@ def _tc(
         jc = OxmlElement("w:jc")
         jc.set(qn("w:val"), align)
         p_pr.append(jc)
+    # Sem espaçamento extra do parágrafo: a altura da linha é a do modelo,
+    # sem faixas vazias entre os campos.
+    spacing_p = OxmlElement("w:spacing")
+    spacing_p.set(qn("w:before"), "0")
+    spacing_p.set(qn("w:after"), "0")
+    p_pr.append(spacing_p)
     p.append(p_pr)
     if text:
         r = OxmlElement("w:r")
@@ -575,6 +583,14 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
     tbl_ind.set(qn("w:w"), "83")
     tbl_ind.set(qn("w:type"), "dxa")
     tbl_pr.append(tbl_ind)
+    # Margens internas verticais zeradas: sem respiro artificial entre linhas.
+    cell_mar = OxmlElement("w:tblCellMar")
+    for nome, valor in (("top", "0"), ("bottom", "0"), ("left", "80"), ("right", "80")):
+        m_el = OxmlElement(f"w:{nome}")
+        m_el.set(qn("w:w"), valor)
+        m_el.set(qn("w:type"), "dxa")
+        cell_mar.append(m_el)
+    tbl_pr.append(cell_mar)
     bordas = OxmlElement("w:tblBorders")
     for nome in ("top", "left", "bottom", "right", "insideH", "insideV"):
         el = OxmlElement(f"w:{nome}")
@@ -938,17 +954,19 @@ def _montar_tabela(doc, *, cabecalho: dict, motorista: str, departamento: str,
         return _tr(height, cells)
 
     # O modelo reserva 5 linhas para a viagem 01, 5 para a 02 e 4 para a 03.
+    # Linhas de passageiro mais baixas (310 twips ≈ altura das demais linhas
+    # do modelo), sem as faixas vazias altas da versão anterior.
     alturas_grupo = {
-        1: [370, 392, 392, 392, 392],
-        2: [392, 392, 392, 392, 392],
-        3: [392, 392, 392, 385],
+        1: [300, 310, 310, 310, 310],
+        2: [310, 310, 310, 310, 310],
+        3: [310, 310, 310, 305],
     }
     for viagem_idx in range(1, MAX_VIAGENS + 1):
         lista = por_viagem.get(viagem_idx, [])
         base = alturas_grupo[viagem_idx]
         total_linhas = max(len(base), len(lista))
         for pos in range(total_linhas):
-            altura = base[pos] if pos < len(base) else 392
+            altura = base[pos] if pos < len(base) else 310
             numero = f"{viagem_idx:02d}" if pos == 0 else ""
             ps = lista[pos] if pos < len(lista) else None
             tbl.append(linha_passageiro(numero, ps, altura))

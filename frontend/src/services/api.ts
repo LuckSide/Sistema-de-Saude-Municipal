@@ -2159,14 +2159,19 @@ export const tfdAtualizarExamesLote = async (p: ExameLotePayload) => {
   const ids = Array.from(new Set(p.ids ?? []));
   let atualizados = 0;
   const nao_encontrados: number[] = [];
+  const nao_autorizados: number[] = [];
   for (const lote of dividirEmLotes(ids)) {
     const r = await api
-      .put<{ atualizados: number; nao_encontrados: number[] }>("/api/tfd/exames/lote", { ...p, ids: lote })
+      .put<{ atualizados: number; nao_encontrados: number[]; nao_autorizados?: number[] }>(
+        "/api/tfd/exames/lote",
+        { ...p, ids: lote },
+      )
       .then((res) => res.data);
     atualizados += r.atualizados ?? 0;
     nao_encontrados.push(...(r.nao_encontrados ?? []));
+    nao_autorizados.push(...(r.nao_autorizados ?? []));
   }
-  return { atualizados, nao_encontrados };
+  return { atualizados, nao_encontrados, nao_autorizados };
 };
 
 export type PedidoInelegivelItem = {
@@ -3274,6 +3279,14 @@ export const labAnalisarPedidosInelegiveis = () =>
 export const labDarBaixaPedidosInelegiveis = (p?: { ids?: number[]; motivo?: string }) =>
   api.post<{ baixados: number; mensagem: string }>("/api/exames/fila-psf/pedidos-inelegiveis/dar-baixa", p || {}).then((r) => r.data);
 
+export type VagaDiretaPorTipo = {
+  tipo_marcacao_direta_id: number | null;
+  tipo_marcacao_nome?: string;
+  vagas_totais: number;
+  vagas_ocupadas: number;
+  vagas_livres: number;
+};
+
 export type VagaDia = {
   data: string;
   laboratorio_id: number;
@@ -3288,6 +3301,7 @@ export type VagaDia = {
   vagas_fila_totais?: number;
   vagas_fila_ocupadas?: number;
   vagas_fila_livres?: number;
+  vagas_diretas_por_tipo?: VagaDiretaPorTipo[];
   tipo_servico?: string;
   tipo_marcacao_direta_id?: number | null;
   tipo_marcacao_nome?: string;
@@ -3296,7 +3310,44 @@ export type VagaDia = {
   feriado?: boolean;
   motivo_bloqueio?: string;
   feriado_id?: number | null;
+  /** Resumo textual por tipo p/ tooltip da grade (montado na tela). */
+  detalhe?: string;
 };
+
+/**
+ * Vagas diretas livres do tipo no dia, ou `null` quando a grade não traz o
+ * detalhamento por tipo (fallback para o agregado). Uma cota tipada nunca
+ * é consumida por outro tipo; sem cota do tipo, livres = 0 quando há cotas
+ * tipadas abertas no dia.
+ */
+export function vagasDiretasLivresParaTipo(
+  dia: { vagas_diretas_por_tipo?: VagaDiretaPorTipo[]; vagas_diretas_livres?: number } | undefined,
+  tipoMarcacaoId?: number | string | null,
+): number | null {
+  const lista = dia?.vagas_diretas_por_tipo;
+  if (!lista || lista.length === 0) return null;
+  const alvo = tipoMarcacaoId ? Number(tipoMarcacaoId) : null;
+  const entry = lista.find((p) => (p.tipo_marcacao_direta_id ?? null) === alvo);
+  if (entry) return entry.vagas_livres ?? 0;
+  if (alvo === null) return 0;
+  const temTipada = lista.some((p) => p.tipo_marcacao_direta_id !== null);
+  if (temTipada) return 0;
+  const legado = lista.find((p) => p.tipo_marcacao_direta_id === null);
+  return legado ? legado.vagas_livres ?? 0 : null;
+}
+
+/** Texto curto "TIPO A 2 livres · TIPO B 0 livres" para tooltip/resumo. */
+export function resumoVagasPorTipo(
+  lista?: VagaDiretaPorTipo[],
+): string {
+  if (!lista || lista.length === 0) return "";
+  return lista
+    .map(
+      (p) =>
+        `${p.tipo_marcacao_nome || (p.tipo_marcacao_direta_id ? `#${p.tipo_marcacao_direta_id}` : "Sem tipo")} ${p.vagas_livres} livre(s)`,
+    )
+    .join(" · ");
+}
 
 export type Vaga = {
   id: number;
@@ -3316,6 +3367,7 @@ export type Vaga = {
   vagas_diretas_ocupadas?: number;
   vagas_fila_totais?: number;
   vagas_fila_ocupadas?: number;
+  vagas_diretas_por_tipo?: VagaDiretaPorTipo[];
   encerrada?: boolean;
 };
 
@@ -3338,6 +3390,9 @@ export function mapVaga(o: any): Vaga {
     vagas_diretas_ocupadas: o.vagas_diretas_ocupadas ?? 0,
     vagas_fila_totais: o.vagas_fila_totais ?? 0,
     vagas_fila_ocupadas: o.vagas_fila_ocupadas ?? 0,
+    vagas_diretas_por_tipo: Array.isArray(o.vagas_diretas_por_tipo)
+      ? o.vagas_diretas_por_tipo
+      : undefined,
     encerrada: Boolean(o.encerrada),
   };
 }

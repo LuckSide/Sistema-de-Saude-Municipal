@@ -645,16 +645,21 @@ export default function FilaExames() {
       const r = await tfdAtualizarExamesLote(payload as { ids: number[] });
       setLoteModal(null);
       setConfirmandoLote(false);
-      setSel([]);
+      // Pulados por falta de permissão na fila ficam selecionados p/ agir depois.
+      setSel(r.nao_autorizados?.length ? r.nao_autorizados : []);
+      const avisoNaoAutorizados = r.nao_autorizados?.length
+        ? ` ${r.nao_autorizados.length} pedido(s) não foram alterados: sem permissão na fila de origem (mantidos selecionados).`
+        : "";
       await carregar();
       carregarOpcoes().catch(() => {});
       if (anteriores.length > 0) {
         const rotuloLote = loteModal === "agendar" ? "agendados" : loteModal === "status" ? "status alterado" : "modificados";
         notificarUndo({
-          titulo: `${r.atualizados} pedido(s) ${rotuloLote} em lote.`,
+          titulo: `${r.atualizados} pedido(s) ${rotuloLote} em lote.${avisoNaoAutorizados}`,
           descricao: "Desfazer restaura os valores anteriores de cada pedido.",
           onUndo: async () => {
             for (const a of anteriores) {
+              if (r.nao_autorizados?.includes(a.id)) continue;
               await tfdAtualizarExame(a.id, {
                 paciente_id: a.paciente_id, exame: a.exame,
                 especialidade: a.especialidade, tipo_fila: a.tipo_fila,
@@ -678,11 +683,12 @@ export default function FilaExames() {
           },
         });
       } else {
-        setOk(`${r.atualizados} pedido(s) atualizado(s).`);
+        setOk(`${r.atualizados} pedido(s) atualizado(s).${avisoNaoAutorizados}`);
       }
     } catch (e: unknown) {
-      const msg = (e as { response?: { data?: { detail?: string } } }).response?.data?.detail ?? "Erro ao atualizar em lote.";
-      setErro(msg);
+      // msgErro trata detail em lista (422 de validação) e erros sem resposta;
+      // ler detail cru jogava uma lista no estado e quebrava a tela.
+      setErro(msgErro(e, "Erro ao atualizar em lote."));
     } finally {
       setLoteSalvando(false);
     }

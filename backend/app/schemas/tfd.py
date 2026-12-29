@@ -564,6 +564,9 @@ class ExameLoteIn(BaseModel):
 class ExameLoteOut(BaseModel):
     atualizados: int
     nao_encontrados: list[int] = []
+    # Pedidos existentes pulados por falta de permissão do ator na fila de
+    # origem (o restante do lote é processado normalmente).
+    nao_autorizados: list[int] = []
 
 
 class ExameOut(ExameBase):

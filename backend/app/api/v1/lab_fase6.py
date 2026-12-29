@@ -127,6 +127,10 @@ from app.services.lab_fase6 import (
     remover_item_solicitacao,
     snapshot_itens_pedido,
     vaga_encerrada,
+    aplicar_cotas_diretas,
+    cotas_diretas_por_tipo,
+    liberar_vaga,
+    ocupar_vaga,
 )
 from app.services.lab_vagas_fila_service import (
     calendario_fila,
@@ -847,6 +851,7 @@ def grade_vagas(
             "tipo_servico": v.tipo_servico or "",
             "tipo_marcacao_direta_id": v.tipo_marcacao_direta_id,
             "tipo_marcacao_nome": _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id),
+            "vagas_diretas_por_tipo": _detalhe_cotas_diretas(db, v, encerrada),
             "encerrada": encerrada,
             "passado": encerrada,
             **_info_feriado_dia(feriado_dia),
@@ -874,6 +879,7 @@ def grade_vagas(
                 "tipo_servico": "",
                 "tipo_marcacao_direta_id": None,
                 "tipo_marcacao_nome": "",
+                "vagas_diretas_por_tipo": [],
                 "encerrada": encerrada,
                 "passado": encerrada,
                 **_info_feriado_dia(feriados_por_dia.get(d_str) or []),
@@ -913,6 +919,7 @@ def grade_vagas(
             "tipo_servico": "",
             "tipo_marcacao_direta_id": None,
             "tipo_marcacao_nome": "",
+            "vagas_diretas_por_tipo": [],
             "encerrada": encerrada,
             "passado": encerrada,
             **_info_feriado_dia(lista_f),
@@ -998,39 +1005,91 @@ def remover_vagas_fila_por_data(
     return resultado
 
 
+def _detalhe_cotas_diretas(db: Session, obj: VagaLab, encerrada: bool = False) -> list[dict]:
+    """Totais/ocupadas/livres de cada tipo de marcação direta aberto no dia."""
+    cotas = cotas_diretas_por_tipo(obj)
+    detalhe: list[dict] = []
+    for chave in sorted(cotas, key=lambda c: (c == "", int(c) if c else 0)):
+        cota = cotas[chave]
+        tipo_id = int(chave) if chave else None
+        detalhe.append(
+            {
+                "tipo_marcacao_direta_id": tipo_id,
+                "tipo_marcacao_nome": _nome_tipo_marcacao(db, tipo_id)
+                or ("Sem tipo específico" if tipo_id is None else f"#{tipo_id}"),
+                "vagas_totais": cota["totais"],
+                "vagas_ocupadas": cota["ocupadas"],
+                "vagas_livres": 0
+                if encerrada
+                else max(0, cota["totais"] - cota["ocupadas"]),
+            }
+        )
+    return detalhe
+
+
+def _definir_cota_direta_tipo(
+    obj: VagaLab, tipo_marcacao_id: int | None, totais: int
+) -> None:
+    """Define (sem apagar as demais) a cota direta do tipo no dia.
+
+    Os totais dos outros tipos e a cota de fila já aberta são preservados;
+    os campos agregados passam a ser a soma de todas as cotas.
+    """
+    cotas = cotas_diretas_por_tipo(obj)
+    chave = str(int(tipo_marcacao_id)) if tipo_marcacao_id else ""
+    ocupadas = cotas.get(chave, {}).get("ocupadas", 0)
+    cotas[chave] = {"totais": max(0, int(totais or 0)), "ocupadas": ocupadas}
+    aplicar_cotas_diretas(obj, cotas)
+    # Mantém o tipo único legado apenas quando há um só tipo com cota aberta.
+    tipados = [c for c in cotas if c]
+    obj.tipo_marcacao_direta_id = int(tipados[0]) if len(tipados) == 1 else (
+        obj.tipo_marcacao_direta_id if not tipados and chave == "" else None
+    )
+
+
 def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:
     """Aplica a abertura manual de vagas, exclusiva para agendamento direto.
 
-    A fila de espera não possui mais cota manual: quando o pedido da fila é
+    A fila de espera não possui cota manual: quando o pedido da fila é
     marcado, o backend cria/abre automaticamente a vaga na mesma transação.
-    Assim, ``vagas_fila_totais`` é sempre 0 na abertura manual e todo o
-    quantitativo informado é direcionado à cota direta.
+    O quantitativo informado vale somente para o tipo de marcação direta
+    escolhido — abrir vagas para um tipo não apaga as cotas dos demais tipos
+    já abertas no mesmo dia/laboratório.
     """
     if data.vagas_diretas_totais is not None or data.vagas_fila_totais is not None:
         dr = data.vagas_diretas_totais or 0
-        # Cota de fila é automática; ignora valores manuais legados.
-        fl = 0
-        obj.vagas_diretas_totais = dr
-        obj.vagas_fila_totais = fl
     else:
         # Compatibilidade com chamadas antigas: todo o total vira cota direta.
-        total = max(0, int(data.vagas_totais or 0))
-        obj.vagas_diretas_totais = total
-        obj.vagas_fila_totais = 0
-    obj.vagas_totais = (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0)
+        dr = max(0, int(data.vagas_totais or 0))
+    _definir_cota_direta_tipo(obj, data.tipo_marcacao_direta_id, dr)
 
 
-def _vaga_out_api(obj: VagaLab) -> VagaOut:
+def _vaga_out_api(obj: VagaLab, db: Session | None = None) -> VagaOut:
     encerrada = vaga_encerrada(obj)
-    livres = 0 if encerrada else (
-        max(
-            0,
-            (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0),
-        ) + max(
-            0,
-            (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
+    detalhe = _detalhe_cotas_diretas(db, obj, encerrada) if db is not None else []
+    if detalhe:
+        diretas_livres = sum(d["vagas_livres"] for d in detalhe)
+    else:
+        diretas_livres = (
+            max(
+                0,
+                (obj.vagas_diretas_totais or 0) - (obj.vagas_diretas_ocupadas or 0),
+            )
+            if (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) > 0
+            else max(0, (obj.vagas_totais or 0) - (obj.vagas_ocupadas or 0))
         )
+    livres = 0 if encerrada else diretas_livres + max(
+        0,
+        (obj.vagas_fila_totais or 0) - (obj.vagas_fila_ocupadas or 0),
     )
+    tipo_nome = ""
+    if detalhe:
+        nomes = [
+            d["tipo_marcacao_nome"]
+            for d in detalhe
+            if d["tipo_marcacao_direta_id"] is not None and d["tipo_marcacao_nome"]
+        ]
+        tipo_nome = nomes[0] if len(nomes) == 1 else ", ".join(nomes)
     return VagaOut(
         id=obj.id,
         laboratorio_id=obj.laboratorio_id,
@@ -1046,7 +1105,17 @@ def _vaga_out_api(obj: VagaLab) -> VagaOut:
         vagas_livres=livres,
         encerrada=encerrada,
         laboratorio_nome="",
-        tipo_marcacao_nome="",
+        tipo_marcacao_nome=tipo_nome,
+        vagas_diretas_por_tipo=[
+            {
+                "tipo_marcacao_direta_id": d["tipo_marcacao_direta_id"],
+                "tipo_marcacao_nome": d["tipo_marcacao_nome"],
+                "vagas_totais": d["vagas_totais"],
+                "vagas_ocupadas": d["vagas_ocupadas"],
+                "vagas_livres": d["vagas_livres"],
+            }
+            for d in detalhe
+        ],
     )
 
 
@@ -1151,10 +1220,22 @@ def _reduzir_vagas_livres_por_bloqueio(
             db.delete(v)
             continue
         preservadas += 1
-        v.vagas_diretas_totais = dr_ocup
-        v.vagas_fila_totais = fl_ocup
-        v.vagas_totais = dr_ocup + fl_ocup
-        v.vagas_ocupadas = dr_ocup + fl_ocup
+        cotas = cotas_diretas_por_tipo(v)
+        if cotas:
+            # Remove as vagas livres de cada tipo, mantendo as ocupadas e
+            # recalculando os agregados a partir das cotas por tipo.
+            cotas_i = {
+                chave: {"totais": cota["ocupadas"], "ocupadas": cota["ocupadas"]}
+                for chave, cota in cotas.items()
+                if cota["ocupadas"] > 0
+            }
+            v.vagas_fila_totais = fl_ocup
+            aplicar_cotas_diretas(v, cotas_i)
+        else:
+            v.vagas_diretas_totais = dr_ocup
+            v.vagas_fila_totais = fl_ocup
+            v.vagas_totais = dr_ocup + fl_ocup
+            v.vagas_ocupadas = dr_ocup + fl_ocup
         db.add(v)
     return removidas, preservadas
 
@@ -1207,9 +1288,9 @@ def listar_vagas(
     out = []
     for v in db.exec(base.offset(meta["offset"]).limit(limit)).all():
         lab = db.get(Laboratorio, v.laboratorio_id)
-        item = _vaga_out_api(v)
+        item = _vaga_out_api(v, db)
         item.laboratorio_nome = lab.nome if lab else "?"
-        item.tipo_marcacao_nome = _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
+        item.tipo_marcacao_nome = item.tipo_marcacao_nome or _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
         out.append(item)
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
@@ -1259,7 +1340,30 @@ def criar_vaga(
         )
     ).first()
     if dup:
-        raise HTTPException(400, "Vaga já existe p/ laboratório+data")
+        # O dia já tem vagas: um tipo ainda sem cota pode abrir a sua própria
+        # cota no mesmo dia, sem apagar as cotas dos demais tipos nem a fila.
+        chave = str(int(data.tipo_marcacao_direta_id)) if data.tipo_marcacao_direta_id else ""
+        cotas = cotas_diretas_por_tipo(dup)
+        if chave in cotas:
+            raise HTTPException(
+                400,
+                "Vaga já existe p/ laboratório+data para este tipo de marcação. "
+                "Edite a cota do tipo no dia para alterar o quantitativo.",
+            )
+        dr = (
+            data.vagas_diretas_totais
+            if data.vagas_diretas_totais is not None
+            else data.vagas_totais
+        ) or 0
+        if tipo_marcacao is not None:
+            dup.tipo_servico = (tipo_marcacao.codigo or dup.tipo_servico or "rotina")[:50]
+        _definir_cota_direta_tipo(dup, data.tipo_marcacao_direta_id, dr)
+        db.add(dup)
+        db.commit()
+        db.refresh(dup)
+        out = _vaga_out_api(dup, db)
+        out.laboratorio_nome = lab.nome
+        return out
     dados_vaga = data.model_dump(exclude={"vagas_diretas_totais", "vagas_fila_totais"})
     obj = VagaLab(**dados_vaga, vagas_ocupadas=0)
     if tipo_marcacao is not None:
@@ -1269,10 +1373,9 @@ def criar_vaga(
     db.add(obj)
     db.commit()
     db.refresh(obj)
-    out = _vaga_out_api(obj)
+    out = _vaga_out_api(obj, db)
     out.laboratorio_nome = lab.nome
-    out.tipo_marcacao_nome = _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
-    out.vagas_livres = obj.vagas_totais
+    out.tipo_marcacao_nome = out.tipo_marcacao_nome or _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
     return out
 
 
@@ -1426,52 +1529,35 @@ def _liberar_mes_laboratorio(
             )
         ).first()
         # A cota de fila é automática e é preservada; a liberação manual só
-        # altera a cota direta.
-        fl_novo = (ex.vagas_fila_totais or 0) if ex else 0
-        total_novo = dr_novo + fl_novo
+        # altera a cota direta DO TIPO escolhido — as cotas dos demais tipos
+        # abertos no mesmo dia/laboratório permanecem intactas.
         if ex:
-            if (
-                dr_novo < (ex.vagas_diretas_ocupadas or 0)
-                or total_novo < ex.vagas_ocupadas
-            ):
+            chave = str(tipo_id_efetivo) if tipo_id_efetivo else ""
+            cotas = cotas_diretas_por_tipo(ex)
+            ocupadas_tipo = cotas.get(chave, {}).get("ocupadas", 0)
+            if dr_novo < ocupadas_tipo:
                 mantidas += 1
                 continue
-            # Não reetiqueta um dia já ocupado por outro tipo de marcação.
-            tipo_divergente = (
-                tipo_id_efetivo is not None
-                and ex.tipo_marcacao_direta_id is not None
-                and int(ex.tipo_marcacao_direta_id) != tipo_id_efetivo
-                and int(ex.vagas_ocupadas or 0) > 0
-            )
-            if tipo_divergente:
-                mantidas_tipo += 1
-            else:
-                if tipo_id_efetivo is not None:
-                    ex.tipo_marcacao_direta_id = tipo_id_efetivo
+            antes = (ex.vagas_diretas_totais, ex.vagas_totais)
+            _definir_cota_direta_tipo(ex, tipo_id_efetivo, dr_novo)
+            if tipo_id_efetivo is not None:
                 ex.tipo_servico = tipo_servico_efetivo
-            if (ex.vagas_diretas_totais, ex.vagas_fila_totais, ex.vagas_totais) != (
-                dr_novo,
-                fl_novo,
-                total_novo,
-            ):
-                ex.vagas_diretas_totais = dr_novo
-                ex.vagas_fila_totais = fl_novo
-                ex.vagas_totais = total_novo
-                db.add(ex)
+            db.add(ex)
+            if antes != (ex.vagas_diretas_totais, ex.vagas_totais):
                 atualizadas += 1
             continue
-        db.add(
-            VagaLab(
-                laboratorio_id=laboratorio_id,
-                data=d,
-                vagas_totais=total_novo,
-                vagas_ocupadas=0,
-                vagas_diretas_totais=dr_novo,
-                vagas_fila_totais=fl_novo,
-                tipo_servico=tipo_servico_efetivo,
-                tipo_marcacao_direta_id=tipo_id_efetivo,
-            )
+        nova = VagaLab(
+            laboratorio_id=laboratorio_id,
+            data=d,
+            vagas_totais=dr_novo,
+            vagas_ocupadas=0,
+            vagas_diretas_totais=dr_novo,
+            vagas_fila_totais=0,
+            tipo_servico=tipo_servico_efetivo,
+            tipo_marcacao_direta_id=tipo_id_efetivo,
         )
+        _definir_cota_direta_tipo(nova, tipo_id_efetivo, dr_novo)
+        db.add(nova)
         criadas += 1
 
     return VagaLoteMesOut(
@@ -1508,21 +1594,6 @@ def atualizar_vaga(
             "A edição manual é exclusiva para agendamento direto. As vagas da fila "
             "de espera são automáticas.",
         )
-    if data.vagas_diretas_totais is not None:
-        dr_novo = data.vagas_diretas_totais or 0
-    elif (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0:
-        dr_novo = data.vagas_totais or 0
-    else:
-        dr_novo = max(obj.vagas_diretas_totais or 0, data.vagas_totais or 0)
-    # A cota de fila já aberta automaticamente é preservada; nunca é editada aqui.
-    fl_novo = obj.vagas_fila_totais or 0
-    if dr_novo + fl_novo < obj.vagas_ocupadas:
-        raise HTTPException(400, "vagas_totais menor que vagas_ocupadas")
-    if dr_novo < (obj.vagas_diretas_ocupadas or 0) or fl_novo < (obj.vagas_fila_ocupadas or 0):
-        raise HTTPException(
-            400,
-            "A cota de vagas diretas/fila não pode ser menor que as vagas já ocupadas no respectivo tipo.",
-        )
     _lab = db.get(Laboratorio, data.laboratorio_id)
     if not _lab:
         raise HTTPException(404, "Laboratório não encontrado")
@@ -1539,15 +1610,42 @@ def atualizar_vaga(
         tipo_marcacao = _resolver_tipo_marcacao_vaga(
             db, obj.tipo_marcacao_direta_id, [data.laboratorio_id]
         )
-    if veio_tipo and (obj.vagas_diretas_ocupadas or 0) > 0:
-        novo_tipo_id = int(tipo_marcacao.id) if tipo_marcacao and tipo_marcacao.id else None
-        if novo_tipo_id != obj.tipo_marcacao_direta_id:
-            raise HTTPException(
-                409,
-                "Não é possível alterar ou remover o tipo de marcação desta cota: "
-                "já existem agendamentos diretos no dia. Cancele/transfira os "
-                "agendamentos antes de mudar o tipo.",
-            )
+
+    # A edição vale somente para a cota do tipo informado; as cotas dos
+    # demais tipos e a cota de fila do dia são preservadas.
+    cotas = cotas_diretas_por_tipo(obj)
+    tipados = [c for c in cotas if c]
+    if veio_tipo:
+        tipo_alvo = data.tipo_marcacao_direta_id
+    elif len(tipados) == 1:
+        tipo_alvo = int(tipados[0])
+    elif tipados:
+        raise HTTPException(
+            400,
+            "Este dia tem vagas diretas para mais de um tipo de marcação. "
+            "Informe tipo_marcacao_direta_id para editar a cota de um tipo específico.",
+        )
+    elif obj.tipo_marcacao_direta_id:
+        tipo_alvo = obj.tipo_marcacao_direta_id
+    else:
+        tipo_alvo = None
+    chave_alvo = str(int(tipo_alvo)) if tipo_alvo else ""
+    ocupadas_alvo = cotas.get(chave_alvo, {}).get("ocupadas", 0)
+
+    if data.vagas_diretas_totais is not None:
+        dr_novo = data.vagas_diretas_totais or 0
+    elif (obj.vagas_diretas_totais or 0) + (obj.vagas_fila_totais or 0) == 0 and not cotas:
+        dr_novo = data.vagas_totais or 0
+    else:
+        dr_novo = max(
+            cotas.get(chave_alvo, {}).get("totais", 0), data.vagas_totais or 0
+        )
+    if dr_novo < ocupadas_alvo:
+        raise HTTPException(
+            400,
+            "A cota deste tipo de marcação não pode ser menor que as vagas "
+            "já ocupadas por ele.",
+        )
     dup = db.exec(
         select(VagaLab).where(
             VagaLab.laboratorio_id == data.laboratorio_id,
@@ -1559,27 +1657,20 @@ def atualizar_vaga(
         raise HTTPException(400, "Vaga já existe p/ laboratório+data")
     obj.laboratorio_id = data.laboratorio_id
     obj.data = data.data
-    if veio_tipo:
-        obj.tipo_marcacao_direta_id = tipo_marcacao.id if tipo_marcacao else None
-        obj.tipo_servico = (
-            (tipo_marcacao.codigo or data.tipo_servico)[:50]
-            if tipo_marcacao
-            else data.tipo_servico
-        )
-    elif tipo_marcacao is not None:
+    _definir_cota_direta_tipo(obj, tipo_alvo, dr_novo)
+    if veio_tipo and tipo_marcacao is not None:
         obj.tipo_servico = (tipo_marcacao.codigo or data.tipo_servico)[:50]
-    else:
+    elif not veio_tipo and tipo_marcacao is not None:
+        obj.tipo_servico = (tipo_marcacao.codigo or data.tipo_servico)[:50]
+    elif veio_tipo:
         obj.tipo_servico = data.tipo_servico
-    obj.vagas_diretas_totais = dr_novo
-    obj.vagas_fila_totais = fl_novo
-    obj.vagas_totais = dr_novo + fl_novo
     db.add(obj)
     db.commit()
     db.refresh(obj)
     lab = db.get(Laboratorio, obj.laboratorio_id)
-    out = _vaga_out_api(obj)
+    out = _vaga_out_api(obj, db)
     out.laboratorio_nome = lab.nome if lab else "?"
-    out.tipo_marcacao_nome = _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
+    out.tipo_marcacao_nome = out.tipo_marcacao_nome or _nome_tipo_marcacao(db, obj.tipo_marcacao_direta_id)
     return out
 
 
@@ -2840,20 +2931,12 @@ def _cancelar_solicitacoes_vinculadas_fila(
         )
         if not getattr(res, "rowcount", 0):
             continue
-        bucket = "vagas_fila_ocupadas" if getattr(m, "origem_fila_id", None) else "vagas_diretas_ocupadas"
-        db.exec(
-            text(
-                "UPDATE lab_vagas "
-                "SET vagas_ocupadas = vagas_ocupadas - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
-            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
-        )
-        db.exec(
-            text(
-                f"UPDATE lab_vagas SET {bucket} = {bucket} - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND "
-                f"{bucket} > 0"
-            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
+        liberar_vaga(
+            db,
+            m.laboratorio_id,
+            m.data_agendada,
+            origem="fila" if getattr(m, "origem_fila_id", None) else "direta",
+            tipo_marcacao_id=getattr(m, "tipo_marcacao_direta_id", None),
         )
         db.expire(m)
         m_ref = db.get(SolicitacaoMestre, m.id)
@@ -3320,20 +3403,12 @@ def cancelar_solicitacao(
     rowcount = getattr(res, "rowcount", 0)
     if rowcount > 0:
         # Se cancelou nesta chamada, abate atômica e seguramente a vaga ocupada
-        bucket = "vagas_fila_ocupadas" if m.origem_fila_id else "vagas_diretas_ocupadas"
-        db.exec(
-            text(
-                "UPDATE lab_vagas "
-                "SET vagas_ocupadas = vagas_ocupadas - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
-            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
-        )
-        db.exec(
-            text(
-                f"UPDATE lab_vagas SET {bucket} = {bucket} - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND "
-                f"{bucket} > 0"
-            ).bindparams(lid=m.laboratorio_id, dt=m.data_agendada)
+        liberar_vaga(
+            db,
+            m.laboratorio_id,
+            m.data_agendada,
+            origem="fila" if m.origem_fila_id else "direta",
+            tipo_marcacao_id=m.tipo_marcacao_direta_id,
         )
         if m.origem_fila_id:
             fila = db.get(FilaPsf, m.origem_fila_id)
@@ -3423,35 +3498,34 @@ def transferir_agendamento(
         )
         competencia_transferencia = competencia_de(data.nova_data)
 
-    # Libera vaga antiga
-    from sqlalchemy import text
-    bucket_antigo = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
-    db.exec(
-        text(
-            "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
-            "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
-        ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
-    )
-    db.exec(
-        text(
-            f"UPDATE lab_vagas SET {bucket_antigo} = {bucket_antigo} - 1 "
-            "WHERE laboratorio_id = :lid AND data = :dt AND "
-            f"{bucket_antigo} > 0"
-        ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
-    )
-
-    # Ocupa vaga nova respeitando a mesma origem (fila x direto).
+    # Libera vaga antiga (na cota do tipo, quando direta) e ocupa a nova
+    # respeitando a mesma origem e a cota do tipo; sem vaga livre no destino
+    # a transferência é recusada e a liberação é desfeita.
+    origem_transferencia = "fila" if mestre.origem_fila_id else "direta"
     vaga_nova = db.exec(
         select(VagaLab).where(VagaLab.laboratorio_id == novo_lab_id, VagaLab.data == data.nova_data)
     ).first()
-    if vaga_nova:
-        bucket_novo = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
-        db.exec(
-            text(
-                f"UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1, "
-                f"{bucket_novo} = {bucket_novo} + 1 WHERE id = :vid"
-            ).bindparams(vid=vaga_nova.id)
-        )
+    liberar_vaga(
+        db,
+        mestre.laboratorio_id,
+        mestre.data_agendada,
+        origem=origem_transferencia,
+        tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+    )
+    ocupar_destino = bool(vaga_nova) and (
+        origem_transferencia == "direta" or (vaga_nova.vagas_fila_totais or 0) > 0
+    )
+    if ocupar_destino:
+        try:
+            ocupar_vaga(
+                db,
+                vaga_nova.id,
+                origem=origem_transferencia,
+                tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+            )
+        except HTTPException:
+            db.rollback()
+            raise
 
     # Atualiza dados do mestre
     mestre.data_agendada = data.nova_data
@@ -3570,8 +3644,7 @@ def alterar_status_agendamento(
             usuario_admin=bool(getattr(ator, "is_superuser", False)),
         )
 
-    from sqlalchemy import text
-    bucket_status = "vagas_fila_ocupadas" if mestre.origem_fila_id else "vagas_diretas_ocupadas"
+    origem_status = "fila" if mestre.origem_fila_id else "direta"
     laudo_anterior_id = getattr(mestre, "laudo_arquivo_id", None) if cancelamento_admin_realizado else None
     if data.status in ("cancelado", "desativado") and status_antigo in (
         "agendado",
@@ -3579,18 +3652,12 @@ def alterar_status_agendamento(
         "recepcionado",
         "realizado",
     ):
-        db.exec(
-            text(
-                "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND vagas_ocupadas > 0"
-            ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
-        )
-        db.exec(
-            text(
-                f"UPDATE lab_vagas SET {bucket_status} = {bucket_status} - 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt AND "
-                f"{bucket_status} > 0"
-            ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
+        liberar_vaga(
+            db,
+            mestre.laboratorio_id,
+            mestre.data_agendada,
+            origem=origem_status,
+            tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
         )
         if status_antigo in ("coletado", "recepcionado", "realizado"):
             mestre.coletado_em = None
@@ -3608,13 +3675,25 @@ def alterar_status_agendamento(
             fila.status = "cancelado"
             db.add(fila)
     elif data.status == "agendado" and status_antigo in ("cancelado", "desativado"):
-        db.exec(
-            text(
-                "UPDATE lab_vagas SET vagas_ocupadas = vagas_ocupadas + 1, "
-                f"{bucket_status} = {bucket_status} + 1 "
-                "WHERE laboratorio_id = :lid AND data = :dt"
-            ).bindparams(lid=mestre.laboratorio_id, dt=mestre.data_agendada)
-        )
+        vaga_reativacao = db.exec(
+            select(VagaLab).where(
+                VagaLab.laboratorio_id == mestre.laboratorio_id,
+                VagaLab.data == mestre.data_agendada,
+            )
+        ).first()
+        if vaga_reativacao and (
+            origem_status == "direta" or (vaga_reativacao.vagas_fila_totais or 0) > 0
+        ):
+            try:
+                ocupar_vaga(
+                    db,
+                    vaga_reativacao.id,
+                    origem=origem_status,
+                    tipo_marcacao_id=mestre.tipo_marcacao_direta_id,
+                )
+            except HTTPException:
+                db.rollback()
+                raise
 
     mestre.status = data.status
     motivo_txt = (data.motivo or "").strip()
