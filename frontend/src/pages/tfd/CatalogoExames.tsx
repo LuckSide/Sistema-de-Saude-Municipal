@@ -19,6 +19,7 @@ import {
   tfdProcedimentos,
   tfdTipos,
   tfdUnificarEspecialidades,
+  tfdUnificarProcedimentos,
   tfdUnificarTipos,
   tfdImportarVivverProcedimentos,
   type ImportarVivverResultado,
@@ -206,6 +207,14 @@ export default function CatalogoExames() {
   const [carregandoUnificar, setCarregandoUnificar] = useState(false);
   const [salvandoUnificar, setSalvandoUnificar] = useState(false);
   const [erroUnificar, setErroUnificar] = useState("");
+  const [modalUnificarProc, setModalUnificarProc] = useState(false);
+  const [procOrigemUnificar, setProcOrigemUnificar] = useState<ProcedimentoCat | null>(null);
+  const [procDestinoUnificar, setProcDestinoUnificar] = useState<ProcedimentoCat | null>(null);
+  const [buscaDestinoProc, setBuscaDestinoProc] = useState("");
+  const [resultadosDestinoProc, setResultadosDestinoProc] = useState<ProcedimentoCat[]>([]);
+  const [buscandoDestinoProc, setBuscandoDestinoProc] = useState(false);
+  const [salvandoUnificarProc, setSalvandoUnificarProc] = useState(false);
+  const [erroUnificarProc, setErroUnificarProc] = useState("");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
 
@@ -228,6 +237,7 @@ export default function CatalogoExames() {
 
   const modalBackdrop = useBackdropClose(fecharModal, modal);
   const unificarBackdrop = useBackdropClose(fecharUnificar, modalUnificar);
+  const unificarProcBackdrop = useBackdropClose(fecharUnificarProc, modalUnificarProc);
 
   function mudarAba(novaAba: Aba) {
     setAba(novaAba);
@@ -358,6 +368,80 @@ export default function CatalogoExames() {
       (t.tipo_fila || "REGULACAO_GERAL").toUpperCase() === origemNorm
   );
 
+  function fecharUnificarProc() {
+    setModalUnificarProc(false);
+    setProcOrigemUnificar(null);
+    setProcDestinoUnificar(null);
+    setBuscaDestinoProc("");
+    setResultadosDestinoProc([]);
+    setBuscandoDestinoProc(false);
+    setErroUnificarProc("");
+  }
+
+  function abrirUnificarProcedimento(t: ProcedimentoCat) {
+    setProcOrigemUnificar(t);
+    setProcDestinoUnificar(null);
+    setBuscaDestinoProc("");
+    setResultadosDestinoProc([]);
+    setErroUnificarProc("");
+    setModalUnificarProc(true);
+  }
+
+  async function confirmarUnificarProcedimento() {
+    if (!procOrigemUnificar || !procDestinoUnificar) return;
+    setErroUnificarProc("");
+    setSalvandoUnificarProc(true);
+    try {
+      const res = await tfdUnificarProcedimentos({
+        destino_id: procDestinoUnificar.id,
+        origem_ids: [procOrigemUnificar.id],
+      });
+      setOk(res.mensagem || "Procedimento unificado com sucesso.");
+      fecharUnificarProc();
+      const proximaPagina = page > 1 && procs.length <= 1 ? page - 1 : page;
+      await carregar(proximaPagina);
+    } catch (e: unknown) {
+      setErroUnificarProc(msgErro(e, "Falha ao unificar procedimentos."));
+    } finally {
+      setSalvandoUnificarProc(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!modalUnificarProc) return;
+    const termo = buscaDestinoProc.trim();
+    if (termo.length < 2) {
+      setResultadosDestinoProc([]);
+      setBuscandoDestinoProc(false);
+      return;
+    }
+    let cancelado = false;
+    const timer = setTimeout(() => {
+      setBuscandoDestinoProc(true);
+      tfdProcedimentos({ q: termo, limit: 30 })
+        .then((r) => {
+          if (cancelado) return;
+          const lista = pagData<ProcedimentoCat>(r)
+            .filter((p) => p.id !== procOrigemUnificar?.id)
+            .sort(
+              (a, b) =>
+                Number(b.ativo) - Number(a.ativo) || a.nome.localeCompare(b.nome)
+            );
+          setResultadosDestinoProc(lista);
+        })
+        .catch(() => {
+          if (!cancelado) setResultadosDestinoProc([]);
+        })
+        .finally(() => {
+          if (!cancelado) setBuscandoDestinoProc(false);
+        });
+    }, 250);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [modalUnificarProc, buscaDestinoProc, procOrigemUnificar?.id]);
+
   async function salvar() {
     setErro(""); setOk(""); setSalvando(true);
     try {
@@ -409,7 +493,12 @@ export default function CatalogoExames() {
     const rotuloAba = aba === "tipos" ? "tipo de fila" : aba === "procedimentos" ? "procedimento" : "especialidade";
     const ok = await confirmar({
       titulo: `Inativar/excluir ${rotuloAba}`,
-      descricao: `Deseja realmente inativar ou excluir este registro do catálogo de ${rotuloAba}?`,
+      descricao:
+        aba === "procedimentos"
+          ? "Deseja excluir este procedimento do catálogo? Pedidos já na fila não são excluídos; para movê-los para outro procedimento, use o botão Unificar."
+          : aba === "tipos"
+            ? "Deseja excluir este tipo de fila do catálogo? Para mover pedidos em andamento para outro tipo, use o botão Unificar."
+            : `Deseja realmente inativar ou excluir este registro do catálogo de ${rotuloAba}?`,
       textoConfirmar: "Sim, Excluir",
       variante: "danger",
     });
@@ -599,6 +688,7 @@ export default function CatalogoExames() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3"><div className="flex justify-end gap-1">
+                        <button onClick={() => abrirUnificarProcedimento(t)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-teal hover:bg-teal/10" title="Unificar este procedimento com outro e mover os pedidos da fila"><GitMerge className="h-3.5 w-3.5" /> Unificar</button>
                         <button onClick={() => abrirModal(t.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
                         <button onClick={() => excluir(t.id)} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Excluir"><Trash2 className="h-4 w-4" /></button>
                       </div></td>
@@ -926,6 +1016,172 @@ export default function CatalogoExames() {
                   {salvandoUnificar ? "Unificando…" : "Unificar e excluir origem"}
                 </Button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalUnificarProc && procOrigemUnificar && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4"
+          {...unificarProcBackdrop}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unificar-proc-titulo"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-sus-900/10 bg-sand/30 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-teal/10 p-2 text-teal">
+                  <GitMerge className="h-5 w-5" />
+                </div>
+                <div>
+                  <p id="unificar-proc-titulo" className="font-display text-base font-bold text-sus-950">
+                    Unificar procedimento
+                  </p>
+                  <p className="text-xs text-ink/60">
+                    Reúna os pedidos de dois procedimentos em uma única fila.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={fecharUnificarProc}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-5">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <p>
+                  <b>Origem:</b> {procOrigemUnificar.nome}
+                  <span className="font-mono text-[11px] text-amber-800"> · {procOrigemUnificar.codigo}</span>
+                </p>
+                {procOrigemUnificar.tipo_fila && (
+                  <p className="mt-0.5 text-[11px] text-amber-800">
+                    Tipo/fila atual: {procOrigemUnificar.tipo_fila}
+                  </p>
+                )}
+                <p className="mt-1 text-amber-900/80">
+                  Pedidos da fila em andamento e histórico deste procedimento passarão para o
+                  procedimento de destino, na fila dele. O procedimento de origem será excluído.
+                </p>
+              </div>
+
+              <div>
+                <Label>Procedimento de destino *</Label>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink/40" />
+                  <Input
+                    value={buscaDestinoProc}
+                    onChange={(e) => {
+                      setBuscaDestinoProc(e.target.value);
+                      setProcDestinoUnificar(null);
+                    }}
+                    placeholder="Buscar por nome ou código (mín. 2 letras)…"
+                    className="pl-8 text-xs"
+                  />
+                  {buscandoDestinoProc && (
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-teal">
+                      Buscando…
+                    </span>
+                  )}
+                </div>
+
+                {procDestinoUnificar && (
+                  <div className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-teal/25 bg-teal/5 px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-sus-950">{procDestinoUnificar.nome}</p>
+                      <p className="mt-0.5 text-[11px] text-ink/60">
+                        <span className="font-mono">{procDestinoUnificar.codigo}</span>
+                        {procDestinoUnificar.tipo_fila ? ` · ${procDestinoUnificar.tipo_fila}` : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setProcDestinoUnificar(null)}
+                      className="rounded p-1 text-ink/40 hover:bg-white hover:text-ink"
+                      aria-label="Limpar procedimento de destino"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {!procDestinoUnificar && buscaDestinoProc.trim().length >= 2 && (
+                  <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-sus-900/10 bg-white">
+                    {buscandoDestinoProc && resultadosDestinoProc.length === 0 ? (
+                      <p className="px-3 py-3 text-xs text-ink/55">Buscando procedimentos…</p>
+                    ) : resultadosDestinoProc.length === 0 ? (
+                      <p className="px-3 py-3 text-xs text-ink/55">
+                        Nenhum procedimento encontrado para “{buscaDestinoProc.trim()}”.
+                      </p>
+                    ) : (
+                      resultadosDestinoProc.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setProcDestinoUnificar(p);
+                            setResultadosDestinoProc([]);
+                          }}
+                          className="block w-full border-b border-sus-900/5 px-3 py-2 text-left text-xs last:border-0 hover:bg-teal/5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-sus-950">{p.nome}</span>
+                            {!p.ativo && (
+                              <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                Inativo
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-ink/55">
+                            <span className="font-mono">{p.codigo}</span>
+                            {p.codigo_curto ? ` · ${p.codigo_curto}` : ""}
+                            {p.tipo_fila ? ` · ${p.tipo_fila}` : ""}
+                          </p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+                {!procDestinoUnificar && buscaDestinoProc.trim().length < 2 && (
+                  <p className="mt-1.5 text-[11px] text-ink/55">
+                    Digite ao menos 2 letras do nome ou código do procedimento de destino.
+                  </p>
+                )}
+              </div>
+
+              {erroUnificarProc && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {erroUnificarProc}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-sus-900/10 bg-sand/30 px-5 py-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={fecharUnificarProc}
+                disabled={salvandoUnificarProc}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                onClick={confirmarUnificarProcedimento}
+                disabled={!procDestinoUnificar || salvandoUnificarProc}
+              >
+                <GitMerge className="h-4 w-4" />
+                {salvandoUnificarProc ? "Unificando…" : "Unificar e excluir origem"}
+              </Button>
             </div>
           </div>
         </div>

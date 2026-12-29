@@ -2080,6 +2080,17 @@ export const tfdCriarProcedimento = (p: Record<string, unknown>) =>
 export const tfdAtualizarProcedimento = (id: number, p: Record<string, unknown>) =>
   api.put<ProcedimentoCat>(`/api/tfd/procedimentos/${id}`, p).then((r) => r.data);
 export const tfdExcluirProcedimento = (id: number) => api.delete(`/api/tfd/procedimentos/${id}`);
+export type UnificarProcedimentosResultado = {
+  ok: boolean;
+  destino_id: number;
+  destino_nome: string;
+  origem_ids: number[];
+  procedimentos_removidos: number;
+  registros_fila_atualizados: number;
+  mensagem: string;
+};
+export const tfdUnificarProcedimentos = (p: { destino_id: number; origem_ids: number[] }) =>
+  api.post<UnificarProcedimentosResultado>("/api/tfd/procedimentos/unificar", p).then((r) => r.data);
 
 export const tfdEspecialidades = (params?: { q?: string; cbo?: string; ativos?: boolean; page?: number; limit?: number }) =>
   api.get<Pagina<EspecialidadeCat> | EspecialidadeCat[]>("/api/tfd/especialidades", { params }).then((r) => r.data);

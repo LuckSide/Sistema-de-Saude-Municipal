@@ -847,6 +847,21 @@ class UnificarTiposFilaOut(BaseModel):
     mensagem: str
 
 
+class UnificarProcedimentosIn(BaseModel):
+    destino_id: int
+    origem_ids: list[int] = Field(min_length=1)
+
+
+class UnificarProcedimentosOut(BaseModel):
+    ok: bool = True
+    destino_id: int
+    destino_nome: str
+    origem_ids: list[int]
+    procedimentos_removidos: int
+    registros_fila_atualizados: int
+    mensagem: str
+
+
 class ProcedimentoRealizadoResumoOut(BaseModel):
     procedimento: str
     codigo: str = ""

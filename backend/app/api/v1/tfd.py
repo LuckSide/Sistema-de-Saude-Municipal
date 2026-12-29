@@ -82,6 +82,8 @@ from app.schemas.tfd import (
     ResumoOut,
     TipoFilaIn,
     TipoFilaOut,
+    UnificarProcedimentosIn,
+    UnificarProcedimentosOut,
     UnificarTiposFilaIn,
     UnificarTiposFilaOut,
     ValidarCboIn,
@@ -9023,6 +9025,26 @@ def excluir_procedimento(pid: int, db: Session = Depends(get_db), _=Depends(need
         raise HTTPException(404, "Procedimento não encontrado")
     db.delete(obj)
     db.commit()
+
+
+@router.post("/procedimentos/unificar", response_model=UnificarProcedimentosOut)
+def unificar_procedimentos(
+    data: UnificarProcedimentosIn,
+    db: Session = Depends(get_db),
+    _=Depends(
+        need_any_perm(
+            "tfd_catalogo",
+            "usuarios",
+            "cfg_filas",
+            "integracoes",
+            acoes=("editar",),
+        )
+    ),
+):
+    """Unifica procedimentos do catálogo e reúne os pedidos na fila do destino."""
+    from app.services.procedimento_unificacao import unificar_procedimentos as _unificar
+
+    return UnificarProcedimentosOut(**_unificar(db, data.destino_id, data.origem_ids))
 
 
 @router.post("/procedimentos/importar-vivver")
