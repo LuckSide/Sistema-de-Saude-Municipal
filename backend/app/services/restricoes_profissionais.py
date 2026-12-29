@@ -18,9 +18,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from app.models.cadastros_saude import Medico
+from app.models.tfd import TipoFila
 from app.models.user import User
 
 # CBOs que identificam enfermagem (família 2235). Inclui o CBO genérico.
@@ -102,6 +103,75 @@ def procedimento_e_ultrassom_obstetrico_morfologico(
             "gestac",
         )
     ) and "nao obstetric" not in texto and "não obstétrica" not in texto
+
+
+def _cbos_da_fila(fila: TipoFila | None) -> list[str]:
+    if fila is None:
+        return []
+    from app.services.sigtap_hierarquia import parse_cbos_lista
+
+    return [normalizar_cbo(c) for c in parse_cbos_lista(fila.cbos_permitidos) if normalizar_cbo(c)]
+
+
+def _cbo_liberado_na_lista(cbo_profissional: str | None, cbos_permitidos: list[str]) -> bool:
+    alvo = normalizar_cbo(cbo_profissional)
+    if not alvo:
+        return False
+    for permitido in cbos_permitidos:
+        if alvo == permitido:
+            return True
+        # Permite liberar uma família (ex.: "2235") para todos os CBOs dela.
+        if len(permitido) >= 4 and alvo.startswith(permitido):
+            return True
+    return False
+
+
+def _filas_por_nome(db: Session, tipo_fila: str | None) -> list[TipoFila]:
+    nome = _normalizar((tipo_fila or "").strip())
+    if not nome:
+        return []
+    filas: list[TipoFila] = []
+    for tf in db.exec(select(TipoFila)).all():
+        candidatos = [tf.nome, tf.codigo, *((tf.sinonimos or "").split(","))]
+        if any(_normalizar(c or "").strip() == nome for c in candidatos):
+            filas.append(tf)
+    return filas
+
+
+def cbo_liberado_na_fila(
+    db: Session,
+    cbo: str | None,
+    *,
+    tipo_fila: str | None = None,
+    fila_id: int | None = None,
+) -> bool:
+    """True quando o CBO do profissional está explicitamente liberado no tipo de fila.
+
+    A lista ``cbos_permitidos`` do tipo de serviço vale tanto para quem executa
+    quanto para quem requisita/lança o procedimento na fila. Ao liberar um CBO
+    nessa configuração, a trava padrão da enfermagem para ultrassom
+    obstétrico/morfológico deixa de bloquear aquele CBO naquela fila.
+    """
+    if not normalizar_cbo(cbo):
+        return False
+    filas: list[TipoFila] = []
+    if fila_id is not None:
+        try:
+            tf_id = db.get(TipoFila, int(fila_id))
+        except Exception:
+            tf_id = None
+        if tf_id is not None:
+            filas.append(tf_id)
+    filas.extend(_filas_por_nome(db, tipo_fila))
+    vistos: set[int] = set()
+    for fila in filas:
+        chave = int(fila.id) if fila.id is not None else id(fila)
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        if _cbo_liberado_na_lista(cbo, _cbos_da_fila(fila)):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -191,12 +261,15 @@ def validar_lancamento_tfd_por_cbo(
     exame: str | None = None,
     codigo_procedimento: str | None = None,
     tipo_fila: str | None = None,
+    fila_id: int | None = None,
     medico_id: int | None = None,
 ) -> None:
     """Bloqueia ultrassom obstétrico/morfológico para enfermagem (HTTP 403).
 
     Superusuário é isento (papel administrativo). Sem CBO cadastrado, mantém o
-    comportamento legado liberando o lançamento.
+    comportamento legado liberando o lançamento. Se o CBO da enfermagem estiver
+    explicitamente liberado nas regras do tipo de fila (``cbos_permitidos``),
+    o lançamento/requisição naquela fila é permitido.
     """
     if ator is not None and bool(getattr(ator, "is_superuser", False)):
         return
@@ -206,6 +279,10 @@ def validar_lancamento_tfd_por_cbo(
         return
     perfil = resolver_cbo_lancamento(db, ator, medico_id)
     if perfil is not None and perfil.restringe_ultrassom:
+        if cbo_liberado_na_fila(
+            db, perfil.cbo, tipo_fila=tipo_fila, fila_id=fila_id
+        ):
+            return
         raise HTTPException(
             403,
             "Procedimento restrito: Ultrassom Obstétrico e Ultrassom Morfológico "

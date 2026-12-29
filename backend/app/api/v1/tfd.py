@@ -5027,6 +5027,7 @@ def criar_exame(data: ExameIn, db: Session = Depends(get_db), ator: User = Depen
         exame=payload.get("exame"),
         codigo_procedimento=payload.get("codigo_procedimento"),
         tipo_fila=payload.get("tipo_fila"),
+        fila_id=payload.get("fila_id"),
         medico_id=payload.get("medico_id"),
     )
     from app.services.marcacao_direta_service import validar_codigo_exame_autorizado_fila_tfd
@@ -5254,7 +5255,8 @@ def criar_exames_lote(
             ator,
             exame=exame_nome,
             codigo_procedimento=cod_proc,
-            tipo_fila=tipo_fila_item,
+            tipo_fila=payload_obj.get("tipo_fila") or tipo_fila_item,
+            fila_id=payload_obj.get("fila_id"),
             medico_id=payload_obj.get("medico_id"),
         )
         from app.services.marcacao_direta_service import validar_codigo_exame_autorizado_fila_tfd
@@ -5440,6 +5442,7 @@ def atualizar_exames_lote(
                 exame=exame_efetivo,
                 codigo_procedimento=proc_efetivo,
                 tipo_fila=tipo_efetivo,
+                fila_id=novo_fila_id if novo_fila_id is not None else obj.fila_id,
                 medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
             )
         if data.status:
@@ -6525,6 +6528,7 @@ def atualizar_exame(
         exame=obj.exame,
         codigo_procedimento=obj.codigo_procedimento,
         tipo_fila=obj.tipo_fila,
+        fila_id=obj.fila_id,
         medico_id=data.medico_id if data.medico_id is not None else obj.medico_id,
     )
 

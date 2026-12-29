@@ -32,7 +32,7 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
-import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
+import { bloqueadoParaEnfermagem, cboLiberadoPorFila } from "../../utils/restricoes";
 import { copiarTextoClipboard } from "../../utils/clipboard";
 import { acoesEfetivas, type Acao } from "../../permissoes";
 import {
@@ -1067,20 +1067,24 @@ export default function NovaSolicitacao() {
       return nomeA.localeCompare(nomeB);
     });
 
-    // Enfermagem não seleciona Ultrassom Obstétrico/Morfológico.
+    // Enfermagem não seleciona Ultrassom Obstétrico/Morfológico, salvo quando
+    // o CBO da profissional está liberado nas regras do tipo de serviço/fila.
+    const cboUsuario = user?.medico_cbo_codigo || user?.perfil_profissional?.cbo || "";
     const permitidos = user?.restringe_ultrassom
-      ? listaFinal.filter(
-          (p) =>
-            !bloqueadoParaEnfermagem(
-              true,
-              p.exame || p.nome_procedimento,
-              p.codigo_procedimento,
-              p.tipo_fila,
-            ),
-        )
+      ? listaFinal.filter((p) => {
+          const filaEfetiva = tipoServico || p.tipo_fila || "";
+          const liberadoNaFila = cboLiberadoPorFila(tiposFila, filaEfetiva, cboUsuario);
+          return !bloqueadoParaEnfermagem(
+            true,
+            p.exame || p.nome_procedimento,
+            p.codigo_procedimento,
+            p.tipo_fila,
+            liberadoNaFila,
+          );
+        })
       : listaFinal;
     return permitidos.slice(0, 100);
-  }, [buscaProc, procedimentosFiltrados, procedimentosTodos, espFiltroCatalogo, tipoServico, procedimentosDinamicos, termoDinamico, grupoSig, subgrupoSig, cboFiltroSig, user?.restringe_ultrassom]);
+  }, [buscaProc, procedimentosFiltrados, procedimentosTodos, espFiltroCatalogo, tipoServico, procedimentosDinamicos, termoDinamico, grupoSig, subgrupoSig, cboFiltroSig, user?.restringe_ultrassom, user?.medico_cbo_codigo, user?.perfil_profissional?.cbo, tiposFila]);
 
   function aoMudarTipoServico(novo: string) {
     setTipoServico(novo);

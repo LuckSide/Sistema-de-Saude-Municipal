@@ -153,6 +153,58 @@ def test_enfermeira_nao_pode_ultrassom_obstetrico_mas_medico_pode(session: Sessi
     assert perfil_med["restringe_ultrassom"] is False
 
 
+def test_cbo_enfermagem_liberado_na_fila_autoriza_ultrassom(session: Session):
+    _unidade, _lab, proc, _pac = _cenario(session)
+    fila = TipoFila(
+        nome="ULTRASSONOGRAFIA",
+        codigo="USG",
+        tipo_fila="REGULACAO_GERAL",
+        ativo=True,
+        cbos_permitidos='["225320"]',
+    )
+    session.add(fila)
+    session.commit()
+    session.refresh(fila)
+    enfermeira = _usuario(session, username="enf_fila", cbo="223580", conselho="COREN")
+
+    # Sem o CBO da enfermagem na fila, continua bloqueado.
+    with pytest.raises(HTTPException) as exc:
+        validar_lancamento_tfd_por_cbo(
+            session,
+            enfermeira,
+            exame="ULTRASSONOGRAFIA OBSTETRICA",
+            codigo_procedimento=proc.codigo,
+            tipo_fila=fila.nome,
+            fila_id=fila.id,
+            medico_id=enfermeira.medico_id,
+        )
+    assert exc.value.status_code == 403
+
+    # Ao adicionar o CBO da enfermagem nas regras do tipo de fila, libera o lançamento.
+    fila.cbos_permitidos = '["225320", "223580"]'
+    session.add(fila)
+    session.commit()
+    validar_lancamento_tfd_por_cbo(
+        session,
+        enfermeira,
+        exame="ULTRASSONOGRAFIA OBSTETRICA",
+        codigo_procedimento=proc.codigo,
+        tipo_fila=fila.nome,
+        fila_id=fila.id,
+        medico_id=enfermeira.medico_id,
+    )
+
+    # Sem fila_id, a resolução pelo nome do tipo de fila também libera.
+    validar_lancamento_tfd_por_cbo(
+        session,
+        enfermeira,
+        exame="ULTRASSONOGRAFIA MORFOLOGICA",
+        codigo_procedimento=proc.codigo,
+        tipo_fila=fila.nome,
+        medico_id=enfermeira.medico_id,
+    )
+
+
 def test_rota_exame_bloqueia_enfermeira_com_403(client: TestClient, session: Session):
     unidade, _lab, proc, pac = _cenario(session)
     enfermeira = _usuario(session, username="enf2", cbo="223580", conselho="COREN")
@@ -179,6 +231,42 @@ def test_rota_exame_bloqueia_enfermeira_com_403(client: TestClient, session: Ses
     resp = client.post("/api/tfd/exames", json=payload)
     assert resp.status_code == 403, resp.text
     assert "restrito" in resp.json()["detail"].lower()
+
+
+def test_rota_exame_libera_enfermeira_quando_cbo_liberado_na_fila(
+    client: TestClient, session: Session
+):
+    unidade, _lab, proc, pac = _cenario(session)
+    fila = TipoFila(
+        nome="ULTRASSONOGRAFIA",
+        codigo="USG",
+        tipo_fila="REGULACAO_GERAL",
+        ativo=True,
+        cbos_permitidos='["223580"]',
+    )
+    session.add(fila)
+    session.commit()
+    enfermeira = _usuario(session, username="enf3", cbo="223580", conselho="COREN")
+    enfermeira.telas = "tfd_fila_lancamento"
+    session.add(enfermeira)
+    session.commit()
+    app.dependency_overrides[get_current_user] = lambda: session.get(User, enfermeira.id)
+
+    payload = {
+        "paciente_id": pac.id,
+        "exame": "ULTRASSONOGRAFIA OBSTETRICA",
+        "especialidade": "Ginecologia",
+        "tipo_fila": fila.nome,
+        "codigo_procedimento": proc.codigo,
+        "prioridade": "rotina",
+        "status": "aguardando",
+        "data_pedido": str(date.today()),
+        "justificativa": "Avaliação obstétrica gestacional",
+        "unidade_saude_id": unidade.id,
+        "medico_id": enfermeira.medico_id,
+    }
+    resp = client.post("/api/tfd/exames", json=payload)
+    assert resp.status_code == 201, resp.text
 
 
 def test_regras_pre_natal_incluem_ginecologista(session: Session):

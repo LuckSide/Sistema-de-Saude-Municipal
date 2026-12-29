@@ -44,7 +44,7 @@ import {
 } from "../../services/api";
 import { useAuth } from "../../hooks/useAuth";
 import { podeAcessarTipoFila, podeCancelarPedido } from "../../permissoes";
-import { bloqueadoParaEnfermagem } from "../../utils/restricoes";
+import { bloqueadoParaEnfermagem, cboLiberadoPorFila } from "../../utils/restricoes";
 import { useUndo } from "../../components/UndoToast";
 import { Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Timeline from "../../components/Timeline";
@@ -1272,16 +1272,21 @@ export default function FilaExames() {
   // ao servidor (SIGTAP e procedimentos fora da primeira página).
   const opcoesFiltradas = useMemo(() => {
     let list = procsDoTipo;
+    const cboUsuario = user?.medico_cbo_codigo || user?.perfil_profissional?.cbo || "";
+    const filaModal = (form.tipo_fila || "").trim();
+    const filaSelecionada = filaModal && filaModal.toUpperCase() !== "ELETIVO" ? filaModal : "";
     if (user?.restringe_ultrassom) {
-      list = list.filter(
-        (c) =>
-          !bloqueadoParaEnfermagem(
-            true,
-            c.exame || c.nome_procedimento,
-            c.codigo_procedimento,
-            c.tipo_fila,
-          ),
-      );
+      list = list.filter((c) => {
+        const filaCandidata = filaSelecionada || c.tipo_fila || "";
+        const liberadoNaFila = cboLiberadoPorFila(tiposCadastrados, filaCandidata, cboUsuario);
+        return !bloqueadoParaEnfermagem(
+          true,
+          c.exame || c.nome_procedimento,
+          c.codigo_procedimento,
+          c.tipo_fila,
+          liberadoNaFila,
+        );
+      });
     }
     const t = buscaExame.trim().toLowerCase();
     const tSemAcento = removerAcentos(t);
@@ -1299,15 +1304,17 @@ export default function FilaExames() {
     // mostrar sugestões de uma digitação anterior).
     if (t && termoDinamico === tSemAcento) {
       const remotos = user?.restringe_ultrassom
-        ? procsDinamicos.filter(
-            (p) =>
-              !bloqueadoParaEnfermagem(
-                true,
-                p.exame || p.nome_procedimento,
-                p.codigo_procedimento,
-                p.tipo_fila,
-              ),
-          )
+        ? procsDinamicos.filter((p) => {
+            const filaCandidata = filaSelecionada || p.tipo_fila || "";
+            const liberadoNaFila = cboLiberadoPorFila(tiposCadastrados, filaCandidata, cboUsuario);
+            return !bloqueadoParaEnfermagem(
+              true,
+              p.exame || p.nome_procedimento,
+              p.codigo_procedimento,
+              p.tipo_fila,
+              liberadoNaFila,
+            );
+          })
         : procsDinamicos;
       for (const p of remotos) {
         const chave = p.codigo_procedimento || p.exame || p.nome_procedimento || "";
@@ -1334,7 +1341,7 @@ export default function FilaExames() {
       });
     }
     return resultado.slice(0, 150);
-  }, [buscaExame, procsDoTipo, procsDinamicos, termoDinamico, user?.restringe_ultrassom]);
+  }, [buscaExame, procsDoTipo, procsDinamicos, termoDinamico, user?.restringe_ultrassom, user?.medico_cbo_codigo, user?.perfil_profissional?.cbo, form.tipo_fila, tiposCadastrados]);
 
   useEffect(() => {
     if (!modal) {
