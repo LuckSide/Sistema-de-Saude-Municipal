@@ -1618,6 +1618,14 @@ def ensure_first_superuser(db: Session, username: str, password: str) -> None:
         return
     if len(password) < 6:
         raise ValueError("FIRST_SUPERUSER_PASSWORD deve ter ao menos 6 caracteres")
+    import os
+
+    em_producao = (
+        os.getenv("ENV", "").strip().lower() in ("production", "prod")
+        or os.getenv("PRODUCAO", "").strip().lower() in ("1", "true")
+    )
+    if em_producao:
+        validar_forca_senha(password, username.strip().lower())
     user = User(
         username=username.strip().lower(),
         password_hash=hash_password(password),

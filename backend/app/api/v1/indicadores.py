@@ -4,6 +4,7 @@ from calendar import monthrange
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.deps import get_db
@@ -100,6 +101,26 @@ def _metade(d_de: date, d_ate: date) -> date:
     return d_de + timedelta(days=delta // 2)
 
 
+_EXAME_CAMPOS = (
+    ExameFila.exame,
+    ExameFila.tipo_fila,
+    ExameFila.codigo_procedimento,
+    ExameFila.status,
+    ExameFila.prioridade,
+    ExameFila.data_pedido,
+    ExameFila.data_agendada,
+)
+
+
+def _exames_ativos(db: Session, *filtros):
+    """Carrega apenas as colunas usadas nos agregados (evita hidratar modelos inteiros)."""
+    return list(
+        db.exec(
+            select(*_EXAME_CAMPOS).where(ExameFila.ativo == True, *filtros)  # noqa: E712
+        ).all()
+    )
+
+
 @router.get("/indicadores/procedimentos-top")
 def procedimentos_top(
     de: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -122,7 +143,7 @@ def procs_top_impl(db: Session, de: str | None, ate: str | None, limit: int) -> 
         y -= 1
     d_de = _parse_data(de, date(y, m, 1))
     meio = _metade(d_de, d_ate)
-    exames = list(db.exec(select(ExameFila).where(ExameFila.ativo == True)).all())
+    exames = _exames_ativos(db)
     grupos: dict[str, dict] = {}
     for e in exames:
         k = _nome_proc(e)
@@ -189,41 +210,50 @@ def procs_evolucao_impl(
         m += 12
         y -= 1
     d_de = _parse_data(de, date(y, m, 1))
-    exames = list(db.exec(select(ExameFila).where(ExameFila.ativo == True)).all())
+    exames = _exames_ativos(db)
     termos = [t.strip() for t in (procedimentos or "").split(",") if t.strip()]
     if not termos:
         prev = procs_top_impl(db, d_de.isoformat(), d_ate.isoformat(), top)
         termos = [g["procedimento"] for g in prev["itens"][:top]]
     series = termos[:top]
+
+    def _bucket_da_data(d: date) -> str:
+        return _bucket_semana(d) if granularidade == "semana" else _bucket_mes(d)
+
     if granularidade == "semana":
         buckets = _iter_semanas(d_de, d_ate)
-        pontos = []
-        for k, ini, fim in buckets:
-            row: dict = {
-                "periodo": k, "label": _label_semana(k, ini),
-                "inicio": ini.isoformat(), "fim": min(fim, d_ate).isoformat(),
-            }
-            tot = 0
-            for s in series:
-                n = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim and _match_proc(e, s))
-                row[s] = n
-                tot += n
-            row["total"] = tot
-            pontos.append(row)
     else:
-        pontos = []
+        buckets = []
         for k in _iter_meses(d_de, d_ate):
             y_, m_ = map(int, k.split("-"))
             _, nd = monthrange(y_, m_)
-            ini, fim = date(y_, m_, 1), date(y_, m_, nd)
-            row = {"periodo": k, "label": _label_mes(k), "inicio": ini.isoformat(), "fim": fim.isoformat()}
-            tot = 0
-            for s in series:
-                n = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim and _match_proc(e, s))
-                row[s] = n
-                tot += n
-            row["total"] = tot
-            pontos.append(row)
+            buckets.append((k, date(y_, m_, 1), date(y_, m_, nd)))
+    contagens = {k: {s: 0 for s in series} for k, _, _ in buckets}
+    for e in exames:
+        if not e.data_pedido:
+            continue
+        k = _bucket_da_data(e.data_pedido)
+        alvo = contagens.get(k)
+        if alvo is None:
+            continue
+        for s in series:
+            if _match_proc(e, s):
+                alvo[s] += 1
+    pontos = []
+    for k, ini, fim in buckets:
+        row: dict = {
+            "periodo": k,
+            "label": _label_semana(k, ini) if granularidade == "semana" else _label_mes(k),
+            "inicio": ini.isoformat(),
+            "fim": (min(fim, d_ate).isoformat() if granularidade == "semana" else fim.isoformat()),
+        }
+        tot = 0
+        for s in series:
+            n = contagens[k][s]
+            row[s] = n
+            tot += n
+        row["total"] = tot
+        pontos.append(row)
     return {
         "granularidade": granularidade, "de": d_de.isoformat(), "ate": d_ate.isoformat(),
         "series": series, "pontos": pontos,
@@ -244,24 +274,66 @@ def resumo_impl(db: Session, de: str | None, ate: str | None) -> dict:
     hoje = date.today()
     d_ate = _parse_data(ate, hoje)
     d_de = _parse_data(de, date(d_ate.year, d_ate.month, 1))
-    exames = list(db.exec(select(ExameFila).where(ExameFila.ativo == True)).all())
-    em_fila = sum(1 for e in exames if e.status in ("aguardando", "agendado"))
-    urgentes = sum(1 for e in exames if e.status in ("aguardando", "agendado") and e.prioridade == "urgente")
-    novos = sum(1 for e in exames if e.data_pedido and d_de <= e.data_pedido <= d_ate)
-    agendados = sum(1 for e in exames if e.status == "agendado")
-    realizados = sum(
-        1 for e in exames
-        if e.status == "realizado" and e.data_agendada and d_de <= e.data_agendada <= d_ate
+
+    def _contar_exames(*filtros) -> int:
+        return int(
+            db.exec(
+                select(func.count(ExameFila.id)).where(
+                    ExameFila.ativo == True, *filtros  # noqa: E712
+                )
+            ).one()
+            or 0
+        )
+
+    em_fila = _contar_exames(ExameFila.status.in_(("aguardando", "agendado")))
+    urgentes = _contar_exames(
+        ExameFila.status.in_(("aguardando", "agendado")),
+        ExameFila.prioridade == "urgente",
     )
-    mestres = list(db.exec(select(SolicitacaoMestre)).all())
-    conf_mes = sum(1 for m in mestres if m.data_agendada and d_de <= m.data_agendada <= d_ate and m.status == "agendado")
-    real_mes = sum(1 for m in mestres if m.data_agendada and d_de <= m.data_agendada <= d_ate and m.status == "realizado")
+    novos = _contar_exames(
+        ExameFila.data_pedido >= d_de,
+        ExameFila.data_pedido <= d_ate,
+    )
+    agendados = _contar_exames(ExameFila.status == "agendado")
+    realizados = _contar_exames(
+        ExameFila.status == "realizado",
+        ExameFila.data_agendada >= d_de,
+        ExameFila.data_agendada <= d_ate,
+    )
+    conf_mes = int(
+        db.exec(
+            select(func.count(SolicitacaoMestre.id)).where(
+                SolicitacaoMestre.data_agendada >= d_de,
+                SolicitacaoMestre.data_agendada <= d_ate,
+                SolicitacaoMestre.status == "agendado",
+            )
+        ).one()
+        or 0
+    )
+    real_mes = int(
+        db.exec(
+            select(func.count(SolicitacaoMestre.id)).where(
+                SolicitacaoMestre.data_agendada >= d_de,
+                SolicitacaoMestre.data_agendada <= d_ate,
+                SolicitacaoMestre.status == "realizado",
+            )
+        ).one()
+        or 0
+    )
     # tempo médio espera (dias) dos realizados com pedido+agendada
+    esperas_rows = db.exec(
+        select(ExameFila.data_pedido, ExameFila.data_agendada).where(
+            ExameFila.ativo == True,  # noqa: E712
+            ExameFila.status == "realizado",
+            ExameFila.data_pedido.is_not(None),
+            ExameFila.data_agendada >= d_de,
+            ExameFila.data_agendada <= d_ate,
+        )
+    ).all()
     esperas = [
-        (e.data_agendada - e.data_pedido).days
-        for e in exames
-        if e.status == "realizado" and e.data_pedido and e.data_agendada
-        and d_de <= e.data_agendada <= d_ate and (e.data_agendada - e.data_pedido).days >= 0
+        (ag - ped).days
+        for ped, ag in esperas_rows
+        if ped and ag and (ag - ped).days >= 0
     ]
     tempo_medio = round(sum(esperas) / len(esperas), 1) if esperas else 0
     return {
@@ -297,40 +369,53 @@ def evolucao_impl(db: Session, de: str | None, ate: str | None, granularidade: s
         m += 12
         y -= 1
     d_de = _parse_data(de, date(y, m, 1))
-    exames = list(db.exec(select(ExameFila).where(ExameFila.ativo == True)).all())
+    exames = _exames_ativos(db)
     if tipo_fila:
         tf = tipo_fila.strip().lower()
         exames = [e for e in exames if tf in (_nome_tipo(e)).lower() or tf in (e.exame or "").lower()]
 
     if granularidade == "semana":
         buckets = _iter_semanas(d_de, d_ate)
-        pontos = []
-        for k, ini, fim in buckets:
-            criados = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim)
-            concl = sum(1 for e in exames if e.status == "realizado" and e.data_agendada and ini <= e.data_agendada <= fim)
-            ag = sum(1 for e in exames if e.status == "agendado" and e.data_agendada and ini <= e.data_agendada <= fim)
-            urg = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim and e.prioridade == "urgente")
-            pontos.append({
-                "periodo": k, "label": _label_semana(k, ini),
-                "inicio": ini.isoformat(), "fim": min(fim, d_ate).isoformat(),
-                "total": criados, "realizados": concl, "agendados": ag, "urgentes": urg,
-            })
     else:
-        keys = _iter_meses(d_de, d_ate)
-        pontos = []
-        for k in keys:
+        buckets = []
+        for k in _iter_meses(d_de, d_ate):
             y_, m_ = map(int, k.split("-"))
             _, nd = monthrange(y_, m_)
-            ini, fim = date(y_, m_, 1), date(y_, m_, nd)
-            criados = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim)
-            concl = sum(1 for e in exames if e.status == "realizado" and e.data_agendada and ini <= e.data_agendada <= fim)
-            ag = sum(1 for e in exames if e.status == "agendado" and e.data_agendada and ini <= e.data_agendada <= fim)
-            urg = sum(1 for e in exames if e.data_pedido and ini <= e.data_pedido <= fim and e.prioridade == "urgente")
-            pontos.append({
-                "periodo": k, "label": _label_mes(k),
-                "inicio": ini.isoformat(), "fim": fim.isoformat(),
-                "total": criados, "realizados": concl, "agendados": ag, "urgentes": urg,
-            })
+            buckets.append((k, date(y_, m_, 1), date(y_, m_, nd)))
+    criados = {k: 0 for k, _, _ in buckets}
+    concluidos = {k: 0 for k, _, _ in buckets}
+    agendados = {k: 0 for k, _, _ in buckets}
+    urgentes = {k: 0 for k, _, _ in buckets}
+
+    def _chave_bucket(d: date) -> str:
+        return _bucket_semana(d) if granularidade == "semana" else _bucket_mes(d)
+
+    for e in exames:
+        if e.data_pedido:
+            k = _chave_bucket(e.data_pedido)
+            if k in criados:
+                criados[k] += 1
+                if e.prioridade == "urgente":
+                    urgentes[k] += 1
+        if e.data_agendada:
+            k = _chave_bucket(e.data_agendada)
+            if k in concluidos:
+                if e.status == "realizado":
+                    concluidos[k] += 1
+                elif e.status == "agendado":
+                    agendados[k] += 1
+    pontos = []
+    for k, ini, fim in buckets:
+        pontos.append({
+            "periodo": k,
+            "label": _label_semana(k, ini) if granularidade == "semana" else _label_mes(k),
+            "inicio": ini.isoformat(),
+            "fim": min(fim, d_ate).isoformat() if granularidade == "semana" else fim.isoformat(),
+            "total": criados[k],
+            "realizados": concluidos[k],
+            "agendados": agendados[k],
+            "urgentes": urgentes[k],
+        })
     return {
         "granularidade": granularidade, "de": d_de.isoformat(), "ate": d_ate.isoformat(),
         "tipo_fila": tipo_fila, "pontos": pontos,
@@ -359,13 +444,15 @@ def volume_impl(db: Session, de: str | None, ate: str | None, status: str) -> di
         y -= 1
     d_de = _parse_data(de, date(y, m, 1))
     wanted = {s.strip() for s in (status or "").split(",") if s.strip()} or {"aguardando", "agendado"}
-    exames = [
-        e for e in db.exec(select(ExameFila).where(ExameFila.ativo == True)).all()
-        if e.status in wanted and e.data_pedido and d_de <= e.data_pedido <= d_ate
-    ]
+    exames = _exames_ativos(
+        db,
+        ExameFila.status.in_(wanted),
+        ExameFila.data_pedido >= d_de,
+        ExameFila.data_pedido <= d_ate,
+    )
     # fallback: sem filtro de período quando nada cai no intervalo (base legada concentrada)
     if not exames:
-        exames = [e for e in db.exec(select(ExameFila).where(ExameFila.ativo == True)).all() if e.status in wanted]
+        exames = _exames_ativos(db, ExameFila.status.in_(wanted))
     grupos: dict[str, dict] = {}
     for e in exames:
         t = _nome_tipo(e)
@@ -400,7 +487,7 @@ def agenda_impl(db: Session, de: str | None, ate: str | None, laboratorio_id: in
     d_de = _parse_data(de, date(hoje.year, hoje.month, 1))
     _, nd = monthrange(d_de.year, d_de.month)
     d_ate = _parse_data(ate, date(d_de.year, d_de.month, nd))
-    labs = {l.id: l.nome for l in db.exec(select(Laboratorio)).all()}
+    labs = {l.id: l.nome for l in db.exec(select(Laboratorio.id, Laboratorio.nome)).all()}
     dias: dict[str, dict] = {}
     cur = d_de
     while cur <= d_ate:
@@ -409,14 +496,53 @@ def agenda_impl(db: Session, de: str | None, ate: str | None, laboratorio_id: in
             "cancelados": 0, "total": 0, "itens": [],
         }
         cur += timedelta(days=1)
-    mestres = list(db.exec(select(SolicitacaoMestre)).all())
+    filtros_mestres = [
+        SolicitacaoMestre.data_agendada >= d_de,
+        SolicitacaoMestre.data_agendada <= d_ate,
+    ]
     if laboratorio_id:
-        mestres = [m for m in mestres if m.laboratorio_id == laboratorio_id]
+        filtros_mestres.append(SolicitacaoMestre.laboratorio_id == laboratorio_id)
+    mestres = list(
+        db.exec(
+            select(
+                SolicitacaoMestre.id,
+                SolicitacaoMestre.paciente_id,
+                SolicitacaoMestre.laboratorio_id,
+                SolicitacaoMestre.status,
+                SolicitacaoMestre.data_agendada,
+            ).where(*filtros_mestres)
+        ).all()
+    )
+    exames = list(
+        db.exec(
+            select(
+                ExameFila.id,
+                ExameFila.paciente_id,
+                ExameFila.exame,
+                ExameFila.status,
+                ExameFila.data_agendada,
+                ExameFila.destino,
+            ).where(
+                ExameFila.ativo == True,  # noqa: E712
+                ExameFila.data_agendada >= d_de,
+                ExameFila.data_agendada <= d_ate,
+                ExameFila.status.in_(("agendado", "realizado")),
+            )
+        ).all()
+    )
+    pac_ids = {m.paciente_id for m in mestres} | {e.paciente_id for e in exames}
+    pacs = (
+        {
+            p.id: p.nome
+            for p in db.exec(select(Paciente.id, Paciente.nome).where(Paciente.id.in_(pac_ids))).all()
+        }
+        if pac_ids
+        else {}
+    )
     for m in mestres:
-        if not m.data_agendada or not (d_de <= m.data_agendada <= d_ate):
+        if not m.data_agendada:
             continue
         k = m.data_agendada.isoformat()
-        pac = db.get(Paciente, m.paciente_id)
         d = dias.get(k)
         if not d:
             continue
@@ -430,21 +556,17 @@ def agenda_impl(db: Session, de: str | None, ate: str | None, laboratorio_id: in
         if len(d["itens"]) < 30:
             d["itens"].append({
                 "origem": "lab", "id": m.id,
-                "titulo": pac.nome if pac else f"Pedido #{m.id}",
+                "titulo": pacs.get(m.paciente_id) or f"Pedido #{m.id}",
                 "status": m.status,
                 "local": labs.get(m.laboratorio_id, ""),
             })
-    exames = list(db.exec(select(ExameFila).where(ExameFila.ativo == True, ExameFila.data_agendada != None)).all())  # noqa: E711
     for e in exames:
-        if not e.data_agendada or not (d_de <= e.data_agendada <= d_ate):
-            continue
-        if e.status not in ("agendado", "realizado"):
+        if not e.data_agendada:
             continue
         k = e.data_agendada.isoformat()
         d = dias.get(k)
         if not d:
             continue
-        pac = db.get(Paciente, e.paciente_id)
         d["total"] += 1
         if e.status == "agendado":
             d["confirmados"] += 1
@@ -453,7 +575,7 @@ def agenda_impl(db: Session, de: str | None, ate: str | None, laboratorio_id: in
         if len(d["itens"]) < 30:
             d["itens"].append({
                 "origem": "tfd", "id": e.id,
-                "titulo": f"{pac.nome if pac else '?'} · {(e.exame or '')[:40]}",
+                "titulo": f"{pacs.get(e.paciente_id) or '?'} · {(e.exame or '')[:40]}",
                 "status": e.status,
                 "local": e.destino or "",
             })

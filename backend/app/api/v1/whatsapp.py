@@ -133,19 +133,9 @@ def obter_preview_whatsapp(
             )
         ).all()
 
-    if not (exame.public_token or "").strip():
-        exame.public_token = secrets.token_urlsafe(12)
-        db.add(exame)
-        db.commit()
-        db.refresh(exame)
+    from app.core.config import app_url_publica
 
-    origin = (
-        (base_url or "").strip().rstrip("/")
-        or os.getenv("APP_URL", "").strip().rstrip("/")
-        or str(request.base_url).rstrip("/")
-    )
-    if origin.startswith("http://testserver"):
-        origin = os.getenv("APP_URL", "").strip().rstrip("/") or "https://sigsm.duckdns.org"
+    origin = app_url_publica(request=request, base_url=base_url)
 
     if tipo_efetivo == "agendamento":
         texto = gerar_texto_agendamento(paciente, exame, lista_exames=irmaos, base_url=origin)
@@ -223,9 +213,9 @@ def enviar_mensagem_whatsapp(
         db.commit()
         db.refresh(exame)
 
-    origin = os.getenv("APP_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
-    if origin.startswith("http://testserver"):
-        origin = "https://sigsm.duckdns.org"
+    from app.core.config import app_url_publica
+
+    origin = app_url_publica(request=request)
 
     if data.mensagem_customizada:
         texto = data.mensagem_customizada
@@ -368,7 +358,12 @@ def disparar_lembretes_manualmente(
     if not (bool(getattr(ator, "is_superuser", False)) or tem_tela(ator, "cfg_geral") or tem_tela(ator, "cfg_whatsapp")):
         raise HTTPException(403, "Apenas administradores podem disparar rotinas de lembretes em lote.")
     from datetime import datetime
-    from app.services.whatsapp_reminder_worker import executar_disparo_lembretes_dia_anterior
+    from app.db.advisory import advisory_lock
+    from app.db.session import engine
+    from app.services.whatsapp_reminder_worker import (
+        LEMBRETE_LOCK_ID,
+        executar_disparo_lembretes_dia_anterior,
+    )
 
     target = None
     if data_alvo:
@@ -377,5 +372,11 @@ def disparar_lembretes_manualmente(
         except Exception:
             raise HTTPException(400, "Formato de data inválido. Use AAAA-MM-DD.")
 
-    res = executar_disparo_lembretes_dia_anterior(db, target_date=target)
+    with advisory_lock(engine, LEMBRETE_LOCK_ID) as adquirido:
+        if not adquirido:
+            raise HTTPException(
+                409,
+                "A rotina de lembretes já está em execução. Aguarde a conclusão antes de disparar novamente.",
+            )
+        res = executar_disparo_lembretes_dia_anterior(db, target_date=target)
     return res

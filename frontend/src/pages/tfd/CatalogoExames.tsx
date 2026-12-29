@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AlertCircle, AlertTriangle, CheckCircle2, FileText, Layers, Pencil, Plus, RefreshCw, Search, ShieldCheck, ShieldOff, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, FileText, GitMerge, Layers, Pencil, Plus, RefreshCw, Search, ShieldCheck, ShieldOff, Trash2, Upload, X } from "lucide-react";
 import {
   labSigtap,
   msgErro,
@@ -19,6 +19,7 @@ import {
   tfdProcedimentos,
   tfdTipos,
   tfdUnificarEspecialidades,
+  tfdUnificarTipos,
   tfdImportarVivverProcedimentos,
   type ImportarVivverResultado,
   type EspecialidadeCat,
@@ -26,7 +27,7 @@ import {
   type SigtapProc,
   type TipoFila,
 } from "../../services/api";
-import { Badge, Button, Card, Input, Label } from "../../components/ui/primitives";
+import { Badge, Button, Card, Input, Label, Select } from "../../components/ui/primitives";
 import Paginacao from "../../components/Paginacao";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -198,6 +199,13 @@ export default function CatalogoExames() {
     setProcSigtapRefSel(null);
   }
   const [unificando, setUnificando] = useState(false);
+  const [modalUnificar, setModalUnificar] = useState(false);
+  const [tipoOrigemUnificar, setTipoOrigemUnificar] = useState<TipoFila | null>(null);
+  const [tiposParaUnificar, setTiposParaUnificar] = useState<TipoFila[]>([]);
+  const [tipoDestinoUnificar, setTipoDestinoUnificar] = useState("");
+  const [carregandoUnificar, setCarregandoUnificar] = useState(false);
+  const [salvandoUnificar, setSalvandoUnificar] = useState(false);
+  const [erroUnificar, setErroUnificar] = useState("");
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
 
@@ -219,6 +227,7 @@ export default function CatalogoExames() {
   }
 
   const modalBackdrop = useBackdropClose(fecharModal, modal);
+  const unificarBackdrop = useBackdropClose(fecharUnificar, modalUnificar);
 
   function mudarAba(novaAba: Aba) {
     setAba(novaAba);
@@ -295,6 +304,60 @@ export default function CatalogoExames() {
     setErro("");
   }
 
+  function fecharUnificar() {
+    setModalUnificar(false);
+    setTipoOrigemUnificar(null);
+    setTiposParaUnificar([]);
+    setTipoDestinoUnificar("");
+    setCarregandoUnificar(false);
+    setErroUnificar("");
+  }
+
+  async function abrirUnificar(t: TipoFila) {
+    setTipoOrigemUnificar(t);
+    setTiposParaUnificar([]);
+    setTipoDestinoUnificar("");
+    setErroUnificar("");
+    setModalUnificar(true);
+    setCarregandoUnificar(true);
+    try {
+      const r = await tfdTipos({ limit: 1000 });
+      setTiposParaUnificar(pagData<TipoFila>(r));
+    } catch {
+      setErroUnificar("Falha ao carregar os tipos de fila.");
+    } finally {
+      setCarregandoUnificar(false);
+    }
+  }
+
+  async function confirmarUnificar() {
+    if (!tipoOrigemUnificar || !tipoDestinoUnificar) return;
+    setErroUnificar("");
+    setSalvandoUnificar(true);
+    try {
+      const res = await tfdUnificarTipos({
+        destino_id: Number(tipoDestinoUnificar),
+        origem_ids: [tipoOrigemUnificar.id],
+      });
+      setOk(res.mensagem || "Tipo de fila unificado com sucesso.");
+      fecharUnificar();
+      const proximaPagina = page > 1 && tipos.length <= 1 ? page - 1 : page;
+      await carregar(proximaPagina);
+    } catch (e: unknown) {
+      setErroUnificar(msgErro(e, "Falha ao unificar tipos de fila."));
+    } finally {
+      setSalvandoUnificar(false);
+    }
+  }
+
+  const origemNorm = (tipoOrigemUnificar?.tipo_fila || "REGULACAO_GERAL").toUpperCase();
+  const destinosUnificar = tiposParaUnificar.filter(
+    (t) =>
+      t.ativo &&
+      t.id !== tipoOrigemUnificar?.id &&
+      (t.tipo_fila || "REGULACAO_GERAL").toUpperCase() === origemNorm
+  );
+
   async function salvar() {
     setErro(""); setOk(""); setSalvando(true);
     try {
@@ -357,8 +420,8 @@ export default function CatalogoExames() {
       else await tfdExcluirEspecialidade(id);
       setOk("Registro excluído.");
       await carregar(page);
-    } catch {
-      setErro("Erro ao excluir.");
+    } catch (e: unknown) {
+      setErro(msgErro(e, "Erro ao excluir."));
     }
   }
 
@@ -490,6 +553,7 @@ export default function CatalogoExames() {
                         </Badge>
                       </td>
                       <td className="px-4 py-3"><div className="flex justify-end gap-1">
+                        <button onClick={() => abrirUnificar(t)} className="rounded-lg p-2 text-teal hover:bg-teal/10" title="Unificar com outro tipo"><GitMerge className="h-4 w-4" /></button>
                         <button onClick={() => abrirModal(t.id)} className="rounded-lg p-2 text-sus-800 hover:bg-sus-100" title="Editar"><Pencil className="h-4 w-4" /></button>
                         <button onClick={() => excluir(t.id)} className="rounded-lg p-2 text-red-600 hover:bg-red-50" title="Excluir"><Trash2 className="h-4 w-4" /></button>
                       </div></td>
@@ -756,6 +820,112 @@ export default function CatalogoExames() {
               )}
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
               <Button onClick={salvar} disabled={salvando} className="w-full"><Plus className="h-4 w-4" />{salvando ? "Salvando…" : editId ? "Atualizar" : "Cadastrar"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {modalUnificar && tipoOrigemUnificar && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-sus-950/50 p-4"
+          {...unificarBackdrop}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unificar-tipo-titulo"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-teal/10 p-2 text-teal">
+                  <GitMerge className="h-5 w-5" />
+                </div>
+                <div>
+                  <p id="unificar-tipo-titulo" className="font-display text-base font-bold text-sus-950">
+                    Unificar tipo de fila
+                  </p>
+                  <p className="text-xs text-ink/60">
+                    Mova os registros do tipo de origem para o tipo de destino.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={fecharUnificar}
+                className="rounded-lg p-2 text-ink/50 hover:bg-sand"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <p>
+                  <b>Origem:</b> {tipoOrigemUnificar.nome}
+                  {tipoOrigemUnificar.codigo ? ` (${tipoOrigemUnificar.codigo})` : ""}
+                </p>
+                <p className="mt-1 text-amber-900/80">
+                  Pedidos em andamento e histórico, procedimentos do catálogo, permissões,
+                  cotas e orçamentos serão movidos para o destino. O tipo de origem será
+                  excluído.
+                </p>
+              </div>
+
+              <div>
+                <Label>Tipo de destino *</Label>
+                {carregandoUnificar ? (
+                  <p className="rounded-xl border border-sus-900/10 bg-sand/30 px-3 py-2.5 text-xs text-ink/60">
+                    Carregando tipos de fila…
+                  </p>
+                ) : (
+                  <Select
+                    value={tipoDestinoUnificar}
+                    onChange={(e) => setTipoDestinoUnificar(e.target.value)}
+                  >
+                    <option value="">Selecione o tipo que vai receber os registros…</option>
+                    {destinosUnificar.map((t) => (
+                      <option key={t.id} value={String(t.id)}>
+                        {t.nome}
+                        {t.codigo ? ` (${t.codigo})` : ""}
+                        {t.ativo ? "" : " — inativo"}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                {!carregandoUnificar && destinosUnificar.length === 0 && (
+                  <p className="mt-1.5 text-[11px] text-ink/55">
+                    Nenhum outro tipo ativo da mesma categoria disponível para unificar.
+                  </p>
+                )}
+              </div>
+
+              {erroUnificar && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {erroUnificar}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={fecharUnificar}
+                  disabled={salvandoUnificar}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="button"
+                  onClick={confirmarUnificar}
+                  disabled={!tipoDestinoUnificar || salvandoUnificar || carregandoUnificar}
+                >
+                  <GitMerge className="h-4 w-4" />
+                  {salvandoUnificar ? "Unificando…" : "Unificar e excluir origem"}
+                </Button>
+              </div>
             </div>
           </div>
         </div>

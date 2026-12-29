@@ -15,6 +15,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlmodel import Session
 
 from app.core.deps import get_db
+from app.models.user import User
+from app.services.permissoes import need_perm
 from app.services.bpa_export_service import (
     gerar_bpa_completo_municipio,
     montar_preview_exportacao,
@@ -38,6 +40,7 @@ def obter_resumo_bpa(
         description="ID da Unidade de Saúde para filtro específico ou None para todo o município",
     ),
     db: Session = Depends(get_db),
+    _ator: User = Depends(need_perm("faturamento_bpa", "ver")),
 ) -> dict[str, Any]:
     """Retorna o resumo estatístico e itens consolidados/individualizados da competência."""
     if not competencia:
@@ -93,6 +96,7 @@ def obter_criticas_preventivas_bpa(
         description="ID da Unidade de Saúde para filtro ou None para geral",
     ),
     db: Session = Depends(get_db),
+    _ator: User = Depends(need_perm("faturamento_bpa", "ver")),
 ) -> dict[str, Any]:
     """Auditoria preventiva abrangente de inconsistências CNES/BPA antes da exportação oficial."""
     if not competencia:
@@ -120,6 +124,7 @@ def obter_demonstrativo_faturamento_bpa(
         description="ID da Unidade de Saúde para filtro ou None para geral",
     ),
     db: Session = Depends(get_db),
+    _ator: User = Depends(need_perm("faturamento_bpa", "ver")),
 ) -> dict[str, Any]:
     """Retorna o demonstrativo formal de faturamento ambulatorial BPA por CNES e Geral."""
     if not competencia:
@@ -151,6 +156,7 @@ def download_arquivo_bpa_out(
         description="Se True, permite exportar em modo auditoria mesmo com críticas bloqueantes",
     ),
     db: Session = Depends(get_db),
+    _ator: User = Depends(need_perm("faturamento_bpa", "ver")),
 ):
     """Download do arquivo oficial do BPA em formato posicional (.OUT) para o SIA-SUS."""
     if not competencia:
@@ -201,6 +207,7 @@ def download_planilha_bpa_csv(
         description="Filtro opcional por Unidade de Saúde",
     ),
     db: Session = Depends(get_db),
+    _ator: User = Depends(need_perm("faturamento_bpa", "ver")),
 ):
     """Download da planilha CSV de conferência do BPA."""
     if not competencia:

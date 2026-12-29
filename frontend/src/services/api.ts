@@ -2052,6 +2052,19 @@ export const tfdCriarTipo = (p: Record<string, unknown>) =>
 export const tfdAtualizarTipo = (id: number, p: Record<string, unknown>) =>
   api.put<TipoFila>(`/api/tfd/tipos/${id}`, p).then((r) => r.data);
 export const tfdExcluirTipo = (id: number) => api.delete(`/api/tfd/tipos/${id}`);
+export type UnificarTiposFilaResultado = {
+  ok: boolean;
+  destino_id: number;
+  destino_nome: string;
+  origem_ids: number[];
+  tipos_removidos: number;
+  registros_tfd: number;
+  registros_lab: number;
+  procedimentos_atualizados: number;
+  mensagem: string;
+};
+export const tfdUnificarTipos = (p: { destino_id: number; origem_ids: number[] }) =>
+  api.post<UnificarTiposFilaResultado>("/api/tfd/tipos/unificar", p).then((r) => r.data);
 export const tfdRedefinirRegrasPadrao = (sobrescrever = false) =>
   api
     .post<{ ok: boolean; inseridos: number; atualizados: number; mensagem: string }>(
@@ -2504,6 +2517,29 @@ export const confirmarImportacaoContratoLocal = (
     .then((r) => r.data);
 export const tfdRegenerarTokenExame = (id: number) =>
   api.post<Exame>(`/api/tfd/exames/${id}/regenerar-token`).then((r) => r.data);
+export type ProcedimentoRealizadoResumo = {
+  procedimento: string;
+  codigo: string;
+  pessoas: number;
+  total_procedimentos: number;
+  bilateral: boolean;
+  observacoes: string;
+};
+export type ProcedimentosRealizadosDia = {
+  dia: string;
+  incluir_recepcionados: boolean;
+  total_pessoas: number;
+  total_procedimentos: number;
+  total_atendimentos: number;
+  procedimentos: ProcedimentoRealizadoResumo[];
+};
+export const tfdProcedimentosRealizadosDia = (params: {
+  dia: string;
+  incluir_recepcionados?: boolean;
+}) =>
+  api
+    .get<ProcedimentosRealizadosDia>("/api/tfd/agenda/procedimentos-realizados", { params })
+    .then((r) => r.data);
 export const tfdRecepcionarExame = (id: number, cid_codigo?: string, cid_descricao?: string) =>
   api.post<Exame>(`/api/tfd/exames/${id}/recepcionar`, { cid_codigo, cid_descricao }).then((r) => r.data);
 export const tfdEstornarRecepcaoExame = (id: number) =>

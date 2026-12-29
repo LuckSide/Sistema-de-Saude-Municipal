@@ -14,6 +14,7 @@ from calendar import monthrange
 
 import re as _re
 
+from app.core.config import app_url_publica
 from app.core.datas import agora_local_naive
 from app.core.deps import get_current_user_senha_ok as get_current_user, get_db
 from app.models.cadastros_saude import Medico, UnidadeSaude
@@ -76,9 +77,13 @@ from app.schemas.tfd import (
     PrioridadeIn,
     ProcedimentoIn,
     ProcedimentoOut,
+    ProcedimentoRealizadoResumoOut,
+    ProcedimentosRealizadosDiaOut,
     ResumoOut,
     TipoFilaIn,
     TipoFilaOut,
+    UnificarTiposFilaIn,
+    UnificarTiposFilaOut,
     ValidarCboIn,
     ValidarCboOut,
     VeiculoIn,
@@ -734,16 +739,20 @@ def listar_pacientes(
         return {"data": [], "total": 0, "page": 1, "pages": 1}
 
     exatos, filtro_and, ordem_relevancia = _montar_filtros_busca_paciente(db, q_limpo)
-    filtro_ativo = or_(
-        Paciente.situacao_cadastral == "ativo",
-        Paciente.situacao_cadastral == "mudanca_territorio",
-        Paciente.situacao_cadastral == "",
+    filtro_visivel = or_(
         Paciente.situacao_cadastral.is_(None),
+        Paciente.situacao_cadastral != "inativo",
     )
 
     if exatos is not None:
-        # Inativos (óbito/mudança/inativo) também aparecem na busca, com a
-        # situação + motivo no resultado; o bloqueio é no lançamento.
+        if not p_incluir_inativos:
+            exatos = [
+                p
+                for p in exatos
+                if (p.situacao_cadastral or "").strip().lower() != "inativo"
+            ]
+        # Inativos aparecem com a situação + motivo quando incluir_inativos=true;
+        # o bloqueio de lançamento continua valendo.
         exatos = _deduplicar_lista_pacientes(exatos)
         for p in exatos:
             if not getattr(p, "codigo_prontuario", ""):
@@ -758,7 +767,7 @@ def listar_pacientes(
             pass
         return {"data": _enriquecer_pacientes_com_fila(db, exatos), "total": len(exatos), "page": 1, "pages": 1}
 
-    where_cond = filtro_and
+    where_cond = filtro_and if p_incluir_inativos else and_(filtro_and, filtro_visivel)
     base = select(Paciente).where(where_cond).order_by(ordem_relevancia, Paciente.nome)
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
     meta = paginar(total, page, limit)
@@ -794,19 +803,21 @@ def buscar_pacientes_pec(
         return {"fonte": "local", "termo": "", "total": 0, "resultados": []}
 
     exatos, filtro_and, ordem_relevancia = _montar_filtros_busca_paciente(db, termo_limpo)
-    filtro_ativo = or_(
-        Paciente.situacao_cadastral == "ativo",
-        Paciente.situacao_cadastral == "mudanca_territorio",
-        Paciente.situacao_cadastral == "",
+    filtro_visivel = or_(
         Paciente.situacao_cadastral.is_(None),
+        Paciente.situacao_cadastral != "inativo",
     )
 
     if exatos is not None:
-        locais = list(exatos)
+        locais = [
+            p
+            for p in exatos
+            if (p.situacao_cadastral or "").strip().lower() != "inativo"
+        ]
     else:
         locais = db.exec(
             select(Paciente)
-            .where(filtro_and)
+            .where(and_(filtro_and, filtro_visivel))
             .order_by(ordem_relevancia, Paciente.nome)
             .limit(40)
         ).all()
@@ -1938,26 +1949,32 @@ def exportar_viagens(
     """Viagens do TFD em XLSX respeitando os filtros ativos."""
     from app.services.export_xlsx import resposta_xlsx
 
-    base = select(Viagem).order_by(Viagem.data_viagem.desc())
+    contagem = (
+        select(
+            ViagemPaciente.viagem_id.label("viagem_id"),
+            func.count(ViagemPaciente.id).label("total"),
+        )
+        .group_by(ViagemPaciente.viagem_id)
+        .subquery()
+    )
+    base = (
+        select(Viagem, Veiculo.placa, func.coalesce(contagem.c.total, 0))
+        .outerjoin(Veiculo, Veiculo.id == Viagem.veiculo_id)
+        .outerjoin(contagem, contagem.c.viagem_id == Viagem.id)
+        .order_by(Viagem.data_viagem.desc())
+    )
     filtros = []
     if status_:
         filtros.append(Viagem.status == status_)
     filtros.extend(_filtro_mes_ou_ano(Viagem.data_viagem, mes, ano))
     if filtros:
-        base = select(Viagem).where(*filtros).order_by(Viagem.data_viagem.desc())
+        base = base.where(*filtros)
     linhas = []
-    for v in list(db.exec(base).all())[:20000]:
-        n = db.exec(
-            select(func.count(ViagemPaciente.id)).where(ViagemPaciente.viagem_id == v.id)
-        ).one()
-        placa = ""
-        if v.veiculo_id:
-            veh = db.get(Veiculo, v.veiculo_id)
-            placa = veh.placa if veh else ""
+    for v, placa, n in db.exec(base.limit(20000)).all():
         linhas.append({
             "data": v.data_viagem, "hora": v.hora_saida or "", "destino": v.destino,
             "unidade": v.unidade or "", "motorista": v.motorista or "",
-            "veiculo": placa, "passageiros": n or 0,
+            "veiculo": placa or "", "passageiros": int(n or 0),
             "status": v.status, "finalidade": v.finalidade or "",
         })
     return resposta_xlsx(
@@ -2023,7 +2040,9 @@ async def preview_importar_word(
             detail="Por favor, envie um arquivo Word no formato .docx. Arquivos no formato antigo (.doc) devem ser salvos como .docx no Word antes de importar.",
         )
 
-    content = await file.read()
+    content = await file.read(20 * 1024 * 1024 + 1)
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Arquivo Word acima do limite de 20 MB.")
     if not content:
         raise HTTPException(status_code=400, detail="Arquivo vazio enviado.")
 
@@ -2213,8 +2232,7 @@ def excluir_viagem(vid: int, db: Session = Depends(get_db), ator: User = Depends
 
 @router.get("/viagens/{vid}/passageiros", response_model=list[ViagemPacienteOut])
 def listar_passageiros(vid: int, db: Session = Depends(get_db), _=Depends(need_perm("tfd_viagens"))):
-    import os
-    app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+    app_url = app_url_publica()
     out: list[ViagemPacienteOut] = []
     for vp in db.exec(select(ViagemPaciente).where(ViagemPaciente.viagem_id == vid)).all():
         pac = db.get(Paciente, vp.paciente_id)
@@ -2329,7 +2347,7 @@ def add_passageiro(
     db.refresh(obj)
     pac = db.get(Paciente, obj.paciente_id)
     prio = (fila.prioridade if fila and fila.prioridade else "")
-    app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+    app_url = app_url_publica()
     link_conf = f"{app_url}/confirmar-presenca/{obj.token_confirmacao}" if obj.token_confirmacao else ""
     return ViagemPacienteOut(
         **obj.model_dump(),
@@ -2768,7 +2786,7 @@ def atualizar_confirmacao_passageiro(
     db.refresh(obj)
 
     pac = db.get(Paciente, obj.paciente_id)
-    app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+    app_url = app_url_publica()
     link_conf = f"{app_url}/confirmar-presenca/{obj.token_confirmacao}" if obj.token_confirmacao else ""
     return ViagemPacienteOut(
         **obj.model_dump(),
@@ -2809,7 +2827,7 @@ def enviar_whatsapp_confirmacao_passageiro(
         raise HTTPException(404, "Paciente não encontrado")
 
     veiculo = db.get(Veiculo, viagem.veiculo_id) if viagem.veiculo_id else None
-    app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+    app_url = app_url_publica()
     link_conf = f"{app_url}/confirmar-presenca/{obj.token_confirmacao}"
     mensagem = gerar_texto_lembrete_viagem(
         paciente=paciente,
@@ -4590,6 +4608,128 @@ def exportar_agenda(
         f"Agenda do TFD — {dia[8:10]}/{dia[5:7]}/{dia[0:4]}",
         ator.nome or ator.username,
         COLS_FILA, linhas, "agenda_tfd",
+    )
+
+
+def _itens_procedimentos_realizados_dia(
+    db: Session,
+    ator: User,
+    dia: str,
+    incluir_recepcionados: bool,
+) -> list[ExameFila]:
+    """Atendimentos realizados (e opcionalmente recepcionados) no dia informado."""
+    status_list = ("recepcionado", "realizado") if incluir_recepcionados else ("realizado",)
+    vistos: set[int] = set()
+    itens: list[ExameFila] = []
+    for status_item in status_list:
+        encontrados = _filtrar_exames_lista(
+            db,
+            ator,
+            status_item,
+            "",
+            None,
+            "",
+            "",
+            "",
+            "",
+            "",
+            None,
+            None,
+            dia,
+            False,
+        )
+        for item in encontrados:
+            if item.id not in vistos:
+                vistos.add(int(item.id))
+                itens.append(item)
+    return itens
+
+
+@router.get("/agenda/procedimentos-realizados", response_model=ProcedimentosRealizadosDiaOut)
+def procedimentos_realizados_dia(
+    dia: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    incluir_recepcionados: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_agenda")),
+):
+    """Resumo dos procedimentos realizados no dia, por procedimento.
+
+    Informa pessoas atendidas e total de procedimentos. Procedimentos de ambos
+    os lados (ex.: raio X de ambos os braços) contam como 2 procedimentos.
+    """
+    from app.services.relatorio_procedimentos_dia import agrupar_procedimentos_realizados
+
+    itens = _itens_procedimentos_realizados_dia(db, ator, dia, incluir_recepcionados)
+    resumo = agrupar_procedimentos_realizados(itens)
+    return ProcedimentosRealizadosDiaOut(
+        dia=dia,
+        incluir_recepcionados=incluir_recepcionados,
+        total_pessoas=resumo["total_pessoas"],
+        total_procedimentos=resumo["total_procedimentos"],
+        total_atendimentos=resumo["total_atendimentos"],
+        procedimentos=[ProcedimentoRealizadoResumoOut(**p) for p in resumo["procedimentos"]],
+    )
+
+
+@router.get("/agenda/procedimentos-realizados/exportar")
+def exportar_procedimentos_realizados_dia(
+    dia: str = Query(pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    incluir_recepcionados: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_perm("tfd_agenda")),
+):
+    """Exporta em XLSX o resumo diário de procedimentos para envio ao prestador."""
+    from app.services.export_xlsx import resposta_xlsx
+    from app.services.relatorio_procedimentos_dia import agrupar_procedimentos_realizados
+
+    itens = _itens_procedimentos_realizados_dia(db, ator, dia, incluir_recepcionados)
+    resumo = agrupar_procedimentos_realizados(itens)
+    linhas = [
+        {
+            "procedimento": p["procedimento"],
+            "codigo": p["codigo"],
+            "pessoas": p["pessoas"],
+            "total_procedimentos": p["total_procedimentos"],
+            "observacoes": p["observacoes"],
+        }
+        for p in resumo["procedimentos"]
+    ]
+    linhas.append(
+        {
+            "procedimento": "TOTAL GERAL",
+            "codigo": "",
+            "pessoas": resumo["total_pessoas"],
+            "total_procedimentos": resumo["total_procedimentos"],
+            "observacoes": f"{resumo['total_atendimentos']} atendimento(s) no dia",
+        }
+    )
+    colunas = [
+        {"chave": "procedimento", "rotulo": "Procedimento", "largura": 48},
+        {"chave": "codigo", "rotulo": "Código", "largura": 18},
+        {
+            "chave": "pessoas",
+            "rotulo": "Pessoas Atendidas",
+            "largura": 18,
+            "formato": "inteiro",
+        },
+        {
+            "chave": "total_procedimentos",
+            "rotulo": "Total de Procedimentos",
+            "largura": 22,
+            "formato": "inteiro",
+        },
+        {"chave": "observacoes", "rotulo": "Observações", "largura": 32},
+    ]
+    data_fmt = f"{dia[8:10]}/{dia[5:7]}/{dia[0:4]}"
+    rotulo = "realizados e recepcionados" if incluir_recepcionados else "realizados"
+    return resposta_xlsx(
+        f"Procedimentos {rotulo} — {data_fmt}",
+        ator.nome or ator.username,
+        colunas,
+        linhas,
+        f"procedimentos_realizados_{dia}",
+        user_id=ator.id,
+        filtros={"dia": dia, "incluir_recepcionados": incluir_recepcionados},
     )
 
 
@@ -8629,7 +8769,7 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
     from sqlalchemy import delete as sa_delete
     from sqlalchemy import update as sa_update
 
-    from app.models.lab_fase6 import FilaPsf, LabOrcamentoFila, LabVagaFila
+    from app.models.lab_fase6 import FilaPsf, LabLoteLiberacao, LabOrcamentoFila, LabVagaFila
     from app.models.user import UsuarioTipoFila
 
     # Pedidos ainda em andamento impedem a exclusão: o tipo precisa continuar
@@ -8653,7 +8793,8 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
         raise HTTPException(
             409,
             "Este tipo de fila ainda tem pedidos em andamento. "
-            "Desative-o: ele sai das listas de seleção e continua atendendo os pedidos já lançados.",
+            "Use 'Unificar' para movê-los para outro tipo ou Desative-o: ele sai das listas "
+            "de seleção e continua atendendo os pedidos já lançados.",
         )
     # Configurações e permissões que só existem por causa deste tipo (allowlist de
     # usuários, vagas diárias e teto por competência) são removidas junto. Antes
@@ -8662,6 +8803,16 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
     try:
         db.exec(sa_update(ExameFila).where(ExameFila.fila_id == tid).values(fila_id=None))
         db.exec(sa_update(FilaPsf).where(FilaPsf.fila_id == tid).values(fila_id=None))
+        db.exec(
+            sa_update(ProcedimentoCatalogo)
+            .where(ProcedimentoCatalogo.fila_id == tid)
+            .values(fila_id=None)
+        )
+        db.exec(
+            sa_update(LabLoteLiberacao)
+            .where(LabLoteLiberacao.fila_id == tid)
+            .values(fila_id=None)
+        )
         db.exec(sa_delete(UsuarioTipoFila).where(UsuarioTipoFila.tipo_fila_id == tid))
         db.exec(sa_delete(LabVagaFila).where(LabVagaFila.tipo_fila_id == tid))
         db.exec(sa_delete(LabOrcamentoFila).where(LabOrcamentoFila.tipo_fila_id == tid))
@@ -8674,6 +8825,30 @@ def excluir_tipo(tid: int, db: Session = Depends(get_db), _=Depends(need_perm("t
             "Não é possível excluir este tipo de fila porque há registros vinculados a ele. "
             "Desative-o: ele sai das listas de seleção e continua no histórico.",
         ) from None
+
+
+@router.post("/tipos/unificar", response_model=UnificarTiposFilaOut)
+def unificar_tipos_fila(
+    data: UnificarTiposFilaIn,
+    db: Session = Depends(get_db),
+    _=Depends(
+        need_any_perm(
+            "tfd_catalogo",
+            "usuarios",
+            "cfg_filas",
+            "integracoes",
+            acoes=("editar",),
+        )
+    ),
+):
+    """Unifica um ou mais tipos de fila no tipo de destino e exclui as origens.
+
+    Pedidos em andamento e histórico, procedimentos do catálogo, permissões,
+    cotas e orçamentos das origens são movidos para o destino antes da exclusão.
+    """
+    from app.services.tipo_fila_unificacao import unificar_tipos_fila as _unificar
+
+    return UnificarTiposFilaOut(**_unificar(db, data.destino_id, data.origem_ids))
 
 
 # ---------- CRUD Procedimentos (catálogo dinâmico) ----------
@@ -8876,7 +9051,9 @@ async def importar_procedimentos_vivver_csv(
     import csv
     import io
 
-    conteudo_bytes = await file.read()
+    conteudo_bytes = await file.read(50 * 1024 * 1024 + 1)
+    if len(conteudo_bytes) > 50 * 1024 * 1024:
+        raise HTTPException(400, "Arquivo CSV acima de 50MB.")
     if not conteudo_bytes:
         raise HTTPException(400, "Arquivo CSV vazio.")
 
@@ -9355,7 +9532,7 @@ def listar_faturas(
     _=Depends(need_perm("tfd_faturamento")),
 ):
     base = (
-        select(Faturamento)
+        select(Faturamento, Paciente.nome)
         .join(Paciente, Faturamento.paciente_id == Paciente.id)
         .where((Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)))
         .order_by(Faturamento.id.desc())
@@ -9365,12 +9542,11 @@ def listar_faturas(
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
     meta = paginar(total, page, limit)
     out: list[FaturaOut] = []
-    for f in db.exec(base.offset(meta["offset"]).limit(limit)).all():
-        pac = db.get(Paciente, f.paciente_id)
+    for f, nome_pac in db.exec(base.offset(meta["offset"]).limit(limit)).all():
         out.append(
             FaturaOut(
                 **f.model_dump(),
-                paciente_nome=pac.nome if pac else "?",
+                paciente_nome=nome_pac or "?",
                 total=round(float(f.valor) * f.quantidade, 2),
             )
         )
@@ -9387,7 +9563,7 @@ def exportar_faturamento(
     from app.services.export_xlsx import resposta_xlsx
 
     base = (
-        select(Faturamento)
+        select(Faturamento, Paciente.nome)
         .join(Paciente, Faturamento.paciente_id == Paciente.id)
         .where((Paciente.eh_teste == False) | (Paciente.eh_teste.is_(None)))
         .order_by(Faturamento.id.desc())
@@ -9395,10 +9571,9 @@ def exportar_faturamento(
     if competencia:
         base = base.where(Faturamento.competencia == competencia)
     linhas = []
-    for f in list(db.exec(base).all())[:20000]:
-        pac = db.get(Paciente, f.paciente_id)
+    for f, nome_pac in db.exec(base.limit(20000)).all():
         linhas.append({
-            "paciente": pac.nome if pac else "?", "procedimento": f.procedimento,
+            "paciente": nome_pac or "?", "procedimento": f.procedimento,
             "sigtap": f.codigo_sigtap or "", "competencia": f.competencia,
             "qtd": f.quantidade, "valor": float(f.valor or 0),
             "total": round(float(f.valor or 0) * f.quantidade, 2),
@@ -10222,7 +10397,7 @@ def _dia_payload(
                 if not getattr(p, "token_confirmacao", ""):
                     p.token_confirmacao = secrets.token_urlsafe(24)
                     db.add(p)
-                app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+                app_url = app_url_publica()
                 link_conf = f"{app_url}/confirmar-presenca/{p.token_confirmacao}" if getattr(p, "token_confirmacao", "") else ""
                 passageiros.append({
                     "id": p.id, "viagem_id": p.viagem_id, "paciente_id": p.paciente_id,

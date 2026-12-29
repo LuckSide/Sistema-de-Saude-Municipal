@@ -80,6 +80,10 @@ def _criar_usuario_cbo_bloqueado(db: Session, cbos: list[str], username: str) ->
             cbos_bloqueados=cbos,
         ),
     )
+    user.must_change_password = False
+    db.add(user)
+    db.commit()
+    db.refresh(user)
     return user
 
 

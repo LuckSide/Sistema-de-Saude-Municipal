@@ -1096,7 +1096,7 @@ def importar_sigtap(
     nome = (file.filename or "arquivo").lower()
     if not nome.endswith((".zip", ".txt", ".csv", ".dat")):
         raise HTTPException(400, "Envie .zip, .txt ou .csv do layout SIGTAP")
-    raw = file.file.read()
+    raw = file.file.read(60 * 1024 * 1024 + 1)
     if not raw:
         raise HTTPException(400, "Arquivo vazio")
     if len(raw) > 60 * 1024 * 1024:

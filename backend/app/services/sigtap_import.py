@@ -17,8 +17,17 @@ import zipfile
 
 from sqlmodel import select as _select
 
+from app.core.zip_seguro import (
+    ZipLimiteError,
+    ler_zip_entry_limitado,
+    validar_zip_seguro,
+)
+
 MAX_LINHAS = 60000
 MAX_ERROS = 50
+MAX_ZIP_ENTRADAS = 100
+MAX_ZIP_ENTRADA_BYTES = 150 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 300 * 1024 * 1024
 
 ALIases = {
     "codigo": ["co_procedimento", "codigo", "cod_procedimento", "co_proc", "procedimento"],
@@ -156,9 +165,37 @@ def importar_sigtap(db, arquivos: list[tuple[str, bytes]], competencia: str, usu
             except zipfile.BadZipFile:
                 erro(0, "ZIP inválido", nome_arq)
                 continue
+            try:
+                infos = validar_zip_seguro(
+                    zf,
+                    max_entradas=MAX_ZIP_ENTRADAS,
+                    max_entrada_bytes=MAX_ZIP_ENTRADA_BYTES,
+                    max_total_bytes=MAX_ZIP_TOTAL_BYTES,
+                )[0]
+            except ZipLimiteError as exc:
+                zf.close()
+                erro(0, str(exc), nome_arq)
+                continue
             # ZIP oficial da Tabela Unificada DATASUS (layout fixo)
             if "tb_procedimento.txt" in names:
-                zfiles = {n: zf.read(n) for n in names if not n.endswith("/")}
+                zfiles = {}
+                acumulado = 0
+                try:
+                    for info in infos:
+                        conteudo, acumulado = ler_zip_entry_limitado(
+                            zf,
+                            info,
+                            acumulado=acumulado,
+                            max_entrada_bytes=MAX_ZIP_ENTRADA_BYTES,
+                            max_total_bytes=MAX_ZIP_TOTAL_BYTES,
+                        )
+                        zfiles[info.filename] = conteudo
+                except ZipLimiteError as exc:
+                    zf.close()
+                    erro(0, str(exc), nome_arq)
+                    continue
+                finally:
+                    zf.close()
                 # Áreas / Grupos, Subgrupos, Formas de Organização e Ocupações
                 if "tb_grupo.txt" in zfiles:
                     for gline in zfiles["tb_grupo.txt"].decode("latin-1", "ignore").splitlines():
@@ -363,8 +400,25 @@ def importar_sigtap(db, arquivos: list[tuple[str, bytes]], competencia: str, usu
                 stats["erros"] = []
                 # procedimentos pendentes são todos os encontrados
                 continue
-            membros = [(n, zf.read(n)) for n in names
-                       if not n.endswith("/") and n.lower().endswith((".txt", ".csv", ".dat"))]
+            membros = []
+            acumulado = 0
+            try:
+                for info in infos:
+                    if not info.filename.lower().endswith((".txt", ".csv", ".dat")):
+                        continue
+                    conteudo, acumulado = ler_zip_entry_limitado(
+                        zf,
+                        info,
+                        acumulado=acumulado,
+                        max_entrada_bytes=MAX_ZIP_ENTRADA_BYTES,
+                        max_total_bytes=MAX_ZIP_TOTAL_BYTES,
+                    )
+                    membros.append((info.filename, conteudo))
+            except ZipLimiteError as exc:
+                erro(0, str(exc), nome_arq)
+                continue
+            finally:
+                zf.close()
             if not membros:
                 erro(0, "ZIP sem .txt/.csv de dados", nome_arq)
                 continue

@@ -104,6 +104,25 @@ def limpar_cache():
 DATA_DIR = Path(__file__).parent.parent / "data" / "pec"
 
 
+def montar_dsn_pec(
+    usuario: str, senha: str, servidor_url: str, banco_nome: str = "esus"
+) -> str:
+    """Monta o DSN do PEC escapando credenciais (fonte única para painel e admin)."""
+    from urllib.parse import quote, urlsplit
+
+    bruto = (servidor_url or "").strip()
+    if "://" not in bruto:
+        bruto = "http://" + bruto
+    host = (urlsplit(bruto).hostname or "").strip()
+    if not host:
+        raise ValueError("Servidor PEC inválido.")
+    banco = (banco_nome or "esus").strip() or "esus"
+    return (
+        f"postgresql://{quote(usuario or '', safe='')}:{quote(senha or '', safe='')}"
+        f"@{host}:5432/{quote(banco, safe='')}"
+    )
+
+
 def _integracao_db() -> tuple[str, str]:
     """(fonte, dsn) da tela Integrações (banco). Cache 60s. Falha → ("", "")."""
     agora = time.time()
@@ -130,9 +149,8 @@ def _integracao_db() -> tuple[str, str]:
                 elif (c.pec_database_url or "").strip():
                     dsn = c.pec_database_url.strip()
                 elif (c.pec_usuario or "").strip() and (c.pec_senha or "").strip() and (c.pec_servidor_url or "").strip():
-                    host = c.pec_servidor_url.replace("http://", "").replace("https://", "").split(":")[0]
                     banco = getattr(c, "pec_banco_nome", "esus") or "esus"
-                    dsn = f"postgresql://{c.pec_usuario}:{c.pec_senha}@{host}:5432/{banco}"
+                    dsn = montar_dsn_pec(c.pec_usuario, c.pec_senha, c.pec_servidor_url, banco)
     except Exception:
         fonte, dsn = "", ""
     _cfg_cache.update({"ts": agora, "fonte": fonte, "dsn": dsn})

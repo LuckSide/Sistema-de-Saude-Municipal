@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case
 from sqlmodel import Session, select
 
-from app.core.deps import get_current_user, get_db as _get_db
+from app.core.deps import get_current_user_senha_ok as get_current_user, get_db as _get_db
 from app.core.security import hash_password
 from app.models.cadastros_saude import (
     Medico,

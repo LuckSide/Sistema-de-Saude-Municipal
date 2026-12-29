@@ -695,6 +695,13 @@ def restaurar_dump_dados(session: Session, dump: dict[str, Any], autor_id: int) 
     with session.begin_nested():
         # 1. Limpeza na ordem reversa de dependências (filhos -> pais)
         tabelas_limpas = _tabelas_limpeza_ordenadas(session, tabelas_base_limpeza)
+        if bind and bind.dialect.name == "postgresql" and tabelas_limpas:
+            # Bloqueia escritas concorrentes nas tabelas até o commit da restauração.
+            nomes = ", ".join(
+                bind.dialect.identifier_preparer.quote(table.name)
+                for table in tabelas_limpas
+            )
+            session.execute(text(f"LOCK TABLE {nomes} IN ACCESS EXCLUSIVE MODE"))
         for table in tabelas_limpas:
             try:
                 session.execute(delete(table))

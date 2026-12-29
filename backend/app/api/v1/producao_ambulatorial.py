@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, col, func, or_, select
 
-from app.core.deps import get_current_user, get_db
+from app.core.deps import get_current_user_senha_ok as get_current_user, get_db
 from app.models.cadastros_saude import EquipeSaude, Medico, UnidadeSaude
 from app.models.lab_exames import SigtapCbo, SigtapCid, SigtapProcedimento
 from app.models.producao_ambulatorial import ProducaoAmbulatorial

@@ -34,11 +34,16 @@ try:
         top=Side(style="thin", color="D9D9D9"),
         bottom=Side(style="thin", color="D9D9D9"),
     )
+    HEADER_ALIGNMENT = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    CELL_FONT = Font(size=10)
+    CELL_ALIGNMENT = Alignment(vertical="center", wrap_text=True)
+    ZEBRA_FILL = PatternFill("solid", fgColor="F5F7F8")
 except ImportError:
     Workbook = None
     Alignment = Border = Font = PatternFill = Side = None
     get_column_letter = None
     TITULO_FONT = META_FONT = HEADER_FILL = HEADER_FONT = BORDER_THIN = None
+    HEADER_ALIGNMENT = CELL_FONT = CELL_ALIGNMENT = ZEBRA_FILL = None
 
 
 def fmt_data_br(valor) -> str:
@@ -78,7 +83,7 @@ def gerar_xlsx(
         cell = ws.cell(row=base, column=i, value=c.get("rotulo", c.get("chave", "")))
         cell.font = HEADER_FONT
         cell.fill = HEADER_FILL
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.alignment = HEADER_ALIGNMENT
         cell.border = BORDER_THIN
         ws.column_dimensions[get_column_letter(i)].width = c.get("largura", 20)
     ws.row_dimensions[base].height = 30
@@ -99,6 +104,12 @@ def gerar_xlsx(
                     cell.number_format = "#,##0.00"
                 except (TypeError, ValueError):
                     cell.value = "" if v is None else str(v)
+            elif formato == "inteiro":
+                try:
+                    cell.value = int(round(float(v))) if v not in (None, "") else None
+                    cell.number_format = "#,##0"
+                except (TypeError, ValueError):
+                    cell.value = "" if v is None else str(v)
             elif formato == "moeda":
                 try:
                     cell.value = float(v) if v not in (None, "") else None
@@ -109,11 +120,11 @@ def gerar_xlsx(
                 raw_txt = "" if v is None else str(v)
                 cell.value = _sanitizar_celula_excel(raw_txt)
                 cell.number_format = "@"
-            cell.font = Font(size=10)
+            cell.font = CELL_FONT
             cell.border = BORDER_THIN
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            cell.alignment = CELL_ALIGNMENT
             if zebra:
-                cell.fill = PatternFill("solid", fgColor="F5F7F8")
+                cell.fill = ZEBRA_FILL
     ultima_col = get_column_letter(len(colunas))
     ws.auto_filter.ref = f"A{base}:{ultima_col}{base + min(len(linhas), MAX_LINHAS)}"
     ws.freeze_panes = f"A{base + 1}"

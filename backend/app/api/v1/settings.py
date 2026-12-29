@@ -163,13 +163,14 @@ class SettingsIn(BaseModel):
     ordem_brasao_ativo: bool | None = None
 
 
-def get_settings(db: Session) -> SystemSettings:
+def get_settings(db: Session, *, criar: bool = True) -> SystemSettings:
     obj = db.exec(select(SystemSettings).where(SystemSettings.id == 1)).first()
     if not obj:
         obj = SystemSettings(id=1, cidade="Guapé", uf="MG", subtitulo="Secretaria Municipal")
-        db.add(obj)
-        db.commit()
-        db.refresh(obj)
+        if criar:
+            db.add(obj)
+            db.commit()
+            db.refresh(obj)
     return obj
 
 
@@ -263,7 +264,7 @@ def ler_settings_public():
     from sqlmodel import Session as S
 
     with S(engine) as db:
-        s = get_settings(db)
+        s = get_settings(db, criar=False)
         return SettingsPublicOut(
             cidade=s.cidade,
             uf=s.uf,

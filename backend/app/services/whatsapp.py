@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from app.core.config import app_url_publica
 from app.models.integracoes import IntegrationSettings, WhatsAppLog
 from app.models.tfd import Paciente, ExameFila
 from app.services.lab_fase6 import determinar_preparo
@@ -79,11 +80,7 @@ def _montar_link_acompanhar(exame: Any, base_url: str = "") -> str:
     token = (getattr(exame, "public_token", "") or "").strip()
     if not token:
         return ""
-    origin = (
-        (base_url or "").strip().rstrip("/")
-        or os.getenv("APP_URL", "").strip().rstrip("/")
-        or "https://sigsm.duckdns.org"
-    )
+    origin = app_url_publica(base_url=base_url)
     return f"{origin}/acompanhar/{urllib.parse.quote(token)}"
 
 

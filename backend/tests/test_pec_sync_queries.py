@@ -361,7 +361,8 @@ def test_vinculo_vigente_tem_prioridade_sobre_snapshot_do_dw():
     sql = _construir_query_pec(_cols_com_vinculo_vigente())
 
     # Cadastro individual vigente entra como fonte primária de equipe/unidade
-    assert "LEFT JOIN LATERAL (SELECT ve.nu_ine, ve.nu_cnes FROM tb_cidadao_vinculacao_equipe ve" in sql
+    assert "LEFT JOIN LATERAL (SELECT ve.nu_ine, ve.nu_cnes, " in sql
+    assert "FROM tb_cidadao_vinculacao_equipe ve" in sql
     assert "COALESCE(ve.st_saida_cadastro_obito, 0) = 0" in sql
     assert "COALESCE(ve.st_saida_cadastro_territorio, 0) = 0" in sql
 

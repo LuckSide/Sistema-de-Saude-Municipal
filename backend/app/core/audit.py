@@ -528,22 +528,20 @@ class AuditMiddleware:
         user_id = None
         user_name = ""
         try:
-            auth = headers.get("authorization", "")
-            if auth.lower().startswith("bearer "):
-                username = decode_token(auth[7:].strip()) or ""
-                if username:
-                    with Session(engine) as db:
-                        u = get_by_username(db, username)
-                        if u is not None:
-                            user_id = u.id
-                            user_name = (u.nome or u.username or "")[:120]
-                        else:
-                            user_name = username[:120]
-        except Exception:
-            pass
-
-        try:
             with Session(engine) as db:
+                try:
+                    auth = headers.get("authorization", "")
+                    if auth.lower().startswith("bearer "):
+                        username = decode_token(auth[7:].strip()) or ""
+                        if username:
+                            u = get_by_username(db, username)
+                            if u is not None:
+                                user_id = u.id
+                                user_name = (u.nome or u.username or "")[:120]
+                            else:
+                                user_name = username[:120]
+                except Exception:
+                    pass
                 db.add(AuditLog(
                     user_id=user_id,
                     user_name=user_name,

@@ -830,6 +830,41 @@ class TipoFilaOut(TipoFilaIn):
     procedimentos_detalhes: list[dict] = []
 
 
+class UnificarTiposFilaIn(BaseModel):
+    destino_id: int
+    origem_ids: list[int] = Field(min_length=1)
+
+
+class UnificarTiposFilaOut(BaseModel):
+    ok: bool = True
+    destino_id: int
+    destino_nome: str
+    origem_ids: list[int]
+    tipos_removidos: int
+    registros_tfd: int
+    registros_lab: int
+    procedimentos_atualizados: int
+    mensagem: str
+
+
+class ProcedimentoRealizadoResumoOut(BaseModel):
+    procedimento: str
+    codigo: str = ""
+    pessoas: int
+    total_procedimentos: int
+    bilateral: bool = False
+    observacoes: str = ""
+
+
+class ProcedimentosRealizadosDiaOut(BaseModel):
+    dia: str
+    incluir_recepcionados: bool = True
+    total_pessoas: int
+    total_procedimentos: int
+    total_atendimentos: int
+    procedimentos: list[ProcedimentoRealizadoResumoOut] = []
+
+
 class ProcedimentoIn(BaseModel):
     codigo: str = Field(default="", max_length=20)
     nome: str = Field(min_length=2, max_length=1000)

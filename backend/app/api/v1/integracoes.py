@@ -97,10 +97,14 @@ def pec_efetivo(db: Session | None = None) -> tuple[str, str]:
             elif (c.pec_database_url or "").strip():
                 dsn = c.pec_database_url.strip()
             elif (c.pec_usuario or "").strip() and (c.pec_senha or "").strip() and (c.pec_servidor_url or "").strip():
-                from urllib.parse import quote_plus
-                host = c.pec_servidor_url.replace("http://", "").replace("https://", "").split(":")[0].split("/")[0]
-                banco = c.pec_banco_nome or "esus"
-                dsn = f"postgresql://{quote_plus(c.pec_usuario)}:{quote_plus(c.pec_senha)}@{host}:5432/{quote_plus(banco)}"
+                from app.services.pec import montar_dsn_pec
+
+                dsn = montar_dsn_pec(
+                    c.pec_usuario,
+                    c.pec_senha,
+                    c.pec_servidor_url,
+                    c.pec_banco_nome or "esus",
+                )
     except Exception:
         pass
     if fonte not in FONTES_PEC:

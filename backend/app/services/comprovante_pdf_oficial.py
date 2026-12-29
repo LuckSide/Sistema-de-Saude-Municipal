@@ -316,11 +316,9 @@ class _Pdf:
             self.texto(x + 220, y0 + 17, f"Lote: {lote}", 7.5, True, _MUTED)
         qr_url = dados.get("qr_url") or dados.get("public_url") or ""
         if not qr_url and dados.get("public_token"):
-            base = (
-                dados.get("base_url")
-                or os.getenv("APP_URL")
-                or "https://sigsm.duckdns.org"
-            ).rstrip("/")
+            from app.core.config import app_url_publica
+
+            base = app_url_publica(base_url=dados.get("base_url") or "")
             token = urllib.parse.quote(str(dados["public_token"]))
             qr_url = f"{base}/acompanhar/{token}"
         if qr_url:

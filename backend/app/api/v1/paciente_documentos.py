@@ -18,6 +18,11 @@ from fastapi.responses import FileResponse
 from sqlmodel import Session, select
 
 from app.core.deps import get_db, get_user_from_header_or_query
+from app.core.zip_seguro import (
+    ZipLimiteError,
+    ler_zip_entry_limitado,
+    validar_zip_seguro,
+)
 from app.models.lab_fase6 import LabResultadoArquivo, SolicitacaoMestre
 from app.models.paciente_documento import PacienteDocumento, TIPOS_DOCUMENTO_VALIDOS
 from app.models.tfd import Paciente
@@ -35,6 +40,9 @@ MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MB por arquivo (PDF ou imagem)
 MAX_PDF_BYTES = MAX_FILE_BYTES  # compatibilidade com o nome antigo
 MAX_GRUPO_BYTES = 150 * 1024 * 1024  # 150 MB por lançamento (vários arquivos)
 MAX_ZIP_BYTES = 150 * 1024 * 1024  # 150 MB por pacote ZIP
+MAX_ZIP_ENTRADAS = 500
+MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # limite de descompressão (anti zip bomb)
+MAX_MANIFESTO_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 100_000_000  # proteção contra imagens gigantes/bombas
 
 MIME_PDF = "application/pdf"
@@ -488,7 +496,12 @@ async def upload_documento_paciente(
     preparados: list[tuple[str, bytes, str, str, str]] = []
     total_bytes = 0
     for ups in enviados:
-        conteudo = await ups.read()
+        conteudo = await ups.read(MAX_FILE_BYTES + 1)
+        if len(conteudo) > MAX_FILE_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Arquivo excede o tamanho máximo permitido ({MAX_FILE_BYTES // (1024 * 1024)} MB).",
+            )
         sha256, mime, ext = _validar_arquivo_bytes(conteudo, ups.filename or "")
         total_bytes += len(conteudo)
         if total_bytes > MAX_GRUPO_BYTES:
@@ -731,9 +744,18 @@ async def importar_documentos_em_massa(
     manifesto_interno: tuple[str, bytes] | None = None
 
     with zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
+        try:
+            infos = validar_zip_seguro(
+                zf,
+                max_entradas=MAX_ZIP_ENTRADAS,
+                max_entrada_bytes=MAX_FILE_BYTES,
+                max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+            )[0]
+        except ZipLimiteError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        acumulado = 0
+        for info in infos:
             nome_interno = info.filename.replace("\\", "/")
             base = Path(nome_interno).name
             if not base or base.startswith(".") or nome_interno.startswith("__MACOSX/"):
@@ -741,14 +763,36 @@ async def importar_documentos_em_massa(
             ext = Path(base).suffix.lower()
             if ext in EXTENSOES_ACEITAS:
                 chave = nome_interno.lower()
-                arquivos_zip[chave] = (base, zf.read(info))
+                try:
+                    conteudo, acumulado = ler_zip_entry_limitado(
+                        zf,
+                        info,
+                        acumulado=acumulado,
+                        max_entrada_bytes=MAX_FILE_BYTES,
+                        max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+                    )
+                except ZipLimiteError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                arquivos_zip[chave] = (base, conteudo)
                 arquivos_por_basename.setdefault(base.lower(), []).append(chave)
             elif ext in (".csv", ".xlsx") and manifesto is None and manifesto_interno is None:
-                manifesto_interno = (base, zf.read(info))
+                try:
+                    conteudo_man, acumulado = ler_zip_entry_limitado(
+                        zf,
+                        info,
+                        acumulado=acumulado,
+                        max_entrada_bytes=MAX_MANIFESTO_BYTES,
+                        max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+                    )
+                except ZipLimiteError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+                manifesto_interno = (base, conteudo_man)
 
     linhas_manifesto: list[dict[str, str]] = []
     if manifesto is not None:
-        raw_man = await manifesto.read()
+        raw_man = await manifesto.read(MAX_MANIFESTO_BYTES + 1)
+        if len(raw_man) > MAX_MANIFESTO_BYTES:
+            raise HTTPException(status_code=400, detail="Manifesto excede o limite de 10 MB.")
         if raw_man:
             linhas_manifesto = _ler_manifesto(manifesto.filename or "manifesto.csv", raw_man)
     elif manifesto_interno is not None:

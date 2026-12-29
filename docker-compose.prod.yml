@@ -6,6 +6,7 @@ x-app-env: &app-env
   FIRST_SUPERUSER_PASSWORD: ${FIRST_SUPERUSER_PASSWORD:?Defina FIRST_SUPERUSER_PASSWORD segura no .env}
   PEC_DATABASE_URL: ${PEC_DATABASE_URL:-}
   PEC_FONTE: ${PEC_FONTE:-auto}
+  APP_URL: ${APP_URL:-https://sigsm.duckdns.org}
   ENV: production
   # Pool enxuto por worker: 4 workers x (3 + 12) = no máximo 60 conexões,
   # com apenas ~12 ociosas no PostgreSQL (antes eram 60 ociosas).
@@ -175,11 +176,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    ports:
-      - "${PORT_HTTP:-80}:80"
-      - "${PORT_HTTPS:-443}:443"
-    volumes:
-      - ./nginx/certs:/etc/nginx/certs:ro
     deploy:
       resources:
         limits:
@@ -187,6 +183,27 @@ services:
           memory: 512M
         reservations:
           memory: 128M
+    networks:
+      - app-network
+
+  nginx:
+    image: nginx:1.31-alpine
+    container_name: sistema-saude-nginx-prod
+    restart: always
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "${PORT_HTTP:-80}:80"
+      - "${PORT_HTTPS:-443}:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
     networks:
       - app-network
 

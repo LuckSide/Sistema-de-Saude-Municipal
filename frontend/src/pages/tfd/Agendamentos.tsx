@@ -9,6 +9,7 @@ import {
   ChevronsRight,
   ClipboardList,
   Clock,
+  FileSpreadsheet,
   FileText,
   Layers,
   ListOrdered,
@@ -37,7 +38,9 @@ import {
   tfdAtualizarExamesLote,
   tfdEstornarRecepcaoExame,
   tfdExames,
+  tfdProcedimentosRealizadosDia,
   tfdRecepcionarExame,
+  type ProcedimentosRealizadosDia,
   tfdRecepcionarLote,
   tfdBuscarCids,
   type SigtapCidItem,
@@ -115,6 +118,12 @@ export default function Agendamentos() {
   const [listaBruta, setListaBruta] = useState<Exame[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [diaDialogo, setDiaDialogo] = useState<string | null>(null);
+  const [modalPrestador, setModalPrestador] = useState(false);
+  const [dataPrestador, setDataPrestador] = useState(hojeISO());
+  const [incluirRecepcionadosPrestador, setIncluirRecepcionadosPrestador] = useState(true);
+  const [resumoPrestador, setResumoPrestador] = useState<ProcedimentosRealizadosDia | null>(null);
+  const [carregandoPrestador, setCarregandoPrestador] = useState(false);
+  const [erroPrestador, setErroPrestador] = useState("");
   const reqSeqRef = useRef(0);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -199,6 +208,7 @@ export default function Agendamentos() {
 
   const selBackdrop = useBackdropClose(() => setSel(null), !!sel);
   const diaDialogoBackdrop = useBackdropClose(() => setDiaDialogo(null), !!diaDialogo);
+  const prestadorBackdrop = useBackdropClose(() => setModalPrestador(false), modalPrestador);
   const loteStatusBackdrop = useBackdropClose(() => setModalLoteStatus(null), !!modalLoteStatus);
   const edicaoBackdrop = useBackdropClose(() => setEditando(null), !!editando);
   const loteHorarioBackdrop = useBackdropClose(() => setModalLoteHorario(false), modalLoteHorario);
@@ -296,6 +306,43 @@ export default function Agendamentos() {
     fetchMedicos({ somente_ativos: true }).then(setMedicos).catch(() => {});
     fetchUnidadesSaude().then(setUnidades).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!modalPrestador) return;
+    if (!dataPrestador) {
+      setResumoPrestador(null);
+      setCarregandoPrestador(false);
+      return;
+    }
+    let cancelado = false;
+    const timer = setTimeout(() => {
+      setCarregandoPrestador(true);
+      setErroPrestador("");
+      tfdProcedimentosRealizadosDia({
+        dia: dataPrestador,
+        incluir_recepcionados: incluirRecepcionadosPrestador,
+      })
+        .then((r) => {
+          if (!cancelado) {
+            setResumoPrestador(r);
+            setErroPrestador("");
+          }
+        })
+        .catch(() => {
+          if (!cancelado) {
+            setResumoPrestador(null);
+            setErroPrestador("Falha ao calcular os procedimentos do dia.");
+          }
+        })
+        .finally(() => {
+          if (!cancelado) setCarregandoPrestador(false);
+        });
+    }, 200);
+    return () => {
+      cancelado = true;
+      clearTimeout(timer);
+    };
+  }, [modalPrestador, dataPrestador, incluirRecepcionadosPrestador]);
 
   // Busca pacientes na fila de espera para agendamento direto
   useEffect(() => {
@@ -874,6 +921,21 @@ export default function Agendamentos() {
                 : { dia }
             }
           />
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setDataPrestador(dia);
+              setResumoPrestador(null);
+              setErroPrestador("");
+              setModalPrestador(true);
+            }}
+            className="text-xs shadow-xs"
+            title="Resumo dos procedimentos realizados no dia para enviar ao prestador"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-ink/70" /> Relatório do prestador
+          </Button>
         </div>
       </div>
 
@@ -2247,6 +2309,202 @@ export default function Agendamentos() {
           exameId={comprovanteExameId}
           onClose={() => setComprovanteExameId(null)}
         />
+      )}
+
+      {/* Modal do Relatório de Procedimentos Realizados (envio ao prestador) */}
+      {modalPrestador && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-sus-950/60 p-4"
+          {...prestadorBackdrop}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="prestador-modal-titulo"
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-sus-900/10 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-sus-900/10 bg-sand/30 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-xl bg-teal/10 p-2 text-teal">
+                  <FileSpreadsheet className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2
+                    id="prestador-modal-titulo"
+                    className="font-display text-base font-bold text-sus-950"
+                  >
+                    Procedimentos realizados — relatório para o prestador
+                  </h2>
+                  <p className="text-xs text-ink/60">
+                    Quantidade de pessoas atendidas e total de procedimentos realizados no dia.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalPrestador(false)}
+                className="rounded-lg p-1.5 text-ink/50 transition hover:bg-sand hover:text-sus-950"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>Dia dos procedimentos</Label>
+                  <Input
+                    type="date"
+                    value={dataPrestador}
+                    onChange={(e) => setDataPrestador(e.target.value)}
+                  />
+                </div>
+                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-sus-900/10 bg-sand/30 p-3 text-xs text-ink/75 sm:mt-6">
+                  <input
+                    type="checkbox"
+                    checked={incluirRecepcionadosPrestador}
+                    onChange={(e) => setIncluirRecepcionadosPrestador(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-teal"
+                  />
+                  <span>
+                    <b className="block text-sus-950">Incluir pacientes recepcionados</b>
+                    Considera também quem fez check-in na recepção e ainda não foi marcado como
+                    realizado.
+                  </span>
+                </label>
+              </div>
+
+              {erroPrestador && (
+                <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {erroPrestador}
+                </p>
+              )}
+
+              {carregandoPrestador && !resumoPrestador ? (
+                <p className="py-8 text-center text-xs text-ink/55">
+                  Calculando procedimentos do dia…
+                </p>
+              ) : resumoPrestador ? (
+                <>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div className="rounded-xl border border-teal/25 bg-teal/5 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-teal">
+                        Pessoas atendidas
+                      </p>
+                      <p className="font-display text-2xl font-extrabold text-sus-950">
+                        {resumoPrestador.total_pessoas}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-sus-900/10 bg-sand/40 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-ink/60">
+                        Total de procedimentos
+                      </p>
+                      <p className="font-display text-2xl font-extrabold text-sus-950">
+                        {resumoPrestador.total_procedimentos}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-sus-900/10 bg-white p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-ink/60">
+                        Atendimentos no dia
+                      </p>
+                      <p className="font-display text-2xl font-extrabold text-sus-950">
+                        {resumoPrestador.total_atendimentos}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+                    Procedimentos de ambos os lados (ex.: raio X de ambos os braços, bilaterais)
+                    contam como 2 procedimentos para 1 pessoa.
+                  </p>
+
+                  <div className="overflow-hidden rounded-xl border border-sus-900/10">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-sus-900/10 bg-sand/60 text-[10px] uppercase tracking-wide text-sus-900/70">
+                            <th className="px-3 py-2.5">Procedimento</th>
+                            <th className="px-3 py-2.5">Código</th>
+                            <th className="px-3 py-2.5 text-right">Pessoas</th>
+                            <th className="px-3 py-2.5 text-right">Total proc.</th>
+                            <th className="px-3 py-2.5">Observações</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-sus-900/5">
+                          {resumoPrestador.procedimentos.map((p) => (
+                            <tr key={`${p.procedimento}-${p.codigo}`}>
+                              <td className="px-3 py-2.5 font-semibold text-sus-950">
+                                {p.procedimento}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[11px] text-ink/60">
+                                {p.codigo || "—"}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-bold text-sus-950">
+                                {p.pessoas}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-bold text-teal">
+                                {p.total_procedimentos}
+                              </td>
+                              <td className="px-3 py-2.5 text-[11px] text-ink/60">
+                                {p.observacoes || "—"}
+                              </td>
+                            </tr>
+                          ))}
+                          {resumoPrestador.procedimentos.length === 0 && (
+                            <tr>
+                              <td colSpan={5} className="px-3 py-8 text-center text-ink/50">
+                                Nenhum procedimento realizado neste dia.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                        <tfoot>
+                          <tr className="border-t border-sus-900/10 bg-sand/40 font-bold text-sus-950">
+                            <td className="px-3 py-2.5" colSpan={2}>
+                              TOTAL GERAL
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {resumoPrestador.total_pessoas}
+                            </td>
+                            <td className="px-3 py-2.5 text-right text-teal">
+                              {resumoPrestador.total_procedimentos}
+                            </td>
+                            <td className="px-3 py-2.5" />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-sus-900/10 bg-sand/30 px-5 py-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModalPrestador(false)}
+                className="text-xs"
+              >
+                Fechar
+              </Button>
+              {dataPrestador && (
+                <ExportarExcel
+                  url="/api/tfd/agenda/procedimentos-realizados/exportar"
+                  params={{
+                    dia: dataPrestador,
+                    incluir_recepcionados: incluirRecepcionadosPrestador,
+                  }}
+                  arquivo={`procedimentos_realizados_${dataPrestador}`}
+                  rotulo="Exportar Excel"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-sus-900/20 bg-white px-3 py-2 text-xs font-bold text-sus-900 hover:bg-sand disabled:opacity-50"
+                />
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal de Pacientes do Dia (ao clicar em um dia na visão Mensal) */}

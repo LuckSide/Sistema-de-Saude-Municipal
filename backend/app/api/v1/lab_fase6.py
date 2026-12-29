@@ -1,11 +1,15 @@
 import hashlib
 import json
 import logging
+import threading
+import time
+import weakref
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import event as sa_event
 from sqlmodel import Session, and_, col, func, select, or_
 
 from app.core.datas import agora_local_naive, hoje_local
@@ -1032,17 +1036,28 @@ def remover_vagas_fila_por_data(
     return resultado
 
 
-def _detalhe_cotas_diretas(db: Session, obj: VagaLab, encerrada: bool = False) -> list[dict]:
+def _detalhe_cotas_diretas(
+    db: Session,
+    obj: VagaLab,
+    encerrada: bool = False,
+    tipos_cache: dict[int, str] | None = None,
+) -> list[dict]:
     """Totais/ocupadas/livres de cada tipo de marcação direta aberto no dia."""
     cotas = cotas_diretas_por_tipo(obj)
     detalhe: list[dict] = []
     for chave in sorted(cotas, key=lambda c: (c == "", int(c) if c else 0)):
         cota = cotas[chave]
         tipo_id = int(chave) if chave else None
+        if tipos_cache is not None and tipo_id is not None:
+            if tipo_id not in tipos_cache:
+                tipos_cache[tipo_id] = _nome_tipo_marcacao(db, tipo_id)
+            nome_tipo = tipos_cache[tipo_id]
+        else:
+            nome_tipo = _nome_tipo_marcacao(db, tipo_id)
         detalhe.append(
             {
                 "tipo_marcacao_direta_id": tipo_id,
-                "tipo_marcacao_nome": _nome_tipo_marcacao(db, tipo_id)
+                "tipo_marcacao_nome": nome_tipo
                 or ("Sem tipo específico" if tipo_id is None else f"#{tipo_id}"),
                 "vagas_totais": cota["totais"],
                 "vagas_ocupadas": cota["ocupadas"],
@@ -1091,9 +1106,17 @@ def _aplicar_totais_vaga(obj: VagaLab, data: VagaIn) -> None:
     _definir_cota_direta_tipo(obj, data.tipo_marcacao_direta_id, dr)
 
 
-def _vaga_out_api(obj: VagaLab, db: Session | None = None) -> VagaOut:
+def _vaga_out_api(
+    obj: VagaLab,
+    db: Session | None = None,
+    tipos_cache: dict[int, str] | None = None,
+) -> VagaOut:
     encerrada = vaga_encerrada(obj)
-    detalhe = _detalhe_cotas_diretas(db, obj, encerrada) if db is not None else []
+    detalhe = (
+        _detalhe_cotas_diretas(db, obj, encerrada, tipos_cache=tipos_cache)
+        if db is not None
+        else []
+    )
     if detalhe:
         diretas_livres = sum(d["vagas_livres"] for d in detalhe)
     else:
@@ -1312,12 +1335,22 @@ def listar_vagas(
         base = select(VagaLab).where(*filtros).order_by(VagaLab.data)
     total = db.exec(select(func.count()).select_from(base.subquery())).one() or 0
     meta = paginar(total, page, limit)
+    vagas = list(db.exec(base.offset(meta["offset"]).limit(limit)).all())
+    lab_ids = {v.laboratorio_id for v in vagas if v.laboratorio_id}
+    labs = (
+        {l.id: l.nome for l in db.exec(select(Laboratorio).where(Laboratorio.id.in_(lab_ids))).all()}
+        if lab_ids
+        else {}
+    )
+    tipos_cache: dict[int, str] = {}
     out = []
-    for v in db.exec(base.offset(meta["offset"]).limit(limit)).all():
-        lab = db.get(Laboratorio, v.laboratorio_id)
-        item = _vaga_out_api(v, db)
-        item.laboratorio_nome = lab.nome if lab else "?"
-        item.tipo_marcacao_nome = item.tipo_marcacao_nome or _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
+    for v in vagas:
+        item = _vaga_out_api(v, db, tipos_cache=tipos_cache)
+        item.laboratorio_nome = labs.get(v.laboratorio_id, "?")
+        if not item.tipo_marcacao_nome and v.tipo_marcacao_direta_id:
+            if v.tipo_marcacao_direta_id not in tipos_cache:
+                tipos_cache[v.tipo_marcacao_direta_id] = _nome_tipo_marcacao(db, v.tipo_marcacao_direta_id)
+            item.tipo_marcacao_nome = tipos_cache[v.tipo_marcacao_direta_id]
         out.append(item)
     return {"data": out, "total": total, "page": meta["page"], "pages": meta["pages"]}
 
@@ -1923,9 +1956,39 @@ def _peso_prioridade_fila_psf(prioridade: str | None) -> int:
     return 2
 
 
+_RANK_FILA_PSF_CACHE: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_RANK_FILA_PSF_LOCK = threading.Lock()
+_RANK_FILA_PSF_TTL = 20.0
+
+
+def _limpar_cache_rank_fila_psf(*_args) -> None:
+    try:
+        with _RANK_FILA_PSF_LOCK:
+            _RANK_FILA_PSF_CACHE.clear()
+    except Exception:
+        pass
+
+
+@sa_event.listens_for(FilaPsf, "after_insert")
+@sa_event.listens_for(FilaPsf, "after_update")
+@sa_event.listens_for(FilaPsf, "after_delete")
+def _fila_psf_escrita(*_args) -> None:
+    _limpar_cache_rank_fila_psf()
+
+
 def _rank_fila_psf_por_grupo(db: Session) -> dict[int, tuple[int, int, str]]:
     """Calcula posição (1-based), total no grupo e rótulo da fila para cada pedido aguardando na FilaPsf."""
     from datetime import datetime
+
+    bind = None
+    try:
+        bind = db.get_bind()
+        with _RANK_FILA_PSF_LOCK:
+            item = _RANK_FILA_PSF_CACHE.get(bind)
+        if item and (time.monotonic() - item[0]) < _RANK_FILA_PSF_TTL:
+            return item[1]
+    except TypeError:
+        bind = None
 
     itens = list(
         db.exec(
@@ -1959,6 +2022,12 @@ def _rank_fila_psf_por_grupo(db: Session) -> dict[int, tuple[int, int, str]]:
         for idx, x in enumerate(grupo_itens, 1):
             if x.id is not None:
                 rank[int(x.id)] = (idx, total_g, rot)
+    if bind is not None:
+        try:
+            with _RANK_FILA_PSF_LOCK:
+                _RANK_FILA_PSF_CACHE[bind] = (time.monotonic(), rank)
+        except TypeError:
+            pass
     return rank
 
 
@@ -4190,7 +4259,7 @@ def exportar_fila_psf(
         if ids_set:
             filtros.append(FilaPsf.id.in_(ids_set))
 
-    base = select(FilaPsf).join(Paciente, FilaPsf.paciente_id == Paciente.id, isouter=True)
+    base = select(FilaPsf, Paciente).join(Paciente, FilaPsf.paciente_id == Paciente.id, isouter=True)
 
     if q and str(q).strip():
         filtros.append(_filtro_busca_fila_psf(db, q))
@@ -4201,8 +4270,7 @@ def exportar_fila_psf(
     base = base.order_by(FilaPsf.data_solicitacao.desc(), FilaPsf.id.desc())
 
     linhas = []
-    for o in list(db.exec(base).all())[:20000]:
-        pac = db.get(Paciente, o.paciente_id)
+    for o, pac in db.exec(base.limit(20000)).all():
         obs = o.observacoes or ""
         exames_str = "—"
         if "Exames:" in obs:
@@ -4636,26 +4704,30 @@ async def upload_e_conferir_laudo(
         if lab_id and m.laboratorio_id != lab_id:
             raise HTTPException(403, "Acesso não autorizado para laudos de outro laboratório.")
 
+    enviados = [up for up in [arquivo, *(arquivos or [])] if up is not None]
+    if len(enviados) > 15:
+        raise HTTPException(
+            400,
+            "Limite de 15 arquivos PDF por laudo excedido. Una os documentos e envie novamente.",
+        )
     recebidos: list[tuple[str, bytes]] = []
-    for up in [arquivo, *(arquivos or [])]:
-        if up is None:
-            continue
+    for up in enviados:
         nome = (up.filename or "").strip() or f"laudo_{len(recebidos) + 1}.pdf"
         if not nome.lower().endswith(".pdf"):
             raise HTTPException(
                 400,
                 f"Formato inválido ({nome}). Todos os arquivos do laudo devem ser documentos PDF.",
             )
-        recebidos.append((nome, await up.read()))
+        conteudo_up = await up.read(25 * 1024 * 1024 + 1)
+        if len(conteudo_up) > 25 * 1024 * 1024:
+            raise HTTPException(
+                400,
+                "Arquivo muito grande. A soma dos PDFs do laudo não pode passar de 25MB.",
+            )
+        recebidos.append((nome, conteudo_up))
 
     if not recebidos:
         raise HTTPException(400, "Nenhum arquivo PDF de laudo foi enviado.")
-
-    if len(recebidos) > 15:
-        raise HTTPException(
-            400,
-            "Limite de 15 arquivos PDF por laudo excedido. Una os documentos e envie novamente.",
-        )
 
     total_bytes = sum(len(conteudo) for _, conteudo in recebidos)
     if total_bytes > 25 * 1024 * 1024:

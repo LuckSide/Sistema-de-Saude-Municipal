@@ -74,6 +74,7 @@ def ctx():
             acoes="{}",
             is_superuser=True,
             is_active=True,
+            must_change_password=False,
         )
         session.add(admin)
 

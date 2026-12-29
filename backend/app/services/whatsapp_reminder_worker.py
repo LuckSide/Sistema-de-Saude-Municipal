@@ -7,6 +7,7 @@ from sqlmodel import Session, select
 
 from app.db.advisory import advisory_lock
 from app.db.session import engine
+from app.core.config import app_url_publica
 from app.models.integracoes import IntegrationSettings, WhatsAppLog
 from app.models.tfd import Paciente, ExameFila
 from app.services.whatsapp import notificar_paciente_evento
@@ -147,7 +148,7 @@ def executar_disparo_lembretes_dia_anterior(db: Session, target_date: date | Non
             )
         ).all()
 
-        app_url = os.getenv("APP_URL", "http://localhost:5173").rstrip("/")
+        app_url = app_url_publica()  # APP_URL ou domínio público configurado
 
         for viag in viagens:
             vps = db.exec(

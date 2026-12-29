@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import re
 import secrets
+import zipfile
 from datetime import date, datetime
 from typing import Any
 
@@ -17,6 +18,7 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from sqlmodel import Session, func, select
 
+from app.core.zip_seguro import ZipLimiteError, validar_zip_seguro
 from app.models.tfd import Motorista, Paciente, Veiculo, Viagem, ViagemPaciente
 from app.models.user import User
 from app.services.geradores import gerar_prontuario_aleatorio
@@ -100,6 +102,17 @@ def parse_word_ordem_viagens(file_bytes: bytes, filename: str = "") -> list[dict
     # Valida cabeçalho zip do docx (PK\x03\x04)
     if not file_bytes.startswith(b"PK\x03\x04"):
         raise ValueError("O arquivo enviado não é um documento Word (.docx) válido.")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+            validar_zip_seguro(
+                zf,
+                max_entradas=2000,
+                max_entrada_bytes=30 * 1024 * 1024,
+                max_total_bytes=100 * 1024 * 1024,
+            )
+    except (zipfile.BadZipFile, ZipLimiteError) as exc:
+        raise ValueError(f"Documento Word inválido ou grande demais: {exc}") from exc
 
     try:
         doc = Document(io.BytesIO(file_bytes))

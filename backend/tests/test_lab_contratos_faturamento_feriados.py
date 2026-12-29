@@ -65,10 +65,6 @@ def override_get_current_user():
     return usuario_teste
 
 
-app.dependency_overrides[get_db] = override_get_db
-app.dependency_overrides[get_current_user] = override_get_current_user
-app.dependency_overrides[get_current_user_senha_ok] = override_get_current_user
-
 client = TestClient(app)
 
 
@@ -282,8 +278,11 @@ def test_suite_completa_lab_novas_funcionalidades():
     assert res_status.status_code == 200
     assert res_status.json()["status"] == "desativado"
 
-    # Reativa e transfere para outra data
-    dia_transferencia = hoje + timedelta(days=3)
+    # Reativa e transfere para outra data dentro da mesma competência
+    from calendar import monthrange
+
+    ultimo_dia_mes = date(hoje.year, hoje.month, monthrange(hoje.year, hoje.month)[1])
+    dia_transferencia = min(hoje + timedelta(days=3), ultimo_dia_mes)
     res_transf = client.patch(
         f"/api/exames/solicitacoes/{mestre_id}/transferir",
         json={"nova_data": dia_transferencia.isoformat(), "motivo": "Reagendamento solicitado"},

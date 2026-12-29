@@ -1,7 +1,9 @@
 from datetime import datetime
 import gzip
+import io
 import json
 import logging
+import tempfile
 import zlib
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
@@ -61,12 +63,18 @@ def exportar_backup(
         # 1. Coleta dados do banco
         dump_dados = gerar_dump_dados(db)
 
-        # 2. Converte para JSON e comprime com gzip
-        json_bytes = json.dumps(dump_dados, ensure_ascii=False).encode("utf-8")
-        dados_comprimidos = gzip.compress(json_bytes)
+        # 2. Converte para JSON e comprime direto em arquivo temporário (uma cópia em vez de duas)
+        with tempfile.TemporaryFile() as tmp:
+            with gzip.GzipFile(fileobj=tmp, mode="wb", compresslevel=6) as gz:
+                with io.TextIOWrapper(gz, encoding="utf-8") as texto:
+                    json.dump(dump_dados, texto, ensure_ascii=False)
+            del dump_dados
+            tmp.seek(0)
+            dados_comprimidos = tmp.read()
 
         # 3. Criptografa com AES-256-GCM + PBKDF2
         arquivo_bak = criptografar_dados(dados_comprimidos, payload.senha.strip())
+        del dados_comprimidos
     except ValueError as e:
         logger.warning("Erro ao gerar backup: %s", e)
         raise HTTPException(

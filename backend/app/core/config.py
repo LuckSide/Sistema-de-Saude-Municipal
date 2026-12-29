@@ -1,3 +1,5 @@
+import os
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -31,3 +33,20 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+APP_URL_PADRAO = "https://sigsm.duckdns.org"
+
+
+def app_url_publica(request=None, base_url: str = "") -> str:
+    """URL pública do sistema para links de WhatsApp, QR e confirmação de viagem."""
+    base = (base_url or "").strip().rstrip("/")
+    if base:
+        return base
+    env = (os.getenv("APP_URL", "") or "").strip().rstrip("/")
+    if env:
+        return env
+    if request is not None:
+        origin = str(request.base_url).rstrip("/")
+        if origin and not origin.startswith("http://testserver"):
+            return origin
+    return APP_URL_PADRAO

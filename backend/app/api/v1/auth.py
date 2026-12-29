@@ -22,6 +22,19 @@ _LOGIN_FALHAS: dict[str, deque[float]] = defaultdict(deque)
 _LOGIN_LOCK = threading.Lock()
 _LOGIN_JANELA_S = 300.0
 _LOGIN_MAX_FALHAS = 10
+_LOGIN_MAX_CHAVES = 5000
+
+
+def _podar_login_falhas(agora: float) -> None:
+    """Remove chaves expiradas e limita o tamanho do dicionário em memória."""
+    for chave in list(_LOGIN_FALHAS):
+        fila = _LOGIN_FALHAS[chave]
+        while fila and agora - fila[0] > _LOGIN_JANELA_S:
+            fila.popleft()
+        if not fila:
+            del _LOGIN_FALHAS[chave]
+    while len(_LOGIN_FALHAS) > _LOGIN_MAX_CHAVES:
+        _LOGIN_FALHAS.pop(next(iter(_LOGIN_FALHAS)))
 
 
 def _registrar_auditoria_login(db: Session, request: Request, username: str, sucesso: bool, user: User | None = None) -> None:
@@ -56,6 +69,8 @@ def login(
     chave = f"{ip}:{(form.username or '').strip().lower()[:60]}"
     agora = time.monotonic()
     with _LOGIN_LOCK:
+        if len(_LOGIN_FALHAS) > 256:
+            _podar_login_falhas(agora)
         fila = _LOGIN_FALHAS[chave]
         while fila and agora - fila[0] > _LOGIN_JANELA_S:
             fila.popleft()

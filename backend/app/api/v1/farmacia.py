@@ -5,7 +5,7 @@ from typing import Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select, func
 
-from app.db.session import engine
+from app.core.deps import get_db
 from app.models.user import User
 from app.models.farmacia import (
     Medicamento,
@@ -32,17 +32,11 @@ from app.schemas.farmacia import (
     FarmaciaResumoCardsOut,
     calcular_contagem_regressiva,
 )
-from app.api.v1.users import get_current_user
 from app.services.busca import ilike_sem_acento, normalizar_busca
 from app.services.permissoes import need_any_perm
 from app.services.export_xlsx import resposta_xlsx
 
 router = APIRouter()
-
-
-def get_db():
-    with Session(engine) as session:
-        yield session
 
 
 # --- Funções Auxiliares de Enriquecimento ---
@@ -1019,11 +1013,7 @@ def consultar_painel_publico(
     if not link:
         raise HTTPException(status_code=404, detail="Painel ou Link de consulta inexistente ou desativado.")
 
-    # Incrementa contador de visualizações
-    link.visualizacoes_count += 1
-    db.add(link)
-    db.commit()
-
+    # GET somente leitura: não grava contador a cada consulta/polling do painel.
     # Busca medicamentos ativos
     query = select(Medicamento).where(Medicamento.ativo == True)
 

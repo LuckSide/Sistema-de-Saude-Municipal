@@ -1,18 +1,15 @@
 """Checagem de atualizações via GitHub + disparo de auto-update (só comandos whitelist)."""
 
 import json
-import subprocess
 import time
 import urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 
 from app.core.config import settings
-from app.core.version import APP_VERSION, commit_local, repo_dir
+from app.core.version import APP_VERSION, commit_local
 
 _CACHE: dict = {"em": 0.0, "dados": None}
 CACHE_SEGUNDOS = 300
-LOG_PATH = Path("/tmp/atualizacao.log")
 
 
 def _github_get(url: str) -> dict | list | None:
@@ -78,54 +75,11 @@ def verificar_atualizacoes(forcar: bool = False) -> dict:
         "repo": f"{owner}/{repo}",
         "verificado_em": datetime.now(timezone.utc).isoformat(),
         "erro": erro,
-        "update_enabled": False,
+        "update_enabled": bool(settings.UPDATE_ENABLED),
     }
     _CACHE["em"] = agora
     _CACHE["dados"] = out
     return out
 
 
-def _script_path() -> Path | None:
-    r = repo_dir()
-    if r and (r / "backend" / "scripts" / "atualizar.sh").exists():
-        return r / "backend" / "scripts" / "atualizar.sh"
-    for c in (Path("/code/backend/scripts/atualizar.sh"), Path("backend/scripts/atualizar.sh")):
-        if c.exists():
-            return c
-    return None
 
-
-def iniciar_atualizacao() -> dict:
-    """Dispara script em background (detached) e retorna na hora — sem travar request."""
-    if not settings.UPDATE_ENABLED:
-        raise ValueError("Auto-update desabilitado no servidor")
-    script = _script_path()
-    if not script:
-        raise ValueError("Script atualizar.sh não encontrado (repo não montado em /repo?)")
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    log = open(LOG_PATH, "ab")
-    try:
-        subprocess.Popen(
-            ["bash", str(script)],
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    finally:
-        # log segue aberto pelo filho; fecha cópia do pai
-        try:
-            log.close()
-        except Exception:
-            pass
-    _CACHE["dados"] = None
-    return {"started": True, "detail": "Atualização iniciada em background. Containers reiniciam sozinhos."}
-
-
-def ler_log(linhas: int = 200) -> str:
-    try:
-        texto = LOG_PATH.read_text(errors="replace").splitlines()
-        return "\n".join(texto[-linhas:])
-    except FileNotFoundError:
-        return "(sem log ainda — nenhuma atualização executada)"
-    except Exception:
-        return "(erro ao ler log)"

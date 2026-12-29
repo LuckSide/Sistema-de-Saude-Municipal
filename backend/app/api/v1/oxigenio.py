@@ -9,9 +9,8 @@ from fastapi.responses import Response
 from sqlalchemy import desc, func, or_
 from sqlmodel import Session, select
 
-from app.api.v1.auth import get_current_user
 from app.core.config import settings
-from app.db.session import engine
+from app.core.deps import get_db
 from app.services.pec_sync import normalizar_nome
 from app.models.oxigenio import (
     CilindroComodatoMovimentacao,
@@ -66,11 +65,6 @@ from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_any_perm, need_perm
 
 router = APIRouter()
-
-
-def get_db():
-    with Session(engine) as session:
-        yield session
 
 
 # ==============================================================================

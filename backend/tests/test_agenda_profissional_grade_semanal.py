@@ -85,6 +85,7 @@ def ctx():
             unidade_saude_id=unidade.id,
             is_superuser=False,
             is_active=True,
+            must_change_password=False,
         )
         user_admin = User(
             username="admin_geral",
@@ -94,6 +95,7 @@ def ctx():
             telas="producao_profissional,usuarios,cfg_geral",
             is_superuser=True,
             is_active=True,
+            must_change_password=False,
         )
         session.add(user_medico_a)
         session.add(user_admin)
