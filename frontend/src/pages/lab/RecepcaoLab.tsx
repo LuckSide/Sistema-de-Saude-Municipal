@@ -42,6 +42,7 @@ import {
 } from "../../services/api";
 import { Button, Card, Input, Label, Select, cn } from "../../components/ui/primitives";
 import ModalLeituraRapidaQR from "../../components/ModalLeituraRapidaQR";
+import RelLabModal from "../../components/RelLabModal";
 import { useAuth } from "../../hooks/useAuth";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { useBackdropClose } from "../../hooks/useBackdropClose";
@@ -107,6 +108,7 @@ export default function RecepcaoLab() {
 
   // Modal de Pedido de Ajuste (Divergência de Recepção)
   const [modalAjuste, setModalAjuste] = useState(false);
+  const [itemRel, setItemRel] = useState<SolicMestre | null>(null);
   const [itemAjuste, setItemAjuste] = useState<SolicMestre | null>(null);
   const [tipoAjuste, setTipoAjuste] = useState("divergencia_pedido");
   const [justificativaAjuste, setJustificativaAjuste] = useState("");
@@ -1154,6 +1156,16 @@ export default function RecepcaoLab() {
 
                 {/* Ações da Recepção / Laboratório */}
                 <div className="flex flex-wrap items-center justify-end pt-3 border-t border-sus-900/10 gap-2">
+                  {!isCancelado && (
+                    <Button
+                      type="button"
+                      onClick={() => setItemRel(item)}
+                      className="border border-teal/30 bg-teal/5 text-teal hover:bg-teal/10 !h-9 text-xs font-semibold flex items-center gap-1.5"
+                      title="Preencher CID e resultado estruturado do REL (RNDS) — não envia nada automaticamente"
+                    >
+                      <FlaskConical className="h-3.5 w-3.5" /> REL / RNDS
+                    </Button>
+                  )}
                   {/* Status 1: Aguardando Coleta */}
                   {isAgendado && (
                     <>
@@ -2119,6 +2131,14 @@ export default function RecepcaoLab() {
             </div>
           </div>
         </div>
+      )}
+
+      {itemRel && (
+        <RelLabModal
+          solicitacaoId={itemRel.id}
+          onClose={() => setItemRel(null)}
+          onSaved={() => carregar()}
+        />
       )}
 
       {modalLeituraQR && (

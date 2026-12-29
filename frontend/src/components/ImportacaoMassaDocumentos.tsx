@@ -27,7 +27,7 @@ export default function ImportacaoMassaDocumentos() {
   async function executarImportacao(modoSimulacao: boolean) {
     setErro("");
     if (!arqZip) {
-      setErro("Selecione um arquivo .zip contendo os documentos PDF.");
+      setErro("Selecione um arquivo .zip contendo os documentos (PDF, JPG, JPEG ou PNG).");
       return;
     }
     const fd = new FormData();
@@ -54,9 +54,9 @@ export default function ImportacaoMassaDocumentos() {
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal">
             Importação em massa
           </p>
-          <h3 className="font-display text-lg font-bold text-sus-950">Documentos PDF de Pacientes</h3>
+          <h3 className="font-display text-lg font-bold text-sus-950">Documentos de Pacientes (PDF e imagens)</h3>
           <p className="text-xs text-ink/60">
-            Pacote ZIP com PDFs e manifesto opcional, vinculado aos pacientes oficiais do e-SUS PEC.
+            Pacote ZIP com PDFs/imagens e manifesto opcional, vinculado aos pacientes oficiais do e-SUS PEC.
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-full bg-sus-900/10 px-3 py-1 text-[11px] font-semibold text-sus-900">
@@ -71,13 +71,13 @@ export default function ImportacaoMassaDocumentos() {
         </p>
         <ul className="mt-1 list-disc space-y-0.5 pl-4 text-ink/75">
           <li>
-            Envie um pacote <strong>.zip</strong> com os PDFs. O cruzamento com os pacientes oficiais (PEC) é feito
+            Envie um pacote <strong>.zip</strong> com PDFs, JPG, JPEG ou PNG. O cruzamento com os pacientes oficiais (PEC) é feito
             sem criar cadastros duplicados.
           </li>
           <li>
             Você pode incluir um manifesto <strong>.csv/.xlsx</strong> (colunas:{" "}
             <code>arquivo, cpf, cns, paciente_id, tipo_documento, titulo, data_documento</code>) dentro do ZIP ou
-            anexado abaixo, ou nomear os PDFs com CPF/CNS/ID (ex: <code>12345678901_mamografia.pdf</code> ou{" "}
+            anexado abaixo, ou nomear os arquivos com CPF/CNS/ID (ex: <code>12345678901_mamografia.pdf</code> ou{" "}
             <code>ID_123_rx.pdf</code>).
           </li>
         </ul>
@@ -85,7 +85,7 @@ export default function ImportacaoMassaDocumentos() {
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
-          <Label>Pacote ZIP com PDFs *</Label>
+          <Label>Pacote ZIP com PDFs/imagens *</Label>
           <input
             ref={zipRef}
             type="file"
@@ -146,7 +146,7 @@ export default function ImportacaoMassaDocumentos() {
       <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={() => executarImportacao(simular)} disabled={busy}>
           {busy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileArchive className="h-4 w-4" />}
-          {busy ? "Processando…" : simular ? "Gerar Prévia de Validação" : "Importar e Gravar PDFs"}
+          {busy ? "Processando…" : simular ? "Gerar Prévia de Validação" : "Importar e Gravar Arquivos"}
         </Button>
         {res && res.simulacao && res.importados > 0 && (
           <Button
@@ -157,7 +157,7 @@ export default function ImportacaoMassaDocumentos() {
             className="border-emerald-600 text-emerald-700 hover:bg-emerald-50"
           >
             <CheckCircle2 className="h-4 w-4" />
-            Confirmar e Gravar {res.importados} PDF(s)
+            Confirmar e Gravar {res.importados} arquivo(s)
           </Button>
         )}
       </div>
@@ -177,7 +177,7 @@ export default function ImportacaoMassaDocumentos() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-xl bg-sand/50 p-3 text-center">
               <div className="font-display text-lg font-bold text-sus-950">{res.total_pdfs_zip}</div>
-              <div className="text-[11px] text-ink/60">PDFs no ZIP</div>
+              <div className="text-[11px] text-ink/60">arquivos no ZIP</div>
             </div>
             <div className="rounded-xl bg-emerald-50 p-3 text-center">
               <div className="font-display text-lg font-bold text-emerald-700">{res.importados}</div>
@@ -195,7 +195,7 @@ export default function ImportacaoMassaDocumentos() {
 
           {res.itens.length === 0 ? (
             <div className="rounded-xl border border-dashed border-sus-900/20 bg-sand/20 p-6 text-center text-xs text-ink/60">
-              Nenhum PDF foi processado neste pacote.
+              Nenhum arquivo foi processado neste pacote.
             </div>
           ) : (
             <div className="max-h-72 overflow-auto rounded-xl border border-sus-900/10">

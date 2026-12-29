@@ -48,6 +48,7 @@ import GestaoFilas from "./GestaoFilas";
 import GerenciamentoDados from "./GerenciamentoDados";
 import { normalizarBusca } from "../utils/busca";
 import ImportacaoMassaDocumentos from "../components/ImportacaoMassaDocumentos";
+import CompressaoDocumentos from "../components/CompressaoDocumentos";
 import {
   confirmarImportacaoContratoLocal,
   exportarBackup,
@@ -1213,7 +1214,7 @@ function AbaGeral() {
 // ---------- Importar dados (filas + viagens de carro) ----------
 function AbaFilas() {
   const { confirmar } = useConfirm();
-  const [modo, setModo] = useState<"filas" | "viagens_carro" | "documentos_pdf">("filas");
+  const [modo, setModo] = useState<"filas" | "viagens_carro" | "documentos_pdf" | "compressao">("filas");
   const [arq, setArq] = useState<File | null>(null);
   const [simular, setSimular] = useState(true);
   const [criarPacientesNovos, setCriarPacientesNovos] = useState(true);
@@ -1224,7 +1225,7 @@ function AbaFilas() {
   const [resViagens, setResViagens] = useState<ImportViagensCarroOut | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  function trocarModo(novo: "filas" | "viagens_carro" | "documentos_pdf") {
+  function trocarModo(novo: "filas" | "viagens_carro" | "documentos_pdf" | "compressao") {
     setModo(novo);
     setArq(null);
     setErro("");
@@ -1315,12 +1316,12 @@ function AbaFilas() {
   const simulacaoAtiva = modo === "viagens_carro" ? resViagens?.simulacao : res?.simulacao;
 
   return (
-    <Card className="max-w-2xl p-6">
+    <Card className={modo === "compressao" ? "max-w-5xl p-6" : "max-w-2xl p-6"}>
       <p className="mb-1 font-display text-base font-bold text-sus-950">Importação de dados</p>
       <p className="mb-3 text-xs text-ink/55">
-        Central única para carga de filas/exames (Vivver / e-SUS) e histórico/lote de viagens de carro TFD.
+        Central única para carga de filas/exames (Vivver / e-SUS), histórico/lote de viagens de carro TFD e manutenção dos documentos anexados.
       </p>
-      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => trocarModo("filas")}
@@ -1358,14 +1359,30 @@ function AbaFilas() {
               : "border-sus-900/15 bg-sand/50 text-sus-950 hover:bg-sand font-semibold"
           }`}
         >
-          <span className="block">Documentos de Pacientes (PDF)</span>
+          <span className="block">Documentos de Pacientes (PDF e imagens)</span>
           <span className={`block text-[10px] font-normal ${modo === "documentos_pdf" ? "text-white/80" : "text-ink/55"}`}>
-            ZIP com PDFs + manifesto CSV/XLSX
+            ZIP com PDFs/JPG/PNG + manifesto CSV/XLSX
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => trocarModo("compressao")}
+          className={`rounded-xl border px-3 py-2 text-left text-xs transition ${
+            modo === "compressao"
+              ? "border-sus-950 bg-sus-950 text-white font-bold"
+              : "border-sus-900/15 bg-sand/50 text-sus-950 hover:bg-sand font-semibold"
+          }`}
+        >
+          <span className="block">Compressão de documentos</span>
+          <span className={`block text-[10px] font-normal ${modo === "compressao" ? "text-white/80" : "text-ink/55"}`}>
+            Agendamento, execução manual e progresso
           </span>
         </button>
       </div>
       {modo === "documentos_pdf" ? (
         <ImportacaoMassaDocumentos />
+      ) : modo === "compressao" ? (
+        <CompressaoDocumentos />
       ) : (
       <>
       {modo === "filas" ? (

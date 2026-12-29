@@ -48,6 +48,30 @@ services:
       - ./backend/app:/code/app
       - app_storage:/code/storage
 
+  compressor:
+    build: ./backend
+    image: sistema-saude-backend
+    container_name: sistema-saude-compressor
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-guape}:${POSTGRES_PASSWORD:-guape123}@db:5432/${POSTGRES_DB:-saude_guape}
+      SECRET_KEY: troque-esta-chave-em-producao-32chars-min
+      DB_POOL_SIZE: 2
+      DB_MAX_OVERFLOW: 2
+      COMPRESSION_LOG_LEVEL: INFO
+    volumes:
+      - ./backend/app:/code/app
+      - app_storage:/code/storage
+    command: ["python", "-m", "app.compression_main"]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+
   frontend:
     build: ./frontend
     image: sistema-saude-frontend

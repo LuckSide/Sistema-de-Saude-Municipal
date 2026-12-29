@@ -39,6 +39,10 @@ class SigtapBase(BaseModel):
     sexo: str = Field(default="")
     sem_codigo_especifico: bool = Field(default=False)
     codigo_faturamento_sigtap: str = Field(default="", max_length=20)
+    # Mapeamento para o REL/RNDS (IG REL v1.0.0): Observation.code aceita
+    # apenas LOINC (BRNomeExameLOINC) ou GAL (BRNomeExameGAL).
+    loinc_codigo: str = Field(default="", max_length=20)
+    gal_codigo: str = Field(default="", max_length=40)
 
 
 class SigtapIn(SigtapBase):
@@ -72,6 +76,8 @@ class SigtapOut(SigtapBase):
     origem_manual: bool = False
     sem_codigo_especifico: bool = False
     codigo_faturamento_sigtap: str = ""
+    loinc_codigo: str = ""
+    gal_codigo: str = ""
 
 
 class SigtapVersaoOut(BaseModel):

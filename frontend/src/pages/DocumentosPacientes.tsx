@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { CheckCircle2, FileText, ShieldCheck, Upload, X } from "lucide-react";
+import { CheckCircle2, FileImage, FileText, ShieldCheck, Upload, X } from "lucide-react";
 import BuscaPacienteAutocomplete from "../components/BuscaPacienteAutocomplete";
 import PacienteDocumentosLista from "../components/PacienteDocumentosLista";
 import { Button, Card, Input, Label, Select } from "../components/ui/primitives";
@@ -68,26 +68,30 @@ export default function DocumentosPacientes() {
       return;
     }
     if (arquivos.length === 0) {
-      setErro("Selecione ao menos um arquivo PDF.");
+      setErro("Selecione ao menos um arquivo (PDF, JPG, JPEG ou PNG).");
       return;
     }
 
-    const invalido = arquivos.find(
-      (f) => !f.name.toLowerCase().endsWith(".pdf") && f.type !== "application/pdf"
-    );
+    const extensoesValidas = [".pdf", ".jpg", ".jpeg", ".png"];
+    const invalido = arquivos.find((f) => {
+      const nome = f.name.toLowerCase();
+      return !extensoesValidas.some((ext) => nome.endsWith(ext));
+    });
     if (invalido) {
-      setErro(`O arquivo "${invalido.name}" não é um PDF válido. Apenas PDFs são permitidos.`);
+      setErro(
+        `O arquivo "${invalido.name}" não é um formato permitido. Envie PDF, JPG, JPEG ou PNG.`
+      );
       return;
     }
     const grande = arquivos.find((f) => f.size > LIMITE_POR_ARQUIVO);
     if (grande) {
-      setErro(`O arquivo "${grande.name}" passa do limite de 25 MB por PDF.`);
+      setErro(`O arquivo "${grande.name}" passa do limite de 25 MB por arquivo.`);
       return;
     }
     const totalBytes = arquivos.reduce((soma, f) => soma + f.size, 0);
     if (totalBytes > LIMITE_LANCAMENTO) {
       setErro(
-        `A soma dos PDFs deste lançamento passa do limite de ${
+        `A soma dos arquivos deste lançamento passa do limite de ${
           LIMITE_LANCAMENTO / (1024 * 1024)
         } MB. Divida em mais de um lançamento.`
       );
@@ -108,8 +112,8 @@ export default function DocumentosPacientes() {
       const total = resp.total ?? arquivos.length;
       setSucesso(
         total > 1
-          ? `${total} PDFs anexados como um único lançamento no prontuário do paciente.`
-          : "Documento PDF anexado com sucesso ao prontuário do paciente."
+          ? `${total} arquivos anexados como um único lançamento no prontuário do paciente.`
+          : "Documento anexado com sucesso ao prontuário do paciente."
       );
       setTitulo("");
       setDescricao("");
@@ -119,7 +123,7 @@ export default function DocumentosPacientes() {
       setGrupoExpandido(resp.grupo_id);
       setRefreshKey((k) => k + 1);
     } catch (err) {
-      setErro(msgErro(err, "Erro ao anexar o documento PDF."));
+      setErro(msgErro(err, "Erro ao anexar o documento."));
     } finally {
       setEnviando(false);
     }
@@ -130,17 +134,17 @@ export default function DocumentosPacientes() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal">
-            Prontuário Unificado · Anexos PDF
+            Prontuário Unificado · Anexos PDF e imagens
           </p>
           <h1 className="font-display text-2xl font-bold text-sus-950">Documentos de Pacientes</h1>
           <p className="mt-1 max-w-2xl text-xs text-ink/60">
             Anexe mamografias, pedidos e resultados de Raio-X, tomografias, ressonâncias, ultrassons,
-            resultados de exames e demais PDFs diretamente ao prontuário do paciente.
+            resultados de exames e demais documentos em PDF, JPG, JPEG ou PNG diretamente ao prontuário do paciente.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-sus-900/10 px-3 py-1 text-[11px] font-semibold text-sus-900">
-            <FileText className="h-3.5 w-3.5" /> PDF · até 25 MB por arquivo
+            <FileText className="h-3.5 w-3.5" /> PDF, JPG, PNG · até 25 MB por arquivo
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-teal/10 px-3 py-1 text-[11px] font-semibold text-teal">
             <ShieldCheck className="h-3.5 w-3.5" /> Armazenamento privado
@@ -155,9 +159,9 @@ export default function DocumentosPacientes() {
               <Upload className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="font-display text-base font-bold text-sus-950">Anexar Documentos PDF</h2>
+              <h2 className="font-display text-base font-bold text-sus-950">Anexar Documentos</h2>
               <p className="text-xs text-ink/60">
-                Um ou vários PDFs por lançamento, vinculados ao paciente do e-SUS PEC
+                Um ou vários arquivos (PDF ou imagens) por lançamento, vinculados ao paciente do e-SUS PEC
               </p>
             </div>
           </div>
@@ -213,12 +217,12 @@ export default function DocumentosPacientes() {
             </div>
 
             <div>
-              <Label>Arquivos PDF *</Label>
+              <Label>Arquivos (PDF, JPG, JPEG ou PNG) *</Label>
               <input
                 ref={fileRef}
                 type="file"
                 multiple
-                accept="application/pdf,.pdf"
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
                 onChange={(e) => {
                   adicionarArquivos(e.target.files);
                   e.target.value = "";
@@ -226,8 +230,8 @@ export default function DocumentosPacientes() {
                 className="block w-full cursor-pointer rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-xs text-ink transition file:mr-3 file:rounded-lg file:border-0 file:bg-sus-900/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-sus-900 hover:border-sus-900/25 hover:file:bg-sus-900/20"
               />
               <p className="mt-1 text-[11px] text-ink/55">
-                Selecione um ou vários PDFs (até 25 MB cada). Todos ficam agrupados sob o
-                título acima, como um único lançamento.
+                Selecione um ou vários PDFs ou imagens (até 25 MB cada). Todos ficam agrupados
+                sob o título acima, como um único lançamento.
               </p>
 
               {arquivos.length > 0 && (
@@ -247,7 +251,11 @@ export default function DocumentosPacientes() {
                       className="flex items-center justify-between gap-2 rounded-lg border border-sus-900/10 bg-sand/30 px-2.5 py-1.5"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-teal" />
+                        {f.type.startsWith("image/") || /\.(jpe?g|png)$/i.test(f.name) ? (
+                          <FileImage className="h-3.5 w-3.5 shrink-0 text-teal" />
+                        ) : (
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-teal" />
+                        )}
                         <span className="truncate text-[11px] font-medium text-sus-950" title={f.name}>
                           {f.name}
                         </span>
@@ -287,10 +295,10 @@ export default function DocumentosPacientes() {
             <Button type="submit" disabled={enviando || !podeCriar} className="w-full justify-center">
               <Upload className="h-4 w-4" />
               {enviando
-                ? "Enviando PDFs…"
+                ? "Enviando arquivos…"
                 : arquivos.length > 1
-                  ? `Anexar ${arquivos.length} PDFs ao Paciente`
-                  : "Anexar PDF ao Paciente"}
+                  ? `Anexar ${arquivos.length} arquivos ao Paciente`
+                  : "Anexar arquivo ao Paciente"}
             </Button>
             {!podeCriar && (
               <p className="text-center text-[11px] text-ink/55">

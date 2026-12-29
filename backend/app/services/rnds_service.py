@@ -34,6 +34,7 @@ from uuid import uuid4
 from sqlmodel import Session, select
 
 from app.services.validacoes import so_digitos, valida_cnes, valida_cns
+from app.services import rel_catalogo
 
 logger = logging.getLogger("rnds")
 
@@ -104,7 +105,7 @@ CIDS_REL_ELEGIVEIS = {
     "A930", "A938", "A95", "A950", "A951", "A959", "B01", "B03", "B04",
     "B05", "B059", "B06", "B15", "B16", "B171", "B172", "B19", "B20",
     "B24", "B342", "B974", "J10", "J11", "P350", "Z114",
-}
+}  # mantido para compatibilidade; a validação usa rel_catalogo
 
 STATUS_PENDENTE = "PENDENTE"
 STATUS_ENVIADO = "ENVIADO"
@@ -1053,7 +1054,7 @@ def build_bundle_rel(
             "suspeita diagnóstica (CID-10) ausente na solicitação — o REL "
             "exige Condition com CID da VS BRTerminologiaSuspeitaDiagnostica"
         )
-    elif cid not in CIDS_REL_ELEGIVEIS:
+    elif not rel_catalogo.cid_valido(cid):
         problemas.append(
             f"CID {cid} fora da VS BRTerminologiaSuspeitaDiagnostica do REL "
             "(exames de rotina sem suspeita elegível não se enquadram no REL)"
@@ -1101,8 +1102,16 @@ def build_bundle_rel(
             problemas.append(
                 f"{rotulo}: sem mapeamento LOINC/GAL no procedimento SIGTAP"
             )
+        elif loinc and not rel_catalogo.loinc_valido(loinc):
+            problemas.append(f"{rotulo}: LOINC {loinc} fora do ValueSet BRNomeExameLOINC")
+        elif gal and not loinc and not rel_catalogo.gal_valido(gal):
+            problemas.append(f"{rotulo}: GAL {gal} fora do ValueSet BRNomeExameGAL")
         if len(categoria) != 4:
             problemas.append(f"{rotulo}: subgrupo SIGTAP inválido para a categoria")
+        elif not rel_catalogo.subgrupo_valido(categoria):
+            problemas.append(
+                f"{rotulo}: subgrupo {categoria} fora do ValueSet BRCategoriaExame"
+            )
 
         quantidade = getattr(item, "resultado_quantidade", None)
         unidade_medida = (getattr(item, "resultado_unidade", "") or "").strip()
@@ -1139,12 +1148,36 @@ def build_bundle_rel(
         else:
             if not qual_codigo:
                 problemas.append(f"{rotulo}: resultado qualitativo sem código")
+            elif not rel_catalogo.resultado_qualitativo_valido(
+                qual_sistema
+                or "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+                qual_codigo,
+            ):
+                problemas.append(
+                    f"{rotulo}: resultado qualitativo ({qual_sistema or 'padrão'} / "
+                    f"{qual_codigo}) fora do ValueSet BRResultadoQualitativoExame"
+                )
+        if int_codigo and not rel_catalogo.interpretacao_valida(int_sistema, int_codigo):
+            problemas.append(
+                f"{rotulo}: interpretação {int_codigo} fora do ValueSet "
+                "BRResultadoQualitativoExame-1.0"
+            )
         if not metodo:
             problemas.append(f"{rotulo}: método de análise ausente")
         if not faixa:
             problemas.append(f"{rotulo}: faixa de referência ausente")
         if not amostra_codigo:
             problemas.append(f"{rotulo}: tipo de amostra ausente")
+        elif not rel_catalogo.amostra_valida(amostra_sistema, amostra_codigo):
+            problemas.append(
+                f"{rotulo}: amostra ({amostra_sistema} / {amostra_codigo}) fora do "
+                "ValueSet BRTipoAmostra"
+            )
+        patogeno_cod = (getattr(item, "patogeno_codigo", "") or "").strip()
+        if patogeno_cod and not rel_catalogo.patogeno_valido(patogeno_cod):
+            problemas.append(
+                f"{rotulo}: patógeno {patogeno_cod} fora do ValueSet BRTerminologiaPatogeno"
+            )
 
         if len(problemas) > problemas_antes:
             continue

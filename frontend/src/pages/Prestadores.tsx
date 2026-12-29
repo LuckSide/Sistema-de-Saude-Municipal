@@ -131,6 +131,10 @@ export default function Prestadores() {
   const [labEditDiasFuncionamento, setLabEditDiasFuncionamento] = useState(DIAS_FUNCIONAMENTO_PADRAO);
   const [labEditCnpj, setLabEditCnpj] = useState("");
   const [labEditCnes, setLabEditCnes] = useState("");
+  const [labEditRtCns, setLabEditRtCns] = useState("");
+  const [labEditRtConselhoTipo, setLabEditRtConselhoTipo] = useState("");
+  const [labEditRtConselhoUf, setLabEditRtConselhoUf] = useState("");
+  const [labEditRtConselhoNumero, setLabEditRtConselhoNumero] = useState("");
   const [labEditTelefone, setLabEditTelefone] = useState("");
   const [labEditEndereco, setLabEditEndereco] = useState("");
   const [labEditAtivo, setLabEditAtivo] = useState(true);
@@ -252,6 +256,10 @@ export default function Prestadores() {
     setLabEditDiasFuncionamento(l.dias_funcionamento_semana || DIAS_FUNCIONAMENTO_PADRAO);
     setLabEditCnpj(l.cnpj || "");
     setLabEditCnes(l.cnes || "");
+    setLabEditRtCns(l.responsavel_tecnico_cns || "");
+    setLabEditRtConselhoTipo(l.responsavel_tecnico_conselho_tipo || "");
+    setLabEditRtConselhoUf(l.responsavel_tecnico_conselho_uf || "");
+    setLabEditRtConselhoNumero(l.responsavel_tecnico_conselho_numero || "");
     setLabEditTelefone(l.telefone || "");
     setLabEditEndereco(l.endereco || "");
     setLabEditAtivo(l.ativo);
@@ -277,6 +285,10 @@ export default function Prestadores() {
         dias_funcionamento_semana: labEditDiasFuncionamento,
         cnpj: labEditCnpj.trim(),
         cnes: labEditCnes.trim(),
+        responsavel_tecnico_cns: labEditRtCns.replace(/\D/g, ""),
+        responsavel_tecnico_conselho_tipo: labEditRtConselhoTipo.trim(),
+        responsavel_tecnico_conselho_uf: labEditRtConselhoUf.trim().toUpperCase(),
+        responsavel_tecnico_conselho_numero: labEditRtConselhoNumero.trim(),
         telefone: labEditTelefone.trim(),
         endereco: labEditEndereco.trim(),
         ativo: labEditAtivo,
@@ -1358,6 +1370,53 @@ export default function Prestadores() {
                     onChange={(e) => setLabEditCnes(e.target.value)}
                     className="mt-1 text-xs"
                   />
+                </div>
+                <div>
+                  <Label className="text-xs font-bold text-sus-950">
+                    CNS do Responsável Técnico (RNDS)
+                  </Label>
+                  <Input
+                    value={labEditRtCns}
+                    onChange={(e) =>
+                      setLabEditRtCns(e.target.value.replace(/\D/g, "").slice(0, 15))
+                    }
+                    placeholder="15 dígitos"
+                    className="mt-1 text-xs"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2 sm:col-span-2">
+                  <div>
+                    <Label className="text-xs font-bold text-sus-950">Conselho (RT)</Label>
+                    <Input
+                      value={labEditRtConselhoTipo}
+                      onChange={(e) => setLabEditRtConselhoTipo(e.target.value.toUpperCase())}
+                      placeholder="CRF / CRBM / CRM"
+                      maxLength={10}
+                      className="mt-1 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-bold text-sus-950">UF</Label>
+                    <Input
+                      value={labEditRtConselhoUf}
+                      onChange={(e) =>
+                        setLabEditRtConselhoUf(e.target.value.toUpperCase().slice(0, 2))
+                      }
+                      placeholder="MG"
+                      maxLength={2}
+                      className="mt-1 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs font-bold text-sus-950">Número do registro</Label>
+                    <Input
+                      value={labEditRtConselhoNumero}
+                      onChange={(e) => setLabEditRtConselhoNumero(e.target.value)}
+                      placeholder="Ex.: 12345"
+                      maxLength={30}
+                      className="mt-1 text-xs"
+                    />
+                  </div>
                 </div>
                 <div>
                   <Label className="text-xs font-bold text-sus-950">Telefone</Label>

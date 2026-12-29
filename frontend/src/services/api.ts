@@ -2765,6 +2765,8 @@ export type SigtapProc = {
   origem_manual?: boolean;
   sem_codigo_especifico?: boolean;
   codigo_faturamento_sigtap?: string;
+  loinc_codigo?: string;
+  gal_codigo?: string;
 };
 
 export const sigtapCriarManual = (p: {
@@ -2779,6 +2781,8 @@ export const sigtapCriarManual = (p: {
   sexo?: string;
   sem_codigo_especifico?: boolean;
   codigo_faturamento_sigtap?: string;
+  loinc_codigo?: string;
+  gal_codigo?: string;
 }) => api.post<SigtapProc>("/api/lab/sigtap", p).then((r) => r.data);
 
 export const labSigtapCriar = sigtapCriarManual;
@@ -2796,6 +2800,8 @@ export const sigtapAtualizar = (
     sexo?: string;
     sem_codigo_especifico?: boolean;
     codigo_faturamento_sigtap?: string;
+    loinc_codigo?: string;
+    gal_codigo?: string;
   }
 ) => api.put<SigtapProc>(`/api/lab/sigtap/${id}`, p).then((r) => r.data);
 
@@ -3007,6 +3013,10 @@ export type Laboratorio = {
   responsavel_tecnico?: string;
   horario_funcionamento?: string;
   dias_funcionamento_semana?: string;
+  responsavel_tecnico_cns?: string;
+  responsavel_tecnico_conselho_tipo?: string;
+  responsavel_tecnico_conselho_uf?: string;
+  responsavel_tecnico_conselho_numero?: string;
   usuario_criado?: string;
   senha_temporaria?: string;
   usuario_acesso?: string | null;
@@ -3032,6 +3042,10 @@ export const labsAtualizar = (
         cnes?: string;
         telefone?: string;
         endereco?: string;
+        responsavel_tecnico_cns?: string;
+        responsavel_tecnico_conselho_tipo?: string;
+        responsavel_tecnico_conselho_uf?: string;
+        responsavel_tecnico_conselho_numero?: string;
       },
   ativo?: boolean
 ) => {
@@ -3052,6 +3066,10 @@ export const labsCriar = (
         cnes?: string;
         telefone?: string;
         endereco?: string;
+        responsavel_tecnico_cns?: string;
+        responsavel_tecnico_conselho_tipo?: string;
+        responsavel_tecnico_conselho_uf?: string;
+        responsavel_tecnico_conselho_numero?: string;
         criar_usuario_acesso?: boolean;
       },
   ativo = true
@@ -3647,13 +3665,44 @@ export type SolicMestre = {
   coletado_por?: string;
   laudo_arquivo_id?: number | null;
   tem_laudo?: boolean;
+  cid_suspeita_codigo?: string;
+  cid_suspeita_descricao?: string;
+  resultado_em?: string | null;
   jejum_horas?: string;
   preparo_instrucoes?: string[];
   agendado_por?: string;
   agendado_por_nome?: string;
   criado_por?: string;
   criado_por_nome?: string;
-  itens: { id: number; solicitacao_id: number; sigtap_id: number; quantidade: number; status_auditoria: string; observacao: string; procedimento_codigo: string; procedimento_descricao: string; codigo: string; descricao: string; conferido: boolean; divergente: boolean }[];
+  itens: {
+    id: number;
+    solicitacao_id: number;
+    sigtap_id: number;
+    quantidade: number;
+    status_auditoria: string;
+    observacao: string;
+    procedimento_codigo: string;
+    procedimento_descricao: string;
+    codigo: string;
+    descricao: string;
+    conferido: boolean;
+    divergente: boolean;
+    preparo_especifico?: string;
+    loinc_codigo?: string;
+    gal_codigo?: string;
+    resultado_tipo?: string;
+    resultado_quantidade?: number | null;
+    resultado_unidade?: string;
+    resultado_qualitativo_sistema?: string;
+    resultado_qualitativo_codigo?: string;
+    interpretacao_sistema?: string;
+    interpretacao_codigo?: string;
+    metodo_analise?: string;
+    faixa_referencia?: string;
+    tipo_amostra_sistema?: string;
+    tipo_amostra_codigo?: string;
+    patogeno_codigo?: string;
+  }[];
   /** Histórico de alterações aplicadas pelo laboratório neste pedido. */
   alteracoes_laboratorio?: Array<{
     id: number;
@@ -3795,6 +3844,9 @@ export function mapMestre(o: any): SolicMestre {
     coletado_por: o.coletado_por ?? "",
     laudo_arquivo_id: o.laudo_arquivo_id ?? null,
     tem_laudo: Boolean(o.tem_laudo ?? o.laudo_arquivo_id),
+    cid_suspeita_codigo: o.cid_suspeita_codigo ?? "",
+    cid_suspeita_descricao: o.cid_suspeita_descricao ?? "",
+    resultado_em: o.resultado_em ?? null,
     jejum_horas: o.jejum_horas ?? "8 a 12 horas",
     preparo_instrucoes: o.preparo_instrucoes ?? [],
     agendado_por: o.agendado_por ?? "",
@@ -3814,6 +3866,21 @@ export function mapMestre(o: any): SolicMestre {
       descricao: it.procedimento_descricao ?? "",
       conferido: it.status_auditoria === "aprovado",
       divergente: it.status_auditoria === "divergente",
+      preparo_especifico: it.preparo_especifico ?? "",
+      loinc_codigo: it.loinc_codigo ?? "",
+      gal_codigo: it.gal_codigo ?? "",
+      resultado_tipo: it.resultado_tipo ?? "",
+      resultado_quantidade: it.resultado_quantidade ?? null,
+      resultado_unidade: it.resultado_unidade ?? "",
+      resultado_qualitativo_sistema: it.resultado_qualitativo_sistema ?? "",
+      resultado_qualitativo_codigo: it.resultado_qualitativo_codigo ?? "",
+      interpretacao_sistema: it.interpretacao_sistema ?? "",
+      interpretacao_codigo: it.interpretacao_codigo ?? "",
+      metodo_analise: it.metodo_analise ?? "",
+      faixa_referencia: it.faixa_referencia ?? "",
+      tipo_amostra_sistema: it.tipo_amostra_sistema ?? "",
+      tipo_amostra_codigo: it.tipo_amostra_codigo ?? "",
+      patogeno_codigo: it.patogeno_codigo ?? "",
     })),
     alteracoes_laboratorio: o.alteracoes_laboratorio ?? [],
   };
@@ -4455,6 +4522,76 @@ export const labBpaExportarCsv = (competencia: string): Promise<Blob> =>
   api
     .get("/api/exames/bpa/exportar-csv", { params: { competencia }, responseType: "blob" })
     .then((r) => r.data as Blob);
+
+// ---------- REL / RNDS (IG REL v1.0.0) ----------
+export type RelCodigoDescricao = { codigo: string; descricao: string };
+export type RelAmostra = { sistema: string; codigo: string; descricao: string };
+export type RelSistemaQualitativo = {
+  sistema: string;
+  nome: string;
+  conceitos: RelCodigoDescricao[];
+};
+
+export type RelCatalogo = {
+  cids: RelCodigoDescricao[];
+  loinc: RelCodigoDescricao[];
+  gal: RelCodigoDescricao[];
+  subgrupos: RelCodigoDescricao[];
+  patogenos: RelCodigoDescricao[];
+  amostras: RelAmostra[];
+  resultados_qualitativos: RelSistemaQualitativo[];
+  interpretacoes: RelCodigoDescricao[];
+  urls: Record<string, string>;
+};
+
+export type LabRelItem = {
+  item_id: number;
+  procedimento_codigo: string;
+  procedimento_descricao: string;
+  loinc_codigo: string;
+  gal_codigo: string;
+  resultado_tipo: string;
+  resultado_quantidade: number | null;
+  resultado_unidade: string;
+  resultado_qualitativo_sistema: string;
+  resultado_qualitativo_codigo: string;
+  interpretacao_sistema: string;
+  interpretacao_codigo: string;
+  metodo_analise: string;
+  faixa_referencia: string;
+  tipo_amostra_sistema: string;
+  tipo_amostra_codigo: string;
+  patogeno_codigo: string;
+  observacao: string;
+};
+
+export type LabRel = {
+  solicitacao_id: number;
+  codigo_solicitacao: string;
+  paciente_nome: string;
+  laboratorio_nome: string;
+  status: string;
+  cid_suspeita_codigo: string;
+  cid_suspeita_descricao: string;
+  resultado_em: string | null;
+  itens: LabRelItem[];
+  pendencias: string[];
+};
+
+export type LabRelPayload = {
+  cid_suspeita_codigo?: string;
+  resultado_em?: string | null;
+  itens?: Partial<LabRelItem>[];
+};
+
+export const labRelCatalogo = (): Promise<RelCatalogo> =>
+  api.get<RelCatalogo>("/api/exames/rel/catalogo").then((r) => r.data);
+
+export const labRelObter = (mid: number): Promise<LabRel> =>
+  api.get<LabRel>(`/api/exames/solicitacoes/${mid}/rel`).then((r) => r.data);
+
+export const labRelSalvar = (mid: number, p: LabRelPayload): Promise<LabRel> =>
+  api.put<LabRel>(`/api/exames/solicitacoes/${mid}/rel`, p).then((r) => r.data);
 
 // ==============================================================================
 // CONFERÊNCIA AUTOMATIZADA DE LAUDOS VIA PDF (SUBAGENTE 2 & 4)
@@ -7923,6 +8060,9 @@ export interface PacienteDocumentoItem {
   criado_em: string | null;
   criado_por_nome: string;
   origem: string;
+  mime_type?: string;
+  perfil_compressao?: string;
+  status_compressao?: string;
   download_url: string;
   solicitacao_id: number | null;
 }
@@ -7954,6 +8094,7 @@ export interface ImportMassaDocumentosOut {
   simulacao: boolean;
   usou_manifesto: boolean;
   total_pdfs_zip: number;
+  total_arquivos_zip?: number;
   total_processados: number;
   importados: number;
   duplicados: number;
@@ -7992,19 +8133,137 @@ export const importarDocumentosEmMassa = (formData: FormData) =>
     })
     .then((r) => r.data);
 
-export async function abrirDocumentoPacienteAutenticado(downloadUrl: string, nomeArquivo?: string) {
+export async function abrirDocumentoPacienteAutenticado(
+  downloadUrl: string,
+  nomeArquivo?: string,
+  mimeType?: string
+) {
   const resp = await api.get(downloadUrl, { responseType: "blob" });
-  const blob = new Blob([resp.data], { type: "application/pdf" });
+  const headerType = String(resp.headers?.["content-type"] ?? "").split(";")[0].trim();
+  const blob = new Blob([resp.data], {
+    type: mimeType || headerType || "application/octet-stream",
+  });
   const url = URL.createObjectURL(blob);
   const win = window.open(url, "_blank", "noopener,noreferrer");
   if (!win) {
     const a = document.createElement("a");
     a.href = url;
-    a.download = nomeArquivo || "documento.pdf";
+    a.download = nomeArquivo || "documento";
     a.click();
   }
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+// ---------- Compressão interna de documentos ----------
+export interface CompressaoDocumentosConfig {
+  habilitado: boolean;
+  hora_inicio: string;
+  hora_fim: string;
+  ritmo: "ECONOMICO" | "EQUILIBRADO" | "RAPIDO";
+  limite_minutos: number;
+  atualizado_em?: string | null;
+  atualizado_por_nome?: string;
+}
+
+export interface CompressaoDocumentosFila {
+  paciente_documentos: number;
+  laudos_laboratorio: number;
+  total: number;
+  bytes: number;
+  media_estimada_ms: number;
+}
+
+export interface CompressaoDocumentosRun {
+  id: number;
+  origem: "AUTO" | "MANUAL";
+  origem_label: string;
+  status: string;
+  status_label: string;
+  ativa: boolean;
+  total_arquivos: number;
+  processados: number;
+  comprimidos: number;
+  sem_ganho: number;
+  ignorados: number;
+  erros: number;
+  percentual: number;
+  restantes: number;
+  bytes_antes: number;
+  bytes_depois: number;
+  bytes_economizados: number;
+  media_ms: number;
+  eta_segundos: number | null;
+  arquivo_atual: string;
+  ritmo: string;
+  limite_minutos: number;
+  decorrido_segundos: number | null;
+  limite_restante_segundos: number | null;
+  motivo_pausa: string;
+  mensagem_erro: string;
+  solicitado_por_nome: string;
+  criado_em: string | null;
+  iniciado_em: string | null;
+  finalizado_em: string | null;
+  ultima_atualizacao: string | null;
+}
+
+export interface CompressaoDocumentosStatus {
+  config: CompressaoDocumentosConfig;
+  fila: CompressaoDocumentosFila;
+  execucao_ativa: CompressaoDocumentosRun | null;
+  ultima_execucao: CompressaoDocumentosRun | null;
+  janela_aberta: boolean;
+  proxima_execucao: string | null;
+  ritmos: { codigo: string; rotulo: string }[];
+  servidor?: {
+    limite_cpu_container: number;
+    alvos_cpu_por_ritmo: Record<string, number>;
+  };
+}
+
+export const obterStatusCompressaoDocumentos = () =>
+  api
+    .get<CompressaoDocumentosStatus>("/api/compressao-documentos/status")
+    .then((r) => r.data);
+
+export const salvarConfigCompressaoDocumentos = (payload: {
+  habilitado: boolean;
+  hora_inicio: string;
+  hora_fim: string;
+  ritmo: string;
+  limite_minutos: number;
+}) =>
+  api
+    .put<CompressaoDocumentosStatus>("/api/compressao-documentos/configuracao", payload)
+    .then((r) => r.data);
+
+export const executarCompressaoDocumentos = () =>
+  api
+    .post<{ ok: boolean; execucao: CompressaoDocumentosRun; status: CompressaoDocumentosStatus }>(
+      "/api/compressao-documentos/executar"
+    )
+    .then((r) => r.data);
+
+export const pausarCompressaoDocumentos = () =>
+  api
+    .post<{ ok: boolean; execucao: CompressaoDocumentosRun; status: CompressaoDocumentosStatus }>(
+      "/api/compressao-documentos/pausar"
+    )
+    .then((r) => r.data);
+
+export const retomarCompressaoDocumentos = () =>
+  api
+    .post<{ ok: boolean; execucao: CompressaoDocumentosRun; status: CompressaoDocumentosStatus }>(
+      "/api/compressao-documentos/retomar"
+    )
+    .then((r) => r.data);
+
+export const cancelarCompressaoDocumentos = () =>
+  api
+    .post<{ ok: boolean; execucao: CompressaoDocumentosRun; status: CompressaoDocumentosStatus }>(
+      "/api/compressao-documentos/cancelar"
+    )
+    .then((r) => r.data);
 
 
 // ---------- RNDS (FHIR R4 / mTLS) e RMDS (SES-MG) ----------

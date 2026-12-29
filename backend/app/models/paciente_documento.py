@@ -48,6 +48,35 @@ class PacienteDocumento(SQLModel, table=True):
     origem: str = Field(default="upload_manual", max_length=50, index=True)
     ativo: bool = Field(default=True, index=True)
 
+    # --- Compressão/otimização interna de documentos ---
+    # Perfil definido automaticamente pelo conteúdo: PRESERVAR (exames de
+    # imagem/diagnóstico, somente operações sem perda) ou DOCUMENTO
+    # (digitalizações de papel, admite compactação controlada).
+    perfil_compressao: str = Field(default="PRESERVAR", max_length=20, index=True)
+    classificacao_confianca: float = Field(default=0.0)
+    classificacao_motivo: str = Field(default="", max_length=255)
+    classificador_versao: str = Field(default="", max_length=20)
+
+    status_compressao: str = Field(default="PENDENTE", max_length=20, index=True)
+    compressao_run_id: int | None = Field(default=None, index=True)
+    compressao_iniciada_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False), default=None)
+    )
+    compressao_tentativas: int = Field(default=0)
+    compressao_duracao_ms: int = Field(default=0)
+    compressao_versao: str = Field(default="", max_length=20)
+    compressao_motivo: str = Field(default="", max_length=255)
+    compressao_erro: str = Field(default="", max_length=1000)
+    comprimido_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False), default=None)
+    )
+
+    # Identidade imutável do arquivo originalmente enviado (deduplicação).
+    # sha256_hash mantém esse papel histórico; o hash do arquivo atualmente
+    # armazenado (que pode ter sido otimizado) fica em sha256_arquivo_atual.
+    sha256_arquivo_atual: str = Field(default="", max_length=64)
+    tamanho_original_bytes: int = Field(default=0)
+
     created_at: datetime = Field(
         default_factory=datetime.utcnow,
         sa_column=Column(DateTime(timezone=False), index=True),

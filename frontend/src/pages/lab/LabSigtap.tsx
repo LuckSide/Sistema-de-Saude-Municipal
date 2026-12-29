@@ -99,6 +99,8 @@ export default function LabSigtap() {
   const [manualValorSp, setManualValorSp] = useState("0");
   const [manualValorSh, setManualValorSh] = useState("0");
   const [manualSexo, setManualSexo] = useState("");
+  const [manualLoinc, setManualLoinc] = useState("");
+  const [manualGal, setManualGal] = useState("");
   const [manualSemCodigo, setManualSemCodigo] = useState(false);
   const [manualCodigoFat, setManualCodigoFat] = useState("");
   const [nomeProcFat, setNomeProcFat] = useState("");
@@ -199,6 +201,8 @@ export default function LabSigtap() {
     setManualValorSp("0");
     setManualValorSh("0");
     setManualSexo("");
+    setManualLoinc("");
+    setManualGal("");
     setManualSemCodigo(false);
     setManualCodigoFat("");
     setNomeProcFat("");
@@ -217,6 +221,8 @@ export default function LabSigtap() {
     setManualValorSp(String(proc.valor_sp ?? 0));
     setManualValorSh(String(proc.valor_sh ?? 0));
     setManualSexo(proc.sexo || "");
+    setManualLoinc(proc.loinc_codigo || "");
+    setManualGal(proc.gal_codigo || "");
     setManualSemCodigo(Boolean(proc.sem_codigo_especifico));
     const codFat = proc.codigo_faturamento_sigtap || "";
     setManualCodigoFat(codFat);
@@ -260,6 +266,8 @@ export default function LabSigtap() {
         sexo: manualSexo || undefined,
         sem_codigo_especifico: manualSemCodigo,
         codigo_faturamento_sigtap: manualCodigoFat.trim().replace(/\D/g, ""),
+        loinc_codigo: manualLoinc.trim().toUpperCase(),
+        gal_codigo: manualGal.trim().toUpperCase(),
       };
       const resp = editSigtapId
         ? await sigtapAtualizar(editSigtapId, payload)
@@ -276,6 +284,9 @@ export default function LabSigtap() {
       setManualValorSa("0");
       setManualValorSp("0");
       setManualValorSh("0");
+      setManualSexo("");
+      setManualLoinc("");
+      setManualGal("");
       setManualSemCodigo(false);
       setManualCodigoFat("");
       setNomeProcFat("");
@@ -715,6 +726,15 @@ export default function LabSigtap() {
                       {s.grupo_codigo ? `${s.grupo_codigo} ${s.grupo_nome}` : ""}
                       {s.subgrupo_codigo ? ` › ${s.subgrupo_codigo} ${s.subgrupo_nome}` : ""}
                     </p>
+                  )}
+                  {(s.loinc_codigo || s.gal_codigo) ? (
+                    <p className="mt-0.5 text-[10px] font-semibold text-teal-800">
+                      REL/RNDS: {s.loinc_codigo ? `LOINC ${s.loinc_codigo}` : ""}
+                      {s.loinc_codigo && s.gal_codigo ? " · " : ""}
+                      {s.gal_codigo ? `GAL ${s.gal_codigo}` : ""}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-[10px] text-amber-700">REL/RNDS: sem LOINC/GAL</p>
                   )}
                 </td>
                 <td className="px-4 py-3 text-xs">{s.complexidade || "—"}</td>
@@ -1261,6 +1281,43 @@ export default function LabSigtap() {
                   <option value="M">Masculino</option>
                   <option value="F">Feminino</option>
                 </Select>
+              </div>
+
+              <div className="rounded-xl border border-teal/20 bg-teal/5 p-3 space-y-3">
+                <div>
+                  <p className="text-xs font-bold text-sus-950">Mapeamento para o REL / RNDS (IG REL v1.0.0)</p>
+                  <p className="text-[10px] text-ink/55">
+                    O exame na RNDS exige o código oficial LOINC ou GAL. Sem esse mapeamento o envio REL fica bloqueado.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <Label>Código LOINC</Label>
+                    <Input
+                      value={manualLoinc}
+                      onChange={(e) => setManualLoinc(e.target.value.toUpperCase())}
+                      placeholder="Ex.: 94309-2"
+                      maxLength={20}
+                      className="mt-1 text-xs"
+                    />
+                    <p className="mt-1 text-[10px] text-ink/50">
+                      Deve pertencer ao ValueSet BRNomeExameLOINC.
+                    </p>
+                  </div>
+                  <div>
+                    <Label>Código GAL</Label>
+                    <Input
+                      value={manualGal}
+                      onChange={(e) => setManualGal(e.target.value.toUpperCase())}
+                      placeholder="Ex.: DENGM"
+                      maxLength={40}
+                      className="mt-1 text-xs"
+                    />
+                    <p className="mt-1 text-[10px] text-ink/50">
+                      Alternativa ao LOINC (ValueSet BRNomeExameGAL).
+                    </p>
+                  </div>
+                </div>
               </div>
 
               {erro && <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">{erro}</p>}

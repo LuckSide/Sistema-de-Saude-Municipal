@@ -101,6 +101,7 @@ from app.models.oxigenio import (  # noqa: F401
     TrocaCilindroHistorico,
 )
 from app.models.paciente_documento import PacienteDocumento
+from app.models.compressao_documentos import DocumentCompressionRun, DocumentCompressionSettings
 from app.models.producao_ambulatorial import (
     BpaRemessaExportada,
     ProducaoAmbulatorial,
@@ -199,6 +200,8 @@ TODOS_MODELOS: list[type[SQLModel]] = [
     UsuarioUnidade,
     PerfilUsuarioTemplate,
     PacienteDocumento,
+    DocumentCompressionSettings,
+    DocumentCompressionRun,
     LabPedidoAjuste,
     SigtapProcedimentoCompetencia,
     FaixaNumeracaoAPAC,

@@ -5,7 +5,7 @@ WORKDIR /code
 # Só no stage de build (não vai p/ runtime): toolchain p/ compilar
 # qualquer extensão C sem wheel musl.
 RUN apk update && apk upgrade --no-cache \
-    && apk add --no-cache build-base postgresql-dev libffi-dev \
+    && apk add --no-cache build-base postgresql-dev libffi-dev zlib-dev libjpeg-turbo-dev \
     && rm -rf /var/cache/apk/*
 
 COPY requirements.txt .
@@ -16,7 +16,7 @@ FROM python:3.13-alpine AS runtime
 WORKDIR /code
 
 RUN apk update && apk upgrade --no-cache \
-    && apk add --no-cache libpq libffi openssh-client p7zip poppler-utils \
+    && apk add --no-cache libpq libffi openssh-client p7zip poppler-utils qpdf libjpeg-turbo-progs \
     && rm -rf /var/cache/apk/* \
     && addgroup -S appgroup && adduser -S appuser -G appgroup
 

@@ -8,6 +8,7 @@ from app.api.v1.apac import router as apac_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.auditoria import router as auditoria_router
 from app.api.v1.backup import router as backup_router
+from app.api.v1.compressao_documentos import router as compressao_documentos_router
 from app.api.v1.cadastros_saude import router as cadastros_saude_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.gerenciamento_dados import router as gerenciamento_dados_router
@@ -193,6 +194,7 @@ app.include_router(producao_ambulatorial_router, prefix="/api/v1/producoes-ambul
 app.include_router(producao_ambulatorial_router, prefix="/api/producoes-ambulatoriais", tags=["producao_ambulatorial"])
 app.include_router(paciente_documentos_router, prefix="/api/v1/paciente-documentos", tags=["paciente_documentos"])
 app.include_router(paciente_documentos_router, prefix="/api/paciente-documentos", tags=["paciente_documentos"])
+app.include_router(compressao_documentos_router, prefix="/api/compressao-documentos", tags=["compressao_documentos"])
 
 
 # Compatibilidade de rotas legadas/diretas p/ fila de procedimentos e pacientes

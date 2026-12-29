@@ -696,6 +696,25 @@ class LabResultadoArquivo(SQLModel, table=True):
     )
     ativo: bool = Field(default=True, index=True)
 
+    # --- Compressão interna sem perda (laudos sempre preservam conteúdo) ---
+    # sha256_hash e arquivos_originais_json são identidade imutável do envio
+    # original (deduplicação); sha256_arquivo_atual é o binário armazenado.
+    status_compressao: str = Field(default="PENDENTE", max_length=20, index=True)
+    compressao_run_id: int | None = Field(default=None, index=True)
+    compressao_iniciada_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False), default=None)
+    )
+    compressao_tentativas: int = Field(default=0)
+    compressao_duracao_ms: int = Field(default=0)
+    compressao_versao: str = Field(default="", max_length=20)
+    compressao_motivo: str = Field(default="", max_length=255)
+    compressao_erro: str = Field(default="", max_length=1000)
+    comprimido_em: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=False), default=None)
+    )
+    sha256_arquivo_atual: str = Field(default="", max_length=64)
+    tamanho_original_bytes: int = Field(default=0)
+
 
 class LabConferenciaAutomatica(SQLModel, table=True):
     """Registro auditável do match de dados do paciente e cruzamento de exames no PDF."""

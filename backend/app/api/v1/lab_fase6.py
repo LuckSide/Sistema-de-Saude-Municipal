@@ -28,6 +28,7 @@ from app.models.lab_fase6 import (
     VagaLab,
 )
 from app.models.cadastros_saude import Medico
+from app.models.integracoes import IntegrationSettings
 from app.models.tfd import Paciente, PacienteHistorico
 from app.models.user import User
 from app.services.busca import ilike_sem_acento, normalizar_busca
@@ -59,6 +60,9 @@ from app.schemas.lab_fase6 import (
     LabFeriadoBloqueioIn,
     LabFeriadoBloqueioOut,
     LabJustificativaIn,
+    LabRelIn,
+    LabRelItemOut,
+    LabRelOut,
     LaboratorioIn,
     LaboratorioOut,
     LabOrcamentoFilaIn,
@@ -138,6 +142,8 @@ from app.services.lab_vagas_fila_service import (
     normalizar_dias_funcionamento as _normalizar_dias_funcionamento,
     remover_vagas_fila,
 )
+from app.services import rel_catalogo
+from app.services.validacoes import so_digitos, valida_cnes, valida_cns
 
 router = APIRouter()
 
@@ -218,6 +224,10 @@ def criar_lab(
         cnes=(data.cnes or "").strip(),
         telefone=(data.telefone or "").strip(),
         endereco=(data.endereco or "").strip(),
+        responsavel_tecnico_cns="".join(filter(str.isdigit, data.responsavel_tecnico_cns or ""))[:15],
+        responsavel_tecnico_conselho_tipo=(data.responsavel_tecnico_conselho_tipo or "").strip().upper()[:10],
+        responsavel_tecnico_conselho_uf=(data.responsavel_tecnico_conselho_uf or "").strip().upper()[:2],
+        responsavel_tecnico_conselho_numero=(data.responsavel_tecnico_conselho_numero or "").strip()[:30],
     )
     db.add(obj)
     db.commit()
@@ -307,6 +317,23 @@ def atualizar_lab(
     lab.cnes = (data.cnes or "").strip()
     lab.telefone = (data.telefone or "").strip()
     lab.endereco = (data.endereco or "").strip()
+    campos_lab = getattr(data, "model_fields_set", set())
+    if "responsavel_tecnico_cns" in campos_lab:
+        lab.responsavel_tecnico_cns = "".join(
+            filter(str.isdigit, data.responsavel_tecnico_cns or "")
+        )[:15]
+    if "responsavel_tecnico_conselho_tipo" in campos_lab:
+        lab.responsavel_tecnico_conselho_tipo = (
+            data.responsavel_tecnico_conselho_tipo or ""
+        ).strip().upper()[:10]
+    if "responsavel_tecnico_conselho_uf" in campos_lab:
+        lab.responsavel_tecnico_conselho_uf = (
+            data.responsavel_tecnico_conselho_uf or ""
+        ).strip().upper()[:2]
+    if "responsavel_tecnico_conselho_numero" in campos_lab:
+        lab.responsavel_tecnico_conselho_numero = (
+            data.responsavel_tecnico_conselho_numero or ""
+        ).strip()[:30]
     db.add(lab)
     db.commit()
     db.refresh(lab)
@@ -4231,6 +4258,353 @@ def exportar_fila_psf(
         ],
         linhas, "fila_exames_sangue",
     )
+
+
+# ==============================================================================
+# REL / RNDS — dados estruturados (IG REL v1.0.0)
+# ==============================================================================
+
+
+def _rel_item_out(it: ItemSolic, proc: SigtapProcedimento | None) -> LabRelItemOut:
+    return LabRelItemOut(
+        item_id=it.id or 0,
+        procedimento_codigo=(proc.codigo if proc else "") or "",
+        procedimento_descricao=(proc.descricao if proc else "") or "",
+        loinc_codigo=(getattr(proc, "loinc_codigo", "") or "") if proc else "",
+        gal_codigo=(getattr(proc, "gal_codigo", "") or "") if proc else "",
+        resultado_tipo=it.resultado_tipo or "",
+        resultado_quantidade=it.resultado_quantidade,
+        resultado_unidade=it.resultado_unidade or "",
+        resultado_qualitativo_sistema=it.resultado_qualitativo_sistema
+        or rel_catalogo.SISTEMA_RESULTADO_QUALITATIVO,
+        resultado_qualitativo_codigo=it.resultado_qualitativo_codigo or "",
+        interpretacao_sistema=it.interpretacao_sistema
+        or rel_catalogo.SISTEMA_RESULTADO_QUALITATIVO,
+        interpretacao_codigo=it.interpretacao_codigo or "",
+        metodo_analise=it.metodo_analise or "",
+        faixa_referencia=it.faixa_referencia or "",
+        tipo_amostra_sistema=it.tipo_amostra_sistema
+        or rel_catalogo.SISTEMA_AMOSTRA_GAL,
+        tipo_amostra_codigo=it.tipo_amostra_codigo or "",
+        patogeno_codigo=it.patogeno_codigo or "",
+        observacao=it.observacao or "",
+    )
+
+
+def _pendencias_rel(
+    db: Session,
+    m: SolicitacaoMestre,
+    itens: list[ItemSolic],
+    procs: dict[int, SigtapProcedimento],
+) -> list[str]:
+    pendencias: list[str] = []
+    paciente = db.get(Paciente, m.paciente_id)
+    if not paciente:
+        pendencias.append("Paciente da solicitação não encontrado.")
+    else:
+        ok_cns, msg_cns = valida_cns(so_digitos(paciente.cns or ""))
+        if not ok_cns:
+            pendencias.append(f"CNS do paciente inválido: {msg_cns}")
+
+    cid = rel_catalogo.normalizar_cid(m.cid_suspeita_codigo or "")
+    if not cid:
+        pendencias.append(
+            "Suspeita diagnóstica (CID-10 elegível na VS BRTerminologiaSuspeitaDiagnostica) não informada."
+        )
+    elif not rel_catalogo.cid_valido(cid):
+        pendencias.append(f"CID {cid} fora da VS BRTerminologiaSuspeitaDiagnostica do REL.")
+
+    lab = db.get(Laboratorio, m.laboratorio_id)
+    cnes_exec = so_digitos(
+        (getattr(lab, "cnes", "") if lab else "")
+        or getattr(m, "laboratorio_cnes_snapshot", "")
+        or ""
+    )
+    ok_cnes, msg_cnes = valida_cnes(cnes_exec)
+    if not ok_cnes:
+        pendencias.append(f"CNES do laboratório executante inválido: {msg_cnes}")
+    cnpj_exec = so_digitos(
+        (getattr(lab, "cnpj", "") if lab else "")
+        or getattr(m, "laboratorio_cnpj_snapshot", "")
+        or ""
+    )
+    if cnpj_exec and len(cnpj_exec) != 14:
+        pendencias.append("CNPJ do laboratório executante inválido.")
+    rt_cns = so_digitos((getattr(lab, "responsavel_tecnico_cns", "") if lab else "") or "")
+    if rt_cns:
+        ok_rt, msg_rt = valida_cns(rt_cns)
+        if not ok_rt:
+            pendencias.append(f"CNS do responsável técnico inválido: {msg_rt}")
+
+    medico = db.get(Medico, m.medico_id) if m.medico_id else None
+    if not medico:
+        pendencias.append("Solicitação sem profissional solicitante vinculado (medico_id).")
+    elif not so_digitos(medico.cbo_codigo or ""):
+        pendencias.append("Profissional solicitante sem CBO cadastrado.")
+
+    from app.models.cadastros_saude import UnidadeSaude
+
+    unidade = (
+        db.get(UnidadeSaude, m.unidade_saude_id) if m.unidade_saude_id else None
+    ) or lab
+    if unidade is None:
+        pendencias.append("Estabelecimento solicitante/executante não encontrado.")
+    else:
+        ok_u, msg_u = valida_cnes(so_digitos(getattr(unidade, "cnes", "") or ""))
+        if not ok_u:
+            pendencias.append(f"CNES da unidade solicitante inválido: {msg_u}")
+
+    if not (m.coletado_em or m.data_agendada):
+        pendencias.append("Data/hora da coleta ausente.")
+
+    for it in itens:
+        proc = procs.get(it.sigtap_id)
+        rotulo = ((proc.descricao if proc else "") or "exame")[:60]
+        loinc = rel_catalogo.normalizar_codigo_exame(
+            getattr(proc, "loinc_codigo", "") if proc else ""
+        )
+        gal = rel_catalogo.normalizar_codigo_exame(
+            getattr(proc, "gal_codigo", "") if proc else ""
+        )
+        if not loinc and not gal:
+            pendencias.append(
+                f"{rotulo}: sem mapeamento LOINC/GAL no procedimento SIGTAP."
+            )
+        elif loinc and not rel_catalogo.loinc_valido(loinc):
+            pendencias.append(f"{rotulo}: LOINC {loinc} fora do ValueSet oficial.")
+        elif gal and not loinc and not rel_catalogo.gal_valido(gal):
+            pendencias.append(f"{rotulo}: GAL {gal} fora do ValueSet oficial.")
+        subgrupo = so_digitos(
+            (getattr(proc, "subgrupo_codigo", "") if proc else "")
+            or (getattr(proc, "codigo", "") if proc else "")[:4]
+        )
+        if len(subgrupo) != 4 or not rel_catalogo.subgrupo_valido(subgrupo):
+            pendencias.append(
+                f"{rotulo}: subgrupo SIGTAP {subgrupo or '—'} fora do ValueSet BRCategoriaExame."
+            )
+
+        tipo = (it.resultado_tipo or "").strip().lower()
+        if tipo not in ("quantitativo", "qualitativo"):
+            pendencias.append(
+                f"{rotulo}: resultado estruturado ausente (quantitativo ou qualitativo)."
+            )
+            continue
+        if tipo == "quantitativo":
+            if it.resultado_quantidade is None:
+                pendencias.append(f"{rotulo}: resultado quantitativo sem valor.")
+            if not (it.resultado_unidade or "").strip():
+                pendencias.append(f"{rotulo}: resultado quantitativo sem unidade.")
+            int_cod = (it.interpretacao_codigo or "").strip()
+            if not int_cod:
+                pendencias.append(
+                    f"{rotulo}: resultado quantitativo sem interpretação (RN2 do IG)."
+                )
+            elif not rel_catalogo.interpretacao_valida(
+                it.interpretacao_sistema or "", int_cod
+            ):
+                pendencias.append(
+                    f"{rotulo}: interpretação {int_cod} fora do ValueSet BRResultadoQualitativoExame-1.0."
+                )
+        else:
+            qual_cod = (it.resultado_qualitativo_codigo or "").strip()
+            if not qual_cod:
+                pendencias.append(f"{rotulo}: resultado qualitativo sem código.")
+            elif not rel_catalogo.resultado_qualitativo_valido(
+                it.resultado_qualitativo_sistema or "", qual_cod
+            ):
+                pendencias.append(
+                    f"{rotulo}: resultado qualitativo fora do ValueSet BRResultadoQualitativoExame-2.0."
+                )
+            if (it.interpretacao_codigo or "").strip() and not rel_catalogo.interpretacao_valida(
+                it.interpretacao_sistema or "", it.interpretacao_codigo or ""
+            ):
+                pendencias.append(
+                    f"{rotulo}: interpretação fora do ValueSet BRResultadoQualitativoExame-1.0."
+                )
+        if not (it.metodo_analise or "").strip():
+            pendencias.append(f"{rotulo}: método de análise ausente.")
+        if not (it.faixa_referencia or "").strip():
+            pendencias.append(f"{rotulo}: faixa de referência ausente.")
+        amostra = (it.tipo_amostra_codigo or "").strip()
+        if not amostra:
+            pendencias.append(f"{rotulo}: tipo de amostra ausente.")
+        elif not rel_catalogo.amostra_valida(it.tipo_amostra_sistema or "", amostra):
+            pendencias.append(f"{rotulo}: tipo de amostra fora do ValueSet BRTipoAmostra.")
+        pat = (it.patogeno_codigo or "").strip()
+        if pat and not rel_catalogo.patogeno_valido(pat):
+            pendencias.append(f"{rotulo}: patógeno {pat} fora do ValueSet oficial.")
+
+    cfg = db.exec(select(IntegrationSettings).where(IntegrationSettings.id == 1)).first()
+    if cfg is not None and not (getattr(cfg, "rnds_identificador_solicitante", "") or "").strip():
+        pendencias.append("Identificador do solicitante (DATASUS) não configurado.")
+    return pendencias
+
+
+def _montar_rel_out(db: Session, m: SolicitacaoMestre) -> LabRelOut:
+    itens = list(
+        db.exec(
+            select(ItemSolic)
+            .where(ItemSolic.solicitacao_id == m.id)
+            .order_by(ItemSolic.id)
+        ).all()
+    )
+    proc_ids = {it.sigtap_id for it in itens}
+    procs = (
+        {
+            p.id: p
+            for p in db.exec(
+                select(SigtapProcedimento).where(SigtapProcedimento.id.in_(proc_ids))
+            ).all()
+        }
+        if proc_ids
+        else {}
+    )
+    paciente = db.get(Paciente, m.paciente_id)
+    lab = db.get(Laboratorio, m.laboratorio_id)
+    return LabRelOut(
+        solicitacao_id=m.id or 0,
+        codigo_solicitacao=(m.codigo_solicitacao or "").strip(),
+        paciente_nome=paciente.nome if paciente else "",
+        laboratorio_nome=(lab.nome if lab else "") or getattr(m, "laboratorio_nome_snapshot", "") or "",
+        status=m.status or "",
+        cid_suspeita_codigo=m.cid_suspeita_codigo or "",
+        cid_suspeita_descricao=m.cid_suspeita_descricao or "",
+        resultado_em=m.resultado_em,
+        itens=[_rel_item_out(it, procs.get(it.sigtap_id)) for it in itens],
+        pendencias=_pendencias_rel(db, m, itens, procs),
+    )
+
+
+def _checa_acesso_lab_solicitacao(user: User, m: SolicitacaoMestre) -> None:
+    if bool(getattr(user, "is_superuser", False)):
+        return
+    lab_id = getattr(user, "laboratorio_id", None)
+    if lab_id and m.laboratorio_id != lab_id:
+        raise HTTPException(403, "Acesso não autorizado para dados REL de outro laboratório.")
+
+
+@router.get("/exames/rel/catalogo")
+def catalogo_rel(
+    _=Depends(get_current_user),
+):
+    """Termos oficiais do IG REL v1.0.0 para os seletores das telas."""
+    return rel_catalogo.catalogo_publico()
+
+
+@router.get("/exames/solicitacoes/{mid}/rel", response_model=LabRelOut)
+def obter_rel_solicitacao(
+    mid: int,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    m = db.get(SolicitacaoMestre, mid)
+    if not m:
+        raise HTTPException(404, "Solicitação de exame não encontrada.")
+    _checa_acesso_lab_solicitacao(user, m)
+    return _montar_rel_out(db, m)
+
+
+@router.put("/exames/solicitacoes/{mid}/rel", response_model=LabRelOut)
+def salvar_rel_solicitacao(
+    mid: int,
+    data: LabRelIn,
+    db: Session = Depends(get_db),
+    user=Depends(get_current_user),
+):
+    """Salva os dados estruturados do REL/RNDS (não transmite nada ao RNDS)."""
+    m = db.get(SolicitacaoMestre, mid)
+    if not m:
+        raise HTTPException(404, "Solicitação de exame não encontrada.")
+    _checa_acesso_lab_solicitacao(user, m)
+    if (m.status or "").strip().lower() == "cancelado":
+        raise HTTPException(400, "Solicitação cancelada não aceita dados REL.")
+
+    cid = rel_catalogo.normalizar_cid(data.cid_suspeita_codigo)
+    if cid and not rel_catalogo.cid_valido(cid):
+        raise HTTPException(
+            400,
+            f"CID {cid} não pertence à VS BRTerminologiaSuspeitaDiagnostica do IG REL. "
+            "Exames de rotina sem suspeita elegível não se enquadram no REL.",
+        )
+    m.cid_suspeita_codigo = cid
+    m.cid_suspeita_descricao = rel_catalogo.descricao_cid(cid) if cid else ""
+    if "resultado_em" in data.model_fields_set:
+        m.resultado_em = data.resultado_em
+
+    itens_db = {
+        it.id: it
+        for it in db.exec(
+            select(ItemSolic).where(ItemSolic.solicitacao_id == mid)
+        ).all()
+    }
+    for entrada in data.itens:
+        it = itens_db.get(entrada.item_id)
+        if it is None:
+            raise HTTPException(
+                400, f"Item {entrada.item_id} não pertence à solicitação {mid}."
+            )
+        tipo = (entrada.resultado_tipo or "").strip().lower()
+        if tipo not in ("", "quantitativo", "qualitativo"):
+            raise HTTPException(
+                400, "resultado_tipo deve ser 'quantitativo', 'qualitativo' ou vazio."
+            )
+        qual_sis = (entrada.resultado_qualitativo_sistema or "").strip() or (
+            rel_catalogo.SISTEMA_RESULTADO_QUALITATIVO
+        )
+        qual_cod = (entrada.resultado_qualitativo_codigo or "").strip().upper()
+        if qual_cod and not rel_catalogo.resultado_qualitativo_valido(qual_sis, qual_cod):
+            raise HTTPException(
+                400,
+                f"Resultado qualitativo ({qual_sis} / {qual_cod}) não pertence ao "
+                "ValueSet BRResultadoQualitativoExame-2.0 do IG REL.",
+            )
+        int_sis = (entrada.interpretacao_sistema or "").strip() or (
+            rel_catalogo.SISTEMA_RESULTADO_QUALITATIVO
+        )
+        int_cod = (entrada.interpretacao_codigo or "").strip().upper()
+        if int_cod and not rel_catalogo.interpretacao_valida(int_sis, int_cod):
+            raise HTTPException(
+                400,
+                f"Interpretação ({int_sis} / {int_cod}) não pertence ao ValueSet "
+                "BRResultadoQualitativoExame-1.0 do IG REL.",
+            )
+        am_sis = (entrada.tipo_amostra_sistema or "").strip() or (
+            rel_catalogo.SISTEMA_AMOSTRA_GAL
+        )
+        am_cod = (entrada.tipo_amostra_codigo or "").strip().upper()
+        if am_cod and not rel_catalogo.amostra_valida(am_sis, am_cod):
+            raise HTTPException(
+                400,
+                f"Tipo de amostra ({am_sis} / {am_cod}) não pertence ao ValueSet "
+                "BRTipoAmostra-1.0 do IG REL.",
+            )
+        pat = (entrada.patogeno_codigo or "").strip()
+        if pat and not rel_catalogo.patogeno_valido(pat):
+            raise HTTPException(
+                400, f"Patógeno {pat} não pertence ao ValueSet BRTerminologiaPatogeno."
+            )
+        if entrada.resultado_quantidade is not None and entrada.resultado_quantidade < 0:
+            raise HTTPException(400, "Resultado quantitativo não pode ser negativo.")
+
+        it.resultado_tipo = tipo
+        it.resultado_quantidade = entrada.resultado_quantidade
+        it.resultado_unidade = (entrada.resultado_unidade or "").strip()[:50]
+        it.resultado_qualitativo_sistema = qual_sis[:200]
+        it.resultado_qualitativo_codigo = qual_cod[:20]
+        it.interpretacao_sistema = int_sis[:200]
+        it.interpretacao_codigo = int_cod[:20]
+        it.metodo_analise = (entrada.metodo_analise or "").strip()[:500]
+        it.faixa_referencia = (entrada.faixa_referencia or "").strip()[:500]
+        it.tipo_amostra_sistema = am_sis[:200]
+        it.tipo_amostra_codigo = am_cod[:40]
+        it.patogeno_codigo = pat[:20]
+        it.observacao = (entrada.observacao or "").strip()[:500]
+        db.add(it)
+
+    db.add(m)
+    db.commit()
+    db.refresh(m)
+    return _montar_rel_out(db, m)
 
 
 # ==============================================================================

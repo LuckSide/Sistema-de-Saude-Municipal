@@ -1,4 +1,4 @@
-"""Endpoints de Gestão de Documentos de Pacientes (Anexos PDF, Aba Unificada e Importação em Massa)."""
+"""Endpoints de Gestão de Documentos de Pacientes (PDF/imagens, aba unificada e importação em massa)."""
 
 from __future__ import annotations
 
@@ -31,9 +31,17 @@ router = APIRouter()
 
 # Diretório base isolado (fora de pastas públicas/static)
 STORAGE_DOCS_DIR = Path(__file__).resolve().parent.parent.parent.parent / "storage" / "paciente_documentos"
-MAX_PDF_BYTES = 25 * 1024 * 1024  # 25 MB por arquivo PDF
-MAX_GRUPO_BYTES = 150 * 1024 * 1024  # 150 MB por lançamento (vários PDFs)
+MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MB por arquivo (PDF ou imagem)
+MAX_PDF_BYTES = MAX_FILE_BYTES  # compatibilidade com o nome antigo
+MAX_GRUPO_BYTES = 150 * 1024 * 1024  # 150 MB por lançamento (vários arquivos)
 MAX_ZIP_BYTES = 150 * 1024 * 1024  # 150 MB por pacote ZIP
+MAX_IMAGE_PIXELS = 100_000_000  # proteção contra imagens gigantes/bombas
+
+MIME_PDF = "application/pdf"
+MIME_JPEG = "image/jpeg"
+MIME_PNG = "image/png"
+EXT_POR_MIME = {MIME_PDF: ".pdf", MIME_JPEG: ".jpg", MIME_PNG: ".png"}
+EXTENSOES_ACEITAS = (".pdf", ".jpg", ".jpeg", ".png")
 
 TELAS_LEITURA_DOCS = (
     "documentos_pacientes",
@@ -84,33 +92,116 @@ def _parse_data_flexivel(valor: str | date | datetime | None) -> date | None:
     )
 
 
-def _validar_pdf_bytes(conteudo: bytes) -> str:
-    """Valida se o arquivo é um PDF não vazio, dentro do limite e com assinatura %PDF-."""
+def _validar_arquivo_bytes(conteudo: bytes, nome_original: str = "") -> tuple[str, str, str]:
+    """Valida PDF/JPG/JPEG/PNG pelo conteúdo real.
+
+    Retorna ``(sha256, mime_type, extensao_canonica)``. Rejeita vazio, grande
+    demais, extensão fora da lista, assinatura desconhecida, extensão que não
+    corresponde ao conteúdo e imagem corrompida/gigante.
+    """
     if not conteudo:
-        raise HTTPException(status_code=400, detail="O arquivo PDF enviado está vazio.")
-    if len(conteudo) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=400, detail="O arquivo enviado está vazio.")
+    if len(conteudo) > MAX_FILE_BYTES:
         raise HTTPException(
             status_code=400,
-            detail=f"Arquivo excede o tamanho máximo permitido ({MAX_PDF_BYTES // (1024 * 1024)} MB).",
+            detail=f"Arquivo excede o tamanho máximo permitido ({MAX_FILE_BYTES // (1024 * 1024)} MB).",
         )
-    if not conteudo.lstrip().startswith(b"%PDF-"):
+    ext = Path(nome_original or "").suffix.lower()
+    if ext and ext not in EXTENSOES_ACEITAS:
         raise HTTPException(
             status_code=400,
-            detail="Arquivo inválido. O documento deve ser um PDF válido com cabeçalho %PDF-.",
+            detail=(
+                f"Formato de arquivo não permitido ({ext}). "
+                "Envie PDF, JPG, JPEG ou PNG."
+            ),
         )
-    return hashlib.sha256(conteudo).hexdigest()
+
+    if conteudo.startswith(b"%PDF-"):
+        if ext and ext != ".pdf":
+            raise HTTPException(
+                status_code=400,
+                detail="A extensão do arquivo não corresponde ao conteúdo PDF.",
+            )
+        return hashlib.sha256(conteudo).hexdigest(), MIME_PDF, ".pdf"
+
+    if conteudo.startswith(b"\xff\xd8\xff"):
+        if ext and ext not in (".jpg", ".jpeg"):
+            raise HTTPException(
+                status_code=400,
+                detail="A extensão do arquivo não corresponde ao conteúdo JPEG.",
+            )
+        mime, ext_canon = MIME_JPEG, ".jpg"
+    elif conteudo.startswith(b"\x89PNG\r\n\x1a\n"):
+        if ext and ext != ".png":
+            raise HTTPException(
+                status_code=400,
+                detail="A extensão do arquivo não corresponde ao conteúdo PNG.",
+            )
+        mime, ext_canon = MIME_PNG, ".png"
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Arquivo inválido. Envie um PDF, JPG, JPEG ou PNG válido.",
+        )
+
+    # Confirma que a imagem decodifica e tem dimensões seguras.
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(conteudo)) as im:
+            largura, altura = im.size
+            if (
+                largura <= 0
+                or altura <= 0
+                or largura > 30000
+                or altura > 30000
+                or largura * altura > MAX_IMAGE_PIXELS
+            ):
+                raise ValueError("dimensões acima do limite permitido")
+            im.verify()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Imagem inválida ou corrompida. Envie um JPG, JPEG ou PNG válido.",
+        ) from exc
+
+    return hashlib.sha256(conteudo).hexdigest(), mime, ext_canon
 
 
-def _gravar_pdf_storage(paciente_id: int, conteudo: bytes, sha256: str) -> tuple[str, Path]:
+def _gravar_documento_storage(
+    paciente_id: int, conteudo: bytes, sha256: str, extensao: str = ".pdf"
+) -> tuple[str, Path]:
     hoje = datetime.utcnow()
     pasta = STORAGE_DOCS_DIR / hoje.strftime("%Y-%m")
     pasta.mkdir(parents=True, exist_ok=True)
     sufixo = uuid4().hex[:8]
-    nome_sistema = f"doc_P{paciente_id:06d}_{sha256[:12]}_{sufixo}.pdf"
+    if not extensao.startswith("."):
+        extensao = "." + extensao
+    nome_sistema = f"doc_P{paciente_id:06d}_{sha256[:12]}_{sufixo}{extensao}"
     caminho = pasta / nome_sistema
     with open(caminho, "wb") as f:
         f.write(conteudo)
     return nome_sistema, caminho
+
+
+def _gravar_pdf_storage(paciente_id: int, conteudo: bytes, sha256: str) -> tuple[str, Path]:
+    return _gravar_documento_storage(paciente_id, conteudo, sha256, ".pdf")
+
+
+def _nome_download_documento(doc: PacienteDocumento, doc_id: int) -> str:
+    mime = (doc.mime_type or MIME_PDF).lower().strip()
+    ext = EXT_POR_MIME.get(mime, "")
+    original = (doc.nome_arquivo_original or doc.nome_arquivo_sistema or f"documento_{doc_id}").strip()
+    if not ext:
+        return original
+    sufixo = Path(original).suffix.lower()
+    aceitos = (".jpg", ".jpeg") if mime == MIME_JPEG else (ext,)
+    if sufixo in aceitos:
+        return original
+    base = Path(original).stem or f"documento_{doc_id}"
+    return f"{base}{ext}"
 
 
 def obter_caminho_documento(doc: PacienteDocumento) -> Optional[Path]:
@@ -144,6 +235,9 @@ def _serializar_documento(doc: PacienteDocumento) -> dict:
         "criado_em": doc.created_at.isoformat() if doc.created_at else None,
         "criado_por_nome": doc.criado_por_nome,
         "origem": doc.origem,
+        "mime_type": doc.mime_type or MIME_PDF,
+        "perfil_compressao": getattr(doc, "perfil_compressao", "PRESERVAR"),
+        "status_compressao": getattr(doc, "status_compressao", "PENDENTE"),
         "download_url": f"/api/paciente-documentos/{doc.id}/download",
         "solicitacao_id": None,
     }
@@ -171,6 +265,9 @@ def _serializar_laudo_lab(arq: LabResultadoArquivo, sol: SolicitacaoMestre | Non
         "criado_em": arq.enviado_em.isoformat() if arq.enviado_em else None,
         "criado_por_nome": arq.enviado_por or "Laboratório",
         "origem": "laboratorio_laudo",
+        "mime_type": getattr(arq, "mime_type", MIME_PDF) or MIME_PDF,
+        "perfil_compressao": "PRESERVAR",
+        "status_compressao": getattr(arq, "status_compressao", "PENDENTE"),
         "download_url": f"/api/paciente-documentos/lab/{arq.id}/download",
         "solicitacao_id": arq.solicitacao_id,
     }
@@ -383,24 +480,27 @@ async def upload_documento_paciente(
     if arquivo is not None:
         enviados.insert(0, arquivo)
     if not enviados:
-        raise HTTPException(status_code=400, detail="Selecione ao menos um arquivo PDF.")
+        raise HTTPException(
+            status_code=400,
+            detail="Selecione ao menos um arquivo (PDF, JPG, JPEG ou PNG).",
+        )
 
-    preparados: list[tuple[str, bytes, str]] = []
+    preparados: list[tuple[str, bytes, str, str, str]] = []
     total_bytes = 0
     for ups in enviados:
         conteudo = await ups.read()
-        sha256 = _validar_pdf_bytes(conteudo)
+        sha256, mime, ext = _validar_arquivo_bytes(conteudo, ups.filename or "")
         total_bytes += len(conteudo)
         if total_bytes > MAX_GRUPO_BYTES:
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "A soma dos PDFs do lançamento excede o limite de "
+                    "A soma dos arquivos do lançamento excede o limite de "
                     f"{MAX_GRUPO_BYTES // (1024 * 1024)} MB."
                 ),
             )
-        nome_orig = Path(ups.filename or "documento.pdf").name[:250]
-        preparados.append((nome_orig, conteudo, sha256))
+        nome_orig = Path(ups.filename or f"documento{ext}").name[:250]
+        preparados.append((nome_orig, conteudo, sha256, mime, ext))
 
     grupo_id = uuid4().hex
     descricao_norm = (descricao or "").strip()[:500]
@@ -408,8 +508,8 @@ async def upload_documento_paciente(
     usuario_nome = (getattr(user, "nome", "") or getattr(user, "username", "") or "")[:120]
 
     docs: list[PacienteDocumento] = []
-    for nome_orig, conteudo, sha256 in preparados:
-        nome_sistema, caminho = _gravar_pdf_storage(paciente_id, conteudo, sha256)
+    for nome_orig, conteudo, sha256, mime, ext in preparados:
+        nome_sistema, caminho = _gravar_documento_storage(paciente_id, conteudo, sha256, ext)
         doc = PacienteDocumento(
             paciente_id=paciente_id,
             tipo_documento=tipo_norm,
@@ -421,12 +521,16 @@ async def upload_documento_paciente(
             caminho_storage=str(caminho),
             sha256_hash=sha256,
             tamanho_bytes=len(conteudo),
-            mime_type="application/pdf",
+            mime_type=mime,
             data_documento=data_doc,
             criado_por_id=user.id,
             criado_por_nome=usuario_nome,
             origem="upload_manual",
             ativo=True,
+            status_compressao="PENDENTE",
+            perfil_compressao="PRESERVAR",
+            sha256_arquivo_atual=sha256,
+            tamanho_original_bytes=len(conteudo),
         )
         db.add(doc)
         docs.append(doc)
@@ -518,12 +622,13 @@ def download_documento_paciente(
     caminho = obter_caminho_documento(doc)
     if not caminho:
         raise HTTPException(status_code=404, detail="Arquivo PDF não encontrado no storage do servidor.")
+    media_type = (doc.mime_type or MIME_PDF).strip() or MIME_PDF
     return FileResponse(
         path=str(caminho),
-        media_type="application/pdf",
-        filename=doc.nome_arquivo_original or doc.nome_arquivo_sistema or f"documento_{doc_id}.pdf",
+        media_type=media_type,
+        filename=_nome_download_documento(doc, doc_id),
         content_disposition_type="inline",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -543,10 +648,10 @@ def download_laudo_lab_unificado(
         raise HTTPException(status_code=404, detail="Arquivo PDF do laudo não encontrado no storage.")
     return FileResponse(
         path=str(caminho),
-        media_type="application/pdf",
+        media_type=getattr(arq, "mime_type", None) or "application/pdf",
         filename=arq.nome_arquivo_original or arq.nome_arquivo_sistema or f"laudo_{arquivo_id}.pdf",
         content_disposition_type="inline",
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
 
 
@@ -602,7 +707,7 @@ async def importar_documentos_em_massa(
     db: Session = Depends(get_db),
     user: User = Depends(need_any_perm("cfg_importar", "integracoes", "documentos_pacientes", acoes=("criar",))),
 ):
-    """Importação em massa de PDFs via ZIP + manifesto CSV/XLSX (ou padrão CPF/CNS/ID no nome)."""
+    """Importação em massa de PDFs e imagens via ZIP + manifesto CSV/XLSX (ou padrão no nome)."""
     tipo_padrao = _normalizar_tipo_documento(tipo_documento_padrao)
     raw_zip = await arquivo_zip.read()
     if not raw_zip:
@@ -620,9 +725,9 @@ async def importar_documentos_em_massa(
 
     indices = _indexar_pacientes_para_match(db)
 
-    # Mapeia arquivos do ZIP por nome completo (normalizado) e basename
-    pdfs_zip: dict[str, tuple[str, bytes]] = {}
-    pdfs_por_basename: dict[str, list[str]] = {}
+    # Mapeia arquivos do ZIP (PDF/JPG/JPEG/PNG) por nome completo e basename
+    arquivos_zip: dict[str, tuple[str, bytes]] = {}
+    arquivos_por_basename: dict[str, list[str]] = {}
     manifesto_interno: tuple[str, bytes] | None = None
 
     with zf:
@@ -634,10 +739,10 @@ async def importar_documentos_em_massa(
             if not base or base.startswith(".") or nome_interno.startswith("__MACOSX/"):
                 continue
             ext = Path(base).suffix.lower()
-            if ext == ".pdf":
+            if ext in EXTENSOES_ACEITAS:
                 chave = nome_interno.lower()
-                pdfs_zip[chave] = (base, zf.read(info))
-                pdfs_por_basename.setdefault(base.lower(), []).append(chave)
+                arquivos_zip[chave] = (base, zf.read(info))
+                arquivos_por_basename.setdefault(base.lower(), []).append(chave)
             elif ext in (".csv", ".xlsx") and manifesto is None and manifesto_interno is None:
                 manifesto_interno = (base, zf.read(info))
 
@@ -664,7 +769,7 @@ async def importar_documentos_em_massa(
     def _processar_entrada(
         *,
         nome_ref: str,
-        conteudo_pdf: bytes | None,
+        conteudo_arquivo: bytes | None,
         paciente_id_val: str | None,
         cpf_val: str | None,
         cns_val: str | None,
@@ -675,12 +780,12 @@ async def importar_documentos_em_massa(
     ) -> None:
         nonlocal importados, duplicados, pendentes
 
-        if conteudo_pdf is None:
+        if conteudo_arquivo is None:
             pendentes += 1
             itens_relatorio.append({
                 "arquivo": nome_ref,
                 "status": "erro",
-                "motivo": "Arquivo PDF listado no manifesto não foi encontrado dentro do ZIP.",
+                "motivo": "Arquivo listado no manifesto não foi encontrado dentro do ZIP.",
                 "paciente_id": None,
                 "paciente_nome": None,
                 "paciente_cpf": None,
@@ -690,7 +795,7 @@ async def importar_documentos_em_massa(
 
         try:
             tipo_norm = _normalizar_tipo_documento(tipo_val or tipo_padrao)
-            sha256 = _validar_pdf_bytes(conteudo_pdf)
+            sha256, mime, ext = _validar_arquivo_bytes(conteudo_arquivo, nome_ref)
             data_doc = _parse_data_flexivel(data_val)
         except HTTPException as exc:
             pendentes += 1
@@ -740,7 +845,7 @@ async def importar_documentos_em_massa(
             return
 
         if not simular:
-            nome_sistema, caminho = _gravar_pdf_storage(pac.id, conteudo_pdf, sha256)
+            nome_sistema, caminho = _gravar_documento_storage(pac.id, conteudo_arquivo, sha256, ext)
             doc = PacienteDocumento(
                 paciente_id=pac.id,
                 tipo_documento=tipo_norm,
@@ -750,13 +855,17 @@ async def importar_documentos_em_massa(
                 nome_arquivo_sistema=nome_sistema,
                 caminho_storage=str(caminho),
                 sha256_hash=sha256,
-                tamanho_bytes=len(conteudo_pdf),
-                mime_type="application/pdf",
+                tamanho_bytes=len(conteudo_arquivo),
+                mime_type=mime,
                 data_documento=data_doc,
                 criado_por_id=user.id,
                 criado_por_nome=usuario_nome,
                 origem="importacao_massa",
                 ativo=True,
+                status_compressao="PENDENTE",
+                perfil_compressao="PRESERVAR",
+                sha256_arquivo_atual=sha256,
+                tamanho_original_bytes=len(conteudo_arquivo),
             )
             db.add(doc)
 
@@ -778,6 +887,7 @@ async def importar_documentos_em_massa(
                 row.get("arquivo")
                 or row.get("nome_arquivo")
                 or row.get("pdf")
+                or row.get("imagem")
                 or row.get("filename")
                 or ""
             ).replace("\\", "/").strip()
@@ -795,18 +905,18 @@ async def importar_documentos_em_massa(
                 continue
 
             chave_exact = arq_col.lower()
-            conteudo_pdf: bytes | None = None
+            conteudo_arquivo: bytes | None = None
             nome_ref = Path(arq_col).name
-            if chave_exact in pdfs_zip:
-                nome_ref, conteudo_pdf = pdfs_zip[chave_exact]
+            if chave_exact in arquivos_zip:
+                nome_ref, conteudo_arquivo = arquivos_zip[chave_exact]
             else:
-                cands = pdfs_por_basename.get(Path(arq_col).name.lower(), [])
+                cands = arquivos_por_basename.get(Path(arq_col).name.lower(), [])
                 if len(cands) == 1:
-                    nome_ref, conteudo_pdf = pdfs_zip[cands[0]]
+                    nome_ref, conteudo_arquivo = arquivos_zip[cands[0]]
 
             _processar_entrada(
                 nome_ref=nome_ref,
-                conteudo_pdf=conteudo_pdf,
+                conteudo_arquivo=conteudo_arquivo,
                 paciente_id_val=row.get("paciente_id") or row.get("id"),
                 cpf_val=row.get("cpf"),
                 cns_val=row.get("cns"),
@@ -816,11 +926,11 @@ async def importar_documentos_em_massa(
                 data_val=row.get("data_documento") or row.get("data"),
             )
     else:
-        for _chave, (base, conteudo_pdf) in sorted(pdfs_zip.items()):
+        for _chave, (base, conteudo_arquivo) in sorted(arquivos_zip.items()):
             ident = _extrair_identificador_nome_arquivo(base)
             _processar_entrada(
                 nome_ref=base,
-                conteudo_pdf=conteudo_pdf,
+                conteudo_arquivo=conteudo_arquivo,
                 paciente_id_val=ident["paciente_id"],
                 cpf_val=ident["cpf"],
                 cns_val=ident["cns"],
@@ -836,7 +946,8 @@ async def importar_documentos_em_massa(
     return {
         "simulacao": simular,
         "usou_manifesto": bool(linhas_manifesto),
-        "total_pdfs_zip": len(pdfs_zip),
+        "total_pdfs_zip": len(arquivos_zip),
+        "total_arquivos_zip": len(arquivos_zip),
         "total_processados": len(itens_relatorio),
         "importados": importados,
         "duplicados": duplicados,

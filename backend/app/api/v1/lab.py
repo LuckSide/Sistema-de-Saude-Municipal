@@ -62,6 +62,7 @@ from app.services.lab import (
     resumo_lab,
 )
 from app.services.sigtap_valores import definir_valor_combinado
+from app.services import rel_catalogo
 
 router = APIRouter()
 
@@ -126,6 +127,8 @@ def _sigtap_para_out(r: SigtapProcedimento) -> SigtapOut:
     d["valor_sp"] = max(0.0, float(d.get("valor_sp") or 0.0))
     d["valor_sh"] = max(0.0, float(d.get("valor_sh") or 0.0))
     d["valor_combinado"] = max(0.0, float(d.get("valor_combinado") or 0.0))
+    d["loinc_codigo"] = rel_catalogo.normalizar_codigo_exame(d.get("loinc_codigo"))
+    d["gal_codigo"] = rel_catalogo.normalizar_codigo_exame(d.get("gal_codigo"))
     if not d.get("grupo_codigo") or not d.get("subgrupo_codigo") or not d.get("grupo_nome"):
         info = decompor_codigo_sigtap(r.codigo)
         d["grupo_codigo"] = d.get("grupo_codigo") or info["grupo_codigo"]
@@ -314,12 +317,28 @@ def listar_sigtap(
     }
 
 
+def _validar_codigos_rel_sigtap(data: SigtapIn) -> None:
+    data.loinc_codigo = rel_catalogo.normalizar_codigo_exame(data.loinc_codigo)
+    data.gal_codigo = rel_catalogo.normalizar_codigo_exame(data.gal_codigo)
+    if data.loinc_codigo and not rel_catalogo.loinc_valido(data.loinc_codigo):
+        raise HTTPException(
+            400,
+            f"LOINC '{data.loinc_codigo}' não pertence ao ValueSet oficial BRNomeExameLOINC do IG REL.",
+        )
+    if data.gal_codigo and not rel_catalogo.gal_valido(data.gal_codigo):
+        raise HTTPException(
+            400,
+            f"GAL '{data.gal_codigo}' não pertence ao ValueSet oficial BRNomeExameGAL do IG REL.",
+        )
+
+
 @router.post("/sigtap", response_model=SigtapOut, status_code=201)
 def criar_sigtap(
     data: SigtapIn,
     db: Session = Depends(get_db),
     user=Depends(need_any_perm("lab_sigtap", "cfg_exames", "usuarios", "tfd_catalogo", "cfg_filas", acoes=("criar",))),
 ):
+    _validar_codigos_rel_sigtap(data)
     sem_cod = bool(data.sem_codigo_especifico)
     codigo = data.codigo.strip()
     cod_fat = (data.codigo_faturamento_sigtap or "").strip().replace(" ", "")
@@ -386,6 +405,7 @@ def atualizar_sigtap(
     db: Session = Depends(get_db),
     user=Depends(need_any_perm("lab_sigtap", "cfg_exames", "usuarios", "tfd_catalogo", acoes=("editar",))),
 ):
+    _validar_codigos_rel_sigtap(data)
     obj = db.get(SigtapProcedimento, sid)
     if not obj:
         raise HTTPException(404, "Procedimento SIGTAP não encontrado.")
@@ -448,6 +468,10 @@ def atualizar_sigtap(
         obj.tipos_fila_permitidos = data.tipos_fila_permitidos
     if "sexo" in campos_enviados:
         obj.sexo = data.sexo
+    if "loinc_codigo" in campos_enviados:
+        obj.loinc_codigo = data.loinc_codigo
+    if "gal_codigo" in campos_enviados:
+        obj.gal_codigo = data.gal_codigo
     obj.sem_codigo_especifico = sem_cod
     obj.codigo_faturamento_sigtap = cod_fat
     obj.grupo_codigo = ref_codigo[:2] if len(ref_codigo) >= 2 else (obj.grupo_codigo or "99")

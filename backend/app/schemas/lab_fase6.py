@@ -16,6 +16,11 @@ class LaboratorioIn(BaseModel):
     cnes: str = Field(default="", max_length=10)
     telefone: str = Field(default="", max_length=25)
     endereco: str = Field(default="", max_length=200)
+    # Responsável técnico para o REL/RNDS (perfil BRLotacaoProfissional-1.0)
+    responsavel_tecnico_cns: str = Field(default="", max_length=15)
+    responsavel_tecnico_conselho_tipo: str = Field(default="", max_length=10)
+    responsavel_tecnico_conselho_uf: str = Field(default="", max_length=2)
+    responsavel_tecnico_conselho_numero: str = Field(default="", max_length=30)
     criar_usuario_acesso: bool = True
 
 
@@ -572,6 +577,28 @@ class ItemOut(BaseModel):
     procedimento_codigo: str = ""
     procedimento_descricao: str = ""
     preparo_especifico: str = ""
+    # Mapeamento oficial do procedimento para o REL (RNDS)
+    loinc_codigo: str = ""
+    gal_codigo: str = ""
+    # Resultado estruturado do item para o REL/RNDS (IG REL v1.0.0)
+    resultado_tipo: str = ""
+    resultado_quantidade: float | None = None
+    resultado_unidade: str = ""
+    resultado_qualitativo_sistema: str = (
+        "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame"
+    )
+    resultado_qualitativo_codigo: str = ""
+    interpretacao_sistema: str = (
+        "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame"
+    )
+    interpretacao_codigo: str = ""
+    metodo_analise: str = ""
+    faixa_referencia: str = ""
+    tipo_amostra_sistema: str = (
+        "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL"
+    )
+    tipo_amostra_codigo: str = ""
+    patogeno_codigo: str = ""
 
 
 class SolicMestreOut(BaseModel):
@@ -611,10 +638,66 @@ class SolicMestreOut(BaseModel):
     coletado_por: str = ""
     laudo_arquivo_id: int | None = None
     tem_laudo: bool = False
+    cid_suspeita_codigo: str = ""
+    cid_suspeita_descricao: str = ""
+    resultado_em: datetime | None = None
     preparo_instrucoes: list[str] = []
     itens: list[ItemOut] = []
     # Histórico de alterações aplicadas pelo laboratório (antes/depois + motivo)
     alteracoes_laboratorio: list[dict] = []
+
+
+# ---------- REL / RNDS (dados estruturados do Resultado de Exame Laboratorial) ----------
+class LabRelItemIn(BaseModel):
+    item_id: int = Field(ge=1)
+    resultado_tipo: str = Field(default="", max_length=20)
+    resultado_quantidade: float | None = None
+    resultado_unidade: str = Field(default="", max_length=50)
+    resultado_qualitativo_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+        max_length=200,
+    )
+    resultado_qualitativo_codigo: str = Field(default="", max_length=20)
+    interpretacao_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+        max_length=200,
+    )
+    interpretacao_codigo: str = Field(default="", max_length=20)
+    metodo_analise: str = Field(default="", max_length=500)
+    faixa_referencia: str = Field(default="", max_length=500)
+    tipo_amostra_sistema: str = Field(
+        default="http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+        max_length=200,
+    )
+    tipo_amostra_codigo: str = Field(default="", max_length=40)
+    patogeno_codigo: str = Field(default="", max_length=20)
+    observacao: str = Field(default="", max_length=500)
+
+
+class LabRelIn(BaseModel):
+    cid_suspeita_codigo: str = Field(default="", max_length=10)
+    resultado_em: datetime | None = None
+    itens: list[LabRelItemIn] = Field(default_factory=list)
+
+
+class LabRelItemOut(LabRelItemIn):
+    procedimento_codigo: str = ""
+    procedimento_descricao: str = ""
+    loinc_codigo: str = ""
+    gal_codigo: str = ""
+
+
+class LabRelOut(BaseModel):
+    solicitacao_id: int
+    codigo_solicitacao: str = ""
+    paciente_nome: str = ""
+    laboratorio_nome: str = ""
+    status: str = ""
+    cid_suspeita_codigo: str = ""
+    cid_suspeita_descricao: str = ""
+    resultado_em: datetime | None = None
+    itens: list[LabRelItemOut] = []
+    pendencias: list[str] = []
 
 
 # ---------- Comprovante de Agendamento ----------

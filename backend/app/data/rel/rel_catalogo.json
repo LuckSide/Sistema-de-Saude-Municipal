@@ -1,0 +1,2799 @@
+{
+ "cids": [
+  {
+   "codigo": "B342",
+   "descricao": "Infecção por coronavírus de localização não especificada"
+  },
+  {
+   "codigo": "B04",
+   "descricao": "Varíola dos macacos [Monkeypox]"
+  },
+  {
+   "codigo": "A90",
+   "descricao": "Dengue [dengue clássico]"
+  },
+  {
+   "codigo": "A928",
+   "descricao": "Outras febres virais especificadas transmitidas por mosquitos"
+  },
+  {
+   "codigo": "A938",
+   "descricao": "Outras febres virais especificadas transmitidas por artrópodes"
+  },
+  {
+   "codigo": "A920",
+   "descricao": "Febre de Chikungunya"
+  },
+  {
+   "codigo": "A95",
+   "descricao": "Febre amarela"
+  },
+  {
+   "codigo": "A950",
+   "descricao": "Febre amarela silvestre"
+  },
+  {
+   "codigo": "A951",
+   "descricao": "Febre amarela urbana"
+  },
+  {
+   "codigo": "A959",
+   "descricao": "Febre amarela não especificada"
+  },
+  {
+   "codigo": "A930",
+   "descricao": "Febre de oropouche"
+  },
+  {
+   "codigo": "A923",
+   "descricao": "Infecção pelo vírus West Nile"
+  },
+  {
+   "codigo": "J10",
+   "descricao": "Influenza devida a outro vírus da influenza [gripe] identificado"
+  },
+  {
+   "codigo": "J11",
+   "descricao": "Influenza (gripe) devida a vírus não identificado"
+  },
+  {
+   "codigo": "B974",
+   "descricao": "Vírus sincicial respiratório, como causa de doenças classificadas em outros capítulos"
+  },
+  {
+   "codigo": "B05",
+   "descricao": "Sarampo"
+  },
+  {
+   "codigo": "B059",
+   "descricao": "Sarampo sem complicação"
+  },
+  {
+   "codigo": "B06",
+   "descricao": "Rubéola"
+  },
+  {
+   "codigo": "P350",
+   "descricao": "Síndrome da rubéola congênita"
+  },
+  {
+   "codigo": "B01",
+   "descricao": "Varicela"
+  },
+  {
+   "codigo": "B03",
+   "descricao": "Varíola"
+  },
+  {
+   "codigo": "A37",
+   "descricao": "Coqueluche"
+  },
+  {
+   "codigo": "A379",
+   "descricao": "Coqueluche não especificada"
+  },
+  {
+   "codigo": "A36",
+   "descricao": "Difteria"
+  },
+  {
+   "codigo": "A369",
+   "descricao": "Difteria não especificada"
+  },
+  {
+   "codigo": "A00",
+   "descricao": "Cólera"
+  },
+  {
+   "codigo": "A009",
+   "descricao": "Cólera não especificada"
+  },
+  {
+   "codigo": "B24",
+   "descricao": "Doença pelo vírus da imunodeficiência humana [HIV] não especificada"
+  },
+  {
+   "codigo": "B20",
+   "descricao": "Doença pelo HIV resultando em doenças infecciosas e parasitárias"
+  },
+  {
+   "codigo": "Z114",
+   "descricao": "Exame especial de rastreamento de vírus da imunodeficiência humana [HIV]"
+  },
+  {
+   "codigo": "B19",
+   "descricao": "Hepatite viral não especificada"
+  },
+  {
+   "codigo": "B15",
+   "descricao": "Hepatite aguda A"
+  },
+  {
+   "codigo": "B16",
+   "descricao": "Hepatite aguda B"
+  },
+  {
+   "codigo": "B171",
+   "descricao": "Hepatite aguda C"
+  },
+  {
+   "codigo": "B172",
+   "descricao": "Hepatite aguda E"
+  }
+ ],
+ "loinc": [
+  {
+   "codigo": "94306-8",
+   "descricao": "SARS Coronavírus 2 Painel de RNA - Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94307-6",
+   "descricao": "SARS Coronavírus, [presença de] gene 2 N em amostra não especificada por amplificação de ácido nucleico usando conjunto de sonda / primer N1"
+  },
+  {
+   "codigo": "94308-4",
+   "descricao": "SARS Coronavírus 2, [presença de] gene N em amostra não especificada, por amplificação de ácido nucleico usando conjunto de sonda / primer N2"
+  },
+  {
+   "codigo": "94309-2",
+   "descricao": "SARS Coronavírus 2, [presença de] RNA em amostra não especificada, por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94310-0",
+   "descricao": "SARS (como) Coronavírus  [Presença de] gene N em Amostra Inespecífica por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94311-8",
+   "descricao": "SARS Coronavírus 2, [limiar de ciclo] de gene N em amostra não especificada por amplificação de ácido nucleico usando conjunto de sonda / primer N1"
+  },
+  {
+   "codigo": "94312-6",
+   "descricao": "SARS Coronavírus 2, [limiar de ciclo] de gene N em amostra não especificada por amplificação de ácido nucleico usando conjunto de sonda / primer N2"
+  },
+  {
+   "codigo": "94313-4",
+   "descricao": "SARS (como) Coronavírus [Limiar de ciclo de] gene N em Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94314-2",
+   "descricao": "SARS Coronavírus 2, [presença de] gene RdRp em amostra não especificada por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94315-9",
+   "descricao": "SARS Coronavírus 2, [presença de] gene E em amostra não especificada por amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94316-7",
+   "descricao": "SARS Coronavírus 2, [presença de] gene N em amostra não especificada por amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94500-6",
+   "descricao": "SARS Coronavírus 2, [presença de] RNA em amostra respiratória por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94502-2",
+   "descricao": "SARS Coronavírus relacionado, [presença de] RNA em amostra respiratória por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94503-0",
+   "descricao": "SARS Coronavírus 2 painel -  anticorpos em Soro, Plasma ou Sangue por Imunoensaio rápido"
+  },
+  {
+   "codigo": "94504-8",
+   "descricao": "SARS Coronavírus 2 painel - anticorpos, Soro ou Plasma por Imunoensaio rápido"
+  },
+  {
+   "codigo": "94505-5",
+   "descricao": "SARS Coronavírus 2, [dosagem de] anticorpos IgG [Unidades/Volume] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94506-3",
+   "descricao": "SARS Coronavírus 2, [dosagem de] anticorpos IgM [Unidades/Volume] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94507-1",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgG em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94508-9",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgM em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94509-7",
+   "descricao": "SARS Coronavírus 2, [limiar de ciclo de] gene E em amostra não especificada por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94510-5",
+   "descricao": "SARS Coronavírus 2, [limiar de ciclo de] gene 2 N em amostra não especificada por amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94511-3",
+   "descricao": "SARS Coronavírus 2, [limiar de ciclo da] região ORF1ab em amostra não especificada por amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94531-1",
+   "descricao": "SARS Coronavírus 2 painel RNA - em Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94532-9",
+   "descricao": "SARS Coronavírus relacionado + MERS Coronavírus, [presença de] RNA em amostra respiratória por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94533-7",
+   "descricao": "SARS Coronavírus 2, [presença de] gene N em amostra respiratória por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94534-5",
+   "descricao": "SARS Coronavírus 2, [presença de] gene RdRp em amostra respiratória por amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94547-7",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgG e IgM em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94558-4",
+   "descricao": "SARS Coronavírus 2, [presença de] antígenos Ag em amostra respiratória por imunoensaio rápido"
+  },
+  {
+   "codigo": "94559-2",
+   "descricao": "SARS Coronavírus 2, [presença de] gene da regição ORF1ab em amostra respiratória por amplificação do ácido nucléico com detecção por sonda"
+  },
+  {
+   "codigo": "94562-6",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgA Ab em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94563-4",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgG Ab em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94564-2",
+   "descricao": "SARS Coronavírus 2, [presença de] anticorpos IgM Ab em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "94565-9",
+   "descricao": "SARS Coronavírus 2, [presença de] DNA em rinofaringe por NAA por detecção sem sonda"
+  },
+  {
+   "codigo": "94639-2",
+   "descricao": "SARS Coronavírus 2 [Presença de] região anticorpos ORF1 em Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94640-0",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene S em Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94641-8",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene S em Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94642-6",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] gene S em Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94643-4",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] gene S em Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94644-2",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] região anticorpos ORF1 em Amostra respiratória por Amplificação do ácido nucleico"
+  },
+  {
+   "codigo": "94645-9",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] gene RdRp em Amostra Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94646-7",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] gene RdRp em Amostra respiratória por Amplificação do ácido nucleico"
+  },
+  {
+   "codigo": "94647-5",
+   "descricao": "SARS Coronavírus relacionado [Presença de] RNA em Amosta Inespecífica por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94660-8",
+   "descricao": "SARS Coronavírus 2 [Presença de] em Soro ou Plasma por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94661-6",
+   "descricao": "SARS Coronavírus 2 [Interpretação de] anticorpos em Soro ou Plasma"
+  },
+  {
+   "codigo": "94720-0",
+   "descricao": "SARS Coronavírus 2 [dosagem de] anticorpos IgA em Soro ou Plasma por Imunoensaio"
+  },
+  {
+   "codigo": "94745-7",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] RNA em Amostra respiratória por Amplificação do ácido nucleico"
+  },
+  {
+   "codigo": "94746-5",
+   "descricao": "SARS Coronavírus 2 [Limiar de ciclo de] RNA em Amostra Inespecífica por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94756-4",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene N em Amostra respiratória por Amplificação do ácido nucleido usando sonda primer set N1"
+  },
+  {
+   "codigo": "94757-2",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene N em Amostra respiratória por Amplificação do ácido nucleico usando sonda primer set N2"
+  },
+  {
+   "codigo": "94758-0",
+   "descricao": "SARS Coronavírus relacionado [Presença de] gene E em Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94759-8",
+   "descricao": "SARS Coronavírus 2 [Presença de] RNA em Nasofaringe por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94760-6",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene N em Nasofaringe por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94761-4",
+   "descricao": "SARS Coronavírus 2 [Presença de] anticorpos IgG em teste em Amostra de sangue seco por Imunoensaio"
+  },
+  {
+   "codigo": "94762-2",
+   "descricao": "SARS Coronavírus 2 [Presença de] anticorpos em Soro ou Plasma por Imunoensaio"
+  },
+  {
+   "codigo": "94763-0",
+   "descricao": "SARS Coronavírus 2 [Presença de] em Amostra não específica por cultura em organismo específico"
+  },
+  {
+   "codigo": "94764-8",
+   "descricao": "SARS Coronavírus 2 [sequência de bases] genôma inteiro em isolado por sequenciamento"
+  },
+  {
+   "codigo": "94765-5",
+   "descricao": "SARS Coronavírus relacionado [Presença de] gene E em Soro ou Plasma por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94766-3",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene N em Soro ou Plasma por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94767-1",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene S em Soro ou Plasma por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94768-9",
+   "descricao": "SARS Coronavírus 2 [Presença de] anticorpos IgA em Soro Plasma ou Sangue por Imunoensaio rápido"
+  },
+  {
+   "codigo": "94769-7",
+   "descricao": "SARS Coronavírus 2 [dosagem de] anticorpos em Soro ou Plasma por Imunoensaio"
+  },
+  {
+   "codigo": "94819-0",
+   "descricao": "SARS Coronavírus 2 [dosagem de] (carga viral) RNA em Amostra Inespecífica por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "94822-4",
+   "descricao": "SARS Coronavírus 2 [Presença de] RNA em Saliva (fluido oral) por sequenciamento"
+  },
+  {
+   "codigo": "94845-5",
+   "descricao": "SARS Coronavírus 2 [Presença de] RNA em Saliva (fluido oral) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95125-1",
+   "descricao": "SARS Coronavírus 2  [Presença de] IgA+IgM em Soro ou Plasma por Imunoensaio"
+  },
+  {
+   "codigo": "95209-3",
+   "descricao": "SARS Coronavírus + SARS Coronavírus 2 [Presença de] antígeno em Amostra respiratória por Imunoensaio rápido"
+  },
+  {
+   "codigo": "95380-2",
+   "descricao": "Vírus da Influenza A e B e SARS Coronavírus 2 e SARS Coronavírus relacionado painel de RNA por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95406-5",
+   "descricao": "SARS Coronavírus 2, [Presença de] RNA no Nariz por Amplificação de ácido nucléico com detecção por sonda"
+  },
+  {
+   "codigo": "95409-9",
+   "descricao": "SARS Coronavírus 2, [Presença de] gene N em Nariz por  Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95410-7",
+   "descricao": "SARS Coronavírus 2, [Concentração de] neutralização de anticorpos em Soro por teste de neutralização de pseudovírus"
+  },
+  {
+   "codigo": "95411-5",
+   "descricao": "SARS Coronavírus 2, [Presença de] neutralização de anticorpos em Soro por teste de neutralização de pseudovírus"
+  },
+  {
+   "codigo": "95416-4",
+   "descricao": "SARS Coronavírus 2, [Presença de] anticorpos IgM teste em Amostra de Sangue seco por Imunoensaio"
+  },
+  {
+   "codigo": "95422-2",
+   "descricao": "Vírus da Influenza A e B RNA e SARS Coronavírus 2 painel de gene N - Amostra respiratória por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95423-0",
+   "descricao": "Vírus da Influenza A e B e SARS Coronavírus 2 identificado em  Amostra respiratória por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95424-8",
+   "descricao": "SARS Coronavírus 2 [Presença de] RNA em Amostra respiratória por sequenciamento"
+  },
+  {
+   "codigo": "95425-5",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene N em Saliva (fluido oral) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95427-1",
+   "descricao": "SARS Coronavírus 2 [Concentração de] anticorpos IgA em Soro ou Plasma por imunofluorescência"
+  },
+  {
+   "codigo": "95428-9",
+   "descricao": "SARS Coronavírus 2 [Concentração de] anticorpos IgM em Soro ou Plasma por imunofluorescência"
+  },
+  {
+   "codigo": "95429-7",
+   "descricao": "SARS Coronavírus 2 [Concentração de] anticorpos IgG em Soro ou Plasma por imunofluorescência"
+  },
+  {
+   "codigo": "95521-1",
+   "descricao": "SARS Coronavírus 2 [#/volume] (carga viral) gene N em Amostra respiratória por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95522-9",
+   "descricao": "SARS Coronavírus 2 [dosagem de] (carga viral ) gene N em Amostra respiratória por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95542-7",
+   "descricao": "SARS Coronavírus 2 anticorposs IgG+IgM [Presença de] em Soro Plasma ou Sangue por Imunoensaio rápido"
+  },
+  {
+   "codigo": "95608-6",
+   "descricao": "SARS Coronavírus 2  [Presença de] RNA em amostra respiraória por Amplificação de ácido nucleico com detecção sem sonda"
+  },
+  {
+   "codigo": "95609-4",
+   "descricao": "SARS Coronavírus 2 [Presença de] gene S em amostra respiratória por sequenciação"
+  },
+  {
+   "codigo": "95823-1",
+   "descricao": "SARS Coronavírus relacionado [Presença de] gene E em Saliva (fluido oral) por Amplificação de àcido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95824-9",
+   "descricao": "SARS Coronavírus 2 [Presença de] região anticorpos ORF1 em Saliva (fluido oral) por Amplificação de ácido nucléico com detecção por sonda"
+  },
+  {
+   "codigo": "95825-6",
+   "descricao": "SARS Coronavírus 2 [Presença de] anticorpos em Amostra de Sangue seco por Imunoensaio"
+  },
+  {
+   "codigo": "95826-4",
+   "descricao": "SARS Coronavírus 2 painel de RNA - Saliva (fluido oral) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95941-1",
+   "descricao": "Vírus da Influenza A e B e SARS Coronavírus 2 e Vírus sinciciais respiratórios painel de RNA - Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "95942-9",
+   "descricao": "Vírus da Influenza A e B e SARS Coronavírus + SARS Coronavírus 2 painel de antígeno - Amostra de trato respiratório superior por Imunoensaio rápido"
+  },
+  {
+   "codigo": "95970-0",
+   "descricao": "SARS Coronavírus 2 rearranjos específicos de genes de células T de receptor beta [Presença de] em sangue por sequenciamento"
+  },
+  {
+   "codigo": "95971-8",
+   "descricao": "SARS Coronavírus 2 estimulado por interferon gama [Presença de] em sangue"
+  },
+  {
+   "codigo": "95972-6",
+   "descricao": "SARS Coronavírus 2 estimulado por  interferon gama liberação por células T [Unidades/Volumes] corrigido para fundo em sangue"
+  },
+  {
+   "codigo": "95973-4",
+   "descricao": "SARS Coronavírus 2 estimulado por interferon gama liberação por células T (Unidades/Volume] em sangue"
+  },
+  {
+   "codigo": "95974-2",
+   "descricao": "SARS Coronavírus 2 estimulado por interferon gama painel - Sangue"
+  },
+  {
+   "codigo": "96091-4",
+   "descricao": "SARS Coronavírus 2 gene RdRp [Presença de] em saliva (fluído oral) por Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96094-8",
+   "descricao": "SARS Coronavírus 2 e SARS Coronavírus relacionado painel de RNA - Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96118-5",
+   "descricao": "SARS Coronavírus 2 painel de anticorpos -  Amostra de sangue seco por Imunoensaio"
+  },
+  {
+   "codigo": "96119-3",
+   "descricao": "SARS Coronavírus 2 antígenos [Presença de] Amostra de trato respiratório superior por Imunoensaio"
+  },
+  {
+   "codigo": "96120-1",
+   "descricao": "SARS Coronavírus 2 gene RdRp [Presença de] em Amostra de trato respiratório inferior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96121-9",
+   "descricao": "SARS Coronavírus relacionado gene E [Presença de] em Amostra de trato respiratório inferior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96122-7",
+   "descricao": "SARS Coronavírus relacionado gene E [Presença de] em Amostra de trato respiratório superior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96123-5",
+   "descricao": "SARS Coronavírus 2 gene RdRp [Presença de] em Amostra de trato respiratório superior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96448-6",
+   "descricao": "SARS Coronavírus 2 gene N [Presença de] em saliva (fluído oral) por amplicação de ácido nucleico usando sonda primer set N1"
+  },
+  {
+   "codigo": "96603-6",
+   "descricao": "SARS Coronavírus 2 proteína S domínio de ligação ao RNA anticorpo neutralizante [Presença] em soro ou plasma por imunonensaio"
+  },
+  {
+   "codigo": "96741-4",
+   "descricao": "SARS Coronavírus 2 variante [Tipo] em espécie por sequenciação"
+  },
+  {
+   "codigo": "96742-2",
+   "descricao": "SARS Coronavírus 2 anticorpos IgG [Massa/Volume] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "96751-3",
+   "descricao": "SARS Coronavírus 2 gene S mutação detectada [Identificador] em specime por método genética molecular"
+  },
+  {
+   "codigo": "96752-1",
+   "descricao": "SARS Coronavírus 2 gene S mutação detectada [Presença de] em amostra por método genética molecular"
+  },
+  {
+   "codigo": "96755-4",
+   "descricao": "SARS Coronavirus 2 interpetação de variante em Amostra narrativa"
+  },
+  {
+   "codigo": "96763-8",
+   "descricao": "SARS Coronavírus 2 gene E [Presença] em amostra respiratória por Amplificação de ácido nucléico com detecção por sonda"
+  },
+  {
+   "codigo": "96764-6",
+   "descricao": "SARS Coronavírus 2 gene E [Limiar de ciclo #] em Amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96765-3",
+   "descricao": "SARS Coronavírus 2 gene S [Presença] em saliva (fluído oral) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96766-1",
+   "descricao": "Sequencia GISAID número de registro"
+  },
+  {
+   "codigo": "96797-6",
+   "descricao": "SARS coronavirus 2 RNA [Presença] em lavagem orofaríngea (gargarejo) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96829-7",
+   "descricao": "SARS coronavirus 2 RNA [Presença de] em Amostra de doador por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96894-1",
+   "descricao": "SARS coronavirus 2 painel de sequenciamento e identificação - Amostra pelo método de genética molecular"
+  },
+  {
+   "codigo": "98062-3",
+   "descricao": "Identificador de estudo de sequenciamento"
+  },
+  {
+   "codigo": "96895-8",
+   "descricao": "SARS coronavirus 2 linhagem [tipo] em amostra pelo método de genética molecular"
+  },
+  {
+   "codigo": "96896-6",
+   "descricao": "SARS coronavirus 2 clade [tipo] em amostra pelo método de genética molecular"
+  },
+  {
+   "codigo": "96897-4",
+   "descricao": "SARS coronavirus 2 painel de RNA - lavagem orofaríngea (gargarejo) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96898-2",
+   "descricao": "SARS coronavirus 2 gene N [Limiar de ciclo#] em lavagem orofaríngea (gargarejo) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96899-0",
+   "descricao": "SARS coronavirus 2 [Limiar de ciclo#] região anticorpos ORF1 (Fases de leitura aberta-1) em lavagem orofaríngea (gargarejo) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96900-6",
+   "descricao": "SARS coronavirus 2 gene S [Limiar de ciclo#] em lavagem orofaríngea (gargarejo) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96957-6",
+   "descricao": "SARS Coronavirus 2 gene M [Presença de] em amostra de trato respiratório superior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "96958-4",
+   "descricao": "SARS Coronavirus 2 gene N [Presença] em saliva (fluído oral) por Amplicação de ácido nucleico usando sonda primer CDC set N2"
+  },
+  {
+   "codigo": "96986-5",
+   "descricao": "SARS coronavirus 2 gene N [Presença de] no nariz por Amplificação do ácido nucleico com detecção sem sonda"
+  },
+  {
+   "codigo": "97097-0",
+   "descricao": "SARS coronavirus 2 [Presença] antígenos em amostra de Trato respiratório superior por imunoensaio rápido"
+  },
+  {
+   "codigo": "97098-8",
+   "descricao": "SARS coronavirus 2 gene de proteína não estruturada-2 [Presença] em amostra de Trato respiratório superior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "97099-6",
+   "descricao": "Vírus da Influenza A e B e SARS Coronavírus 2 painel de antígenos - Amostra de trato respiratório superior por imunoensaio rápido"
+  },
+  {
+   "codigo": "97104-4",
+   "descricao": "SARS coronavirus 2 região anticorpos ORF1 (Fases de leitura aberta-1) [Unidades/Volumes] (carga viral) em amostra de trato respiratório superior por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98069-8",
+   "descricao": "SARS coronavirus 2 anticorpos [Presença] em Saliva (fluído oral) por imoensaio rápido"
+  },
+  {
+   "codigo": "98080-5",
+   "descricao": "SARS coronavírus 2 e SARS-relacionado coronavírus painel de RNA - Saliva (fluído oral) por Amplificação do ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98131-6",
+   "descricao": "SARS coronavirus 2 região anticorpos ORF1b (Fases de leitura aberta-1b) [Presença] em amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98132-4",
+   "descricao": "SARS coronavirus 2 região anticorpos ORF1a (Fases de leitura aberta-1b) [Presença] em amostra respiratória por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98493-0",
+   "descricao": "SARS coronavirus 2 região anticorpos ORF1b (Fases de leitura aberta-1b) [Presença] em saliva (fluído oral)  por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98494-8",
+   "descricao": "SARS coronavirus 2 região anticorpos ORF1a (Fases de leitura aberta-1a) [Presença] em saliva (fluído oral) por Amplificação de ácido nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "98732-1",
+   "descricao": "SARS Coronavirus 2 proteína S Domínio de Ligação ao RNA anticorpo neutralizante [Fator de diluição] em soro ou plasma por imunonensaio"
+  },
+  {
+   "codigo": "98733-9",
+   "descricao": "Percentual de neutralização por SARS coronavirus 2 proteína spike Domínio de Ligação ao RNA anticorpo neutralizante em soro ou plasma por imunonensaio"
+  },
+  {
+   "codigo": "98734-7",
+   "descricao": "SARS Coronavirus 2 proteína S Domínio de Ligação ao RNA anticorpo neutralizante [Unidades/Volume] em soro ou plasma por imunonensaio"
+  },
+  {
+   "codigo": "98846-9",
+   "descricao": "SARS Coronavirus 2 interferon gama estimulado liberação por células T auxiliares (CD4+) [Unidades/volume] corrigido para sangue de fundo por imunoensaio"
+  },
+  {
+   "codigo": "98847-7",
+   "descricao": "SARS Coronavirus 2 interferon gama estimulado liberação por linfócitos [Unidades/volume] corrigido para sangue de fundo por imunoensaio"
+  },
+  {
+   "codigo": "99314-7",
+   "descricao": "SARS Coronavirus 2 gene RdRp mutação detectada [Identificador] em amostra pelo método de genética molecular"
+  },
+  {
+   "codigo": "99596-9",
+   "descricao": "SARS Coronavirus 2 proteína N [Presença] anticorpos IgG em soro ou plasma por Imunoensaio"
+  },
+  {
+   "codigo": "99597-7",
+   "descricao": "SARS Coronavirus 2  proteína S [Presença] anticorpos IgG em soro ou plasma por Imunoensaio"
+  },
+  {
+   "codigo": "99771-8",
+   "descricao": "SARS Coronavirus 2 proteína spike e proteína de nucleocapsídeo painel de interferon gama estimulado - Sangue"
+  },
+  {
+   "codigo": "99772-6",
+   "descricao": "SARS Coronavirus 2 interferon gama estimulado [Interpretação] em Sangue Qualitativo"
+  },
+  {
+   "codigo": "99773-4",
+   "descricao": "SARS Coronavirus 2 interferon gama estimulado liberado por células T. Antígeno spike área de contagem [#] corrigido para fundo em Sangue"
+  },
+  {
+   "codigo": "99774-2",
+   "descricao": "SARS Coronavirus 2 interferon gama estimulado liberado por células T. Antígeno nucleocapsídeo área de contagem [#] corrigido para fundo em Sangue"
+  },
+  {
+   "codigo": "41853-3",
+   "descricao": "Orthopoxvirus DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100434-0",
+   "descricao": "Orthopoxvirus não-varíola DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100383-9",
+   "descricao": "Vírus Monkeypox DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100888-7",
+   "descricao": "Vírus Monkeypox da Africa Ocidental DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100889-5",
+   "descricao": "Vírus Monkeypox da Bacia do Congo DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100885-3",
+   "descricao": "Parapoxvirus DNA [Presença de] em Amostra por Amplificação de Ácido Nucleico com detecção por sonda"
+  },
+  {
+   "codigo": "100886-1",
+   "descricao": "Vírus Orf DNA [Presença de] em Amostra por Amplificação de Ácido Nucleio com detecção por sonda"
+  },
+  {
+   "codigo": "100887-9",
+   "descricao": "Vírus da pseudovaríola DNA [Presença] em Amostra por Amplficação de Ácido Nucleio com detecção por sonda"
+  },
+  {
+   "codigo": "100891-1",
+   "descricao": "Orthopoxvirus IgG Ab [Presença] em Soro ou Plasma por Imunoensaio"
+  },
+  {
+   "codigo": "100892-9",
+   "descricao": "Orthopoxvirus IgM Ab [Presença] em soro ou plasma por Imunoensaio"
+  },
+  {
+   "codigo": "100893-7",
+   "descricao": "Orthopoxvirus IgG e IgM Ab panel - Soro ou Plasma"
+  },
+  {
+   "codigo": "40505-0",
+   "descricao": "Anticorpo contra o Vírus Chikungunya [Título] no soro por inibição da hemaglutinação"
+  },
+  {
+   "codigo": "93976-9",
+   "descricao": "Painel de anticorpo IgM e IgG contra o Vírus Chikungunya - Soro ou plasma"
+  },
+  {
+   "codigo": "88630-9",
+   "descricao": "Anticorpo IgG contra o Vírus Chikungunya [Presença] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "56128-2",
+   "descricao": "Anticorpo IgG contra o Vírus Chikungunya [Título] em soro ou plasma por imunofluorescência"
+  },
+  {
+   "codigo": "97866-8",
+   "descricao": "Anticorpo IgG contra o Vírus Chikungunya [Unidades/volume] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "88629-1",
+   "descricao": "Anticorpo IgM contra o Vírus Chikungunya [Presença] em soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "56130-8",
+   "descricao": "Anticorpo IgM contra o Vírus Chikungunya [Título] em soro ou plasma por imunofluorescência"
+  },
+  {
+   "codigo": "97867-6",
+   "descricao": "Anticorpo IgM contra o Vírus Chikungunya [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "86514-7",
+   "descricao": "RNA do Vírus Chikungunya [Presença] no líquido amniótico por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "60260-7",
+   "descricao": "RNA do Vírus Chikungunya [Presença] no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "51664-1",
+   "descricao": "RNA do Vírus Chikungunya [Presença] em amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "86515-4",
+   "descricao": "RNA do Vírus Chikungunya [Presença] na urina por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "81154-7",
+   "descricao": "Painel de Vírus da Dengue, chikungunya e zika por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "55369-3",
+   "descricao": "Anticorpo contra o Vírus da Dengue [título] no soro por inibição da hemaglutinação"
+  },
+  {
+   "codigo": "29661-6",
+   "descricao": "Anticorpo IgG contra o Vírus da Dengue [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "100964-6",
+   "descricao": "Anticorpo IgG contra o Vírus da Dengue [Presença] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "23991-3",
+   "descricao": "Anticorpo IgG contra o Vírus da Dengue [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "75223-8",
+   "descricao": "Anticorpo IgG e IgM contra o Vírus da Dengue [identificador] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "29663-2",
+   "descricao": "Anticorpo IgM contra o Vírus da Dengue [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "34721-1",
+   "descricao": "Anticorpo IgM contra o Vírus da Dengue [Presença] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "23992-1",
+   "descricao": "Anticorpo IgM contra o Vírus da Dengue [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "91064-6",
+   "descricao": "Antígeno NS1 do Vírus da Dengue [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "75377-2",
+   "descricao": "Antígeno NS1 do Vírus da Dengue [Presença] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "101206-1",
+   "descricao": "Antígeno NS1 do Vírus da Dengue [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "41878-0",
+   "descricao": "Painel IgG e IgM contra o Vírus da Dengue - soro por imunoensaio"
+  },
+  {
+   "codigo": "60262-3",
+   "descricao": "RNA do Vírus da Dengue 1 [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "33578-6",
+   "descricao": "Anticorpo contra o Vírus da Dengue [título] no soro por imunofluorescência"
+  },
+  {
+   "codigo": "77958-7",
+   "descricao": "RNA do Vírus da Dengue 1, 2, 3 e 4 [Identificador] no líquido cefalorraquidiano por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "88188-8",
+   "descricao": "RNA do Vírus da Dengue 1+2+3+4 [Presença] na urina por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "94837-2",
+   "descricao": "RNA do Vírus da Dengue 1+2+3+4 [Presença] no líquido amniótico por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "88189-6",
+   "descricao": "RNA do Vírus da Dengue 1+2+3+4 [Presença] no sangue por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "7855-0",
+   "descricao": "RNA do Vírus da Dengue 1+2+3+4 [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "60420-7",
+   "descricao": "RNA do Vírus da Dengue 2 [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "60419-9",
+   "descricao": "RNA do Vírus da Dengue 3 [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "60418-1",
+   "descricao": "RNA do Vírus da Dengue 4 [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "41239-5",
+   "descricao": "Anticorpo contra o Vírus da Febre Amarela [Presença] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "97868-4",
+   "descricao": "Painel de anticorpo contra o Vírus da Febre Amarela - soro ou plasma"
+  },
+  {
+   "codigo": "77954-6",
+   "descricao": "Anticorpo IgG contra o Vírus da Febre Amarela [Presença] no soro por imunofluorescência"
+  },
+  {
+   "codigo": "95675-5",
+   "descricao": "Anticorpo IgG contra o Vírus da Febre Amarela [Presença] em amostra por imunoensaio"
+  },
+  {
+   "codigo": "6592-0",
+   "descricao": "Anticorpo IgG contra o Vírus da Febre Amarela [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "71782-7",
+   "descricao": "Anticorpo IgM contra o Vírus da Febre Amarela [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "77955-3",
+   "descricao": "Anticorpo IgM contra o Vírus da Febre Amarela [Presença] no soro por imunofluorescência"
+  },
+  {
+   "codigo": "95690-4",
+   "descricao": "Anticorpo IgM contra o Vírus da Febre Amarela [Presença] na amostra por imunoensaio"
+  },
+  {
+   "codigo": "6593-8",
+   "descricao": "Anticorpo IgM contra o Vírus da Febre Amarela [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "90459-9",
+   "descricao": "RNA do Vírus da Febre Amarela [Presença] no sangue por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "8057-2",
+   "descricao": "RNA do Vírus da Febre Amarela [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "94184-9",
+   "descricao": "RNA do Vírus da Febre Amarela [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "97869-2",
+   "descricao": "Painel de anticorpo contra o Vírus Zika - soro ou plasma"
+  },
+  {
+   "codigo": "91080-2",
+   "descricao": "Anticorpo IgG contra o Vírus Zika [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "95663-1",
+   "descricao": "Anticorpo IgG contra o Vírus Zika [Presença] em amostra por imunoensaio"
+  },
+  {
+   "codigo": "89590-4",
+   "descricao": "Anticorpo IgG contra o Vírus Zika [título] no soro por imunofluorescência"
+  },
+  {
+   "codigo": "97870-0",
+   "descricao": "Anticorpo IgG contra o Vírus Zika [unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "80823-8",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "80824-6",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "91678-3",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Presença] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "89591-2",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Título] no soro por imunofluorescência"
+  },
+  {
+   "codigo": "80618-2",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Unidades/volume] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "80619-0",
+   "descricao": "Anticorpo IgM contra o Vírus Zika [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "85621-1",
+   "descricao": "RNA do Vírus Zika [Presença] no líquido amniótico por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "91078-6",
+   "descricao": "RNA do Vírus Zika [Presença] no sangue por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "86594-9",
+   "descricao": "RNA do Vírus Zika [Presença] no líquido cefalorraquidiano por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "90462-3",
+   "descricao": "RNA do Vírus Zika [Presença] no sangue do cordão umbilical por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "91079-4",
+   "descricao": "RNA do Vírus Zika [Presença] na placenta por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "85622-9",
+   "descricao": "RNA do Vírus Zika [Presença] no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "79190-5",
+   "descricao": "RNA do Vírus Zika [Presença] em amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "85623-7",
+   "descricao": "RNA do Vírus Zika [Presença] na urina por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "29568-3",
+   "descricao": "Anticorpo neutralizante contra o Vírus do Nilo Ocidental [Título] no soro por teste de neutralização"
+  },
+  {
+   "codigo": "34892-0",
+   "descricao": "RNA do Vírus do Nilo Ocidental [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "95650-8",
+   "descricao": "Anticorpo neutralizante contra o Vírus Mayaro [Título] na amostra por teste de neutralização"
+  },
+  {
+   "codigo": "99120-8",
+   "descricao": "Anticorpo neutralizante contra o Vírus Oropouche [Título] na amostra por teste de neutralização"
+  },
+  {
+   "codigo": "96506-1",
+   "descricao": "Anticorpo IgG contra o Vírus Oropouche [Presença] na amostra por imunoensaio"
+  },
+  {
+   "codigo": "96531-9",
+   "descricao": "Anticorpo IgM contra o Vírus Oropouche [Presença] na amostra por imunoensaio"
+  },
+  {
+   "codigo": "77953-8",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "29538-6",
+   "descricao": "Vírus do Nilo Ocidental Igm Ac [unidades/volume] em líquido espinhal cerebral"
+  },
+  {
+   "codigo": "97931-0",
+   "descricao": "RNA do Vírus Mayaro [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "97917-9",
+   "descricao": "RNA do Vírus Oropouche [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "33330-2",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Título] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "29566-7",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "33328-6",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [título] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "33329-4",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [Título] no soro"
+  },
+  {
+   "codigo": "39572-3",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [Unidades/volume] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "38997-3",
+   "descricao": "Anticorpo IgG contra o Vírus do Nilo Ocidental [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "29570-9",
+   "descricao": "Anticorpo neutralizante do vírus do Nilo Ocidental [Título] no líquido espinhal cerebral por teste de neutralização"
+  },
+  {
+   "codigo": "32361-8",
+   "descricao": "RNA do vírus do Nilo Ocidental [presença] no soro por NaA com detecção de sonda"
+  },
+  {
+   "codigo": "29569-1",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "95674-8",
+   "descricao": "Anticorpo IgG contra o Vírus Mayaro [Presença] na amostra por imunoensaio"
+  },
+  {
+   "codigo": "29567-5",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "33331-0",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Título] no soro"
+  },
+  {
+   "codigo": "39573-1",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Unidades/volume] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "38166-5",
+   "descricao": "Anticorpo IgM contra o Vírus do Nilo Ocidental [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "95689-6",
+   "descricao": "Anticorpo IgM contra o Vírus Mayaro [Presença] na amostra por imunoensaio"
+  },
+  {
+   "codigo": "22827-0",
+   "descricao": "Subtipo do Vírus Influenza A [Identificador] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "24015-0",
+   "descricao": "Antígeno do Vírus da Influenza A+B [Presença] na amostra"
+  },
+  {
+   "codigo": "5867-7",
+   "descricao": "Vírus da Influenza B Antígeno [Presença] na amostra por imunofluorescência"
+  },
+  {
+   "codigo": "5863-6",
+   "descricao": "Vírus da Influenza A Antígeno [Presença] na amostra por imunofluorescência"
+  },
+  {
+   "codigo": "92141-1",
+   "descricao": "RNA do Vírus da Influenza B [Presença] em amostra do sistema Respiratório por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "92142-9",
+   "descricao": "RNA do Vírus da Influenza A [Presença] em amostra do sistema Respiratório por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "80382-5",
+   "descricao": "Antígeno do Vírus da Influenza A [Presença] em amostra das vias respiratórias superiores por imunoensaio rápido"
+  },
+  {
+   "codigo": "80383-3",
+   "descricao": "Vírus da Influenza B Antígeno [Presença] em amostra das vias respiratórias superiores por imunoensaio rápido"
+  },
+  {
+   "codigo": "24116-6",
+   "descricao": "Anticorpo IgM contra o Vírus da Rubéola [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5335-5",
+   "descricao": "Anticorpo IgM contra o Vírus da Rubéola [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "40667-8",
+   "descricao": "Anticorpo IgG contra o Vírus da Rubéola [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5334-8",
+   "descricao": "Anticorpo IgG contra o Vírus da Rubéola [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "52986-7",
+   "descricao": "Avidez do anticorpo IgG contra o Vírus da Rubéola [Relação] no soro por imunoensaio"
+  },
+  {
+   "codigo": "54091-4",
+   "descricao": "RNA do Vírus da Rubéola [Presença] em amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "22498-0",
+   "descricao": "Anticorpo contra o Vírus do Sarampo [Título] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "60422-3",
+   "descricao": "Genótipo do Vírus do Sarampo [Identificador] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "5244-9",
+   "descricao": "Anticorpo IgG contra o Vírus do Sarampo [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "35276-5",
+   "descricao": "Anticorpo IgM contra o Vírus do Sarampo [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "25421-9",
+   "descricao": "Anticorpo IgM contra o Vírus do Sarampo [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "48508-6",
+   "descricao": "RNA do Vírus do Sarampo [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "35275-7",
+   "descricao": "Anticorpo IgG contra o Vírus do Sarampo [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "15410-4",
+   "descricao": "Anticorpo IgG contra o Vírus Varicela Zoster [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "5403-1",
+   "descricao": "Anticorpo IgG contra o Vírus Varicela Zoster [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "29662-4",
+   "descricao": "Anticorpo IgM contra o Vírus Varicela Zoster [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "5404-9",
+   "descricao": "Anticorpo IgM contra o Vírus Varicela Zoster [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "49451-8",
+   "descricao": "DNA do Vírus Varicela Zoster [#/volume] (carga viral) na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "11483-5",
+   "descricao": "DNA do Vírus Varicela Zoster [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "104459-3",
+   "descricao": "Anticorpo IgG contra o Vírus Varicela Zoster [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "17764-2",
+   "descricao": "Anticorpo IgG contra o Vírus Varicela Zoster [Unidades/volume] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "69930-6",
+   "descricao": "Anticorpo IgM contra o Vírus Varicela Zoster [Presença] no líquido cefalorraquidiano por imunoensaio"
+  },
+  {
+   "codigo": "31695-0",
+   "descricao": "Anticorpo IgM contra o Vírus Varicela Zoster [Unidades/volume] no líquido cefalorraquidiano"
+  },
+  {
+   "codigo": "5877-6",
+   "descricao": "Vírus Sincicial Respiratório Antígeno [Presença] em amostra por imunofluorescência"
+  },
+  {
+   "codigo": "72885-7",
+   "descricao": "Antígeno do Vírus Sincicial Respiratório [Presença] na nasofaringe por imunoensaio rápido"
+  },
+  {
+   "codigo": "40988-8",
+   "descricao": "RNA do Vírus Sincicial Respiratório [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "30075-6",
+   "descricao": "RNA do Vírus Sincicial Respiratório A [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "30076-4",
+   "descricao": "RNA do Vírus Sincicial Respiratório B [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "97314-9",
+   "descricao": "DNA de Vibrio cholerae [Presença] nas fezes por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "29658-2",
+   "descricao": "Anticorpo IgM contra Bordetella pertussis [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "91775-7",
+   "descricao": "Bordetella sp. identificada em amostra do trato Respiratório inferior por meio de cultura específica para o organismo"
+  },
+  {
+   "codigo": "63431-1",
+   "descricao": "DNA de Bordetella sp. [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "62426-2",
+   "descricao": "Painel de DNA de Bordetella sp. - Amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "62428-8",
+   "descricao": "DNA de Bordetella sp. [Identificador] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "67561-1",
+   "descricao": "DNA de Corynebacterium diphtheriae [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "88584-8",
+   "descricao": "Corynebacterium diphtheriae [Presença] em amostra das vias respiratórias superiores por cultura específica do organismo"
+  },
+  {
+   "codigo": "6581-3",
+   "descricao": "Vibrio sp. identificado na amostra por meio de cultura específica para o organismo"
+  },
+  {
+   "codigo": "107034-1",
+   "descricao": "Células CD4+CD8+/Células na amostra por citometria de fluxo (FC)"
+  },
+  {
+   "codigo": "42358-2",
+   "descricao": "HLA-B*57:01 [Presença] na amostra"
+  },
+  {
+   "codigo": "33866-5",
+   "descricao": "Anticorpo contra HIV 1 [Presença] no sangue capilar por imunoensaio rápido"
+  },
+  {
+   "codigo": "31201-7",
+   "descricao": "Anticorpo contra HIV 1+2 [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "31073-0",
+   "descricao": "Anticorpo com padrão de banda contra o HIV 2 [Interpretação] no soro por imunoblot"
+  },
+  {
+   "codigo": "13499-9",
+   "descricao": "Anticorpo com padrão de banda contra o HIV 1 [Interpretação] no soro por imunoblot"
+  },
+  {
+   "codigo": "40732-0",
+   "descricao": "Anticorpo IgG HIV 1 [Presença] no soro por imunoblot"
+  },
+  {
+   "codigo": "33806-1",
+   "descricao": "Anticorpo IgG HIV 2 [Presença] no soro por imunoblot"
+  },
+  {
+   "codigo": "44871-2",
+   "descricao": "DNA proviral do HIV 1 [Presença] no sangue por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "81122-4",
+   "descricao": "Gene da transcriptase reversa e da protease do RNA do HIV-1 [Sequência de nucleotídeos] no soro, plasma ou sangue por sequenciamento"
+  },
+  {
+   "codigo": "49890-7",
+   "descricao": "RNA do HIV 1 [Log #/volume] (carga viral) na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "50790-5",
+   "descricao": "Tropismo do RNA do HIV 1 [Identificador]"
+  },
+  {
+   "codigo": "13951-9",
+   "descricao": "Anticorpo contra o Vírus da Hepatite A [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "5183-9",
+   "descricao": "Anticorpo contra o Vírus da Hepatite A [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "40724-7",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite A [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "5179-7",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite A [Unidades/volume] no soro, por imunoensaio"
+  },
+  {
+   "codigo": "13950-1",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite A [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5181-3",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite A [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "89373-5",
+   "descricao": "Genótipo do Vírus da Hepatite A em amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "97523-5",
+   "descricao": "RNA do Vírus da Hepatite A [Presença] em amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "5193-8",
+   "descricao": "Anticorpo contra o antígeno de superfície do Vírus da Hepatite B [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "13953-5",
+   "descricao": "Anticorpo contra o antígeno e do Vírus da Hepatite B [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5189-6",
+   "descricao": "Anticorpo contra o antígeno e do Vírus da Hepatite B [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "13952-7",
+   "descricao": "Anticorpo contra o core do Vírus da Hepatite B [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "106938-4",
+   "descricao": "Anticorpo contra o core do Vírus da Hepatite B [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "40725-4",
+   "descricao": "Anticorpo IgG contra o core do Vírus da Hepatite B [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "13919-6",
+   "descricao": "Anticorpo IgG contra o core do Vírus da Hepatite B [unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "24113-3",
+   "descricao": "Anticorpo IgM contra o core do Vírus da Hepatite B [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5185-4",
+   "descricao": "Anticorpo IgM contra o core do Vírus da Hepatite B [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5196-1",
+   "descricao": "Antígeno de superfície do Vírus da Hepatite B [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "75410-1",
+   "descricao": "Antígeno de superfície do Vírus da Hepatite B [Presença] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "49600-0",
+   "descricao": "DNA do Vírus da Hepatite B [unidades logarítmicas/volume] (carga viral) na amostra, por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "32366-7",
+   "descricao": "Genótipo do Vírus da Hepatite B [Identificador] no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "104995-6",
+   "descricao": "Genótipo do Vírus da Hepatite B [Identificador] no soro ou plasma por sequenciamento"
+  },
+  {
+   "codigo": "49883-2",
+   "descricao": "Painel de resistência ao Vírus da Hepatite B pelo método Genotype"
+  },
+  {
+   "codigo": "33633-9",
+   "descricao": "TAG pré-core do Vírus da Hepatite B [Presença] no soro por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "43279-9",
+   "descricao": "Vírus da Hepatite B YMDD [Presença] no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "24011-9",
+   "descricao": "Anticorpo com Padrão de bandas contra Vírus da Hepatite C [Interpretação] no soro por imunoblot"
+  },
+  {
+   "codigo": "13955-0",
+   "descricao": "Anticorpo contra o Vírus da Hepatite C [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "72376-7",
+   "descricao": "Anticorpo contra o Vírus da Hepatite C [Presença] no soro, plasma ou sangue por imunoensaio rápido"
+  },
+  {
+   "codigo": "5198-7",
+   "descricao": "Anticorpo contra o Vírus da Hepatite C [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "48575-5",
+   "descricao": "Genótipo do Vírus da Hepatite C [Identificador] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "92731-9",
+   "descricao": "Genótipo do Vírus da Hepatite C no soro ou no plasma por sequenciamento"
+  },
+  {
+   "codigo": "82380-7",
+   "descricao": "Mutações detectadas no gene NS5a do genótipo 1 do vírus da hepatite C [Identificador]"
+  },
+  {
+   "codigo": "82514-1",
+   "descricao": "Mutações detectadas no gene NS5a do genótipo 3 do vírus da hepatite C [Identificador]"
+  },
+  {
+   "codigo": "82381-5",
+   "descricao": "Mutações detectadas no gene NS5b do genótipo 1 do vírus da hepatite C [Identificador]"
+  },
+  {
+   "codigo": "5012-0",
+   "descricao": "RNA do Vírus da Hepatite C [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "49605-9",
+   "descricao": "RNA do Vírus da Hepatite C [unidades logarítmicas/volume] (carga viral) na amostra, determinado por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "106937-6",
+   "descricao": "Anticorpo contra o Vírus da Hepatite D [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "5200-1",
+   "descricao": "Anticorpo contra o Vírus da Hepatite D [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "35273-2",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite D [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "49775-0",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite D [Unidades/volume] no soro, por imunoensaio"
+  },
+  {
+   "codigo": "44938-9",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite D [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "44826-6",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite D [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "44754-0",
+   "descricao": "Antígeno do Vírus da Hepatite D [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "44755-7",
+   "descricao": "Antígeno do Vírus da Hepatite D [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "7906-1",
+   "descricao": "RNA do Vírus da Hepatite D [Presença] no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "85513-0",
+   "descricao": "RNA do Vírus da Hepatite D [unidades logarítmicas/volume] (carga viral) no soro, por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "58936-6",
+   "descricao": "Anticorpo contra o Vírus da Hepatite E [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "49776-8",
+   "descricao": "Anticorpo contra o Vírus da Hepatite E [Unidades/volume] no soro por imunoensaio"
+  },
+  {
+   "codigo": "49693-5",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite E [Presença] no soro por imunoensaio"
+  },
+  {
+   "codigo": "56513-5",
+   "descricao": "Anticorpo IgG contra o Vírus da Hepatite E [Unidades/volume] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "83128-9",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite E [Presença] no soro ou plasma por imunoensaio"
+  },
+  {
+   "codigo": "51798-7",
+   "descricao": "Anticorpo IgM contra o Vírus da Hepatite E [Unidades/volume] no soro"
+  },
+  {
+   "codigo": "95156-6",
+   "descricao": "RNA do Vírus da Hepatite E [Presença] na amostra por amplificação de ácidos nucleicos com detecção por sonda"
+  },
+  {
+   "codigo": "78750-7",
+   "descricao": "RNA do Vírus da Hepatite E [unidades logarítmicas/volume] (carga viral) no soro ou plasma por amplificação de ácidos nucleicos com detecção por sonda"
+  }
+ ],
+ "gal": [
+  {
+   "codigo": "coronavirusnCoV",
+   "descricao": "Novo coronavírus (2019-nCoV)"
+  },
+  {
+   "codigo": "COVID",
+   "descricao": "COVID-19, Biologia Molecular"
+  },
+  {
+   "codigo": "CVIDGG",
+   "descricao": "COVID-19, IgG"
+  },
+  {
+   "codigo": "CVIDGM",
+   "descricao": "COVID-19, IgM"
+  },
+  {
+   "codigo": "CHIKBM",
+   "descricao": "CHIKUNGUNYA, BIOLOGIA MOLECULAR"
+  },
+  {
+   "codigo": "CHIKG",
+   "descricao": "CHIKUNGUNYA, IGG"
+  },
+  {
+   "codigo": "CHIKM",
+   "descricao": "CHIKUNGUNYA, IGM"
+  },
+  {
+   "codigo": "CHIKTR",
+   "descricao": "CHIKUNGUNYA, TESTE RAPIDO IGM"
+  },
+  {
+   "codigo": "DENGG",
+   "descricao": "DENGUE IGG"
+  },
+  {
+   "codigo": "DENGM",
+   "descricao": "DENGUE IGM"
+  },
+  {
+   "codigo": "DENGMS",
+   "descricao": "DENGUE IGM SOROLOGIA"
+  },
+  {
+   "codigo": "DENGTR",
+   "descricao": "DENGUE TESTE RAPIDO"
+  },
+  {
+   "codigo": "DENAN",
+   "descricao": "DENGUE, DETECCAO DE ANTIGENO NS1"
+  },
+  {
+   "codigo": "FEAMB",
+   "descricao": "FEBRE AMARELA BIOLOGIA MOLECULAR"
+  },
+  {
+   "codigo": "FEAMM",
+   "descricao": "FEBRE AMARELA IGM"
+  },
+  {
+   "codigo": "FAEAPV",
+   "descricao": "FEBRE AMARELA, EVENTO ADVERSO POS VACINAL/EAPV"
+  },
+  {
+   "codigo": "FEAMG",
+   "descricao": "FEBRE AMARELA, IGG"
+  },
+  {
+   "codigo": "FAIMIG",
+   "descricao": "FEBRE AMARELA, TESTE RAPIDO IGM/IGG"
+  },
+  {
+   "codigo": "PEQARB",
+   "descricao": "PESQUISA DE ARBOVIRUS"
+  },
+  {
+   "codigo": "PEQZDC",
+   "descricao": "PESQUSA DE ARBOVIRUS (ZDC)"
+  },
+  {
+   "codigo": "ZIKABM",
+   "descricao": "ZIKA BIOLOGIA MOLECULAR"
+  },
+  {
+   "codigo": "ZIKAGG",
+   "descricao": "ZIKA IGG"
+  },
+  {
+   "codigo": "ZIKAGM",
+   "descricao": "ZIKA IGM"
+  },
+  {
+   "codigo": "ZIKATR",
+   "descricao": "ZIKA TESTE RAPIDO IGG E IGM"
+  },
+  {
+   "codigo": "FENLB",
+   "descricao": "Febre do Nilo Ocidental, Biologia Molecular"
+  },
+  {
+   "codigo": "FENLG",
+   "descricao": "Febre do Nilo Ocidental, IgG"
+  },
+  {
+   "codigo": "FENLM",
+   "descricao": "Febre do Nilo Ocidental, IgM"
+  },
+  {
+   "codigo": "MAYBIO",
+   "descricao": "Mayaro, Biologia Molecular"
+  },
+  {
+   "codigo": "MAYIGG",
+   "descricao": "Mayaro, IgG"
+  },
+  {
+   "codigo": "MAYIGM",
+   "descricao": "Mayaro, IgM"
+  },
+  {
+   "codigo": "OROBIO",
+   "descricao": "Oropouche, Biologia Molecular"
+  },
+  {
+   "codigo": "OROIGG",
+   "descricao": "Oropouche, IgG"
+  },
+  {
+   "codigo": "OROIGM",
+   "descricao": "Oropouche, IgM"
+  },
+  {
+   "codigo": "DENGB",
+   "descricao": "DENGUE, BIOLOGIA MOLECULAR"
+  },
+  {
+   "codigo": "INFSAZ",
+   "descricao": "Influenza"
+  },
+  {
+   "codigo": "RUBBM",
+   "descricao": "Rubéola, Biologia Molecular"
+  },
+  {
+   "codigo": "RUBG",
+   "descricao": "Rubéola, IgG"
+  },
+  {
+   "codigo": "RUBM",
+   "descricao": "Rubéola, IgM"
+  },
+  {
+   "codigo": "SARBM",
+   "descricao": "Sarampo, Biologia Molecular"
+  },
+  {
+   "codigo": "SARG",
+   "descricao": "Sarampo, IgG"
+  },
+  {
+   "codigo": "SARM",
+   "descricao": "Sarampo, IgM"
+  },
+  {
+   "codigo": "VARBIO",
+   "descricao": "Varicela, Biologia Molecular"
+  },
+  {
+   "codigo": "VARIG",
+   "descricao": "Varicela, IgG"
+  },
+  {
+   "codigo": "VARIM",
+   "descricao": "Varicela, IgM"
+  },
+  {
+   "codigo": "VARIOL",
+   "descricao": "Varíola"
+  },
+  {
+   "codigo": "VARZOS",
+   "descricao": "Varicela Zoster, Biologia Molecular"
+  },
+  {
+   "codigo": "VRSRT",
+   "descricao": "Vírus Respiratórios"
+  },
+  {
+   "codigo": "BORDT",
+   "descricao": "Bordetella"
+  },
+  {
+   "codigo": "BORID",
+   "descricao": "Bordetella, Identificação"
+  },
+  {
+   "codigo": "COQBM",
+   "descricao": "Coqueluche, Detecção de Bordetella pertussis"
+  },
+  {
+   "codigo": "COQCU",
+   "descricao": "Coqueluche, Detecção de Bordetella pertussis"
+  },
+  {
+   "codigo": "BORDTA",
+   "descricao": "Coqueluche, IgA"
+  },
+  {
+   "codigo": "BORDTG",
+   "descricao": "Coqueluche, IgG"
+  },
+  {
+   "codigo": "COQGRT",
+   "descricao": "Coqueluche, Pesquisa de Genes de Resistência"
+  },
+  {
+   "codigo": "COQSR",
+   "descricao": "Coqueluche, Sorologia"
+  },
+  {
+   "codigo": "DIFCU",
+   "descricao": "Difteria, Cultura"
+  },
+  {
+   "codigo": "DIFGEN",
+   "descricao": "Difteria, Pesquisa de genes"
+  },
+  {
+   "codigo": "COCUL",
+   "descricao": "Cólera"
+  },
+  {
+   "codigo": "COLBM",
+   "descricao": "Cólera, Biologia Molecular"
+  },
+  {
+   "codigo": "COTSA",
+   "descricao": "Cólera, Teste de Sensibilidade"
+  },
+  {
+   "codigo": "HEAAG",
+   "descricao": "Hepatite A, Anti HAV - IgG"
+  },
+  {
+   "codigo": "HEAAM",
+   "descricao": "Hepatite A, Anti HAV - IgM"
+  },
+  {
+   "codigo": "HEAAT",
+   "descricao": "Hepatite A, Anti HAV - Total"
+  },
+  {
+   "codigo": "HEAAB",
+   "descricao": "Hepatite A, Biologia Molecular"
+  },
+  {
+   "codigo": "GENHAV",
+   "descricao": "Hepatite A, genotipagem de HAV"
+  },
+  {
+   "codigo": "HEAQT",
+   "descricao": "Hepatite A, pesquisa quantitativa do RNA HAV"
+  },
+  {
+   "codigo": "HEBGG",
+   "descricao": "Hepatite B, Anti HBc - IgG"
+  },
+  {
+   "codigo": "HEBGM",
+   "descricao": "Hepatite B, Anti HBc - IgM"
+  },
+  {
+   "codigo": "HEBTO",
+   "descricao": "Hepatite B, Anti HBc Total"
+  },
+  {
+   "codigo": "HEBBE",
+   "descricao": "Hepatite B, Anti HBe"
+  },
+  {
+   "codigo": "HEBBS",
+   "descricao": "Hepatite B, Anti HBs"
+  },
+  {
+   "codigo": "HEGHBV",
+   "descricao": "Hepatite B, Genotipagem de HBV"
+  },
+  {
+   "codigo": "HEBEA",
+   "descricao": "Hepatite B, HBeAg"
+  },
+  {
+   "codigo": "HEBSA",
+   "descricao": "Hepatite B, HBsAg"
+  },
+  {
+   "codigo": "MRHBV",
+   "descricao": "Hepatite B, Mutação de Resistência às Drogas"
+  },
+  {
+   "codigo": "HEBQT",
+   "descricao": "Hepatite B, Pesquisa quantitativa do DNA HBV"
+  },
+  {
+   "codigo": "GENHCV",
+   "descricao": "Genotipagem do vírus da hepatite C (VHC)"
+  },
+  {
+   "codigo": "HECCV",
+   "descricao": "Hepatite C, Anti HCV"
+  },
+  {
+   "codigo": "HECAVI",
+   "descricao": "Hepatite C, Anti-HCV Avidez"
+  },
+  {
+   "codigo": "HECQT",
+   "descricao": "Hepatite C, Pesquisa quantitativa do RNA HCV"
+  },
+  {
+   "codigo": "HEDDG",
+   "descricao": "Hepatite D, Anti HDV -IgG"
+  },
+  {
+   "codigo": "HEDDM",
+   "descricao": "Hepatite D, Anti HDV -IgM"
+  },
+  {
+   "codigo": "HEDDT",
+   "descricao": "Hepatite D, Anti HDV Total"
+  },
+  {
+   "codigo": "HEDDB",
+   "descricao": "Hepatite D, Biologia Molecular"
+  },
+  {
+   "codigo": "HEDQT",
+   "descricao": "Hepatite D, pesquisa quantitativa do RNA HDV"
+  },
+  {
+   "codigo": "HEEGG",
+   "descricao": "Hepatite E, Anti HEV - IgG"
+  },
+  {
+   "codigo": "HEEGM",
+   "descricao": "Hepatite E, Anti HEV - IgM"
+  },
+  {
+   "codigo": "HEEHV",
+   "descricao": "Hepatite E, HEV"
+  },
+  {
+   "codigo": "HEEQT",
+   "descricao": "Hepatite E, pesquisa quantitativa do RNA HEV"
+  },
+  {
+   "codigo": "HIV",
+   "descricao": "HIV"
+  },
+  {
+   "codigo": "HIVSOR",
+   "descricao": "HIV - Sorologia"
+  },
+  {
+   "codigo": "HIVTRI",
+   "descricao": "HIV Teste Rápido 1"
+  },
+  {
+   "codigo": "HIVTII",
+   "descricao": "HIV Teste Rápido 2"
+  }
+ ],
+ "patogenos": [
+  {
+   "codigo": "01",
+   "descricao": "Orthopoxvirus (nome do gênero do vírus)"
+  },
+  {
+   "codigo": "02",
+   "descricao": "Orthopoxvirus não-varíola"
+  },
+  {
+   "codigo": "03",
+   "descricao": "Vírus Monkeypox"
+  },
+  {
+   "codigo": "04",
+   "descricao": "Parapoxvirus (nome do gênero do vírus)"
+  },
+  {
+   "codigo": "05",
+   "descricao": "Vírus Orf"
+  },
+  {
+   "codigo": "06",
+   "descricao": "Vírus Pseudovaríola"
+  },
+  {
+   "codigo": "07",
+   "descricao": "SARS-CoV-2"
+  },
+  {
+   "codigo": "08",
+   "descricao": "Chikungunya Vírus"
+  },
+  {
+   "codigo": "09",
+   "descricao": "Dengue Vírus"
+  },
+  {
+   "codigo": "10",
+   "descricao": "Vírus da Febre Amarela"
+  },
+  {
+   "codigo": "11",
+   "descricao": "Vírus da Encefalite Japonesa"
+  },
+  {
+   "codigo": "12",
+   "descricao": "Zika Vírus"
+  },
+  {
+   "codigo": "13",
+   "descricao": "Vírus do Nilo Ocidental"
+  },
+  {
+   "codigo": "14",
+   "descricao": "Vírus Oropouche"
+  },
+  {
+   "codigo": "15",
+   "descricao": "Vírus Mayaro"
+  }
+ ],
+ "subgrupos": [
+  {
+   "codigo": "0101",
+   "descricao": "Ações coletivas/individuais em saúde"
+  },
+  {
+   "codigo": "0102",
+   "descricao": "Vigilância em saúde"
+  },
+  {
+   "codigo": "0201",
+   "descricao": "Coleta de material"
+  },
+  {
+   "codigo": "0202",
+   "descricao": "Diagnóstico em laboratório clínico"
+  },
+  {
+   "codigo": "0203",
+   "descricao": "Diagnóstico por anatomia patológica e citopatologia"
+  },
+  {
+   "codigo": "0204",
+   "descricao": "Diagnóstico por radiologia"
+  },
+  {
+   "codigo": "0205",
+   "descricao": "Diagnóstico por ultrasonografia"
+  },
+  {
+   "codigo": "0206",
+   "descricao": "Diagnóstico por tomografia"
+  },
+  {
+   "codigo": "0207",
+   "descricao": "Diagnóstico por ressonância magnética"
+  },
+  {
+   "codigo": "0208",
+   "descricao": "Diagnóstico por medicina nuclear in vivo"
+  },
+  {
+   "codigo": "0209",
+   "descricao": "Diagnóstico por endoscopia"
+  },
+  {
+   "codigo": "0210",
+   "descricao": "Diagnóstico por radiologia intervencionista"
+  },
+  {
+   "codigo": "0211",
+   "descricao": "Métodos diagnósticos em especialidades"
+  },
+  {
+   "codigo": "0212",
+   "descricao": "Diagnóstico e procedimentos especiais em hemoterapia"
+  },
+  {
+   "codigo": "0213",
+   "descricao": "Diagnóstico em vigilância epidemiológica e ambiental"
+  },
+  {
+   "codigo": "0214",
+   "descricao": "Diagnóstico por teste rápido"
+  },
+  {
+   "codigo": "0301",
+   "descricao": "Consultas / Atendimentos / Acompanhamentos"
+  },
+  {
+   "codigo": "0302",
+   "descricao": "Fisioterapia"
+  },
+  {
+   "codigo": "0303",
+   "descricao": "Tratamentos clínicos (outras especialidades)"
+  },
+  {
+   "codigo": "0304",
+   "descricao": "Tratamento em oncologia"
+  },
+  {
+   "codigo": "0305",
+   "descricao": "Tratamento em nefrologia"
+  },
+  {
+   "codigo": "0306",
+   "descricao": "Hemoterapia"
+  },
+  {
+   "codigo": "0307",
+   "descricao": "Tratamentos odontológicos"
+  },
+  {
+   "codigo": "0308",
+   "descricao": "Tratamento de lesões, envenenamentos e outros, decorrentes de causas externas"
+  },
+  {
+   "codigo": "0309",
+   "descricao": "Terapias especializadas"
+  },
+  {
+   "codigo": "0310",
+   "descricao": "Parto e nascimento"
+  },
+  {
+   "codigo": "0311",
+   "descricao": "Cuidados Paliativos"
+  },
+  {
+   "codigo": "0401",
+   "descricao": "Pequenas cirurgias e cirurgias de pele, tecido subcutâneo e mucosa"
+  },
+  {
+   "codigo": "0402",
+   "descricao": "Cirurgia de glândulas endócrinas"
+  },
+  {
+   "codigo": "0403",
+   "descricao": "Cirurgia do sistema nervoso central e periférico"
+  },
+  {
+   "codigo": "0404",
+   "descricao": "Cirurgia das vias aéreas superiores, da face, da cabeça e do pescoço"
+  },
+  {
+   "codigo": "0405",
+   "descricao": "Cirurgia do aparelho da visão"
+  },
+  {
+   "codigo": "0406",
+   "descricao": "Cirurgia do aparelho circulatório"
+  },
+  {
+   "codigo": "0407",
+   "descricao": "Cirurgia do aparelho digestivo, orgãos anexos e parede abdominal"
+  },
+  {
+   "codigo": "0408",
+   "descricao": "Cirurgia do sistema osteomuscular"
+  },
+  {
+   "codigo": "0409",
+   "descricao": "Cirurgia do aparelho geniturinário"
+  },
+  {
+   "codigo": "0410",
+   "descricao": "Cirurgia de mama"
+  },
+  {
+   "codigo": "0411",
+   "descricao": "Cirurgia obstétrica"
+  },
+  {
+   "codigo": "0412",
+   "descricao": "Cirurgia torácica"
+  },
+  {
+   "codigo": "0413",
+   "descricao": "Cirurgia reparadora"
+  },
+  {
+   "codigo": "0414",
+   "descricao": "Bucomaxilofacial"
+  },
+  {
+   "codigo": "0415",
+   "descricao": "Outras cirurgias"
+  },
+  {
+   "codigo": "0416",
+   "descricao": "Cirurgia em oncologia"
+  },
+  {
+   "codigo": "0417",
+   "descricao": "Anestesiologia"
+  },
+  {
+   "codigo": "0418",
+   "descricao": "Cirurgia em nefrologia"
+  },
+  {
+   "codigo": "0501",
+   "descricao": "Coleta e exames para fins de doação de orgãos, tecidos e células e de transplante"
+  },
+  {
+   "codigo": "0502",
+   "descricao": "Avaliação de morte encefálica"
+  },
+  {
+   "codigo": "0503",
+   "descricao": "Ações relacionadas à doação de orgãos e tecidos para transplante"
+  },
+  {
+   "codigo": "0504",
+   "descricao": "Processamento de tecidos para transplante"
+  },
+  {
+   "codigo": "0505",
+   "descricao": "Transplante de orgãos, tecidos e células"
+  },
+  {
+   "codigo": "0506",
+   "descricao": "Acompanhamento e intercorrências no pré e pós-transplante"
+  },
+  {
+   "codigo": "0601",
+   "descricao": "Medicamentos de dispensação excepcional"
+  },
+  {
+   "codigo": "0602",
+   "descricao": "Medicamentos estratégicos"
+  },
+  {
+   "codigo": "0603",
+   "descricao": "Medicamentos de âmbito hospitalar e urgência"
+  },
+  {
+   "codigo": "0604",
+   "descricao": "Componente Especializado da Assitencia Farmaceutica"
+  },
+  {
+   "codigo": "0701",
+   "descricao": "Órteses, próteses e materiais especiais não relacionados ao ato cirúrgico"
+  },
+  {
+   "codigo": "0702",
+   "descricao": "Órteses, próteses e materiais especiais relacionados ao ato cirúrgico"
+  },
+  {
+   "codigo": "0801",
+   "descricao": "Ações relacionadas ao estabelecimento"
+  },
+  {
+   "codigo": "0802",
+   "descricao": "Ações relacionadas ao atendimento"
+  },
+  {
+   "codigo": "0803",
+   "descricao": "Autorização / Regulação"
+  },
+  {
+   "codigo": "0804",
+   "descricao": "Telessaúde"
+  },
+  {
+   "codigo": "0901",
+   "descricao": "Atenção em Oncologia e a Forma de Organização"
+  },
+  {
+   "codigo": "0902",
+   "descricao": "Atenção em Cardiologia"
+  },
+  {
+   "codigo": "0903",
+   "descricao": "Atenção em Ortopedia"
+  },
+  {
+   "codigo": "0904",
+   "descricao": "Atenção em Otorrinolaringologia"
+  },
+  {
+   "codigo": "0905",
+   "descricao": "Atenção em Oftalmologia"
+  }
+ ],
+ "amostras": [
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "FRS",
+   "descricao": "Fluido Respiratório"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "LAVG",
+   "descricao": "Lavado Brônquico"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "NSECR",
+   "descricao": "Secreção Nasal"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "PLAS",
+   "descricao": "Plasma"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "SPT",
+   "descricao": "Escarro"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "TASP",
+   "descricao": "Aspirado Traqueal"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "WB",
+   "descricao": "Sangue Total"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "SER",
+   "descricao": "Soro"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "SECRE",
+   "descricao": "Secreção Não Especificada"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "ASP",
+   "descricao": "Aspirado Não Especificado"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "SPUTIN",
+   "descricao": "Escarro induzido"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "WASH",
+   "descricao": "Lavado"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "CSF",
+   "descricao": "Líquor"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "SAL",
+   "descricao": "Saliva"
+  },
+  {
+   "sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+   "codigo": "UR",
+   "descricao": "Urina"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECONF",
+   "descricao": "Secreção Orofaríngea e Nasofaríngea"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SNOF",
+   "descricao": "Swab Naso-Orofaríngeo"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWNAFA",
+   "descricao": "Swab Nasofaríngeo"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWAB",
+   "descricao": "Swab"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECNAS",
+   "descricao": "Secreção Nasofaríngea"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "ASNAFA",
+   "descricao": "Aspirado Nasofaríngeo"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWORO",
+   "descricao": "Swab Orofaríngeo"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWNAS",
+   "descricao": "Swab Nasal"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECORF",
+   "descricao": "Secreção Orofaríngea"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "LAVBRA",
+   "descricao": "Lavado Brônquico Alveolar"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "LAVBRO",
+   "descricao": "Lavado Brônquico"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "CORIZA",
+   "descricao": "Coriza"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "EXSNAS",
+   "descricao": "Exsudato de Nasofaringe"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "ASPBRO",
+   "descricao": "Aspirado Brônquico"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "LAVTBR",
+   "descricao": "Lavado Traqueo-Brônquico"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECTRA",
+   "descricao": "Secreção Traqueal"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "EXSORO",
+   "descricao": "Exsudato de Orofaringe"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FGMP",
+   "descricao": "Fragmentos do pulmão"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FGMT",
+   "descricao": "Fragmento"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FLUORA",
+   "descricao": "Fluido oral"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAAMI",
+   "descricao": "Fragmentos de ampigdalas"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRABAC",
+   "descricao": "Fragmentos de baço"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRACOR",
+   "descricao": "Fragmentos de coração"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAFIG",
+   "descricao": "Fragmentos de fígado"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAGT",
+   "descricao": "Fragmento de tecido"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAMOR",
+   "descricao": "Fragmentos de múltiplos órgãos"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAPAN",
+   "descricao": "Fragmentos de pâncreas"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRARIM",
+   "descricao": "Fragmentos de rim"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRATRA",
+   "descricao": "Fragmentos de traquéia"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRBRON",
+   "descricao": "Fragmentos de brônquio"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "INFP",
+   "descricao": "Infiltrado pulmonar"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "INODER",
+   "descricao": "Inoculação intradérmica"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "LAVORO",
+   "descricao": "Lavado de orofaringe"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "MTBIO",
+   "descricao": "Material Não Biológico"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECBRO",
+   "descricao": "Secreção brônquica"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECOC",
+   "descricao": "Secreção ocular"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SECPEN",
+   "descricao": "Secreção peniana"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SGEDT",
+   "descricao": "Sangue com EDTA"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SGHEM",
+   "descricao": "Sangue"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SNCCEB",
+   "descricao": "Fragmento do tecido do SNC - cérebro"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWBAN",
+   "descricao": "Swab Anal"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWOCU",
+   "descricao": "Swab Ocular"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWRET",
+   "descricao": "Swab retal"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "TECPM",
+   "descricao": "Tecido pós-mortem"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWORA",
+   "descricao": "Swab Oral"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWLES",
+   "descricao": "Swab de lesão"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SWLSP",
+   "descricao": "Swab de lesão de pele"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "RASPEL",
+   "descricao": "Raspado de pele"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "FRAPLA",
+   "descricao": "Fragmento de Placenta"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "SGCUMB",
+   "descricao": "Sangue do Cordão Umbilical"
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+   "codigo": "URIJ",
+   "descricao": "Urina 1º jato"
+  }
+ ],
+ "resultados_qualitativos": [
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+   "nome": "Resultado Qualitativo (Genérico)",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Detectável"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Não Detectável"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoAVIDEZ",
+   "nome": "Avidez",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Baixa Avidez"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Alta Avidez"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Indeterminado"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoDTNT",
+   "nome": "Detecção / Não Detecção",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Detectável"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Não Detectável"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Indeterminado"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoHISPT",
+   "nome": "Histopatológico",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Compatível"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Não Compatível"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoPRAU",
+   "nome": "Pesquisa de Antígeno",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Presença"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Ausência"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoPSNG",
+   "nome": "Positivo / Negativo",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Positivo"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Negativo"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoRGNR",
+   "nome": "Reagente / Não Reagente",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Reagente"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Não Reagente"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Indeterminado"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoRSBAC",
+   "nome": "Baciloscopia",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Foram visualizados"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Não Foram visualizados"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  },
+  {
+   "sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoResultadoRSCUL",
+   "nome": "Cultura",
+   "conceitos": [
+    {
+     "codigo": "1",
+     "descricao": "Não houve crescimento"
+    },
+    {
+     "codigo": "2",
+     "descricao": "Houve crescimento"
+    },
+    {
+     "codigo": "3",
+     "descricao": "Inconclusivo"
+    }
+   ]
+  }
+ ],
+ "urls": {
+  "resultado_qualitativo_sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRResultadoQualitativoExame",
+  "amostra_gal_sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTipoAmostraGAL",
+  "amostra_v2_sistema": "http://terminology.hl7.org/CodeSystem/v2-0487",
+  "patogeno_sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRTerminologiaPatogeno",
+  "cid_sistema": "http://www.saude.gov.br/fhir/r4/CodeSystem/BRCID10"
+ }
+}

@@ -105,6 +105,9 @@ def salvar_arquivo_laudo(
         enviado_por=usuario_nome or "Recepção do Laboratório",
         enviado_em=hoje,
         ativo=True,
+        status_compressao="PENDENTE",
+        sha256_arquivo_atual=sha256,
+        tamanho_original_bytes=tamanho,
     )
     db.add(obj_arquivo)
     db.commit()

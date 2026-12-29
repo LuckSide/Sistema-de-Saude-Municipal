@@ -133,6 +133,38 @@ services:
     networks:
       - app-network
 
+  # Compressão interna de documentos (pacientes + laudos) em serviço próprio,
+  # com teto de CPU/memória para não disputar recursos com a API/worker.
+  compressor:
+    image: sistema-saude-backend:prod
+    container_name: sistema-saude-compressor-prod
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      BACKGROUND_WORKERS_ENABLED: "false"
+      COMPRESSION_LOG_LEVEL: ${COMPRESSION_LOG_LEVEL:-INFO}
+      DB_POOL_SIZE: 2
+      DB_MAX_OVERFLOW: 2
+    volumes:
+      - app_storage:/code/storage
+      - app_logs_archive:/code/app/data/logs_archive
+    command: ["python", "-m", "app.compression_main"]
+    deploy:
+      resources:
+        limits:
+          cpus: '0.75'
+          memory: 768M
+        reservations:
+          cpus: '0.05'
+          memory: 128M
+    networks:
+      - app-network
+
   frontend:
     build:
       context: ./frontend
