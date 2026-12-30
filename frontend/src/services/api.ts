@@ -5595,6 +5595,7 @@ export interface SaldoCilindroTipo {
   tipo: "10m3" | "3m3" | "1m3";
   contratado: number;
   comprado: number;
+  comprado_mes?: number;
   em_uso: number;
   vazios?: number;
   saldo_licitacao: number;
@@ -5604,6 +5605,7 @@ export interface SaldoCilindroTipo {
 }
 
 export interface EstoqueOxigenioResumo {
+  competencia?: string | null;
   saldos_cilindros: SaldoCilindroTipo[];
   saldos_equipamentos?: SaldoEquipamentoTipo[];
   total_pacientes_ativos: number;
@@ -5952,7 +5954,7 @@ export const oxigenioListarTrocas = (id: number) =>
 export const oxigenioComprovante = (id: number) =>
   api.get<ComprovanteEmprestimoData>(`/api/oxigenio/emprestimos/${id}/comprovante`).then((r) => r.data);
 
-export const oxigenioResumoEstoque = (params?: { empresa_id?: number }) =>
+export const oxigenioResumoEstoque = (params?: { empresa_id?: number; competencia?: string }) =>
   api.get<EstoqueOxigenioResumo>("/api/oxigenio/estoque/resumo", { params }).then((r) => r.data);
 
 export const oxigenioRequisicaoAF = () =>

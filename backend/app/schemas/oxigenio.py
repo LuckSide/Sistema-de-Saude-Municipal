@@ -490,6 +490,7 @@ class SaldoCilindroTipo(BaseModel):
     tipo: str  # "10m3", "3m3", "1m3"
     contratado: int
     comprado: int
+    comprado_mes: int = 0
     em_uso: int
     vazios: int = 0
     saldo_licitacao: int
@@ -499,6 +500,7 @@ class SaldoCilindroTipo(BaseModel):
 
 
 class EstoqueOxigenioResumoOut(BaseModel):
+    competencia: str | None = None
     saldos_cilindros: list[SaldoCilindroTipo]
     saldos_equipamentos: list[SaldoEquipamentoTipo] = Field(default_factory=list)
 

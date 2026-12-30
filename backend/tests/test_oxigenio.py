@@ -1624,3 +1624,88 @@ def test_consumo_mensal_equipamentos_contrato_700_dez_emprestados(client: TestCl
     )
     assert "580" in texto
     assert "120" in texto
+
+
+def test_resumo_estoque_mensal_e_historico_compras_por_periodo(client: TestClient, session: Session):
+    res_emp = client.post(
+        "/api/oxigenio/empresas",
+        json={
+            "razao_social": "Gases Mensais Ltda",
+            "nome_fantasia": "Gases Mensais",
+            "cnpj": "55.444.333/0001-22",
+            "servicos": ["OXIGENIO_MEDICINAL"],
+            "valor_unitario_10m3": 100.0,
+            "valor_unitario_3m3": 60.0,
+            "ativo": True,
+        },
+    )
+    assert res_emp.status_code == 201, res_emp.text
+    emp_id = res_emp.json()["id"]
+    res_lic = client.post(
+        "/api/oxigenio/licitacoes",
+        json={
+            "empresa_id": emp_id,
+            "numero_licitacao": "Pregão Mensal 001/2025",
+            "ano": 2025,
+            "data_inicio": "2025-01-01",
+            "data_fim": "2025-12-31",
+            "qtd_contratada_10m3": 100,
+            "qtd_contratada_3m3": 20,
+            "qtd_contratada_1m3": 10,
+            "ativo": True,
+        },
+    )
+    assert res_lic.status_code == 201, res_lic.text
+    lic_id = res_lic.json()["id"]
+
+    res_fev = client.post(
+        "/api/oxigenio/compras",
+        json={
+            "licitacao_id": lic_id,
+            "data_compra": "2025-02-10",
+            "numero_nf": "NF-FEV-001",
+            "qtd_10m3": 5,
+            "qtd_3m3": 0,
+            "qtd_1m3": 0,
+            "responsavel_recebimento": "Servidor Fev",
+            "observacoes": "Compra fevereiro",
+        },
+    )
+    assert res_fev.status_code == 201, res_fev.text
+    res_mar = client.post(
+        "/api/oxigenio/compras",
+        json={
+            "licitacao_id": lic_id,
+            "data_compra": "2025-03-10",
+            "numero_nf": "NF-MAR-002",
+            "qtd_10m3": 7,
+            "qtd_3m3": 2,
+            "qtd_1m3": 0,
+            "responsavel_recebimento": "Servidor Mar",
+            "observacoes": "Compra março",
+        },
+    )
+    assert res_mar.status_code == 201, res_mar.text
+
+    res = client.get(
+        f"/api/oxigenio/estoque/resumo?competencia=2025-03&empresa_id={emp_id}"
+    )
+    assert res.status_code == 200, res.text
+    dados = res.json()
+    assert dados["competencia"] == "2025-03"
+    por_tipo = {c["tipo"]: c for c in dados["saldos_cilindros"]}
+    assert por_tipo["10m3"]["comprado_mes"] == 7
+    assert por_tipo["10m3"]["comprado"] == 12
+    assert por_tipo["10m3"]["saldo_licitacao"] == 88
+    assert por_tipo["3m3"]["comprado_mes"] == 2
+    assert por_tipo["3m3"]["comprado"] == 2
+    assert por_tipo["3m3"]["saldo_licitacao"] == 18
+
+    res_hist = client.get(
+        f"/api/oxigenio/compras?empresa_id={emp_id}&de=2025-03-01&ate=2025-03-31"
+    )
+    assert res_hist.status_code == 200
+    hist = res_hist.json()
+    assert len(hist) == 1
+    assert hist[0]["numero_nf"] == "NF-MAR-002"
+    assert hist[0]["data_compra"] == "2025-03-10"

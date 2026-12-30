@@ -1782,9 +1782,22 @@ def obter_dados_comprovante(
 @router.get("/estoque/resumo", response_model=EstoqueOxigenioResumoOut)
 def resumo_estoque(
     empresa_id: int | None = None,
+    competencia: str | None = Query(default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])$"),
     db: Session = Depends(get_db),
     _: User = Depends(need_any_perm("oxigenio_estoque", "oxigenio", "usuarios")),
 ):
+    ref_ano = date.today().year
+    ref_mes = date.today().month
+    fim_periodo = date.today()
+    de_mes = None
+    ate_mes = None
+    if competencia:
+        ano_c, mes_c = [int(p) for p in competencia.split("-")]
+        ref_ano, ref_mes = ano_c, mes_c
+        de_mes = date(ano_c, mes_c, 1)
+        ate_mes = _ultimo_dia_mes(ano_c, mes_c)
+        fim_periodo = ate_mes
+
     # 1. Licitações e Contratos
     lic_stmt = select(LicitacaoContratoOxigenio).where(LicitacaoContratoOxigenio.ativo == True)
     if empresa_id:
@@ -1796,17 +1809,32 @@ def resumo_estoque(
     tot_contratado_1 = sum(l.qtd_contratada_1m3 for l in licitacoes)
 
     # 2. Compras / Entradas
-    compra_stmt = select(
-        func.coalesce(func.sum(EntradaCompraOxigenio.qtd_10m3), 0),
-        func.coalesce(func.sum(EntradaCompraOxigenio.qtd_3m3), 0),
-        func.coalesce(func.sum(EntradaCompraOxigenio.qtd_1m3), 0),
-    )
-    if empresa_id:
-        compra_stmt = compra_stmt.where(EntradaCompraOxigenio.empresa_id == empresa_id)
-    tot_comprado = db.exec(compra_stmt).first()
+    def _somar_compras(data_ini: date | None = None, data_fim: date | None = None):
+        stmt = select(
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_10m3), 0),
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_3m3), 0),
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_1m3), 0),
+        )
+        if empresa_id:
+            stmt = stmt.where(EntradaCompraOxigenio.empresa_id == empresa_id)
+        if data_ini is not None:
+            stmt = stmt.where(EntradaCompraOxigenio.data_compra >= data_ini)
+        if data_fim is not None:
+            stmt = stmt.where(EntradaCompraOxigenio.data_compra <= data_fim)
+        return db.exec(stmt).first()
+
+    # Comprado acumulado até o fim do período consultado (ou total).
+    tot_comprado = _somar_compras(None, ate_mes if competencia else None)
     tot_comp_10 = int(tot_comprado[0]) if tot_comprado else 0
     tot_comp_3 = int(tot_comprado[1]) if tot_comprado else 0
     tot_comp_1 = int(tot_comprado[2]) if tot_comprado else 0
+
+    comp_mes_10 = comp_mes_3 = comp_mes_1 = 0
+    if competencia and de_mes and ate_mes:
+        comp_mes = _somar_compras(de_mes, ate_mes)
+        comp_mes_10 = int(comp_mes[0]) if comp_mes else 0
+        comp_mes_3 = int(comp_mes[1]) if comp_mes else 0
+        comp_mes_1 = int(comp_mes[2]) if comp_mes else 0
 
     # 3. Empréstimos Ativos de Oxigênio (cilindros avulsos com pacientes; exclui cilindros acoplados a concentradores)
     emp_ativos_q = select(EmprestimoOxigenio).where(EmprestimoOxigenio.status == "ATIVO")
@@ -1828,9 +1856,9 @@ def resumo_estoque(
     saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
         db,
         licitacoes,
-        ano_ref=date.today().year,
-        mes_ref=date.today().month,
-        fim_acumulado=date.today(),
+        ano_ref=ref_ano,
+        mes_ref=ref_mes,
+        fim_acumulado=fim_periodo,
         empresa_id=empresa_id,
     )
 
@@ -1891,6 +1919,7 @@ def resumo_estoque(
             tipo="10m3",
             contratado=tot_contratado_10,
             comprado=tot_comp_10,
+            comprado_mes=comp_mes_10,
             em_uso=em_uso_10,
             vazios=vazios_10,
             saldo_licitacao=saldo_lic_10,
@@ -1902,6 +1931,7 @@ def resumo_estoque(
             tipo="3m3",
             contratado=tot_contratado_3,
             comprado=tot_comp_3,
+            comprado_mes=comp_mes_3,
             em_uso=em_uso_3,
             vazios=vazios_3,
             saldo_licitacao=saldo_lic_3,
@@ -1913,6 +1943,7 @@ def resumo_estoque(
             tipo="1m3",
             contratado=tot_contratado_1,
             comprado=tot_comp_1,
+            comprado_mes=comp_mes_1,
             em_uso=em_uso_1,
             vazios=vazios_1,
             saldo_licitacao=saldo_lic_1,
@@ -2067,14 +2098,18 @@ def resumo_estoque(
             tem_oxigenio = True
             tem_equipamentos = True
 
-        c_emp = db.exec(
-            select(
-                func.coalesce(func.sum(EntradaCompraOxigenio.qtd_10m3), 0),
-                func.coalesce(func.sum(EntradaCompraOxigenio.qtd_3m3), 0),
-                func.coalesce(func.sum(EntradaCompraOxigenio.qtd_1m3), 0),
-                func.coalesce(func.sum(EntradaCompraOxigenio.valor_total), 0),
-            ).where(EntradaCompraOxigenio.empresa_id == emp.id)
-        ).first()
+        c_emp_stmt = select(
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_10m3), 0),
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_3m3), 0),
+            func.coalesce(func.sum(EntradaCompraOxigenio.qtd_1m3), 0),
+            func.coalesce(func.sum(EntradaCompraOxigenio.valor_total), 0),
+        ).where(EntradaCompraOxigenio.empresa_id == emp.id)
+        if competencia and de_mes and ate_mes:
+            c_emp_stmt = c_emp_stmt.where(
+                EntradaCompraOxigenio.data_compra >= de_mes,
+                EntradaCompraOxigenio.data_compra <= ate_mes,
+            )
+        c_emp = db.exec(c_emp_stmt).first()
 
         t_10 = int(c_emp[0]) if c_emp and tem_oxigenio else 0
         t_3 = int(c_emp[1]) if c_emp and tem_oxigenio else 0
@@ -2129,6 +2164,7 @@ def resumo_estoque(
     # 11. Cilindros Vazios Pendentes de Recolhimento (já totalizados em tot_vazios como soma de quantidades)
 
     return EstoqueOxigenioResumoOut(
+        competencia=competencia,
         saldos_cilindros=saldos_tipos,
         saldos_equipamentos=saldos_equipamentos,
         total_pacientes_ativos=len(todos_pacs_ativos),

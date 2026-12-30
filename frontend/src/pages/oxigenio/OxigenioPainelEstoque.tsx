@@ -28,6 +28,7 @@ import {
   oxigenioEmpresas,
   oxigenioLicitacoes,
   oxigenioCriarCompra,
+  oxigenioCompras,
   oxigenioCriarLicitacao,
   oxigenioCriarComodato,
   oxigenioEditarComodato,
@@ -38,6 +39,7 @@ import {
   type EmpresaOxigenio,
   type LicitacaoOxigenio,
   type ComodatoMovimentacao,
+  type EntradaCompraOxigenio,
 } from "../../services/api";
 import {
   ResponsiveContainer,
@@ -51,6 +53,7 @@ import {
 } from "recharts";
 import { Button, Card, Input, Label, Badge } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
+import MonthPicker from "../../components/MonthPicker";
 import { useConfirm } from "../../components/ConfirmDialog";
 
 const LABEL_EQUIPAMENTO: Record<string, string> = {
@@ -60,6 +63,26 @@ const LABEL_EQUIPAMENTO: Record<string, string> = {
   CONCENTRADOR_10L: "Concentrador 10L",
 };
 
+const LABEL_CILINDRO: Record<string, string> = {
+  "10m3": "Cilindro 10m³",
+  "3m3": "Cilindro 3m³",
+  "1m3": "Cilindro 1m³",
+};
+
+function quantidadeCilindroCompra(compra: EntradaCompraOxigenio, tipo: string): number {
+  if (tipo === "10m3") return Number(compra.qtd_10m3 || 0);
+  if (tipo === "3m3") return Number(compra.qtd_3m3 || 0);
+  return Number(compra.qtd_1m3 || 0);
+}
+
+function outrasQuantidadesCompra(compra: EntradaCompraOxigenio, tipo: string): string {
+  const partes: string[] = [];
+  if (tipo !== "10m3" && compra.qtd_10m3 > 0) partes.push(`10m³: ${compra.qtd_10m3}`);
+  if (tipo !== "3m3" && compra.qtd_3m3 > 0) partes.push(`3m³: ${compra.qtd_3m3}`);
+  if (tipo !== "1m3" && compra.qtd_1m3 > 0) partes.push(`1m³: ${compra.qtd_1m3}`);
+  return partes.join(" · ");
+}
+
 export default function OxigenioPainelEstoque() {
   const { confirmar } = useConfirm();
   const [resumo, setResumo] = useState<EstoqueOxigenioResumo | null>(null);
@@ -68,6 +91,8 @@ export default function OxigenioPainelEstoque() {
   // Inclui empresas inativas para permitir editar lançamentos históricos.
   const [empresasTodas, setEmpresasTodas] = useState<EmpresaOxigenio[]>([]);
   const [filtroEmpresaId, setFiltroEmpresaId] = useState<number | undefined>(undefined);
+  const [modoPeriodo, setModoPeriodo] = useState<"total" | "mensal">("total");
+  const [competencia, setCompetencia] = useState(() => new Date().toISOString().slice(0, 7));
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
@@ -76,6 +101,10 @@ export default function OxigenioPainelEstoque() {
   const [modalCompraAberto, setModalCompraAberto] = useState(false);
   const [modalLicitacaoAberto, setModalLicitacaoAberto] = useState(false);
   const [modalComodatoAberto, setModalComodatoAberto] = useState(false);
+  const [modalHistoricoCilindroAberto, setModalHistoricoCilindroAberto] = useState(false);
+  const [cilindroHistoricoTipo, setCilindroHistoricoTipo] = useState<string | null>(null);
+  const [historicoComprasCilindro, setHistoricoComprasCilindro] = useState<EntradaCompraOxigenio[]>([]);
+  const [carregandoHistoricoCilindro, setCarregandoHistoricoCilindro] = useState(false);
   const [salvando, setSalvando] = useState(false);
 
   // Form Compra
@@ -187,8 +216,11 @@ export default function OxigenioPainelEstoque() {
     setCarregando(true);
     setErro("");
     try {
+      const paramsResumo: { empresa_id?: number; competencia?: string } = {};
+      if (filtroEmpresaId) paramsResumo.empresa_id = filtroEmpresaId;
+      if (modoPeriodo === "mensal") paramsResumo.competencia = competencia;
       const [resEstoque, resEmp, resLic] = await Promise.all([
-        oxigenioResumoEstoque(filtroEmpresaId ? { empresa_id: filtroEmpresaId } : undefined),
+        oxigenioResumoEstoque(paramsResumo),
         oxigenioEmpresas({ apenas_ativas: true }),
         oxigenioLicitacoes(filtroEmpresaId ? { empresa_id: filtroEmpresaId } : undefined),
       ]);
@@ -204,7 +236,31 @@ export default function OxigenioPainelEstoque() {
 
   useEffect(() => {
     carregarDados();
-  }, [filtroEmpresaId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtroEmpresaId, modoPeriodo, competencia]);
+
+  const abrirHistoricoCilindro = async (tipo: string) => {
+    setCilindroHistoricoTipo(tipo);
+    setModalHistoricoCilindroAberto(true);
+    setCarregandoHistoricoCilindro(true);
+    setHistoricoComprasCilindro([]);
+    try {
+      const params: { empresa_id?: number; de?: string; ate?: string } = {};
+      if (filtroEmpresaId) params.empresa_id = filtroEmpresaId;
+      if (modoPeriodo === "mensal") {
+        const [anoC, mesC] = competencia.split("-").map(Number);
+        const ultimoDia = new Date(anoC, mesC, 0).getDate();
+        params.de = `${competencia}-01`;
+        params.ate = `${competencia}-${String(ultimoDia).padStart(2, "0")}`;
+      }
+      const compras = await oxigenioCompras(params);
+      setHistoricoComprasCilindro(compras);
+    } catch (e: any) {
+      setErro(e?.response?.data?.detail || "Erro ao carregar histórico de compras do cilindro");
+    } finally {
+      setCarregandoHistoricoCilindro(false);
+    }
+  };
 
   useEffect(() => {
     // Lista completa (inclusive inativas) para editar lançamentos históricos.
@@ -602,6 +658,15 @@ export default function OxigenioPainelEstoque() {
 
   const empresaFiltro = empresas.find((e) => e.id === filtroEmpresaId);
   const escopoFiltro = empresaFiltro ? obterEscopoItem({ empresa_id: empresaFiltro.id, servicos: empresaFiltro.servicos }) : null;
+  const comprasCilindroFiltradas = cilindroHistoricoTipo
+    ? historicoComprasCilindro.filter(
+        (c) => quantidadeCilindroCompra(c, cilindroHistoricoTipo) > 0,
+      )
+    : [];
+  const rotuloPeriodoHistorico =
+    modoPeriodo === "mensal" && competencia
+      ? competencia.split("-").reverse().join("/")
+      : "Total (todos os lançamentos)";
 
   return (
     <div className="p-4 md:p-6 space-y-6">
@@ -668,6 +733,27 @@ export default function OxigenioPainelEstoque() {
               </option>
             ))}
           </select>
+          <div className="flex items-center gap-2 text-sm text-slate-700 font-medium sm:ml-2">
+            <Calendar className="w-4 h-4 text-sky-600" />
+            <span>Período:</span>
+          </div>
+          <select
+            value={modoPeriodo}
+            onChange={(e) => setModoPeriodo(e.target.value as "total" | "mensal")}
+            className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:ring-2 focus:ring-sky-500"
+          >
+            <option value="total">Total</option>
+            <option value="mensal">Mensal</option>
+          </select>
+          {modoPeriodo === "mensal" && (
+            <MonthPicker
+              value={competencia}
+              onChange={(ym) => {
+                if (/^\d{4}-\d{2}$/.test(ym)) setCompetencia(ym);
+              }}
+              size="sm"
+            />
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -748,7 +834,17 @@ export default function OxigenioPainelEstoque() {
           return (
             <div
               key={cil.tipo}
-              className={`rounded-2xl p-5 border transition-shadow shadow-sm ${
+              role="button"
+              tabIndex={0}
+              onClick={() => abrirHistoricoCilindro(cil.tipo)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  abrirHistoricoCilindro(cil.tipo);
+                }
+              }}
+              title="Clique para ver o histórico de compras deste cilindro"
+              className={`rounded-2xl p-5 border transition-shadow shadow-sm cursor-pointer ${
                 cil.alerta_baixo
                   ? "bg-rose-50/50 border-rose-300 ring-1 ring-rose-200"
                   : "bg-white border-slate-200 hover:shadow-md"
@@ -810,8 +906,12 @@ export default function OxigenioPainelEstoque() {
                   <strong className="text-sm text-slate-800 font-semibold">{cil.contratado} unids</strong>
                 </div>
                 <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                  <span className="text-slate-500 block">Total Comprado:</span>
-                  <strong className="text-sm text-slate-800 font-semibold">{cil.comprado} unids</strong>
+                  <span className="text-slate-500 block">
+                    {modoPeriodo === "mensal" ? "Comprado no Mês:" : "Total Comprado:"}
+                  </span>
+                  <strong className="text-sm text-slate-800 font-semibold">
+                    {modoPeriodo === "mensal" ? (cil.comprado_mes ?? 0) : cil.comprado} unids
+                  </strong>
                 </div>
                 <div className="bg-sky-50 p-2.5 rounded-lg border border-sky-100">
                   <span className="text-sky-700 block">Em Uso (Pacientes):</span>
@@ -828,6 +928,10 @@ export default function OxigenioPainelEstoque() {
                   </div>
                   <strong className="text-base text-emerald-900 font-black">{cil.saldo_estoque_disponivel} unids</strong>
                 </div>
+              </div>
+              <div className="mt-3 flex items-center justify-end gap-1 text-[11px] font-semibold text-sky-700">
+                <History className="w-3.5 h-3.5" />
+                <span>Ver histórico de compras{modoPeriodo === "mensal" ? " do mês" : ""}</span>
               </div>
             </div>
           );
@@ -2375,6 +2479,129 @@ export default function OxigenioPainelEstoque() {
         </div>,
         document.body
       )}
+
+      {/* MODAL: HISTÓRICO DE COMPRAS DO CILINDRO (MENSAL OU TOTAL) */}
+      {modalHistoricoCilindroAberto && cilindroHistoricoTipo &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto print:hidden">
+            <div
+              className="fixed -inset-10 bg-slate-900/65 backdrop-blur-md animate-in fade-in duration-150"
+              onClick={() => setModalHistoricoCilindroAberto(false)}
+              aria-hidden="true"
+            />
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-5xl w-full flex flex-col max-h-[92vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+              <div className="px-6 py-4 bg-sky-900 text-white flex justify-between items-center shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <History className="w-5 h-5 text-sky-200" />
+                  <div>
+                    <h3 className="font-bold text-base md:text-lg">
+                      Histórico de Compras — {LABEL_CILINDRO[cilindroHistoricoTipo] || cilindroHistoricoTipo}
+                    </h3>
+                    <p className="text-xs text-sky-200">
+                      Lançamentos de entrada de compras · Período: {rotuloPeriodoHistorico}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalHistoricoCilindroAberto(false)}
+                  className="rounded-xl p-1.5 text-white/80 hover:bg-white/10 hover:text-white transition"
+                  title="Fechar"
+                >
+                  <span className="text-xl font-bold leading-none">×</span>
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto flex-1 min-h-0 space-y-4">
+                {carregandoHistoricoCilindro ? (
+                  <div className="py-12 text-center text-slate-400 text-xs">
+                    Carregando histórico de compras...
+                  </div>
+                ) : comprasCilindroFiltradas.length === 0 ? (
+                  <div className="py-12 text-center text-slate-400 text-xs">
+                    Nenhuma compra de {LABEL_CILINDRO[cilindroHistoricoTipo] || cilindroHistoricoTipo} registrada
+                    {modoPeriodo === "mensal" ? ` em ${rotuloPeriodoHistorico}` : " até o momento"}.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left text-xs text-slate-700">
+                      <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                        <tr>
+                          <th className="p-3">Data da Compra</th>
+                          <th className="p-3">Nº Nota Fiscal</th>
+                          <th className="p-3">Empresa</th>
+                          <th className="p-3 text-center">Quantidade</th>
+                          <th className="p-3 text-right">Valor Total</th>
+                          <th className="p-3">Responsável Recebimento</th>
+                          <th className="p-3">Observações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {comprasCilindroFiltradas.map((compra) => {
+                          const qtd = quantidadeCilindroCompra(compra, cilindroHistoricoTipo);
+                          const outras = outrasQuantidadesCompra(compra, cilindroHistoricoTipo);
+                          return (
+                            <tr key={compra.id} className="hover:bg-slate-50">
+                              <td className="p-3 font-mono whitespace-nowrap">
+                                {compra.data_compra
+                                  ? compra.data_compra.split("-").reverse().join("/")
+                                  : "—"}
+                              </td>
+                              <td className="p-3 font-semibold text-slate-900">
+                                {compra.numero_nf || "—"}
+                              </td>
+                              <td className="p-3 text-slate-600">{compra.empresa_nome || "—"}</td>
+                              <td className="p-3 text-center">
+                                <strong className="font-mono text-slate-900">{qtd}</strong>{" "}
+                                <span className="text-[10px] text-slate-500">
+                                  {cilindroHistoricoTipo.replace("m3", "m³")}
+                                </span>
+                                {outras && (
+                                  <span className="block text-[10px] text-slate-400">{outras}</span>
+                                )}
+                              </td>
+                              <td className="p-3 text-right font-mono whitespace-nowrap">
+                                R$ {Number(compra.valor_total || 0).toLocaleString("pt-BR", {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}
+                              </td>
+                              <td className="p-3 text-slate-600">{compra.responsavel_recebimento || "—"}</td>
+                              <td className="p-3 text-slate-500 max-w-[220px]">
+                                {compra.observacoes || "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center text-xs gap-3">
+                <span className="text-slate-500">
+                  {comprasCilindroFiltradas.length} lançamento(s) · Total de{" "}
+                  <strong className="text-slate-800">
+                    {comprasCilindroFiltradas.reduce(
+                      (acc, c) => acc + quantidadeCilindroCompra(c, cilindroHistoricoTipo),
+                      0,
+                    )}{" "}
+                    unids
+                  </strong>
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setModalHistoricoCilindroAberto(false)}
+                >
+                  Fechar
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
