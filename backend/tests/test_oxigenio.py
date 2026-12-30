@@ -1709,3 +1709,52 @@ def test_resumo_estoque_mensal_e_historico_compras_por_periodo(client: TestClien
     assert len(hist) == 1
     assert hist[0]["numero_nf"] == "NF-MAR-002"
     assert hist[0]["data_compra"] == "2025-03-10"
+
+
+def test_comodato_normaliza_cilindro_1m3_e_atualizacao(client: TestClient, session: Session):
+    emp = EmpresaOxigenio(
+        razao_social="Empresa Comodato 1m3",
+        nome_fantasia="Comodato 1m3",
+        cnpj="77.888.999/0001-00",
+        ativo=True,
+    )
+    session.add(emp)
+    session.commit()
+    session.refresh(emp)
+
+    res_1 = client.post(
+        "/api/oxigenio/comodato",
+        json={
+            "empresa_id": emp.id,
+            "tipo_movimentacao": "ENTRADA_COMODATO",
+            "tipo_cilindro": "1m3",
+            "quantidade": 2,
+            "data_movimento": str(date.today()),
+        },
+    )
+    assert res_1.status_code == 201, res_1.text
+    mov_1 = res_1.json()
+    assert mov_1["tipo_cilindro"] == "1m3"
+
+    res_3 = client.post(
+        "/api/oxigenio/comodato",
+        json={
+            "empresa_id": emp.id,
+            "tipo_movimentacao": "ENTRADA_COMODATO",
+            "tipo_cilindro": "3m3",
+            "quantidade": 1,
+            "data_movimento": str(date.today()),
+        },
+    )
+    assert res_3.status_code == 201, res_3.text
+    mov_3 = res_3.json()
+    assert mov_3["tipo_cilindro"] == "3m3"
+
+    res_edit = client.put(f"/api/oxigenio/comodato/{mov_3['id']}", json={"tipo_cilindro": "1m3"})
+    assert res_edit.status_code == 200, res_edit.text
+    assert res_edit.json()["tipo_cilindro"] == "1m3"
+
+    saldos = client.get(f"/api/oxigenio/comodato/saldos?empresa_id={emp.id}").json()
+    por_tipo = {s["tipo_cilindro"]: s["saldo_em_comodato"] for s in saldos}
+    assert por_tipo["1m3"] == 3
+    assert por_tipo["3m3"] == 0

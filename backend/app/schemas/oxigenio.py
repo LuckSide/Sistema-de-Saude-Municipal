@@ -607,6 +607,16 @@ class CilindroVazioOut(BaseModel):
 # ==========================================
 # COMODATO DE CILINDROS
 # ==========================================
+def _normalizar_tipo_cilindro_comodato(v: Any) -> str | None:
+    if v is None:
+        return None
+    s = str(v).strip().lower().replace(" ", "").replace("³", "3")
+    for tamanho in ("10", "3", "1"):
+        if f"{tamanho}m" in s or s == tamanho:
+            return f"{tamanho}m3"
+    return s or "10m3"
+
+
 class ComodatoMovimentacaoIn(BaseModel):
     empresa_id: int
     tipo_movimentacao: str = Field(default="ENTRADA_COMODATO")
@@ -630,14 +640,7 @@ class ComodatoMovimentacaoIn(BaseModel):
     @field_validator("tipo_cilindro", mode="before")
     @classmethod
     def normalizar_tipo_cilindro(cls, v: Any) -> str:
-        s = str(v or "").strip().lower().replace(" ", "").replace("³", "3")
-        if "10" in s:
-            return "10m3"
-        if "3" in s:
-            return "3m3"
-        if "1" in s:
-            return "1m3"
-        return s or "10m3"
+        return _normalizar_tipo_cilindro_comodato(v) or "10m3"
 
     @model_validator(mode="after")
     def ajustar_aliases(self) -> "ComodatoMovimentacaoIn":
@@ -673,16 +676,7 @@ class ComodatoMovimentacaoUpdate(BaseModel):
     @field_validator("tipo_cilindro", mode="before")
     @classmethod
     def normalizar_tipo_cilindro(cls, v: Any) -> str | None:
-        if v is None:
-            return None
-        s = str(v).strip().lower().replace(" ", "").replace("³", "3")
-        if "10" in s:
-            return "10m3"
-        if "3" in s:
-            return "3m3"
-        if "1" in s:
-            return "1m3"
-        return s or "10m3"
+        return _normalizar_tipo_cilindro_comodato(v)
 
     @model_validator(mode="after")
     def ajustar_aliases(self) -> "ComodatoMovimentacaoUpdate":
