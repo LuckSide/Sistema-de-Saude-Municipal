@@ -51,7 +51,7 @@ import {
   Legend,
   CartesianGrid,
 } from "recharts";
-import { Button, Card, Input, Label, Badge } from "../../components/ui/primitives";
+import { Button, Card, Input, Label, Select, Badge } from "../../components/ui/primitives";
 import ExportarExcel from "../../components/ExportarExcel";
 import MonthPicker from "../../components/MonthPicker";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -676,19 +676,45 @@ export default function OxigenioPainelEstoque() {
           <div className="p-2.5 rounded-xl bg-teal/10 text-teal">
             <Wind className="w-6 h-6" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-display text-xl md:text-2xl font-bold text-sus-950">
-                Estoque de Oxigênio & Licitações
-              </h1>
-              {totalAlertas > 0 && (
-                <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-500 text-slate-900 animate-pulse">
-                  {totalAlertas} {totalAlertas === 1 ? "alerta pendente" : "alertas pendentes"}
-                </span>
-              )}
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-display text-xl md:text-2xl font-bold text-sus-950">
+              Estoque de Oxigênio & Licitações
+            </h1>
+            {totalAlertas > 0 && (
+              <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-500 text-slate-900 animate-pulse">
+                {totalAlertas} {totalAlertas === 1 ? "alerta pendente" : "alertas pendentes"}
+              </span>
+            )}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            onClick={abrirModalNovaLicitacao}
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-sus-900/15 text-xs text-slate-700 hover:bg-sand"
+          >
+            <Plus className="h-4 w-4 text-sky-600" />
+            <span>Nova Licitação</span>
+          </Button>
+          <Button
+            onClick={() => setModalComodatoAberto(true)}
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 border-sus-900/15 text-xs text-slate-700 hover:bg-sand"
+          >
+            <ArrowRightLeft className="h-4 w-4 text-amber-600" />
+            <span>Movimentar Comodato</span>
+          </Button>
+          <Button
+            onClick={() => setModalCompraAberto(true)}
+            size="sm"
+            className="h-9 gap-1.5 bg-sky-600 text-xs text-white shadow-sm hover:bg-sky-700"
+          >
+            <ShoppingCart className="h-4 w-4" />
+            <span>Entrada de Compras</span>
+          </Button>
         </div>
       </div>
 
@@ -712,102 +738,90 @@ export default function OxigenioPainelEstoque() {
         </div>
       )}
 
-      {/* Barra de Filtro e Ações Globais */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 text-sm text-slate-700 font-medium">
-            <Building2 className="w-4 h-4 text-sky-600" />
-            <span>Filtrar por Empresa:</span>
-          </div>
-          <select
-            value={filtroEmpresaId || ""}
-            onChange={(e) => setFiltroEmpresaId(e.target.value ? Number(e.target.value) : undefined)}
-            className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:ring-2 focus:ring-sky-500"
-          >
-            <option value="">Todas as Empresas Credenciadas</option>
-            {empresas.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.nome_fantasia || emp.razao_social || emp.nome} ({emp.cnpj})
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center gap-2 text-sm text-slate-700 font-medium sm:ml-2">
-            <Calendar className="w-4 h-4 text-sky-600" />
-            <span>Período:</span>
-          </div>
-          <select
-            value={modoPeriodo}
-            onChange={(e) => setModoPeriodo(e.target.value as "total" | "mensal")}
-            className="px-3 py-1.5 text-sm rounded-lg border border-slate-300 bg-white text-slate-800 focus:ring-2 focus:ring-sky-500"
-          >
-            <option value="total">Total</option>
-            <option value="mensal">Mensal</option>
-          </select>
-          {modoPeriodo === "mensal" && (
-            <MonthPicker
-              value={competencia}
-              onChange={(ym) => {
-                if (/^\d{4}-\d{2}$/.test(ym)) setCompetencia(ym);
-              }}
-              size="sm"
-            />
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              carregarDados();
-              if (modalHistoricoComodato) abrirHistoricoComodato();
-            }}
-            className="flex items-center gap-1.5 text-xs text-slate-600"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${carregando ? "animate-spin" : ""}`} />
-            <span>Atualizar</span>
-          </Button>
-        </div>
+      {/* Filtros e ferramentas de dados */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+          <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 sm:max-w-sm">
+              <Label htmlFor="filtro-empresa-oxigenio" className="!mb-1.5 flex items-center gap-1.5 text-[11px]">
+                <Building2 className="h-3.5 w-3.5 text-sky-600" /> Empresa
+              </Label>
+              <Select
+                id="filtro-empresa-oxigenio"
+                value={filtroEmpresaId || ""}
+                onChange={(e) => setFiltroEmpresaId(e.target.value ? Number(e.target.value) : undefined)}
+                className="h-9 text-xs"
+              >
+                <option value="">Todas as empresas credenciadas</option>
+                {empresas.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.nome_fantasia || emp.razao_social || emp.nome} ({emp.cnpj})
+                  </option>
+                ))}
+              </Select>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            onClick={() => setModalComodatoAberto(true)}
-            variant="outline"
-            className="border-amber-500 text-amber-800 hover:bg-amber-50 flex items-center gap-2 text-sm"
-          >
-            <ArrowRightLeft className="w-4 h-4 text-amber-600" />
-            <span>Movimentar Comodato</span>
-          </Button>
-          <Button
-            onClick={() => setModalCompraAberto(true)}
-            className="bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-2 text-sm shadow-sm"
-          >
-            <ShoppingCart className="w-4 h-4" />
-            <span>Entrada de Compras</span>
-          </Button>
-          <Button
-            onClick={abrirModalNovaLicitacao}
-            variant="outline"
-            className="border-sky-600 text-sky-700 hover:bg-sky-50 flex items-center gap-2 text-sm"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Nova Licitação</span>
-          </Button>
-          {resumo?.seed_habilitado && (
+            <div>
+              <Label htmlFor="filtro-periodo-oxigenio" className="!mb-1.5 flex items-center gap-1.5 text-[11px]">
+                <Calendar className="h-3.5 w-3.5 text-sky-600" /> Período
+              </Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  id="filtro-periodo-oxigenio"
+                  value={modoPeriodo}
+                  onChange={(e) => setModoPeriodo(e.target.value as "total" | "mensal")}
+                  className="h-9 w-36 text-xs"
+                >
+                  <option value="total">Total</option>
+                  <option value="mensal">Mensal</option>
+                </Select>
+                {modoPeriodo === "mensal" && (
+                  <MonthPicker
+                    value={competencia}
+                    onChange={(ym) => {
+                      if (/^\d{4}-\d{2}$/.test(ym)) setCompetencia(ym);
+                    }}
+                    size="sm"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
             <Button
-              onClick={handleSincronizarPlanilhaOficial}
-              disabled={sincronizando}
               variant="outline"
-              className="border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center gap-2 text-sm"
-              title="Importa dados da planilha oficial (Concentradores, CPAP, BiPAP e Abastecimentos)"
+              size="sm"
+              onClick={() => {
+                carregarDados();
+                if (modalHistoricoComodato) abrirHistoricoComodato();
+              }}
+              className="h-9 gap-1.5 border-sus-900/15 text-xs text-slate-700 hover:bg-sand"
             >
-              <Database className={`w-4 h-4 text-emerald-600 ${sincronizando ? "animate-spin" : ""}`} />
-              <span>{sincronizando ? "Importando..." : "Importar Planilha Oficial"}</span>
+              <RefreshCw className={`h-4 w-4 ${carregando ? "animate-spin" : ""}`} />
+              <span>Atualizar</span>
             </Button>
-          )}
-          <ExportarExcel
-            url="/api/oxigenio/exportar"
-            params={{ tipo: "estoque", empresa_id: filtroEmpresaId }}
-            arquivo="oxigenio_estoque_licitacoes"
-            rotulo="Exportar Excel"
-          />
+            {resumo?.seed_habilitado && (
+              <Button
+                onClick={handleSincronizarPlanilhaOficial}
+                disabled={sincronizando}
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 border-sus-900/15 text-xs text-slate-700 hover:bg-sand"
+                title="Importa dados da planilha oficial (Concentradores, CPAP, BiPAP e Abastecimentos)"
+              >
+                <Database className={`h-4 w-4 text-emerald-600 ${sincronizando ? "animate-spin" : ""}`} />
+                <span>{sincronizando ? "Importando..." : "Importar Planilha Oficial"}</span>
+              </Button>
+            )}
+            <ExportarExcel
+              url="/api/oxigenio/exportar"
+              params={{ tipo: "estoque", empresa_id: filtroEmpresaId }}
+              arquivo="oxigenio_estoque_licitacoes"
+              rotulo="Exportar Excel"
+              className="inline-flex h-9 min-h-[36px] items-center gap-1.5 rounded-xl border border-sus-900/15 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-sand disabled:cursor-not-allowed disabled:opacity-50"
+            />
+          </div>
         </div>
       </div>
 
