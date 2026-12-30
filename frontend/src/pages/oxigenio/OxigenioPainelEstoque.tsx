@@ -844,7 +844,7 @@ export default function OxigenioPainelEstoque() {
             <div>
               <h3 className="font-bold text-slate-900 text-base">Saldos de Equipamentos Disponibilizados nas Licitações</h3>
               <p className="text-xs text-slate-500">
-                Contratado x equipamentos em uso com pacientes (CPAP, BiPAP e Concentradores 5L/10L)
+                Contratado x consumo mensal dos equipamentos (1 unidade do contrato por mês em que o equipamento estiver emprestado)
               </p>
             </div>
           </div>
@@ -889,12 +889,18 @@ export default function OxigenioPainelEstoque() {
                       style={{ width: `${pct}%` }}
                     />
                   </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
+                  <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-slate-600">
                     <span>
                       Contratado: <strong className="text-slate-900">{eq.contratado}</strong>
                     </span>
                     <span>
                       Em uso: <strong className="text-slate-900">{eq.em_uso}</strong>
+                    </span>
+                    <span>
+                      Gasto no mês: <strong className="text-slate-900">{eq.consumo_mes ?? 0}</strong>
+                    </span>
+                    <span>
+                      Gasto acumulado: <strong className="text-slate-900">{eq.consumo_acumulado ?? 0}</strong>
                     </span>
                   </div>
                 </div>
@@ -1668,7 +1674,7 @@ export default function OxigenioPainelEstoque() {
                   Estoque de Equipamentos Disponibilizados pela Empresa:
                 </span>
                 <span className="text-[10px] text-indigo-800 block">
-                  Quantidades que a fornecedora disponibiliza na licitação. O saldo exibido no estoque e nos relatórios desconta os equipamentos em uso com pacientes.
+                  Quantidades que a fornecedora disponibiliza na licitação. Cada equipamento emprestado consome 1 unidade do contrato por mês em uso; o saldo exibido no estoque e nos relatórios desconta o consumo acumulado.
                 </span>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
                   <div>

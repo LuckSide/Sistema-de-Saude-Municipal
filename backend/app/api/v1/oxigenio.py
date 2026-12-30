@@ -94,9 +94,104 @@ def _contagem_equipamentos_em_uso(emprestimos: list[EmprestimoOxigenio]) -> dict
     return contagem
 
 
+def _ultimo_dia_mes(ano: int, mes: int) -> date:
+    if mes == 12:
+        return date(ano + 1, 1, 1) - timedelta(days=1)
+    return date(ano, mes + 1, 1) - timedelta(days=1)
+
+
+def _meses_intervalo(inicio: date, fim: date) -> list[tuple[int, int]]:
+    if inicio > fim:
+        return []
+    cur = date(inicio.year, inicio.month, 1)
+    ultimo = date(fim.year, fim.month, 1)
+    meses: list[tuple[int, int]] = []
+    while cur <= ultimo:
+        meses.append((cur.year, cur.month))
+        if cur.month == 12:
+            cur = date(cur.year + 1, 1, 1)
+        else:
+            cur = date(cur.year, cur.month + 1, 1)
+    return meses
+
+
+def _equipamentos_consumo_no_mes(
+    emprestimos: list[EmprestimoOxigenio], ano: int, mes: int
+) -> dict[str, int]:
+    """Um equipamento emprestado consome 1 unidade do contrato por mês em uso.
+
+    Conta o empréstimo em todo mês em que ele esteve ativo (instalado até o fim
+    do mês e ainda não devolvido até o início do mês), inclusive se já foi
+    devolvido depois. Empréstimos cancelados não consomem verba.
+    """
+    prim = date(ano, mes, 1)
+    ult = _ultimo_dia_mes(ano, mes)
+    contagem = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    for emp in emprestimos:
+        if (emp.status or "").upper() == "CANCELADO":
+            continue
+        tipo = _normalizar_tipo_equipamento(emp.tipo_equipamento)
+        if tipo not in contagem:
+            continue
+        if emp.data_instalacao and emp.data_instalacao > ult:
+            continue
+        data_fim = emp.data_devolucao
+        if data_fim is None and (emp.status or "").upper() in ("INATIVO", "DEVOLVIDO"):
+            if getattr(emp, "updated_at", None):
+                data_fim = emp.updated_at.date()
+        if data_fim is not None and data_fim < prim:
+            continue
+        contagem[tipo] += 1
+    return contagem
+
+
+def _somar_meses_consumo(
+    emprestimos: list[EmprestimoOxigenio], inicio: date, fim: date
+) -> dict[str, int]:
+    total = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    for ano_m, mes_m in _meses_intervalo(inicio, fim):
+        parcial = _equipamentos_consumo_no_mes(emprestimos, ano_m, mes_m)
+        for tipo in EQUIPAMENTOS_RESPIRATORIOS:
+            total[tipo] += parcial[tipo]
+    return total
+
+
+def _emprestimos_por_licitacao(
+    db: Session,
+    licitacoes: list[LicitacaoContratoOxigenio],
+    *,
+    empresa_id: int | None = None,
+) -> dict[int, list[EmprestimoOxigenio]]:
+    ids = {int(lic.id) for lic in licitacoes if lic.id is not None}
+    if not ids:
+        return {}
+    stmt = select(EmprestimoOxigenio)
+    if empresa_id:
+        stmt = stmt.where(EmprestimoOxigenio.empresa_id == empresa_id)
+    emprestimos = db.exec(stmt).all()
+    lic_por_empresa: dict[int, int] = {}
+    for lic in licitacoes:
+        if lic.empresa_id and int(lic.empresa_id) not in lic_por_empresa:
+            lic_por_empresa[int(lic.empresa_id)] = int(lic.id)
+    por_lic: dict[int, list[EmprestimoOxigenio]] = {}
+    for emp in emprestimos:
+        if (emp.status or "").upper() == "CANCELADO":
+            continue
+        lid = int(emp.licitacao_id) if emp.licitacao_id else None
+        if lid is None and emp.empresa_id:
+            lid = lic_por_empresa.get(int(emp.empresa_id))
+        if lid in ids:
+            por_lic.setdefault(lid, []).append(emp)
+    return por_lic
+
+
 def _montar_saldos_equipamentos(
     licitacoes: list[LicitacaoContratoOxigenio],
     em_uso: dict[str, int],
+    *,
+    consumo_mes: dict[str, int] | None = None,
+    consumo_periodo: dict[str, int] | None = None,
+    consumo_acumulado: dict[str, int] | None = None,
     alerta_pct: int = 20,
 ) -> list[SaldoEquipamentoTipo]:
     contratado = {
@@ -105,23 +200,71 @@ def _montar_saldos_equipamentos(
         "CONCENTRADOR_5L": sum(int(l.qtd_contratada_concentrador_5l or 0) for l in licitacoes),
         "CONCENTRADOR_10L": sum(int(l.qtd_contratada_concentrador_10l or 0) for l in licitacoes),
     }
+    c_mes = consumo_mes if consumo_mes is not None else em_uso
+    c_per = consumo_periodo if consumo_periodo is not None else c_mes
+    c_acum = consumo_acumulado if consumo_acumulado is not None else c_per
     saldos: list[SaldoEquipamentoTipo] = []
     for tipo in EQUIPAMENTOS_RESPIRATORIOS:
         total = int(contratado[tipo])
         uso = int(em_uso.get(tipo, 0))
-        saldo = max(0, total - uso)
+        gasto_mes = int(c_mes.get(tipo, 0))
+        gasto_periodo = int(c_per.get(tipo, 0))
+        gasto_acumulado = int(c_acum.get(tipo, 0))
+        saldo = max(0, total - gasto_acumulado)
         pct = (saldo / total * 100.0) if total > 0 else 100.0
         saldos.append(
             SaldoEquipamentoTipo(
                 tipo=tipo,
                 contratado=total,
                 em_uso=uso,
+                consumo_mes=gasto_mes,
+                consumo_periodo=gasto_periodo,
+                consumo_acumulado=gasto_acumulado,
                 saldo_disponivel=saldo,
                 alerta_baixo=bool(total > 0 and pct <= alerta_pct),
                 pct_saldo_licitacao=round(pct, 1),
             )
         )
     return saldos
+
+
+def _calcular_saldos_equipamentos_periodo(
+    db: Session,
+    licitacoes: list[LicitacaoContratoOxigenio],
+    *,
+    ano_ref: int,
+    mes_ref: int,
+    fim_acumulado: date,
+    alerta_pct: int = 20,
+    empresa_id: int | None = None,
+    emprestimos_por_lic: dict[int, list[EmprestimoOxigenio]] | None = None,
+) -> list[SaldoEquipamentoTipo]:
+    emps_map = (
+        emprestimos_por_lic
+        if emprestimos_por_lic is not None
+        else _emprestimos_por_licitacao(db, licitacoes, empresa_id=empresa_id)
+    )
+    em_uso = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    c_mes = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    c_acum = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    for lic in licitacoes:
+        emps = emps_map.get(int(lic.id), []) if lic.id is not None else []
+        uso_lic = _contagem_equipamentos_em_uso(emps)
+        mes_lic = _equipamentos_consumo_no_mes(emps, ano_ref, mes_ref)
+        inicio = lic.data_inicio or date(ano_ref, 1, 1)
+        acum_lic = _somar_meses_consumo(emps, inicio, fim_acumulado)
+        for tipo in EQUIPAMENTOS_RESPIRATORIOS:
+            em_uso[tipo] += uso_lic[tipo]
+            c_mes[tipo] += mes_lic[tipo]
+            c_acum[tipo] += acum_lic[tipo]
+    return _montar_saldos_equipamentos(
+        licitacoes,
+        em_uso,
+        consumo_mes=c_mes,
+        consumo_periodo=c_mes,
+        consumo_acumulado=c_acum,
+        alerta_pct=alerta_pct,
+    )
 
 
 # ==============================================================================
@@ -471,20 +614,8 @@ def listar_licitacoes(
     resultado: list[LicitacaoOxigenioOut] = []
 
     em_uso_por_lic: dict[int, dict[str, int]] = {}
-    if lics:
-        ativos_vinculados = db.exec(
-            select(EmprestimoOxigenio).where(
-                EmprestimoOxigenio.status == "ATIVO",
-                EmprestimoOxigenio.licitacao_id.is_not(None),
-            )
-        ).all()
-        por_lic: dict[int, list[EmprestimoOxigenio]] = {}
-        for emp in ativos_vinculados:
-            por_lic.setdefault(int(emp.licitacao_id), []).append(emp)
-        em_uso_por_lic = {
-            lic_id: _contagem_equipamentos_em_uso(lista)
-            for lic_id, lista in por_lic.items()
-        }
+    emprestimos_por_lic = _emprestimos_por_licitacao(db, lics)
+    hoje_ref = date.today()
 
     for lic in lics:
         # Soma entradas/compras já realizadas vinculadas a esta licitação
@@ -517,10 +648,14 @@ def listar_licitacoes(
         item.saldo_disponivel_10m3 = saldo_10
         item.saldo_disponivel_3m3 = saldo_3
         item.saldo_disponivel_1m3 = saldo_1
-        item.saldos_equipamentos = _montar_saldos_equipamentos(
+        item.saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+            db,
             [lic],
-            em_uso_por_lic.get(int(lic.id), {}),
+            ano_ref=hoje_ref.year,
+            mes_ref=hoje_ref.month,
+            fim_acumulado=hoje_ref,
             alerta_pct=int(lic.saldo_alerta_minimo_pct or 20),
+            emprestimos_por_lic=emprestimos_por_lic,
         )
         item.alerta_esgotando = alerta
 
@@ -595,8 +730,13 @@ def criar_licitacao(
     item.saldo_disponivel_10m3 = lic.qtd_contratada_10m3
     item.saldo_disponivel_3m3 = lic.qtd_contratada_3m3
     item.saldo_disponivel_1m3 = lic.qtd_contratada_1m3
-    item.saldos_equipamentos = _montar_saldos_equipamentos(
-        [lic], {}, alerta_pct=int(lic.saldo_alerta_minimo_pct or 20)
+    item.saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+        db,
+        [lic],
+        ano_ref=date.today().year,
+        mes_ref=date.today().month,
+        fim_acumulado=date.today(),
+        alerta_pct=int(lic.saldo_alerta_minimo_pct or 20),
     )
     return item
 
@@ -668,15 +808,12 @@ def atualizar_licitacao(
     db.refresh(lic)
 
     item = LicitacaoOxigenioOut.model_validate(lic)
-    ativos_lic = db.exec(
-        select(EmprestimoOxigenio).where(
-            EmprestimoOxigenio.status == "ATIVO",
-            EmprestimoOxigenio.licitacao_id == licitacao_id,
-        )
-    ).all()
-    item.saldos_equipamentos = _montar_saldos_equipamentos(
+    item.saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+        db,
         [lic],
-        _contagem_equipamentos_em_uso(ativos_lic),
+        ano_ref=date.today().year,
+        mes_ref=date.today().month,
+        fim_acumulado=date.today(),
         alerta_pct=int(lic.saldo_alerta_minimo_pct or 20),
     )
     return item
@@ -1688,8 +1825,13 @@ def resumo_estoque(
         ).all():
             itens_ativos_por_emp.setdefault(si.emprestimo_id, []).append(si)
 
-    saldos_equipamentos = _montar_saldos_equipamentos(
-        licitacoes, _contagem_equipamentos_em_uso(emp_ativos_filtrados)
+    saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+        db,
+        licitacoes,
+        ano_ref=date.today().year,
+        mes_ref=date.today().month,
+        fim_acumulado=date.today(),
+        empresa_id=empresa_id,
     )
 
     em_uso_10 = 0
@@ -2054,8 +2196,12 @@ def gerar_requisicao_af(
     pacs_dependentes = len({e.paciente_id for e in ativos})
     pacs_conc = len({e.paciente_id for e in ativos if e.tipo_equipamento in ["CONCENTRADOR", "CONCENTRADOR_5L", "CONCENTRADOR_10L"]})
     pacs_semanal_10m3 = len([e for e in ativos if e.finalidade_cilindro == "SEMANAL_CONCENTRADOR"])
-    saldos_equipamentos = _montar_saldos_equipamentos(
-        licitacoes, _contagem_equipamentos_em_uso(ativos)
+    saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+        db,
+        licitacoes,
+        ano_ref=hoje.year,
+        mes_ref=hoje.month,
+        fim_acumulado=hoje,
     )
 
     # Estimativa de consumo médio mensal
@@ -2659,6 +2805,38 @@ def _relatorio_faturamento_anual(
     subtotal_locacoes = _soma("subtotal_locacoes")
     total_geral = round(subtotal_recargas + subtotal_locacoes, 2)
 
+    saldos_equipamentos_anuais: list[SaldoEquipamentoTipo] = []
+    for tipo_eq in EQUIPAMENTOS_RESPIRATORIOS:
+        por_mes = []
+        for m in meses:
+            achado = next(
+                (e for e in (m.saldos_equipamentos or []) if e.tipo == tipo_eq),
+                None,
+            )
+            if achado is not None:
+                por_mes.append(achado)
+        if not por_mes:
+            continue
+        base = por_mes[-1]
+        contratado_eq = int(base.contratado or 0)
+        consumo_periodo = sum(int(e.consumo_periodo or 0) for e in por_mes)
+        consumo_acumulado = int(base.consumo_acumulado or 0)
+        saldo_eq = max(0, contratado_eq - consumo_acumulado)
+        pct_eq = (saldo_eq / contratado_eq * 100.0) if contratado_eq > 0 else 100.0
+        saldos_equipamentos_anuais.append(
+            SaldoEquipamentoTipo(
+                tipo=tipo_eq,
+                contratado=contratado_eq,
+                em_uso=int(base.em_uso or 0),
+                consumo_mes=int(base.consumo_mes or 0),
+                consumo_periodo=consumo_periodo,
+                consumo_acumulado=consumo_acumulado,
+                saldo_disponivel=saldo_eq,
+                alerta_baixo=bool(contratado_eq > 0 and pct_eq <= 20),
+                pct_saldo_licitacao=round(pct_eq, 1),
+            )
+        )
+
     return RelatorioFaturamentoOut(
         mes=0,
         ano=ano_calc,
@@ -2727,7 +2905,7 @@ def _relatorio_faturamento_anual(
         faturamento_por_empresa=sorted(
             empresas_map.values(), key=lambda x: int(x.get("empresa_id") or 0)
         ),
-        saldos_equipamentos=ultimo.saldos_equipamentos,
+        saldos_equipamentos=saldos_equipamentos_anuais,
     )
 
 
@@ -2934,8 +3112,13 @@ def _relatorio_faturamento_mensal(
     tot_lic_10 = sum(l.qtd_contratada_10m3 for l in lics_ativas)
     tot_lic_3 = sum(l.qtd_contratada_3m3 for l in lics_ativas)
     tot_lic_1 = sum(l.qtd_contratada_1m3 for l in lics_ativas)
-    saldos_equipamentos = _montar_saldos_equipamentos(
-        lics_ativas, _contagem_equipamentos_em_uso(ativos)
+    saldos_equipamentos = _calcular_saldos_equipamentos_periodo(
+        db,
+        lics_ativas,
+        ano_ref=ano_calc,
+        mes_ref=mes_calc,
+        fim_acumulado=u_dia,
+        empresa_id=empresa_id,
     )
 
     comp_acum_stmt = select(

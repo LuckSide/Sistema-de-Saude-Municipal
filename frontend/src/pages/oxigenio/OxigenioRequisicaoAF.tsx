@@ -400,7 +400,7 @@ export default function OxigenioRequisicaoAF() {
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
                     <Activity className="w-4 h-4 text-indigo-600" />
-                    <span>1.1 Saldo dos Equipamentos Disponibilizados em Licitação</span>
+                    <span>1.1 Saldo dos Equipamentos Disponibilizados em Licitação x Consumo Mensal</span>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs border border-slate-200 rounded-lg">
@@ -408,7 +408,8 @@ export default function OxigenioRequisicaoAF() {
                         <tr>
                           <th className="p-2.5 border-b border-slate-200">Equipamento</th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Contratado</th>
-                          <th className="p-2.5 border-b border-slate-200 text-center">Em Uso com Pacientes</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">Gasto no Mês</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">Gasto Acumulado</th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Saldo Disponível</th>
                         </tr>
                       </thead>
@@ -419,7 +420,8 @@ export default function OxigenioRequisicaoAF() {
                               {LABEL_EQUIPAMENTO[eq.tipo] || eq.tipo}
                             </td>
                             <td className="p-2.5 text-center font-mono">{eq.contratado} unids</td>
-                            <td className="p-2.5 text-center font-mono">{eq.em_uso} unids</td>
+                            <td className="p-2.5 text-center font-mono">{eq.consumo_mes ?? 0} unids</td>
+                            <td className="p-2.5 text-center font-mono">{eq.consumo_acumulado ?? 0} unids</td>
                             <td className="p-2.5 text-center font-mono font-bold text-indigo-900">
                               {eq.saldo_disponivel} unids
                             </td>
@@ -845,7 +847,7 @@ export default function OxigenioRequisicaoAF() {
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
                       <BarChart3 className="w-4 h-4 text-indigo-600" />
-                      <span>2.1 Saldo dos Equipamentos Disponibilizados em Licitação x Em Uso</span>
+                      <span>2.1 Saldo dos Equipamentos Disponibilizados em Licitação x Consumo Mensal</span>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs border border-slate-200 rounded-lg">
@@ -853,9 +855,11 @@ export default function OxigenioRequisicaoAF() {
                           <tr>
                             <th className="p-2.5 border-b border-slate-200">Equipamento</th>
                             <th className="p-2.5 border-b border-slate-200 text-center">Contratado na Licitação</th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">Em Uso</th>
                             <th className="p-2.5 border-b border-slate-200 text-center">
-                              {faturamento.periodo_tipo === "anual" ? "Em Uso (Pacientes)" : "Em Uso no Mês"}
+                              {faturamento.periodo_tipo === "anual" ? "Gasto no Ano" : "Gasto no Mês"}
                             </th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">Gasto Acumulado</th>
                             <th className="p-2.5 border-b border-slate-200 text-center">Saldo Disponível</th>
                           </tr>
                         </thead>
@@ -867,6 +871,8 @@ export default function OxigenioRequisicaoAF() {
                               </td>
                               <td className="p-2.5 text-center font-mono">{eq.contratado}</td>
                               <td className="p-2.5 text-center font-mono">{eq.em_uso}</td>
+                              <td className="p-2.5 text-center font-mono">{eq.consumo_periodo ?? eq.consumo_mes ?? 0}</td>
+                              <td className="p-2.5 text-center font-mono">{eq.consumo_acumulado ?? 0}</td>
                               <td className="p-2.5 text-center font-mono font-bold text-indigo-900">
                                 {eq.saldo_disponivel}
                               </td>

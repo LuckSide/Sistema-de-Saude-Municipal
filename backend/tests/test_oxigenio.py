@@ -1522,3 +1522,105 @@ def test_relatorios_mensal_anual_e_word_editavel(client: TestClient, session: Se
         cell.text for table in doc_af.tables for row in table.rows for cell in row.cells
     )
     assert "AUTORIZAÇÃO DE FORNECIMENTO / REQUISIÇÃO TÉCNICA" in texto_af
+
+
+def test_consumo_mensal_equipamentos_contrato_700_dez_emprestados(client: TestClient, session: Session):
+    """700 no contrato e 10 CPAP emprestados o ano todo = 120 gastos no ano e saldo 580."""
+    ano = 2025
+    res_emp = client.post(
+        "/api/oxigenio/empresas",
+        json={
+            "razao_social": "Locadora Consumo Mensal Ltda",
+            "nome_fantasia": "Locadora Mensal",
+            "cnpj": "66.555.444/0001-11",
+            "servicos": ["LOCACAO_CPAP"],
+            "locacao_mensal_cpap": 200.0,
+            "ativo": True,
+        },
+    )
+    assert res_emp.status_code == 201, res_emp.text
+    emp_id = res_emp.json()["id"]
+
+    res_lic = client.post(
+        "/api/oxigenio/licitacoes",
+        json={
+            "empresa_id": emp_id,
+            "numero_licitacao": "Pregão Consumo 001/2025",
+            "ano": ano,
+            "data_inicio": f"{ano}-01-01",
+            "data_fim": f"{ano}-12-31",
+            "qtd_contratada_10m3": 0,
+            "qtd_contratada_3m3": 0,
+            "qtd_contratada_1m3": 0,
+            "qtd_contratada_cpap": 700,
+            "qtd_contratada_bipap": 0,
+            "qtd_contratada_concentrador_5l": 0,
+            "qtd_contratada_concentrador_10l": 0,
+            "ativo": True,
+        },
+    )
+    assert res_lic.status_code == 201, res_lic.text
+    lic_id = res_lic.json()["id"]
+
+    pac = Paciente(nome="Paciente Empréstimo Mensal", cpf="33322211100")
+    session.add(pac)
+    session.commit()
+    session.refresh(pac)
+    for idx in range(10):
+        session.add(
+            EmprestimoOxigenio(
+                codigo_termo=f"TRM-MENSAL-{idx:02d}",
+                paciente_id=pac.id,
+                paciente_nome=pac.nome,
+                tipo_servico="MAQUINA",
+                tipo_equipamento="CPAP",
+                empresa_id=emp_id,
+                licitacao_id=lic_id,
+                data_instalacao=date(ano, 1, 1),
+                status="ATIVO",
+            )
+        )
+    session.commit()
+
+    # Relatório mensal de dezembro: gasto do mês 10, acumulado 120, saldo 580.
+    res_mes = client.get(
+        f"/api/oxigenio/relatorios/faturamento?mes=12&ano={ano}&empresa_id={emp_id}"
+    )
+    assert res_mes.status_code == 200, res_mes.text
+    cpap_mes = next(
+        e for e in res_mes.json()["saldos_equipamentos"] if e["tipo"] == "CPAP"
+    )
+    assert cpap_mes["contratado"] == 700
+    assert cpap_mes["em_uso"] == 10
+    assert cpap_mes["consumo_mes"] == 10
+    assert cpap_mes["consumo_periodo"] == 10
+    assert cpap_mes["consumo_acumulado"] == 120
+    assert cpap_mes["saldo_disponivel"] == 580
+
+    # Relatório anual: gasto no ano 120 (10 equipamentos x 12 meses), saldo 580.
+    res_ano = client.get(
+        f"/api/oxigenio/relatorios/faturamento?ano={ano}&periodo=anual&empresa_id={emp_id}"
+    )
+    assert res_ano.status_code == 200, res_ano.text
+    cpap_ano = next(
+        e for e in res_ano.json()["saldos_equipamentos"] if e["tipo"] == "CPAP"
+    )
+    assert cpap_ano["contratado"] == 700
+    assert cpap_ano["consumo_periodo"] == 120
+    assert cpap_ano["consumo_acumulado"] == 120
+    assert cpap_ano["saldo_disponivel"] == 580
+
+    # Word anual também traz o consumo anual e o saldo.
+    res_docx = client.get(
+        f"/api/oxigenio/relatorios/faturamento/word?ano={ano}&periodo=anual&empresa_id={emp_id}"
+    )
+    assert res_docx.status_code == 200
+    from io import BytesIO
+    from docx import Document
+
+    doc = Document(BytesIO(res_docx.content))
+    texto = "\n".join(
+        cell.text for table in doc.tables for row in table.rows for cell in row.cells
+    )
+    assert "580" in texto
+    assert "120" in texto

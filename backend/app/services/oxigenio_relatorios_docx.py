@@ -203,21 +203,22 @@ def gerar_docx_requisicao_af(dados, usuario_nome: str = "") -> bytes:
     )
 
     if getattr(dados, "saldos_equipamentos", None):
-        _add_section(doc, "1.1 Saldo dos equipamentos disponibilizados em licitação")
+        _add_section(doc, "1.1 Saldo dos equipamentos disponibilizados em licitação x consumo mensal")
         rows_eq = [
             [
                 LABEL_EQUIPAMENTO.get(eq.tipo, eq.tipo),
                 f"{eq.contratado} unids",
-                f"{eq.em_uso} unids",
+                f"{eq.consumo_mes} unids",
+                f"{eq.consumo_acumulado} unids",
                 f"{eq.saldo_disponivel} unids",
             ]
             for eq in dados.saldos_equipamentos
         ]
         _add_table(
             doc,
-            ["Equipamento", "Contratado", "Em uso com pacientes", "Saldo disponível"],
+            ["Equipamento", "Contratado", "Gasto no mês (1 por equipamento/mês)", "Gasto acumulado", "Saldo disponível"],
             rows_eq,
-            widths_cm=[5.5, 3.0, 3.5, 3.5],
+            widths_cm=[4.2, 2.2, 3.0, 2.6, 2.5],
         )
 
     _add_section(doc, "2. Justificativa técnica e fundamentação da demanda")
@@ -372,21 +373,25 @@ def gerar_docx_faturamento(dados, usuario_nome: str = "") -> bytes:
         )
 
     if getattr(dados, "saldos_equipamentos", None):
-        _add_section(doc, "2.2 Saldo dos equipamentos disponibilizados em licitação")
+        _add_section(doc, "2.2 Saldo dos equipamentos disponibilizados em licitação x consumo mensal")
+        label_periodo = "Gasto no ano" if anual else "Gasto no mês"
         rows_eq = [
             [
                 LABEL_EQUIPAMENTO.get(eq.tipo, eq.tipo),
                 str(eq.contratado),
                 str(eq.em_uso),
+                str(eq.consumo_periodo),
+                str(eq.consumo_acumulado),
                 str(eq.saldo_disponivel),
             ]
             for eq in dados.saldos_equipamentos
         ]
         _add_table(
             doc,
-            ["Equipamento", "Contratado na licitação", "Em uso", "Saldo disponível"],
+            ["Equipamento", "Contratado na licitação", "Em uso", label_periodo, "Gasto acumulado", "Saldo disponível"],
             rows_eq,
-            widths_cm=[5.5, 3.5, 3.0, 3.5],
+            widths_cm=[3.8, 2.5, 1.5, 2.0, 2.2, 2.2],
+            font_size=8,
         )
 
     if getattr(dados, "historico_abastecimentos", None):

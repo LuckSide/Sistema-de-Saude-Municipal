@@ -144,6 +144,9 @@ class SaldoEquipamentoTipo(BaseModel):
     tipo: str  # CPAP, BiPAP, CONCENTRADOR_5L, CONCENTRADOR_10L
     contratado: int
     em_uso: int
+    consumo_mes: int = 0
+    consumo_periodo: int = 0
+    consumo_acumulado: int = 0
     saldo_disponivel: int
     alerta_baixo: bool = False
     pct_saldo_licitacao: float = 100.0

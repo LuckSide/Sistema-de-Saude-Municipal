@@ -5425,6 +5425,9 @@ export interface SaldoEquipamentoTipo {
   tipo: "CPAP" | "BiPAP" | "CONCENTRADOR_5L" | "CONCENTRADOR_10L" | string;
   contratado: number;
   em_uso: number;
+  consumo_mes?: number;
+  consumo_periodo?: number;
+  consumo_acumulado?: number;
   saldo_disponivel: number;
   alerta_baixo?: boolean;
   pct_saldo_licitacao?: number;
