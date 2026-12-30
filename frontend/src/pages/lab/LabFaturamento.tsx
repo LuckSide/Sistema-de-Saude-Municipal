@@ -711,7 +711,7 @@ export default function LabFaturamento() {
             <h2 className="font-display text-xl font-bold text-sus-950">Faturamento de Prestadores</h2>
           </div>
           <p className="text-xs text-ink/65">
-            Gestão integrada de contratos de prestadores, limites orçamentários, preços pactuados, apuração mensal e exportação SIA/SUS.
+            Contratos, gastos e repasses dos laboratórios.
           </p>
         </div>
 

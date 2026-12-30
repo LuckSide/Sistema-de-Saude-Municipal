@@ -479,9 +479,6 @@ export default function RelatorioAgendados() {
             <BarChart3 className="h-6 w-6 text-teal" />
             Relatório de Solicitações e Fila por Período
           </h1>
-          <p className="text-xs text-ink/60">
-            Acompanhe as solicitações inseridas na fila de espera e o fluxo consolidado por período, unidade solicitante e especialidade.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

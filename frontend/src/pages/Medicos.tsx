@@ -389,7 +389,6 @@ export default function Medicos() {
         <ExportarExcel url="/api/medicos/exportar" arquivo="medicos" />
         <Button onClick={() => abrir()} className="ml-auto"><Plus className="h-4 w-4" /> Novo profissional</Button>
       </div>
-      <p className="mb-4 mt-1 text-sm text-ink/55">Cadastro administrativo de profissionais de saúde.</p>
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm font-medium text-teal">{ok}</p>}
 

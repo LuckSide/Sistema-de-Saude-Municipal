@@ -116,9 +116,6 @@ export default function PortalLaboratorio() {
           <h1 className="text-2xl font-black tracking-tight text-sus-950 flex items-center gap-2">
             <FlaskConical className="h-6 w-6 text-teal" /> Portal do Prestador · Produção e Faturamento
           </h1>
-          <p className="text-xs text-ink/60 mt-1">
-            Espelho de produção mensal homologada e demonstrativo financeiro para prestadores conveniados.
-          </p>
         </div>
 
         {relatorio && !erroBloqueio && (

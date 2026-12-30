@@ -185,7 +185,7 @@ export default function TfdFrota() {
             Deseja realmente remover o veículo <strong>{v.placa}</strong> ({v.modelo || "Sem modelo"})?
           </p>
           <p className="text-ink/60 text-[11px] leading-relaxed">
-            Caso o veículo possua viagens agendadas ou realizadas no sistema, ele será automaticamente inativado para manter o histórico das rotas e passageiros.
+            Se o veículo tiver viagens registradas, ele será inativado e o histórico será mantido.
           </p>
         </div>
       ),

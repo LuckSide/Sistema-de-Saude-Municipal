@@ -217,9 +217,6 @@ export default function AgendaTfd() {
         <ExportarExcel url="/api/tfd/agenda/exportar" arquivo="agenda_tfd" params={{ dia, status: statusFiltro || undefined }} />
         <Button onClick={abrirMarcacao} className="ml-auto"><Plus className="h-4 w-4" /> Marcar da fila</Button>
       </div>
-      <p className="mb-4 mt-1 text-sm text-ink/55">
-        Visão diária de agendados + marcação direta de quem está na fila de espera.
-      </p>
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm text-teal">{ok}</p>}
 

@@ -555,9 +555,6 @@ export default function Prestadores() {
           <h1 className="text-2xl font-black tracking-tight text-sus-950 flex items-center gap-2">
             <Building2 className="h-6 w-6 text-teal" /> Prestadores e Laboratórios
           </h1>
-          <p className="text-xs text-ink/60 mt-1">
-            Gestão unificada de entidades credenciadas, Santa Casa, hospitais, clínicas e laboratórios conveniados de exames.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {abaAtiva === "prestadores" ? (

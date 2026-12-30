@@ -388,9 +388,6 @@ export default function Auditoria() {
           <ExportarExcel url="/api/auditoria/logs/exportar-csv" arquivo="auditoria" params={paramsFiltro} titulo="Exportar CSV" rotulo="Exportar CSV" />
         </span>
       </div>
-      <p className="mb-4 mt-1 text-sm text-ink/55">
-        Trilha de auditoria em tempo real, rastreamento de exportações, pesquisas de usuários e rotação de dados.
-      </p>
 
       {/* Cards de Métricas e Eficiência */}
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -660,7 +657,7 @@ export default function Auditoria() {
 
             <div className="space-y-4">
               <p className="text-sm text-ink/75 leading-relaxed">
-                Para manter a performance instantânea das consultas e evitar o consumo excessivo de disco, você pode expurgar logs com mais de N meses. Os registros eliminados do banco podem ser salvos em arquivos compactados <code className="rounded bg-sand px-1.5 py-0.5 text-xs font-mono">.json.gz</code> no servidor.
+                Você pode apagar registros de auditoria com mais de N meses. Os registros removidos podem ser salvos em um arquivo compactado no servidor.
               </p>
 
               <div className="rounded-xl border border-amber-500/20 bg-amber-50/50 p-3.5 text-xs text-amber-900">

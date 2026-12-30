@@ -230,9 +230,6 @@ export default function GestaoTickets() {
               Tickets de Suporte & Feedback
             </h1>
           </div>
-          <p className="mt-1 text-xs text-sus-900/60">
-            Painel administrativo para análise e resolução de problemas, bugs e pedidos dos usuários
-          </p>
         </div>
         <button
           onClick={carregarTickets}

@@ -879,7 +879,7 @@ export default function LabMarcacao() {
             Marcação de exames de sangue
           </h2>
           <p className="text-xs text-ink/65">
-            Localize pedidos agendados para emitir o comprovante com orientações de preparo ou efetue novas marcações.
+            Agende exames e emita comprovantes.
           </p>
         </div>
         <Button onClick={abrirModalNovo} className="flex items-center gap-1.5 shadow-sm">
@@ -919,7 +919,7 @@ export default function LabMarcacao() {
           )}
         </div>
         <div className="mt-2 flex items-center justify-between text-[11px] text-ink/50 px-1">
-          <span>Busca em tempo real de pacientes agendados</span>
+          <span>Busca de pacientes agendados</span>
           {buscando && <span className="font-medium text-teal animate-pulse">Pesquisando pedidos…</span>}
         </div>
       </Card>
@@ -1125,7 +1125,7 @@ export default function LabMarcacao() {
             Consulta de Agendamentos e Emissão de Comprovantes
           </h3>
           <p className="mx-auto mt-1 max-w-lg text-xs text-ink/65 leading-relaxed">
-            Utilize o campo de busca inteligente acima para localizar qualquer pedido agendado por <strong>nome do paciente</strong>, <strong>CPF</strong>, <strong>prontuário</strong> ou <strong>número do pedido (#)</strong> para emitir o comprovante com horários e orientações de preparo ou realizar o cancelamento.
+            Busque por <strong>nome</strong>, <strong>CPF</strong>, <strong>prontuário</strong> ou <strong>número do pedido</strong> para emitir o comprovante ou cancelar.
           </p>
           <div className="mt-5 flex justify-center">
             <Button onClick={abrirModalNovo} className="flex items-center gap-1.5 shadow-sm">

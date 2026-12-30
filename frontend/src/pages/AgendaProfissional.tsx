@@ -1025,9 +1025,6 @@ export default function AgendaProfissional() {
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-xs text-ink/60">
-            Alterne entre lista e calendário, agende pelo cadastro unificado do PEC e gere o BPA automaticamente.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

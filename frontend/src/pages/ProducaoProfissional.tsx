@@ -1651,7 +1651,7 @@ export default function ProducaoProfissional() {
                 )}
               </div>
               <p className="text-xs md:text-sm text-sus-900/60 font-medium">
-                Digitação e validação de procedimentos dos profissionais de saúde (BPA-C e BPA-I / SIA-SUS)
+                Registre os atendimentos do período.
               </p>
             </div>
           </div>
@@ -2128,8 +2128,8 @@ export default function ProducaoProfissional() {
                     <div>
                       <p className="font-bold">Grupo de pacientes (BPA-C)</p>
                       <p className="mt-0.5 text-[11px]">
-                        Selecione um grupo salvo para lançar o procedimento para todos os participantes.
-                        A quantidade do BPA-C é calculada pela quantidade de membros.
+                        Escolha um grupo salvo para lançar o procedimento para todos os participantes.
+                        A quantidade é calculada pelo número de membros.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -2340,9 +2340,8 @@ export default function ProducaoProfissional() {
                 <div className="rounded-xl border border-teal/30 bg-teal/5 px-3.5 py-2.5 text-xs text-teal-950">
                   <p className="font-bold">Lançamento em lote de pacientes ativo</p>
                   <p className="mt-0.5 text-[11px]">
-                    O mesmo procedimento BPA-I será gravado para cada paciente adicionado.
-                    Todos passam pelas mesmas validações do SIGTAP/SIA e, se um falhar,
-                    o lote inteiro é cancelado. A quantidade informada vale para cada paciente.
+                    O mesmo procedimento será gravado para cada paciente do lote.
+                    Se algum falhar, o lote inteiro é cancelado. A quantidade vale para cada paciente.
                   </p>
                 </div>
               )}
@@ -2892,8 +2891,8 @@ export default function ProducaoProfissional() {
                   <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-900">
                     <p className="font-bold">Idade no BPA-C calculada por participante</p>
                     <p className="mt-0.5 text-[11px] text-indigo-800/80">
-                      A idade de cada membro do grupo é apurada a partir da data de nascimento
-                      no momento do lançamento. Não é necessário informar uma idade única.
+                      A idade de cada membro é calculada pela data de nascimento no lançamento.
+                      Não precisa informar uma idade única.
                     </p>
                   </div>
                 ) : null)}

@@ -395,7 +395,7 @@ export default function Dashboard() {
             </span>
             {editando && (
               <span className="text-[11px] text-ink/45">
-                Organize ou remova os atalhos rápidos conforme sua rotina
+                Organize seus atalhos
               </span>
             )}
           </div>
@@ -574,7 +574,7 @@ export default function Dashboard() {
                   Adicionar ao Painel Principal
                 </h3>
                 <p className="text-xs text-ink/50">
-                  Selecione blocos com pré-visualização em tempo real de layout e métricas.
+                  Escolha os blocos e veja a prévia do painel.
                 </p>
               </div>
               <button
@@ -765,7 +765,7 @@ export default function Dashboard() {
                           {/* Rodapé com botão adicionar */}
                           <div className="mt-2 flex items-center justify-between border-t border-sus-900/10 pt-2.5">
                             <span className="text-[11px] text-ink/50">
-                              {w.configuravel ? "Permite escolher filas e filtros" : "Atualização dinâmica em tempo real"}
+                              {w.configuravel ? "Permite escolher filas e filtros" : "Atualização automática"}
                             </span>
                             <button
                               onClick={() => adicionar("widget", w.id)}

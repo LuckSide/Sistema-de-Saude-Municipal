@@ -384,12 +384,6 @@ export default function TiposMarcacaoDireta() {
           <h1 className="flex items-center gap-2 font-display text-2xl font-bold text-sus-950">
             <Coins className="h-7 w-7 text-teal" /> Tipos de Marcação Direta
           </h1>
-          <p className="mt-1 text-sm text-ink/65">
-            Limites mensais e saldo <strong>por laboratório</strong> (sem teto geral do tipo),
-            com ajuste específico por competência, consumo histórico e matriz de prestadores
-            autorizados. Use <strong>Reprocessar importados</strong> para gravar tipo e preço nos
-            registros antigos.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select
@@ -533,8 +527,7 @@ export default function TiposMarcacaoDireta() {
                     <Wallet className="h-5 w-5 text-teal" /> {selecionado.nome}
                   </h2>
                   <p className="mt-1 text-xs text-ink/60">
-                    O orçamento é controlado <b>por laboratório</b> na matriz abaixo. Não há limite
-                    geral do tipo; a soma dos laboratórios é apenas informativa.
+                    Cada laboratório tem seu próprio limite mensal. A soma dos limites é apenas informativa.
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -588,11 +581,9 @@ export default function TiposMarcacaoDireta() {
                   <FlaskConical className="h-4 w-4 text-teal" /> Laboratórios, limites e saldo por prestador
                 </h3>
                 <p className="mt-0.5 text-xs text-ink/60">
-                  Marque os laboratórios que podem atender este tipo e defina o limite mensal de
-                  cada um. O consumo e o saldo são apurados na competência selecionada; o ajuste
-                  do mês substitui o padrão apenas nesta competência.{" "}
+                  Marque os laboratórios autorizados e defina o limite mensal de cada um. O ajuste do mês vale apenas para esta competência.{" "}
                   {selecionado.laboratorios.length === 0 &&
-                    "Se nenhuma restrição for marcada, todos permanecem liberados (compatibilidade)."}
+                    "Se nenhum for marcado, todos ficam liberados."}
                 </p>
               </div>
               <div className="overflow-x-auto">

@@ -858,9 +858,6 @@ export default function Agendamentos() {
               {periodoRotulo} · {totalVisivel} atendimento(s)
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-ink/60">
-            Gerencie agendamentos, recepção com check-in em lote, registro de comparecimentos e desfechos clínicos.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

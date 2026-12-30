@@ -687,9 +687,7 @@ export default function OxigenioPainelEstoque() {
                 </span>
               )}
             </div>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Controle de saldos contratados em licitação, cilindros de 10m³, 3m³ e 1m³ e entradas de compra
-            </p>
+
           </div>
         </div>
       </div>
@@ -948,7 +946,7 @@ export default function OxigenioPainelEstoque() {
             <div>
               <h3 className="font-bold text-slate-900 text-base">Saldos de Equipamentos Disponibilizados nas Licitações</h3>
               <p className="text-xs text-slate-500">
-                Contratado x consumo mensal dos equipamentos (1 unidade do contrato por mês em que o equipamento estiver emprestado)
+                Cada equipamento emprestado consome 1 unidade por mês.
               </p>
             </div>
           </div>
@@ -1031,7 +1029,7 @@ export default function OxigenioPainelEstoque() {
                 </span>
               </div>
               <p className="text-xs text-slate-600">
-                Diferenciação clara entre cilindros cheios prontos para entrega imediata e cilindros vazios retornados de pacientes que aguardam coleta/troca
+                Cheios prontos para entrega e vazios aguardando coleta.
               </p>
             </div>
           </div>
@@ -1114,7 +1112,7 @@ export default function OxigenioPainelEstoque() {
                 </span>
               </div>
               <p className="text-xs text-slate-600">
-                Controle de vasilhames cedidos pelas empresas prestadoras, saldos a restituir e pendências de recolhimento
+                Cilindros das empresas e pendências de devolução.
               </p>
             </div>
           </div>
@@ -1306,9 +1304,6 @@ export default function OxigenioPainelEstoque() {
             <Building2 className="w-5 h-5 text-indigo-600" />
             <h3 className="font-bold text-slate-800 text-base">Empresas Fornecedoras</h3>
           </div>
-          <p className="text-xs text-slate-500">
-            Resumo de compras e máquinas vinculadas por empresa prestadora.
-          </p>
 
           <div className="space-y-3 overflow-y-auto max-h-72 pr-1">
             {resumo?.consumo_por_empresa && resumo.consumo_por_empresa.length > 0 ? (
@@ -1399,9 +1394,6 @@ export default function OxigenioPainelEstoque() {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div>
             <h3 className="font-bold text-slate-800 text-base">Licitações & Saldos Contratuais Vigentes</h3>
-            <p className="text-xs text-slate-500">
-              Acompanhamento de cotas licitadas, vigência de contrato e alertas de renovação
-            </p>
           </div>
           <Button
             size="sm"
@@ -2186,7 +2178,7 @@ export default function OxigenioPainelEstoque() {
                   <div>
                     <h3 className="font-bold text-base md:text-lg">Histórico de Movimentações de Comodato</h3>
                     <p className="text-xs text-amber-200">
-                      Registro de entradas (balas cedidas) e devoluções para as fornecedoras
+                      Entradas e devoluções de cilindros em comodato
                     </p>
                   </div>
                 </div>

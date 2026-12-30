@@ -776,8 +776,7 @@ export default function LabSigtap() {
             <Globe className="h-5 w-5 text-teal" /> Atualização e Carga da Tabela Unificada (SIGTAP / DATASUS)
           </p>
           <p className="mt-1 text-xs text-ink/65 leading-relaxed">
-            Mantenha o catálogo de procedimentos, valores ambulatoriais/hospitalares e compatibilidades de CBO/CID
-            atualizados com a competência oficial do Ministério da Saúde.
+            Atualize o catálogo de procedimentos, valores e compatibilidades com a competência oficial do Ministério da Saúde.
           </p>
         </div>
 
@@ -1087,7 +1086,7 @@ export default function LabSigtap() {
                   <span>Procedimento não tem código específico no SIGTAP</span>
                 </label>
                 <p className="text-[11px] text-amber-900/90 leading-relaxed">
-                  Permite cadastrar exames/procedimentos sem código próprio no SUS e informar o código SIGTAP de outro exame equivalente para ser usado no faturamento/BPA.
+                  Cadastre procedimentos sem código próprio no SUS e informe um código equivalente para o faturamento.
                 </p>
               </div>
 

@@ -333,9 +333,6 @@ export default function AuditLab() {
           <h2 className="flex items-center gap-2 font-display text-lg font-bold text-sus-950">
             <FileSearch className="h-5 w-5 text-teal" /> Regulação e Auditoria Laboratorial
           </h2>
-          <p className="text-xs text-ink/65">
-            Auditoria dos laudos com inconsistência e análise de divergências notificadas pelos laboratórios.
-          </p>
         </div>
 
         {/* Abas e Navegação */}

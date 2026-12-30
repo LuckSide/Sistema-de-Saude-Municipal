@@ -821,7 +821,7 @@ export default function GestaoFilas() {
             <Settings2 className="h-6 w-6 text-teal" /> Organização de Tipos de Serviço & Regras CBO
           </h2>
           <p className="text-sm text-ink/70">
-            Controle centralizado dos tipos de exames e serviços: vincule quais CBOs de profissionais podem solicitar ou realizar cada procedimento (ex: restringir exames cardiológicos a cardiologistas).
+            Defina quem pode pedir e atender cada serviço.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -905,11 +905,9 @@ export default function GestaoFilas() {
               <Stethoscope className="h-4 w-4 text-teal" /> Tipos de Profissional / Especialidades por CBO
             </h3>
             <p className="mt-1 max-w-2xl text-xs text-ink/60">
-              Cadastre um profissional com <strong>fila própria</strong> mesmo usando o CBO de outra
-              especialidade — ex.: <strong>Neuropediatra</strong> com o CBO 225124 de Pediatra, mas em fila
-              separada dos demais pediatras. Ao lançar, selecione esse nome de especialidade no pedido:
-              a posição na fila passa a ser calculada para esse profissional, mantendo o mesmo CBO para
-              conferência e faturamento.
+              Cadastre um profissional com <strong>fila própria</strong> mesmo usando o código de outra
+              especialidade — ex.: <strong>Neuropediatra</strong> separado dos demais pediatras.
+              Ao lançar, escolha esse nome no pedido.
             </p>
           </div>
           <Button
@@ -1783,8 +1781,8 @@ export default function GestaoFilas() {
                     </span>
                   </div>
                   <p className="text-[11px] text-ink/65">
-                    Libere exames específicos para esta fila, inclusive procedimentos locais sem código SIGTAP
-                    (ex.: endoscopia na fila de GASTROENTEROLOGIA). Eles aparecem na busca mesmo fora dos prefixos acima.
+                    Libere exames extras para esta fila, inclusive os que não têm código oficial.
+                    Eles aparecem na busca mesmo fora dos códigos informados acima.
                   </p>
 
                   <div className="flex flex-col gap-2 sm:flex-row">
@@ -1971,7 +1969,7 @@ export default function GestaoFilas() {
                   </span>
                 </div>
                 <p className="text-[11px] text-ink/70">
-                  Selecione quais unidades de saúde e quais profissionais podem lançar nesta fila (ideal para filas de exames de sangue). Deixar vazio libera para todas as unidades ou todos os profissionais ativos.
+                  Escolha as unidades e os profissionais que podem lançar nesta fila. Deixe vazio para liberar todos.
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

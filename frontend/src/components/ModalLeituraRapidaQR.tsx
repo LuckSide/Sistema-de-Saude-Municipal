@@ -138,7 +138,7 @@ export default function ModalLeituraRapidaQR({
                   Leitura Rápida de QR Code / Código de Barras
                 </h3>
                 <p className="text-xs text-ink/60">
-                  Aponte o scanner óptico ou digite o código do paciente para conferência instantânea
+                  Aponte o leitor ou digite o código do paciente.
                 </p>
               </div>
             </div>

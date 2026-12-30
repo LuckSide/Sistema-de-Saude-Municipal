@@ -355,9 +355,7 @@ export default function OxigenioEquipamentos() {
                 </span>
               )}
             </div>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Monitoramento de CPAPs, BiPAPs, Concentradores e prazos de manutenção e troca de filtros
-            </p>
+
           </div>
         </div>
       </div>
@@ -832,7 +830,7 @@ export default function OxigenioEquipamentos() {
             <div>
               <h3 className="font-bold text-slate-800 text-base">Histórico de Pacientes Inativos / Devoluções</h3>
               <p className="text-xs text-slate-500">
-                Registros de encerramentos por motivo de óbito, alta médica, melhora clínica ou transferência
+                Encerramentos por óbito, alta, melhora ou transferência.
               </p>
             </div>
             <ExportarExcel
@@ -1404,7 +1402,7 @@ export default function OxigenioEquipamentos() {
                     </label>
                   </div>
                   <p className="text-[10px] text-amber-800 leading-tight">
-                    Dica: Para trocas temporárias ou revisões sem cancelamento do plano, mantenha <strong>desmarcado</strong>. Assim o paciente continua com status <strong>ATIVO</strong> no sistema.
+                    Para trocas temporárias ou revisões sem cancelar o plano, deixe <strong>desmarcado</strong>. O paciente continua <strong>ATIVO</strong>.
                   </p>
                 </div>
               )}

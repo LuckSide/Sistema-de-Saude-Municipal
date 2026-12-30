@@ -139,9 +139,6 @@ export default function ApacFaturamento() {
               SIA / DATASUS
             </span>
           </div>
-          <p className="text-sm text-ink/60 mt-1">
-            Geração de remessas magnéticas de Alta Complexidade e validação de consistências conforme regras do Ministério da Saúde.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

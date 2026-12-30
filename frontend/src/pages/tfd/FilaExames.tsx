@@ -1847,7 +1847,6 @@ export default function FilaExames() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="font-display text-sm font-bold text-sus-950">Filtros rápidos</h3>
-              <p className="text-xs text-ink/55">Busque imediatamente ou refine a lista por status, prioridade e categoria.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {isMedico && (
@@ -2386,7 +2385,7 @@ export default function FilaExames() {
           </tbody>
         </table>
         </div>
-        <p className="bg-sand/50 px-4 py-2 text-[11px] text-ink/50">* Posição na fila específica: por tipo de fila p/ exames, por especialidade p/ consultas especializadas.{total > 0 ? ` ${total} registro(s) no filtro.` : ""}{sel.length > 0 ? ` ${sel.length} selecionado(s) no total.` : ""}</p>
+        <p className="bg-sand/50 px-4 py-2 text-[11px] text-ink/50">* A posição considera o tipo de fila para exames e a especialidade para consultas.{total > 0 ? ` ${total} registro(s) no filtro.` : ""}{sel.length > 0 ? ` ${sel.length} selecionado(s) no total.` : ""}</p>
         <Paginacao
           page={page}
           pages={pages}
@@ -3797,9 +3796,7 @@ export default function FilaExames() {
                 </section>
 
                 <p className="rounded-xl border border-teal/20 bg-teal/5 px-3 py-2 text-[11px] text-ink/65">
-                  As sugestões consultam o catálogo oficial SIGTAP e o catálogo dinâmico do TFD,
-                  filtrados pelo Tipo de Serviço escolhido — o mesmo comportamento da tela de
-                  nova solicitação.
+                  As sugestões vêm do catálogo oficial e do catálogo do TFD para o tipo de serviço escolhido.
                 </p>
               </div>
             </div>
@@ -3830,7 +3827,7 @@ export default function FilaExames() {
               </div>
               <div>
                 <p className="font-display text-base font-bold text-sus-950">Confirmar Inclusão na Fila</p>
-                <p className="text-xs text-ink/60">Revise os dados da solicitação antes de gravar definitivamente no banco.</p>
+                <p className="text-xs text-ink/60">Revise os dados antes de confirmar.</p>
               </div>
             </div>
 

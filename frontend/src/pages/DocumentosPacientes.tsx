@@ -133,14 +133,7 @@ export default function DocumentosPacientes() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-teal">
-            Prontuário Unificado · Anexos PDF e imagens
-          </p>
           <h1 className="font-display text-2xl font-bold text-sus-950">Documentos de Pacientes</h1>
-          <p className="mt-1 max-w-2xl text-xs text-ink/60">
-            Anexe mamografias, pedidos e resultados de Raio-X, tomografias, ressonâncias, ultrassons,
-            resultados de exames e demais documentos em PDF, JPG, JPEG ou PNG diretamente ao prontuário do paciente.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-sus-900/10 px-3 py-1 text-[11px] font-semibold text-sus-900">
@@ -160,9 +153,7 @@ export default function DocumentosPacientes() {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-sus-950">Anexar Documentos</h2>
-              <p className="text-xs text-ink/60">
-                Um ou vários arquivos (PDF ou imagens) por lançamento, vinculados ao paciente do e-SUS PEC
-              </p>
+              <p className="text-xs text-ink/60">PDF ou imagens vinculados ao paciente.</p>
             </div>
           </div>
 

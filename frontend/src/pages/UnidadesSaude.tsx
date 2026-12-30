@@ -556,9 +556,6 @@ export default function UnidadesSaude() {
           </Button>
         </div>
       </div>
-      <p className="mb-4 mt-1 text-sm text-ink/55">
-        Adequação estrutural oficial do CNES: Unidades, Serviços Especializados e Equipes de Saúde da Família (Código INE).
-      </p>
 
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm font-medium text-teal">{ok}</p>}
@@ -1427,7 +1424,7 @@ export default function UnidadesSaude() {
                   Atualizar Responsável Técnico e CNS em Lote
                 </h2>
                 <p className="text-xs text-ink/55">
-                  Aplique os dados do Responsável Técnico de uma só vez em múltiplos PSFs/Unidades sem CNS.
+                  Preencha os dados uma vez e aplique nas unidades selecionadas.
                 </p>
               </div>
               <button

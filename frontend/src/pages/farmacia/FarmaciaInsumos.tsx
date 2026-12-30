@@ -294,9 +294,6 @@ export default function FarmaciaInsumos() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-sus-900">Insumos & Materiais Internos</h1>
-            <p className="text-sm text-sus-900/60">
-              Controle de consumo hospitalar e distribuição para postos de saúde (PSFs e PA)
-            </p>
           </div>
         </div>
 

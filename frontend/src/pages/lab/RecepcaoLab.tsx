@@ -620,14 +620,11 @@ export default function RecepcaoLab() {
               {carregando ? "Carregando..." : `${total} ${total === 1 ? "pedido filtrado" : "pedidos filtrados"}`}
             </span>
           </div>
-          <p className="mt-1 text-xs text-ink/65">
-            Módulo de conferência de pedidos, coleta e upload de laudos PDF com conferência automatizada via OCR/NLP.
-            {user?.laboratorio_nome && (
-              <span className="ml-2 font-semibold text-teal">
-                · Unidade vinculada: {user.laboratorio_nome}
-              </span>
-            )}
-          </p>
+          {user?.laboratorio_nome && (
+            <p className="mt-1 text-xs text-ink/65">
+              Unidade vinculada: <span className="font-semibold text-teal">{user.laboratorio_nome}</span>
+            </p>
+          )}
         </div>
 
         <div>
@@ -1369,8 +1366,8 @@ export default function RecepcaoLab() {
                   Validação Cruzada de Procedimentos
                 </p>
                 <p className="text-[11px] text-ink/75 leading-relaxed">
-                  O sistema extrairá o texto do laudo, cruzará os dados do paciente (Nome, CPF ou CNS) e verificará automaticamente se todos os {itemUpload.itens?.length || 0} exames solicitados estão presentes no documento.
-                  Você pode anexar <strong>um ou mais PDFs</strong> (por exemplo, um arquivo por exame ou página digitalizada): eles serão unificados em um único laudo antes da conferência.
+                  Vamos conferir automaticamente o nome, CPF ou CNS do paciente e se os {itemUpload.itens?.length || 0} exames pedidos estão no laudo.
+                  Você pode anexar <strong>um ou mais PDFs</strong>; eles serão unidos antes da conferência.
                 </p>
               </div>
 
@@ -2107,7 +2104,7 @@ export default function RecepcaoLab() {
                   className="w-full rounded-xl border border-sus-900/15 bg-white p-3 text-xs text-ink outline-none focus:border-red-500"
                 />
                 <p className="mt-1 text-[11px] text-ink/50">
-                  A remoção do exame é registrada em auditoria e impede que o leitor OCR aponte divergência de exame faltante e impede cobrança no faturamento.
+                  A remoção fica registrada na auditoria e evita divergência na conferência e cobrança no faturamento.
                 </p>
               </div>
 

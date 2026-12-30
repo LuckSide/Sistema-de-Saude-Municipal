@@ -202,9 +202,6 @@ export default function FarmaciaLinks() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-sus-900">Painéis de Consulta & Links Públicos</h1>
-            <p className="text-sm text-sus-900/60">
-              Gere links externos seguros para TVs em salas de espera ou consulta direta pelo cidadão
-            </p>
           </div>
         </div>
 
@@ -262,7 +259,7 @@ export default function FarmaciaLinks() {
             </div>
           </div>
           <div className="mt-2 text-3xl font-extrabold text-sus-900">{totalAtivos}</div>
-          <p className="mt-1 text-xs text-sus-900/50">Links tokenizados disponíveis</p>
+          <p className="mt-1 text-xs text-sus-900/50">Links públicos disponíveis</p>
         </Card>
 
         <Card className="p-5 border border-indigo-100 bg-indigo-50/20">
@@ -310,7 +307,7 @@ export default function FarmaciaLinks() {
         <div className="border-b border-sus-100 bg-sus-50/60 p-4">
           <h2 className="text-base font-bold text-sus-900">Links Públicos Cadastrados</h2>
           <p className="text-xs text-sus-900/60">
-            Cada link possui um token criptográfico único. Copie a URL para fixar em QR Code ou abrir na TV.
+            Cada link é único. Copie para usar em QR Code ou na TV.
           </p>
         </div>
 
@@ -540,7 +537,7 @@ export default function FarmaciaLinks() {
                       Modo Cidadão / Paciente
                     </div>
                     <p className="mt-1 text-xs text-sky-800/80 leading-relaxed">
-                      Otimizado para celulares de cidadãos. Exibe <strong>apenas o status</strong> ("Disponível" / "Em Falta") e <strong>nunca revela quantidades numéricas</strong> em estoque por segurança.
+                      Para celulares. Mostra <strong>apenas Disponível ou Em Falta</strong>, sem quantidades.
                     </p>
                   </div>
 
@@ -558,7 +555,7 @@ export default function FarmaciaLinks() {
                       Modo TV (Sala de Espera)
                     </div>
                     <p className="mt-1 text-xs text-indigo-800/80 leading-relaxed">
-                      Dashboard em alta resolução para TVs e totens na recepção. Possui relógio dinâmico, atualização ao vivo e opção de tela cheia.
+                      Para TVs e totens da recepção, com atualização automática e tela cheia.
                     </p>
                   </div>
                 </div>
@@ -579,7 +576,7 @@ export default function FarmaciaLinks() {
                         Exibir quantidade numérica em estoque na TV
                       </span>
                       <p className="text-xs text-indigo-800/70">
-                        Se desmarcado, a TV exibirá apenas badges de "Disponível" ou "Em Falta", ocultando números.
+                        Se desmarcado, a TV mostra apenas Disponível ou Em Falta.
                       </p>
                     </div>
                   </label>

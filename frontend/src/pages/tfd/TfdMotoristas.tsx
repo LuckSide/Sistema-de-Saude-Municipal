@@ -470,7 +470,7 @@ export default function TfdMotoristas() {
                               descricao: (
                                 <div className="space-y-1.5">
                                   <p>Deseja realmente excluir ou inativar o motorista <strong>{m.nome}</strong>?</p>
-                                  <p className="text-ink/60 text-[11px] leading-relaxed">Se o motorista possuir viagens registradas no sistema, ele será inativado para manter a rastreabilidade da frota.</p>
+                                  <p className="text-ink/60 text-[11px] leading-relaxed">Se o motorista tiver viagens registradas, ele será inativado e o histórico será mantido.</p>
                                 </div>
                               ),
                               textoConfirmar: "Sim, Excluir",

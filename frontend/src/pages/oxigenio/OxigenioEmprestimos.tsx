@@ -430,9 +430,7 @@ export default function OxigenioEmprestimos() {
                 </span>
               )}
             </div>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Controle de cessão para pacientes, termos múltiplos e recolhimento de cilindros vazios
-            </p>
+
           </div>
         </div>
       </div>
@@ -597,7 +595,6 @@ export default function OxigenioEmprestimos() {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-900 text-base md:text-lg">Registros de Saídas e Empréstimos</h3>
-                  <p className="text-xs text-slate-500">Histórico detalhado de termos ativos e devoluções</p>
                 </div>
               </div>
               <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-3 py-1 rounded-full border border-slate-200">
@@ -860,7 +857,6 @@ export default function OxigenioEmprestimos() {
                   </div>
                   <div>
                     <h3 className="font-bold text-base md:text-lg">Novo Empréstimo & Termo de Retirada</h3>
-                    <p className="text-xs text-sky-200">Cessão e entrega de cilindros e equipamentos respiratórios</p>
                   </div>
                 </div>
                 <button

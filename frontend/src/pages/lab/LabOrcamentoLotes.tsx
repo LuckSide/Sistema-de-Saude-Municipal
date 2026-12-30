@@ -792,8 +792,7 @@ export default function LabOrcamentoLotes() {
             Orçamento e Liberação de Exames de Sangue
           </h1>
           <p className="mt-1 text-sm text-ink/70">
-            Analise o gasto, defina a verba mensal e distribua a fila de exames de sangue
-            entre laboratórios e dias com cota disponível.
+            Defina a verba mensal e distribua os exames entre laboratórios e dias.
           </p>
         </div>
 

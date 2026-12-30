@@ -158,9 +158,6 @@ export default function OxigenioRequisicaoAF() {
             <h1 className="font-display text-xl md:text-2xl font-bold text-sus-950">
               Relatórios Técnicos & Faturamento
             </h1>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Requisições de compra AF, balanço de custos e apuração mensal de fornecedores
-            </p>
           </div>
         </div>
 

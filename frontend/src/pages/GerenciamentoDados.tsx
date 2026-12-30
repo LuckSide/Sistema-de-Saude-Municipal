@@ -272,17 +272,11 @@ export default function GerenciamentoDados() {
       {/* Top Banner de Contexto */}
       <div className="flex flex-col gap-3 rounded-2xl border border-sus-900/10 bg-gradient-to-r from-sus-950 via-sus-900 to-sus-950 p-6 text-white shadow-card md:flex-row md:items-center md:justify-between">
         <div>
-          <div className="flex items-center gap-2 text-teal">
-            <Database className="h-5 w-5" />
-            <span className="font-display text-xs font-bold uppercase tracking-wider">
-              Módulo de Governança e Qualidade
-            </span>
-          </div>
-          <h2 className="mt-1 font-display text-2xl font-black tracking-tight text-white">
+          <h2 className="font-display text-2xl font-black tracking-tight text-white">
             Gerenciamento de Dados
           </h2>
           <p className="mt-1 text-sm text-white/75">
-            Diagnóstico em cache com correção individual ou em lote, deduplicação segura e ferramentas administrativas.
+            Corrija cadastros duplicados e limpe dados.
           </p>
         </div>
 
@@ -1223,7 +1217,7 @@ function SecaoUnificacao({ onUnificacaoSucesso, onErro }: SecaoUnificacaoProps) 
               Unificação Segura de Cadastros e Duplicatas
             </h3>
             <p className="text-sm text-ink/75">
-              Reatribui integralmente todas as chaves estrangeiras, históricos e dependências para o registro principal escolhido. O registro duplicado é permanentemente excluído após a migração.
+              Move todos os dados e históricos para o registro principal. O duplicado é excluído após a migração.
             </p>
           </div>
         </div>
@@ -1670,9 +1664,9 @@ function SecaoLimpeza({
             Acesso Restrito: Limpeza Manual e Exclusão em Massa (Superusuários)
           </h4>
           <p className="text-xs leading-relaxed text-red-800">
-            As operações nesta seção realizam exclusões físicas permanentes respeitando integridade referencial.
-            Por medida estrita de segurança, qualquer limpeza exige <strong>pré-visualização obrigatória</strong>,
-            <strong> confirmação explícita de ciência</strong> e <strong>digitação da senha do administrador logado</strong>.
+            As limpezas desta seção apagam registros permanentemente.
+            Por segurança, todas exigem <strong>pré-visualização obrigatória</strong>,
+            <strong> confirmação explícita</strong> e <strong>senha do administrador logado</strong>.
           </p>
         </div>
       </div>
@@ -3315,9 +3309,8 @@ function ModalConfirmarResolucao({
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
               <p>
-                Cada item é processado com <strong>savepoint isolado</strong> e todas as alterações
-                ficam registradas no Histórico de Auditoria. O cache do diagnóstico será atualizado
-                automaticamente ao concluir.
+                Cada item é processado separadamente e as alterações ficam registradas no
+                Histórico de Auditoria. O diagnóstico é atualizado ao concluir.
               </p>
             </div>
           </div>

@@ -741,8 +741,7 @@ function FormularioNovaMensagem({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
       <p className="mb-3 text-[11px] text-ink/60">
-        Envie uma mensagem para qualquer usuário, para um laboratório inteiro ou para todos
-        os usuários do sistema. A mensagem aparece no sino de cada destinatário.
+        Envie para um usuário, um laboratório ou todos. A mensagem aparece no sino.
       </p>
 
       <div className="space-y-3">

@@ -192,9 +192,6 @@ export default function FarmaciaValidade() {
             </div>
             <div>
               <h1 className="text-xl font-bold text-sus-900">Controle de Validade & Lotes</h1>
-              <p className="text-sm text-sus-900/60">
-                Monitoramento com alertas visuais por cor e contagem regressiva dinâmica
-              </p>
             </div>
           </div>
         </div>

@@ -22,7 +22,7 @@ export default class ErrorBoundary extends Component<Props, State> {
         <div style={{ maxWidth: 640, width: "100%", background: "#fff", border: "1px solid #e2e8f0", borderRadius: 16, padding: 24, boxShadow: "0 10px 30px rgba(0,0,0,.08)" }}>
           <h1 style={{ fontSize: 20, margin: "0 0 8px", color: "#0f172a" }}>Algo deu errado ao carregar a tela</h1>
           <p style={{ margin: "0 0 12px", color: "#475569", fontSize: 14 }}>
-            O erro foi capturado em vez de tela branca. Copie a mensagem abaixo para diagnóstico.
+            Copie a mensagem abaixo e envie ao suporte.
           </p>
           <pre style={{ background: "#0f172a", color: "#f8fafc", padding: 12, borderRadius: 8, overflow: "auto", fontSize: 12, maxHeight: 220 }}>
             {String(erro?.message || erro)}

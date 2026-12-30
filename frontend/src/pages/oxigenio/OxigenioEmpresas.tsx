@@ -300,9 +300,6 @@ export default function OxigenioEmpresas() {
             <h1 className="font-display text-xl md:text-2xl font-bold text-sus-950">
               Empresas & Fornecedores
             </h1>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Cadastro e controle de empresas credenciadas para fornecimento de gases e locação de equipamentos
-            </p>
           </div>
         </div>
       </div>
@@ -943,7 +940,7 @@ export default function OxigenioEmpresas() {
                   <span>Transferência em Lote de Pacientes & Equipamentos</span>
                 </div>
                 <p className="text-[11px] leading-relaxed text-amber-700">
-                  Utilize esta rotina quando o contrato com a empresa antiga for encerrado e uma nova empresa credenciada assumir o fornecimento. Todos os empréstimos ativos e equipamentos serão reatribuídos para a nova fornecedora, preservando integralmente o histórico de atendimentos e consumos.
+                  Use quando uma nova empresa assumir o fornecimento. Os empréstimos e equipamentos ativos serão transferidos para ela, mantendo o histórico.
                 </p>
               </div>
 

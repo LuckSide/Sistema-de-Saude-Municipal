@@ -1094,9 +1094,6 @@ export default function Usuarios() {
             <h1 className="font-display text-2xl font-extrabold text-sus-950">
               Usuários e Acessos
             </h1>
-            <p className="mt-0.5 text-sm text-ink/60">
-              Contas vinculadas a moradores cadastrados no município, lotação operacional e permissões granulares por tela.
-            </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1890,7 +1887,7 @@ export default function Usuarios() {
 
                       {!editId && (
                         <p className="rounded-xl bg-sand/70 px-3 py-2 text-xs text-ink/65">
-                          Uma senha temporária forte (bcrypt) será gerada automaticamente e exibida 1 vez após criar. No 1º acesso, o usuário deverá definir uma senha pessoal forte (mín. 8 caracteres com letras e números/símbolos, sem sequências ou senhas comuns).
+                          Uma senha temporária será gerada e exibida uma única vez. No primeiro acesso, o usuário deve criar uma senha pessoal forte (mín. 8 caracteres, com letras e números/símbolos).
                         </p>
                       )}
                     </div>

@@ -189,9 +189,8 @@ export default function TfdDestinos() {
             </div>
             <div className="space-y-3">
               <p className="rounded-xl border border-teal/25 bg-teal/5 px-3 py-2 text-[11px] text-sus-950">
-                Novos destinos já saem vinculados ao faturamento BPA com os códigos oficiais
-                <b> 0803010125</b> (paciente) e <b>0803010109</b> (acompanhante). A quantidade
-                representa as frações de 50 km do trajeto.
+                Novos destinos entram no faturamento com os códigos oficiais de paciente e acompanhante.
+                A quantidade representa trechos de 50 km.
               </p>
               <div className="grid gap-3 md:grid-cols-4">
                 <div className="md:col-span-2">

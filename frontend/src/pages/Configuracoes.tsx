@@ -205,9 +205,6 @@ export default function Configuracoes() {
   return (
     <div>
       <h1 className="font-display text-2xl font-extrabold text-sus-950">Configurações do sistema</h1>
-      <p className="mb-4 mt-1 text-sm text-ink/55">
-        Módulo administrativo único: município e marca, importação de dados, PEC, RNDS e backup do sistema.
-      </p>
       <div className="mb-4 flex flex-wrap gap-2">
         {abasVisiveis.map((a) => (
           <button
@@ -681,9 +678,8 @@ function AbaGeral() {
             <Bus className="h-5 w-5" /> Ordem de Circulação de Veículos
           </p>
           <p className="mb-4 text-xs text-ink/55">
-            Identificação impressa (ou baixada em Word) na Ordem de Circulação de cada viagem.
-            Fica salva no banco do sistema — não faz parte do código do aplicativo. Desligue o
-            cabeçalho para imprimir a ordem sem identificação do município.
+            Identificação impressa na Ordem de Circulação de cada viagem. Fica salva no sistema;
+            desligue para imprimir sem o cabeçalho do município.
           </p>
           <div className="space-y-3">
             <label className="flex items-start gap-2.5 rounded-xl border border-sus-900/10 bg-sand/40 p-3 cursor-pointer">
@@ -750,7 +746,7 @@ function AbaGeral() {
             <GitBranch className="h-5 w-5" /> Versão do Sistema e GitHub
           </p>
           <p className="mb-4 text-xs text-ink/55">
-            Verifica se há uma versão mais recente publicada no repositório oficial. As atualizações são executadas exclusivamente via script no terminal do servidor.
+            Verifica se há uma versão mais recente publicada. As atualizações são feitas pelo servidor.
           </p>
           {upd ? (
             <div className="space-y-3">
@@ -803,7 +799,7 @@ function AbaGeral() {
             <Sparkles className="h-5 w-5 text-teal" /> Códigos de Solicitações e Exames de Sangue
           </p>
           <p className="mb-4 text-xs text-ink/55">
-            Analisa códigos duplicados, colisões entre módulos e protocolos legados muito longos de exames de sangue, padronizando para o formato compacto <code className="font-mono">SL-XXXXXX</code> sem perda de histórico.
+            Encontra códigos duplicados, vazios ou longos e padroniza para o formato <code className="font-mono">SL-XXXXXX</code> sem perder o histórico.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -890,7 +886,7 @@ function AbaGeral() {
             <Coins className="h-5 w-5" /> Parâmetros Institucionais BPA / SIA-SUS (DATASUS)
           </p>
           <p className="mb-4 text-xs text-ink/55">
-            Estes dados preenchem o cabeçalho oficial (registro 01) do arquivo <code className="font-mono">.OUT</code> exportado para o BPA Mag e SIA/SUS.
+            Dados do município usados no arquivo oficial de faturamento <code className="font-mono">.OUT</code>.
           </p>
           {loading ? (
             <p className="text-sm text-ink/50">Carregando…</p>
@@ -1319,7 +1315,7 @@ function AbaFilas() {
     <Card className={modo === "compressao" ? "max-w-5xl p-6" : "max-w-2xl p-6"}>
       <p className="mb-1 font-display text-base font-bold text-sus-950">Importação de dados</p>
       <p className="mb-3 text-xs text-ink/55">
-        Central única para carga de filas/exames (Vivver / e-SUS), histórico/lote de viagens de carro TFD e manutenção dos documentos anexados.
+        Importe filas, viagens e documentos em um só lugar.
       </p>
       <div className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <button
@@ -1387,13 +1383,13 @@ function AbaFilas() {
       <>
       {modo === "filas" ? (
         <p className="mb-4 text-xs text-ink/55">
-          O importador busca e vincula prioritariamente os pacientes já sincronizados do <strong>e-SUS PEC</strong> no banco local (por CPF, CNS, nome/nascimento e nome compatível).
-          Novos cadastros só são criados quando o paciente realmente não existir no banco e exibem aviso explícito. Máx 60MB / 200 mil linhas.
+          O importador prioriza pacientes já cadastrados no sistema. Novos cadastros só são criados quando o paciente não for encontrado e exibem aviso.
+          Máx. 60 MB / 200 mil linhas.
         </p>
       ) : (
         <p className="mb-4 text-xs text-ink/55">
-          Aceita arquivos <strong>.csv</strong> (colunas <span className="font-mono">arquivo;arquivo_sha1;data;hora;destino;tipo;prontuario;nome;procedimento;quantidade;protocolo</span>) ou <strong>.json</strong> exportado das viagens de carro.
-          Cada linha gera 1 pessoa (paciente ou acompanhante) com deduplicação idempotente por viagem/SHA1 e protocolo.
+          Aceita arquivos <strong>.csv</strong> (colunas <span className="font-mono">arquivo;arquivo_sha1;data;hora;destino;tipo;prontuario;nome;procedimento;quantidade;protocolo</span>) ou <strong>.json</strong> exportados das viagens de carro.
+          Cada linha gera uma pessoa (paciente ou acompanhante), sem duplicar viagens ou pessoas.
         </p>
       )}
       <div className="space-y-3">
@@ -1875,7 +1871,7 @@ function AbaPec() {
             </p>
           </div>
           <p className="text-xs text-ink/60">
-            Conecte o sistema ao PostgreSQL do e-SUS PEC oficial para sincronização de pacientes, consultas e exames.
+            Conecte ao e-SUS PEC para sincronizar pacientes, consultas e exames.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1915,7 +1911,7 @@ function AbaPec() {
                 <span>Túnel SSH Seguro (Recomendado)</span>
               </div>
               <p className="mt-1 text-xs text-ink/65">
-                Criptografia ponta-a-ponta via SSH (porta 22). Não requer expor a porta 5432 do Postgres na rede nem alterar arquivos de configuração do servidor do PEC.
+                Conexão segura via SSH (porta 22). Não precisa liberar o banco do PEC na rede.
               </p>
             </button>
 
@@ -2254,7 +2250,7 @@ function AbaPec() {
             </h3>
           </div>
           <p className="text-xs text-ink/60">
-            Rotina em segundo plano que sincroniza e consolida prontuários e cadastros na base local com desduplicação inteligente.
+            Sincroniza os cadastros do e-SUS PEC com o sistema e une duplicados.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -3582,7 +3578,7 @@ function AbaWhatsApp() {
               Notificações via WhatsApp aos Pacientes
             </h2>
             <p className="text-xs text-ink/60">
-              Disparo automático de mensagens para entrada na fila e confirmação de agendamentos com orientações clínicas de preparo.
+              Envia mensagens para entrada na fila e confirmação de agendamentos.
             </p>
           </div>
         </div>
@@ -4616,7 +4612,7 @@ function AbaExamesPermitidos() {
                 Procedimentos e Exames Permitidos (SIGTAP)
               </h2>
               <p className="mt-0.5 text-xs text-ink/65">
-                Defina os exames liberados por tipo de fila/serviço (ex: Rotina PSF) e configure o Valor Contrato Local com laboratórios credenciados.
+                Defina os exames liberados por tipo de fila e o valor pago aos laboratórios.
               </p>
             </div>
           </div>
@@ -4806,7 +4802,7 @@ function AbaExamesPermitidos() {
         </div>
         <p className="mt-3 rounded-lg bg-sand/60 px-2.5 py-1.5 text-[11px] text-ink/60">
           O <strong className="font-semibold text-sus-950">Valor Contrato Local</strong> é único por
-          procedimento e se aplica a <strong className="font-semibold text-sus-950">todos os tipos de fila/serviço</strong>.
+          procedimento e vale para <strong className="font-semibold text-sus-950">todos os tipos de fila</strong>.
         </p>
       </Card>
 
@@ -4969,7 +4965,7 @@ function AbaExamesPermitidos() {
                   <span>Procedimento não tem código específico no SIGTAP (Gerar código próprio 99...)</span>
                 </label>
                 <p className="text-[11px] text-amber-900/90 leading-relaxed">
-                  Deixe o vínculo SIGTAP abaixo em branco para exames exclusivos do município que <strong>não</strong> serão faturados no BPA SUS (pagos apenas via Valor Contrato Local). Se houver equivalência SUS, vincule opcionalmente o código SIGTAP para BPA.
+                  Deixe em branco para exames exclusivos do município, <strong>sem faturamento pelo SUS</strong>. Se houver código equivalente, informe abaixo.
                 </p>
               </div>
 
@@ -5053,7 +5049,7 @@ function AbaExamesPermitidos() {
                     />
                   </div>
                   <p className="text-[10px] text-ink/50">
-                    Código oficial que constará no BPA/Faturamento, preenchendo automaticamente os valores e regras deste item no SUS.
+                    Código usado no faturamento do SUS, com os valores e regras deste item.
                   </p>
                 </div>
               )}
@@ -5501,9 +5497,7 @@ function AbaExamesPermitidos() {
                                         <span>— {l.nome_arquivo}</span>
                                       </div>
                                       <p className="text-[10px] leading-relaxed text-ink/60">
-                                        Ainda não cadastrado no catálogo local. Será criado com este código SIGTAP, com os
-                                        valores oficiais zerados (preservados para a próxima carga oficial) e o Valor
-                                        Contrato Local deste arquivo.
+                                        Ainda não cadastrado. Será criado com este código, valores oficiais zerados e o valor local deste arquivo.
                                       </p>
                                     </div>
                                   ) : l.criar_novo ? (
@@ -5792,7 +5786,7 @@ function AbaBackup() {
             </div>
 
             <p className="text-sm leading-relaxed text-ink/75">
-              Gera um arquivo de segurança criptografado contendo todos os dados do sistema (banco de dados relacional, cadastros, usuários, configurações e histórico de viagens).
+              Gera um arquivo com todos os dados do sistema, protegido por senha.
             </p>
 
             <div className="mt-4 space-y-2 rounded-xl bg-sand/60 p-3.5 text-xs text-ink/80">
@@ -5844,7 +5838,7 @@ function AbaBackup() {
             </div>
 
             <p className="text-sm leading-relaxed text-ink/75">
-              Permite restaurar o estado completo do sistema a partir de um arquivo <strong>.bak</strong> previamente exportado e protegido por senha.
+              Restaura todo o sistema a partir de um arquivo <strong>.bak</strong> protegido por senha.
             </p>
           </div>
 
@@ -5933,7 +5927,7 @@ function ModalGerarBackup({ aberto, onFechar }: { aberto: boolean; onFechar: () 
             </div>
             <div>
               <p className="font-display text-base font-bold text-sus-950">Gerar Backup Criptografado</p>
-              <p className="text-xs text-ink/55">Criptografia AES-256 com derivação de chave segura</p>
+              <p className="text-xs text-ink/55">Arquivo protegido por senha</p>
             </div>
           </div>
           <button

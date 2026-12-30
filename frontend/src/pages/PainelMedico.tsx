@@ -155,7 +155,7 @@ export default function PainelMedico() {
         <span className="ml-auto"><ExportarExcel url="/api/tfd/exames/exportar" arquivo="painel_medico" params={{ status: statusFiltro || undefined, q: q.trim() || undefined, meus: soMeus || undefined, tipo_servico: tipoServico || undefined }} /></span>
       </div>
       <p className="mb-4 mt-1 text-sm text-ink/55">
-        Regulação Médica: altere a prioridade clínica dos pedidos, sempre com justificativa técnica (mín. 12 caracteres).
+        Altere a prioridade dos pedidos com justificativa (mín. 12 caracteres).
       </p>
       {erro && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
       {ok && <p className="mb-3 rounded-xl bg-teal/10 px-3 py-2 text-sm text-teal">{ok}</p>}

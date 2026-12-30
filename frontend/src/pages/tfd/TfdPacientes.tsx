@@ -253,7 +253,6 @@ export default function TfdPacientes() {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-xl font-bold text-sus-950">Pacientes / Usuários do SUS</h2>
-          <p className="text-xs text-ink/60">Localização e gestão unificada de prontuários, cadastros e vínculos de saúde</p>
         </div>
         <div className="flex items-center gap-2">
           <ExportarExcel url="/api/tfd/pacientes/exportar" arquivo="pacientes" params={{ q: q.trim() || undefined }} />
@@ -350,7 +349,7 @@ export default function TfdPacientes() {
                     </div>
                     <p className="font-semibold text-sus-950">Pesquise para exibir pacientes</p>
                     <p className="mt-1 text-xs text-ink/60">
-                      Digite o nome, CPF, CNS ou número do prontuário no campo central para pesquisar em tempo real na base municipal e no e-SUS PEC.
+                      Use nome, CPF, CNS ou número do prontuário.
                     </p>
                   </div>
                 </td>

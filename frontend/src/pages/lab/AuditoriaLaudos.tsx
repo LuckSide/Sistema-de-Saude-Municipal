@@ -520,9 +520,6 @@ export default function AuditoriaLaudos() {
               Secretaria de Saúde · Auditoria de Laudos com Inconsistência
             </h2>
           </div>
-          <p className="mt-1 text-xs text-ink/65">
-            Módulo de regulação clínica: conferência e liberação de laudos laboratoriais divergentes (exames faltantes, complementares ou divergências cadastrais).
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1228,9 +1225,9 @@ export default function AuditoriaLaudos() {
                       </p>
                       <p className="mt-1 text-xs text-ink/70">{pdfErro}</p>
                       <p className="mt-2 text-[11px] text-ink/55">
-                        O binário original não está no storage do servidor. Devolva o pedido ao
-                        laboratório para que ele anexe novamente o PDF; a aprovação fica bloqueada
-                        até o documento estar disponível.
+                        O arquivo original do laudo não foi encontrado no servidor. Devolva o pedido
+                        ao laboratório para anexar novamente o PDF; a aprovação fica bloqueada até
+                        o documento estar disponível.
                       </p>
                       <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                         <Button

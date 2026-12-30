@@ -114,7 +114,7 @@ export default function AcompanharExame() {
           Acompanhar {isLab ? "Exame de Sangue" : "Solicitação"}
         </p>
         <p className="text-xs text-ink/55">
-          Saúde Guapé · acompanhamento público em tempo real (sem acesso ao sistema)
+          Saúde Guapé · acompanhamento público
         </p>
         {dado?.protocolo && (
           <p className="mt-2 inline-block rounded-lg bg-sand px-2.5 py-1 font-mono text-xs font-bold text-sus-950">
@@ -198,7 +198,7 @@ export default function AcompanharExame() {
                   <ShieldCheck className="h-4 w-4" /> Resultado disponível
                 </p>
                 <p className="text-xs text-ink/70">
-                  O laudo foi liberado. Para proteger seus dados (LGPD), confirme o CPF ou a data de nascimento do paciente.
+                  O laudo foi liberado. Para proteger seus dados, confirme o CPF ou a data de nascimento do paciente.
                 </p>
                 <input
                   value={credencialResultado}

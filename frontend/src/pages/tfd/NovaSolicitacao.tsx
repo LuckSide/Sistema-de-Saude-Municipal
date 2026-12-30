@@ -1860,9 +1860,6 @@ export default function NovaSolicitacao() {
             <Sparkles className="h-6 w-6 text-teal" />
             Lançamento de Nova Solicitação
           </h1>
-          <p className="text-xs text-ink/60">
-            Cadastre novos pedidos regulados para a fila de espera{podeAgendarDireto ? " ou agendamento direto" : ""} com validação instantânea.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -1920,10 +1917,10 @@ export default function NovaSolicitacao() {
         <div className="text-xs text-ink/60 px-2">
           {modo === "lote" ? (
             <span className="flex items-center gap-1.5 text-teal font-semibold">
-              <Users className="h-4 w-4" /> Modo Lote: adicione múltiplos pacientes rapidamente com o mesmo procedimento e agendamento direto.
+              <Users className="h-4 w-4" /> Vários pacientes com o mesmo procedimento.
             </span>
           ) : (
-            <span>Modo Individual: preenchimento completo de um paciente por solicitação.</span>
+            <span>Um paciente por solicitação.</span>
           )}
         </div>
       </div>
@@ -2873,7 +2870,7 @@ export default function NovaSolicitacao() {
             </div>
 
             <p className="text-xs text-ink/70">
-              Revise atentamente os dados do pedido antes de gravar na fila de regulação:
+              Revise os dados antes de enviar para a fila:
             </p>
 
             <div className="rounded-xl border border-sus-900/10 bg-sand/20 p-4 text-xs space-y-2.5">
@@ -3611,7 +3608,7 @@ export default function NovaSolicitacao() {
                   placeholder="Buscar paciente por nome, CPF, CNS, prontuário ou nascimento (DD/MM/AAAA)…"
                 />
                 <p className="mt-2 text-[11px] text-ink/60">
-                  Dica: basta pesquisar e clicar no paciente para inseri-lo instantaneamente na lista abaixo. Você pode adicionar quantos pacientes precisar.
+                  Pesquise e clique no paciente para adicioná-lo ao lote.
                 </p>
               </div>
 
@@ -3623,7 +3620,7 @@ export default function NovaSolicitacao() {
                     Nenhum paciente adicionado ao lote até o momento.
                   </p>
                   <p className="text-[11px] text-ink/60 mt-1 max-w-md mx-auto">
-                    Utilize o campo de busca acima para pesquisar os pacientes por nome, CPF ou cartão SUS e adicioná-los à lista deste lote.
+                    Pesquise por nome, CPF ou cartão SUS para adicionar pacientes.
                   </p>
                 </div>
               ) : (
@@ -3842,7 +3839,7 @@ export default function NovaSolicitacao() {
                 </div>
 
                 <p className="text-xs text-ink/70">
-                  Revise atentamente os dados do lote antes de confirmar a inclusão no banco de dados:
+                  Revise os dados do lote antes de confirmar:
                 </p>
 
                 <div className="rounded-xl border border-sus-900/10 bg-sand/20 p-4 text-xs space-y-2.5">

@@ -250,7 +250,7 @@ export default function AlertaPedidoDuplicado({
               </div>
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Este pedido já se encontra registrado na base municipal de regulação e em processamento. Para evitar filas infladas ou duplicidade de agendamentos para o mesmo cidadão, recomenda-se acessar o pedido existente.
+                Este pedido já está na fila de regulação. Consulte o pedido existente antes de continuar.
               </p>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">

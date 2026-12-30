@@ -2424,7 +2424,7 @@ export default function QuadroViagens() {
         {/* Fila de espera — painel inferior (restrito: só TFD vê PII) */}
         {!podeVerPacientes && (
           <p className="rounded-2xl border border-sus-900/10 bg-white p-4 text-xs text-ink/55">
-            Quadro em modo gestão de frota: veículos e motoristas liberados; pacientes e fila de espera ocultos para este perfil.
+            Perfil de frota: só veículos e motoristas.
           </p>
         )}
         {podeVerPacientes && (
@@ -2625,7 +2625,7 @@ export default function QuadroViagens() {
                 <p className="font-display text-base font-bold text-sus-950">Puxar agendados para a fila</p>
                 <p className="mt-0.5 text-xs text-ink/55">
                   {candidatos.length} pessoa(s) agendada(s) fora da fila. Cada pessoa entra uma vez,
-                  mesmo com vários procedimentos no mesmo dia. Desmarque quem <b>não</b> precisa de transporte.
+                  mesmo com vários exames no mesmo dia. Desmarque quem <b>não</b> precisa de transporte.
                 </p>
               </div>
               <button onClick={() => setPuxarAberto(false)} className="rounded-lg p-2 text-ink/50 hover:bg-sand" aria-label="Fechar"><X className="h-4 w-4" /></button>

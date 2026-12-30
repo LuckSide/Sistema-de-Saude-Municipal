@@ -370,7 +370,7 @@ export default function ApacRegulacao() {
             </span>
           </div>
           <p className="text-sm text-ink/60 mt-1">
-            Análise clínica de laudos, concessão de numeração SIA/SUS e deferimento de procedimentos de alta complexidade.
+            Analise os laudos e autorize os procedimentos.
           </p>
         </div>
 

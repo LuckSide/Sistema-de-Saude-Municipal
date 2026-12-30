@@ -471,9 +471,6 @@ export default function ApacSolicitacao() {
               Alta Complexidade
             </span>
           </div>
-          <p className="text-sm text-ink/60 mt-1">
-            Emissão de Laudos de Solicitação de Procedimentos de Alta Complexidade conforme SIGTAP / SIA-SUS.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -732,9 +729,6 @@ export default function ApacSolicitacao() {
                   <h2 className="font-display text-lg font-bold text-sus-950">
                     Emissão de Laudo de Solicitação de APAC
                   </h2>
-                  <p className="text-xs text-ink/60">
-                    Formulário padronizado conforme diretrizes do Ministério da Saúde / DATASUS.
-                  </p>
                 </div>
               </div>
               <button

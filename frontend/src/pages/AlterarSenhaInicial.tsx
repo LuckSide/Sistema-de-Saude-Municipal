@@ -75,7 +75,7 @@ export default function AlterarSenhaInicial() {
           </div>
         </div>
         <p className="mb-4 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
-          <ShieldCheck className="h-4 w-4 shrink-0" /> Crie sua senha pessoal definitiva para liberar o acesso ao sistema.
+          <ShieldCheck className="h-4 w-4 shrink-0" /> Crie uma senha pessoal para continuar.
         </p>
         <div className="space-y-3">
           <div>

@@ -292,9 +292,6 @@ export default function FarmaciaEstoque() {
             <h1 className="font-display text-xl md:text-2xl font-bold text-sus-950">
               Farmácia Municipal · Medicamentos & Estoque
             </h1>
-            <p className="text-xs text-ink/60 mt-0.5">
-              Controle de estoque, registro de entradas, dispensações para pacientes e rastreabilidade de lotes
-            </p>
           </div>
         </div>
 

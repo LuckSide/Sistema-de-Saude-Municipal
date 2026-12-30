@@ -815,7 +815,7 @@ export default function TfdViagens() {
 
                 {!form.data_viagem ? (
                   <div className="rounded-lg border border-dashed border-sus-900/20 bg-sand/30 p-3 text-xs text-ink/60 text-center">
-                    Selecione primeiro a <strong>Data da Viagem</strong> e o <strong>Horário</strong> na seção 1 acima para consultar quais veículos e motoristas estão livres.
+                    Informe <strong>Data da Viagem</strong> e <strong>Horário</strong> na seção 1 para ver veículos e motoristas livres.
                   </div>
                 ) : (
                   <>
@@ -881,7 +881,7 @@ export default function TfdViagens() {
 
                     <div className="text-[11px] text-teal font-medium mt-1">
                       {carregandoDisp ? (
-                        <span>Consultando disponibilidade em tempo real…</span>
+                        <span>Consultando disponibilidade…</span>
                       ) : (
                         <span>
                           ✓ {veiculosLivres.length} veículo(s) e {motoristasLivres.length} motorista(s) livres na janela ({form.hora_saida || "05:00"}→{form.hora_retorno || retornoAutomatico(form.hora_saida || "05:00")}). Veículos em manutenção ou alocados em outras viagens foram excluídos.

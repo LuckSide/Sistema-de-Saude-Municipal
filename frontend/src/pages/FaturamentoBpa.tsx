@@ -276,9 +276,6 @@ export default function FaturamentoBpa() {
               Layout DATASUS 100%
             </span>
           </div>
-          <p className="text-xs text-ink/65 mt-1">
-            Geração oficial do Boletim de Produção Ambulatorial (.OUT), demonstrativos de faturamento por CNES e auditoria preventiva SIA-SUS.
-          </p>
         </div>
 
         {/* Filtros: Seletor de Unidade e Competência */}

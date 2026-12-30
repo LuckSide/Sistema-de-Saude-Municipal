@@ -83,9 +83,6 @@ export default function Login() {
             <h1 className="max-w-md font-display text-4xl font-extrabold leading-tight">
               Gestão da saúde municipal em um só painel.
             </h1>
-            <p className="mt-3 max-w-md text-sm text-white/65">
-              Contas por área e tela, TFD, APS Previne Brasil e integrações e-SUS / RNDS.
-            </p>
             <div className="mt-6 flex items-center gap-2 text-xs text-white/55">
               <Ambulance className="h-4 w-4" /> TFD · Frota · Exames · Faturamento
             </div>
