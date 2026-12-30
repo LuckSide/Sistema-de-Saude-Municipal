@@ -272,18 +272,83 @@ def test_lancamento_que_esgota_o_teto_do_lab_gera_ticket_na_hora(db: Session):
     assert "Valor consumido: R$ 100.00" in tickets[0].descricao
 
 
-def test_teto_do_tipo_bloqueia_antes_de_autorizar_o_excedente(db: Session):
-    """O teto mensal do tipo também é preventivo, além do teto do laboratório.
+def test_tetos_legados_do_tipo_nao_bloqueiam_lancamento_com_saldo_no_lab(db: Session):
+    """Limites antigos do tipo (padrão e ajuste mensal) são ignorados.
 
-    Com limite do tipo de R$ 150 e do laboratório de R$ 200, o segundo exame
-    de R$ 100 não pode ser autorizado: o saldo do tipo (R$ 50) não paga o
-    valor. Nada é gravado e o consumo nunca ultrapassa o teto.
+    O orçamento é exclusivamente por laboratório; o teto legado do tipo não
+    pode bloquear um lançamento enquanto o prestador escolhido tem saldo.
     """
     lab, _lab2, proc, pac = _cenario(db)
     tipo = _tipo(db, limite="150.00")
-    _limite_lab(db, tipo.id, lab.id, "200.00")
+    _limite_lab(db, tipo.id, lab.id, "400.00")
     dia = date.today() + timedelta(days=15)
     _vaga(db, lab.id, dia, total=10)
+    comp = competencia_de(dia)
+
+    for _ in range(2):
+        criar_solicitacao_mestre(
+            db,
+            paciente_id=pac.id,
+            data_agendada=dia,
+            laboratorio_id=lab.id,
+            itens={proc.id: 1},
+            tipo_marcacao_direta_id=tipo.id,
+        )
+    definir_limite_competencia(db, tipo.id, comp, Decimal("120.00"))
+    criar_solicitacao_mestre(
+        db,
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab.id,
+        itens={proc.id: 1},
+        tipo_marcacao_direta_id=tipo.id,
+    )
+    assert len(db.exec(select(SolicitacaoMestre)).all()) == 3
+    assert consumo_tipo(db, tipo.id, comp) == Decimal("300.00")
+    assert db.exec(select(TicketSuporte)).all() == []
+
+    item = lab_fase6.painel_tipos_marcacao_direta(
+        competencia=comp, db=db, _=None
+    ).tipos[0]
+    assert item.bloqueado is False
+    assert Decimal(str(item.limite_efetivo)) == Decimal("400.00")
+    assert Decimal(str(item.valor_consumido)) == Decimal("300.00")
+    assert Decimal(str(item.saldo_disponivel)) == Decimal("100.00")
+
+
+def test_consumo_de_laboratorio_nao_permitido_nao_bloqueia_tipo(db: Session):
+    """Consumo histórico de laboratório fora da matriz não esgota o tipo."""
+    lab, lab2, proc, pac = _cenario(db)
+    tipo = _tipo(db, limite="150.00")
+    _limite_lab(db, tipo.id, lab.id, "300.00")
+    db.add(
+        LabTipoMarcacaoLaboratorio(
+            tipo_marcacao_id=tipo.id, laboratorio_id=lab2.id, permitido=False
+        )
+    )
+    db.commit()
+    dia = date.today() + timedelta(days=17)
+    _vaga(db, lab.id, dia, total=10)
+    comp = competencia_de(dia)
+
+    antigo = SolicitacaoMestre(
+        paciente_id=pac.id,
+        data_agendada=dia,
+        laboratorio_id=lab2.id,
+        status="agendado",
+        tipo_marcacao_direta_id=tipo.id,
+    )
+    db.add(antigo)
+    db.flush()
+    db.add(
+        ItemSolic(
+            solicitacao_id=antigo.id,
+            sigtap_id=proc.id,
+            quantidade=5,
+            valor_unitario_aplicado=100.0,
+        )
+    )
+    db.commit()
 
     criar_solicitacao_mestre(
         db,
@@ -293,45 +358,14 @@ def test_teto_do_tipo_bloqueia_antes_de_autorizar_o_excedente(db: Session):
         itens={proc.id: 1},
         tipo_marcacao_direta_id=tipo.id,
     )
-
-    with pytest.raises(HTTPException) as exc:
-        criar_solicitacao_mestre(
-            db,
-            paciente_id=pac.id,
-            data_agendada=dia,
-            laboratorio_id=lab.id,
-            itens={proc.id: 1},
-            tipo_marcacao_direta_id=tipo.id,
-        )
-    assert exc.value.status_code == 409
-    # Usuário comum (sem flag admin): só o aviso genérico, sem nenhum valor.
-    assert "R$" not in exc.value.detail
-    assert "limite mensal foi atingido" in exc.value.detail.lower()
-    assert "secretaria de saúde" in exc.value.detail.lower()
-    # Somente o primeiro pedido foi persistido: o consumo ficou no teto do tipo.
-    assert len(db.exec(select(SolicitacaoMestre)).all()) == 1
-    comp = dia.strftime("%Y-%m")
-    assert consumo_tipo(db, tipo.id, comp) == Decimal("100.00")
-    # Ticket interno do escopo "tipo" com o detalhamento orçamentário.
-    assert db.exec(
-        select(TicketSuporte).where(
-            TicketSuporte.descricao.contains("total do tipo")
-        )
-    ).all() != []
-
-    # Admin vê o detalhamento do teto do tipo na mesma situação.
-    with pytest.raises(HTTPException) as exc_admin:
-        criar_solicitacao_mestre(
-            db,
-            paciente_id=pac.id,
-            data_agendada=dia,
-            laboratorio_id=lab.id,
-            itens={proc.id: 1},
-            tipo_marcacao_direta_id=tipo.id,
-            usuario_admin=True,
-        )
-    assert "Limite: R$ 150.00" in exc_admin.value.detail
-    assert "Consumido: R$ 100.00" in exc_admin.value.detail
+    painel = lab_fase6.painel_tipos_marcacao_direta(
+        competencia=comp, db=db, _=None
+    )
+    item = painel.tipos[0]
+    assert item.bloqueado is False
+    assert Decimal(str(item.valor_consumido)) == Decimal("100.00")
+    assert Decimal(str(item.saldo_disponivel)) == Decimal("200.00")
+    assert Decimal(str(painel.total_consumido)) == Decimal("100.00")
 
 
 def test_limites_de_laboratorios_diferentes_sao_independentes(db: Session):
