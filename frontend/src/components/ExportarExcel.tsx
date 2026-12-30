@@ -12,6 +12,8 @@ export default function ExportarExcel({
   titulo,
   rotulo,
   className,
+  mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  extensao = "xlsx",
 }: {
   url: string;
   params?: Record<string, unknown>;
@@ -19,6 +21,8 @@ export default function ExportarExcel({
   titulo?: string;
   rotulo?: string;
   className?: string;
+  mime?: string;
+  extensao?: string;
 }) {
   const [baixando, setBaixando] = useState(false);
   const [erro, setErro] = useState("");
@@ -30,10 +34,8 @@ export default function ExportarExcel({
       const r = await api.get(url, { params, responseType: "blob" });
       const disp: string = r.headers?.["content-disposition"] ?? "";
       const m = disp.match(/filename="?([^";]+)"?/);
-      const nome = m ? m[1] : `${arquivo}.xlsx`;
-      const blob = new Blob([r.data], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
+      const nome = m ? m[1] : `${arquivo}.${extensao}`;
+      const blob = new Blob([r.data], { type: mime });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = nome;
@@ -55,7 +57,7 @@ export default function ExportarExcel({
         type="button"
         onClick={baixar}
         disabled={baixando}
-        title={titulo ?? "Exportar para Excel (.xlsx) com os filtros ativos"}
+        title={titulo ?? `Exportar para .${extensao} com os filtros ativos`}
         className={
           className ??
           "inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-sus-900/10 px-3 py-2 text-xs font-bold text-sus-900 hover:bg-sus-900/15 disabled:opacity-50"

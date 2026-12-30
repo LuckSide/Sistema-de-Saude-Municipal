@@ -53,6 +53,7 @@ export default function OxigenioRequisicaoAF() {
   // Filtros Financeiros
   const [ano, setAno] = useState(new Date().getFullYear());
   const [mes, setMes] = useState(new Date().getMonth() + 1);
+  const [periodoFaturamento, setPeriodoFaturamento] = useState<"mensal" | "anual">("mensal");
   const [empresaFaturamentoId, setEmpresaFaturamentoId] = useState<string>("");
 
   const carregarRequisicao = async () => {
@@ -76,7 +77,8 @@ export default function OxigenioRequisicaoAF() {
         oxigenioRelatorioFaturamento(
           ano,
           mes,
-          empresaFaturamentoId ? Number(empresaFaturamentoId) : undefined
+          empresaFaturamentoId ? Number(empresaFaturamentoId) : undefined,
+          periodoFaturamento
         ),
         oxigenioEmpresas({ apenas_ativas: true }),
       ]);
@@ -95,7 +97,7 @@ export default function OxigenioRequisicaoAF() {
     } else {
       carregarFaturamento();
     }
-  }, [abaAtiva, ano, mes, empresaFaturamentoId]);
+  }, [abaAtiva, ano, mes, periodoFaturamento, empresaFaturamentoId]);
 
   const handlePrint = () => {
     window.print();
@@ -186,6 +188,14 @@ export default function OxigenioRequisicaoAF() {
                 arquivo="oxigenio_requisicao_af"
                 rotulo="Exportar Dados"
               />
+              <ExportarExcel
+                url="/api/oxigenio/requisicao-af/word"
+                arquivo="requisicao_af_oxigenio"
+                rotulo="Baixar Word"
+                titulo="Baixar Requisição AF em Word (.docx) editável"
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                extensao="docx"
+              />
             </>
           ) : (
             <>
@@ -202,17 +212,40 @@ export default function OxigenioRequisicaoAF() {
                 className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2 text-xs shadow-sm"
               >
                 <Printer className="w-4 h-4" />
-                <span>Imprimir Relatório A4</span>
+                <span>Imprimir {periodoFaturamento === "anual" ? "Relatório Anual" : "Relatório A4"}</span>
               </Button>
               <ExportarExcel
                 url="/api/oxigenio/relatorios/faturamento/exportar"
                 params={{
                   ano,
                   mes,
+                  periodo: periodoFaturamento,
                   empresa_id: empresaFaturamentoId ? Number(empresaFaturamentoId) : undefined,
                 }}
-                arquivo={`faturamento_oxigenio_${ano}_${mes}`}
+                arquivo={
+                  periodoFaturamento === "anual"
+                    ? `faturamento_oxigenio_anual_${ano}`
+                    : `faturamento_oxigenio_${ano}_${mes}`
+                }
                 rotulo="Exportar Excel"
+              />
+              <ExportarExcel
+                url="/api/oxigenio/relatorios/faturamento/word"
+                params={{
+                  ano,
+                  mes,
+                  periodo: periodoFaturamento,
+                  empresa_id: empresaFaturamentoId ? Number(empresaFaturamentoId) : undefined,
+                }}
+                arquivo={
+                  periodoFaturamento === "anual"
+                    ? `relatorio_faturamento_oxigenio_anual_${ano}`
+                    : `relatorio_faturamento_oxigenio_${ano}_${mes}`
+                }
+                rotulo="Baixar Word"
+                titulo="Baixar relatório de faturamento em Word (.docx) editável"
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                extensao="docx"
               />
             </>
           )}
@@ -453,19 +486,68 @@ export default function OxigenioRequisicaoAF() {
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <div className="flex items-center gap-1.5 font-bold text-slate-700">
                 <Calendar className="w-4 h-4 text-emerald-600" />
-                <span>Competência:</span>
+                <span>Período:</span>
               </div>
-              <MonthPicker
-                value={`${ano}-${String(mes).padStart(2, "0")}`}
-                onChange={(ym) => {
-                  const [y, m] = ym.split("-").map(Number);
-                  if (y && m) {
-                    setAno(y);
-                    setMes(m);
-                  }
-                }}
-                size="sm"
-              />
+              <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setPeriodoFaturamento("mensal")}
+                  className={`px-3 py-1.5 text-xs font-semibold transition ${
+                    periodoFaturamento === "mensal"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  Mensal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriodoFaturamento("anual")}
+                  className={`px-3 py-1.5 text-xs font-semibold transition border-l border-slate-300 ${
+                    periodoFaturamento === "anual"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  Anual
+                </button>
+              </div>
+              {periodoFaturamento === "mensal" ? (
+                <MonthPicker
+                  value={`${ano}-${String(mes).padStart(2, "0")}`}
+                  onChange={(ym) => {
+                    const [y, m] = ym.split("-").map(Number);
+                    if (y && m) {
+                      setAno(y);
+                      setMes(m);
+                    }
+                  }}
+                  size="sm"
+                />
+              ) : (
+                <select
+                  value={ano}
+                  onChange={(e) => setAno(Number(e.target.value))}
+                  className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white font-mono"
+                  aria-label="Ano do relatório anual"
+                >
+                  {Array.from(
+                    new Set([
+                      new Date().getFullYear() - 2,
+                      new Date().getFullYear() - 1,
+                      new Date().getFullYear(),
+                      new Date().getFullYear() + 1,
+                      ano,
+                    ]),
+                  )
+                    .sort((a, b) => b - a)
+                    .map((y) => (
+                      <option key={y} value={y}>
+                        Ano {y}
+                      </option>
+                    ))}
+                </select>
+              )}
 
               <div className="flex items-center gap-1.5 font-bold text-slate-700 ml-2">
                 <Building2 className="w-4 h-4 text-emerald-600" />
@@ -501,10 +583,15 @@ export default function OxigenioRequisicaoAF() {
                     MUNICÍPIO DE GUAPÉ · SECRETARIA MUNICIPAL DE SAÚDE
                   </div>
                   <div className="font-semibold text-sm text-slate-700 uppercase">
-                    RELATÓRIO FINANCEIRO DE USO E FATURAMENTO DE OXIGÊNIO E EQUIPAMENTOS
+                    {faturamento.periodo_tipo === "anual"
+                      ? "RELATÓRIO FINANCEIRO ANUAL DE USO E FATURAMENTO DE OXIGÊNIO E EQUIPAMENTOS"
+                      : "RELATÓRIO FINANCEIRO DE USO E FATURAMENTO DE OXIGÊNIO E EQUIPAMENTOS"}
                   </div>
                   <div className="text-xs text-slate-500 uppercase font-mono">
-                    COMPETÊNCIA: {mesesNomes[faturamento.mes - 1]?.toUpperCase()} / {faturamento.ano} · EMITIDO EM {new Date(faturamento.data_geracao || new Date().toISOString()).toLocaleDateString("pt-BR")}
+                    {faturamento.periodo_tipo === "anual"
+                      ? `EXERCÍCIO: ${faturamento.ano} · PERÍODO: ${faturamento.periodo_formatado?.toUpperCase() || "ANO INTEIRO"}`
+                      : `COMPETÊNCIA: ${mesesNomes[faturamento.mes - 1]?.toUpperCase()} / ${faturamento.ano}`}{" "}
+                    · EMITIDO EM {new Date(faturamento.data_geracao || new Date().toISOString()).toLocaleDateString("pt-BR")}
                   </div>
                 </div>
 
@@ -626,7 +713,9 @@ export default function OxigenioRequisicaoAF() {
                         <tr>
                           <th className="p-2.5 border-b border-slate-200">Tipo de Cilindro</th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Qtd Licitação</th>
-                          <th className="p-2.5 border-b border-slate-200 text-center">Recargas no Mês</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">
+                            {faturamento.periodo_tipo === "anual" ? "Recargas no Ano" : "Recargas no Mês"}
+                          </th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Saldo Restante Licitação</th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Em Pacientes</th>
                           <th className="p-2.5 border-b border-slate-200 text-center">Balas em Comodato</th>
@@ -764,7 +853,9 @@ export default function OxigenioRequisicaoAF() {
                           <tr>
                             <th className="p-2.5 border-b border-slate-200">Equipamento</th>
                             <th className="p-2.5 border-b border-slate-200 text-center">Contratado na Licitação</th>
-                            <th className="p-2.5 border-b border-slate-200 text-center">Em Uso no Mês</th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">
+                              {faturamento.periodo_tipo === "anual" ? "Em Uso (Pacientes)" : "Em Uso no Mês"}
+                            </th>
                             <th className="p-2.5 border-b border-slate-200 text-center">Saldo Disponível</th>
                           </tr>
                         </thead>
@@ -787,12 +878,75 @@ export default function OxigenioRequisicaoAF() {
                   </div>
                 )}
 
+                {/* 2.2 RESUMO MENSAL DO EXERCÍCIO (SOMENTE ANUAL) */}
+                {faturamento.periodo_tipo === "anual" &&
+                  faturamento.resumo_mensal &&
+                  faturamento.resumo_mensal.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
+                        <Calendar className="w-4 h-4 text-emerald-600" />
+                        <span>2.2 Resumo Mensal do Exercício</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs border border-slate-200 rounded-lg">
+                          <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                            <tr>
+                              <th className="p-2.5 border-b border-slate-200">Mês</th>
+                              <th className="p-2.5 border-b border-slate-200 text-right">Recargas</th>
+                              <th className="p-2.5 border-b border-slate-200 text-right">Locações</th>
+                              <th className="p-2.5 border-b border-slate-200 text-right">Total</th>
+                              <th className="p-2.5 border-b border-slate-200 text-center">Pacientes</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-xs">
+                            {faturamento.resumo_mensal.map((m) => (
+                              <tr key={m.mes} className="hover:bg-slate-50">
+                                <td className="p-2.5 font-semibold text-slate-900">
+                                  {m.mes_nome || mesesNomes[(m.mes || 1) - 1]}
+                                </td>
+                                <td className="p-2.5 text-right font-mono">
+                                  R$ {(m.recargas || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="p-2.5 text-right font-mono">
+                                  R$ {(m.locacoes || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="p-2.5 text-right font-mono font-bold text-emerald-800">
+                                  R$ {(m.total || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="p-2.5 text-center font-mono">{m.pacientes ?? 0}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot className="bg-slate-50 font-bold border-t-2 border-slate-300 text-xs">
+                            <tr>
+                              <td className="p-2.5 uppercase text-slate-700">Total do Ano:</td>
+                              <td className="p-2.5 text-right font-mono text-sky-900">
+                                R$ {(faturamento.subtotal_recargas || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="p-2.5 text-right font-mono text-indigo-900">
+                                R$ {(faturamento.subtotal_locacoes || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="p-2.5 text-right font-mono text-emerald-800">
+                                R$ {(faturamento.total_geral_faturamento || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td className="p-2.5 text-center font-mono">{faturamento.total_pacientes_atendidos ?? 0}</td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                 {/* 3. HISTÓRICO DE ENTREGAS E ABASTECIMENTOS NO MÊS */}
                 {faturamento.historico_abastecimentos && faturamento.historico_abastecimentos.length > 0 && (
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
                       <Truck className="w-4 h-4 text-emerald-600" />
-                      <span>3. Registro de Entregas e Abastecimentos no Mês (Abas Oficiais)</span>
+                      <span>
+                      {faturamento.periodo_tipo === "anual"
+                        ? "3. Registro de Entregas e Abastecimentos no Ano"
+                        : "3. Registro de Entregas e Abastecimentos no Mês"}
+                    </span>
                     </div>
 
                     <div className="overflow-x-auto">

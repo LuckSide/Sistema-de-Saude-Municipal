@@ -5777,9 +5777,21 @@ export interface ItemFaturamentoPaciente {
 export interface RelatorioFaturamento {
   mes: number;
   ano: number;
+  periodo_tipo?: "mensal" | "anual" | string;
   empresa_id?: number | null;
   empresa_nome?: string | null;
   periodo_formatado: string;
+  resumo_mensal?: {
+    mes: number;
+    mes_nome?: string;
+    recargas: number;
+    locacoes: number;
+    total: number;
+    pacientes: number;
+    recargas_10m3?: number;
+    recargas_3m3?: number;
+    recargas_1m3?: number;
+  }[];
   pacientes_ativos_total: number;
   pacientes_ativos_oxigenio: number;
   pacientes_ativos_concentrador: number;
@@ -6034,13 +6046,14 @@ export const oxigenioSaldosComodato = (params?: { empresa_id?: number }) =>
   api.get<ComodatoSaldo[]>("/api/oxigenio/comodato/saldos", { params }).then((r) => r.data);
 
 export const oxigenioRelatorioFaturamento = (
-  anoOuParams?: number | { mes?: number; ano?: number; empresa_id?: number },
+  anoOuParams?: number | { mes?: number; ano?: number; empresa_id?: number; periodo?: "mensal" | "anual" },
   mes?: number,
-  empresa_id?: number
+  empresa_id?: number,
+  periodo?: "mensal" | "anual"
 ) => {
   const params = typeof anoOuParams === "object"
     ? anoOuParams
-    : { ano: anoOuParams, mes, empresa_id };
+    : { ano: anoOuParams, mes, empresa_id, periodo };
   return api
     .get<RelatorioFaturamento>("/api/oxigenio/relatorios/faturamento", { params })
     .then((r) => {

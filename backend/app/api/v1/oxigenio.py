@@ -2559,8 +2559,201 @@ def saldos_comodato(
 # 11. RELATÓRIO DE FATURAMENTO E USO FINANCEIRO CONSOLIDADO
 # ==============================================================================
 
+def _relatorio_faturamento_anual(
+    *,
+    ano: int | None,
+    empresa_id: int | None,
+    db: Session,
+) -> RelatorioFaturamentoOut:
+    hoje = date.today()
+    ano_calc = ano or hoje.year
+    meses = [
+        _relatorio_faturamento_mensal(
+            mes=m, ano=ano_calc, empresa_id=empresa_id, db=db, _=None
+        )
+        for m in range(1, 13)
+    ]
+    ultimo = meses[-1]
+
+    def _soma(attr: str) -> float:
+        return round(sum(float(getattr(m, attr) or 0) for m in meses), 2)
+
+    def _soma_int(attr: str) -> int:
+        return int(sum(int(getattr(m, attr) or 0) for m in meses))
+
+    def _max_int(attr: str) -> int:
+        return max(int(getattr(m, attr) or 0) for m in meses)
+
+    def _ultimo_unit(attr: str) -> float:
+        for m in reversed(meses):
+            valor = float(getattr(m, attr) or 0)
+            if valor > 0:
+                return valor
+        return float(getattr(ultimo, attr) or 0)
+
+    # Consolidado por fornecedor somando os 12 meses.
+    empresas_map: dict[int, dict] = {}
+    for m in meses:
+        for emp in m.faturamento_por_empresa or []:
+            eid = int(emp.get("empresa_id") or 0)
+            atual = empresas_map.setdefault(
+                eid,
+                {
+                    "empresa_id": eid,
+                    "empresa_nome": emp.get("empresa_nome") or "",
+                    "total_recargas": 0.0,
+                    "total_locacoes": 0.0,
+                    "total_geral": 0.0,
+                    "maquinas_ativas": 0,
+                    "m3_oxigenio": 0.0,
+                },
+            )
+            atual["total_recargas"] = round(
+                atual["total_recargas"] + float(emp.get("total_recargas") or 0), 2
+            )
+            atual["total_locacoes"] = round(
+                atual["total_locacoes"] + float(emp.get("total_locacoes") or 0), 2
+            )
+            atual["total_geral"] = round(
+                atual["total_geral"] + float(emp.get("total_geral") or 0), 2
+            )
+            atual["maquinas_ativas"] = max(
+                int(atual["maquinas_ativas"] or 0),
+                int(emp.get("maquinas_ativas") or 0),
+            )
+            atual["m3_oxigenio"] = round(
+                float(atual["m3_oxigenio"] or 0) + float(emp.get("m3_oxigenio") or 0), 2
+            )
+
+    resumo_mensal = [
+        {
+            "mes": m.mes,
+            "mes_nome": MESES_NOMES_OXI[m.mes - 1],
+            "recargas": m.subtotal_recargas,
+            "locacoes": m.subtotal_locacoes,
+            "total": m.total_geral_faturamento,
+            "pacientes": m.pacientes_ativos_total,
+            "recargas_10m3": m.recargas_10m3_qtd,
+            "recargas_3m3": m.recargas_3m3_qtd,
+            "recargas_1m3": m.recargas_1m3_qtd,
+        }
+        for m in meses
+    ]
+
+    detalhes = [d for m in meses for d in (m.detalhes_pacientes or [])]
+    itens = [it for m in meses for it in (m.itens or [])]
+    historico = [h for m in meses for h in (m.historico_abastecimentos or [])]
+    pacientes_nomes = {
+        str(d.get("paciente") or "").strip()
+        for d in detalhes
+        if str(d.get("paciente") or "").strip()
+        and "Consumo Municipal" not in str(d.get("paciente"))
+    }
+
+    subtotal_recargas = round(
+        _soma("recargas_10m3_total")
+        + _soma("recargas_3m3_total")
+        + _soma("recargas_1m3_total"),
+        2,
+    )
+    subtotal_locacoes = _soma("subtotal_locacoes")
+    total_geral = round(subtotal_recargas + subtotal_locacoes, 2)
+
+    return RelatorioFaturamentoOut(
+        mes=0,
+        ano=ano_calc,
+        periodo_tipo="anual",
+        empresa_id=empresa_id,
+        empresa_nome=ultimo.empresa_nome,
+        periodo_formatado=f"Ano {ano_calc}",
+        resumo_mensal=resumo_mensal,
+        pacientes_ativos_total=_max_int("pacientes_ativos_total"),
+        pacientes_ativos_oxigenio=_max_int("pacientes_ativos_oxigenio"),
+        pacientes_ativos_concentrador=_max_int("pacientes_ativos_concentrador"),
+        pacientes_ativos_cpap=_max_int("pacientes_ativos_cpap"),
+        pacientes_ativos_bipap=_max_int("pacientes_ativos_bipap"),
+        recargas_10m3_qtd=_soma_int("recargas_10m3_qtd"),
+        recargas_10m3_unit=_ultimo_unit("recargas_10m3_unit"),
+        recargas_10m3_total=_soma("recargas_10m3_total"),
+        recargas_3m3_qtd=_soma_int("recargas_3m3_qtd"),
+        recargas_3m3_unit=_ultimo_unit("recargas_3m3_unit"),
+        recargas_3m3_total=_soma("recargas_3m3_total"),
+        recargas_1m3_qtd=_soma_int("recargas_1m3_qtd"),
+        recargas_1m3_unit=_ultimo_unit("recargas_1m3_unit"),
+        recargas_1m3_total=_soma("recargas_1m3_total"),
+        subtotal_recargas=subtotal_recargas,
+        locacao_concentradores_qtd=_soma_int("locacao_concentradores_qtd"),
+        locacao_concentradores_unit=_ultimo_unit("locacao_concentradores_unit"),
+        locacao_concentradores_total=_soma("locacao_concentradores_total"),
+        locacao_concentradores_5l_qtd=_soma_int("locacao_concentradores_5l_qtd"),
+        locacao_concentradores_5l_unit=_ultimo_unit("locacao_concentradores_5l_unit"),
+        locacao_concentradores_5l_total=_soma("locacao_concentradores_5l_total"),
+        locacao_concentradores_10l_qtd=_soma_int("locacao_concentradores_10l_qtd"),
+        locacao_concentradores_10l_unit=_ultimo_unit("locacao_concentradores_10l_unit"),
+        locacao_concentradores_10l_total=_soma("locacao_concentradores_10l_total"),
+        locacao_cpaps_qtd=_soma_int("locacao_cpaps_qtd"),
+        locacao_cpaps_unit=_ultimo_unit("locacao_cpaps_unit"),
+        locacao_cpaps_total=_soma("locacao_cpaps_total"),
+        locacao_bipaps_qtd=_soma_int("locacao_bipaps_qtd"),
+        locacao_bipaps_unit=_ultimo_unit("locacao_bipaps_unit"),
+        locacao_bipaps_total=_soma("locacao_bipaps_total"),
+        subtotal_locacoes=subtotal_locacoes,
+        total_geral_faturamento=total_geral,
+        detalhes_pacientes=detalhes,
+        total_faturamento=total_geral,
+        total_custo_recargas=subtotal_recargas,
+        total_custo_locacoes=subtotal_locacoes,
+        total_pacientes_atendidos=len(pacientes_nomes) or _max_int("pacientes_ativos_total"),
+        total_m3_oxigenio=round(_soma("total_m3_oxigenio"), 2),
+        total_maquinas_locadas=ultimo.total_maquinas_locadas,
+        data_geracao=date.today().isoformat(),
+        itens=itens,
+        contratado_licitacao_10m3=ultimo.contratado_licitacao_10m3,
+        contratado_licitacao_3m3=ultimo.contratado_licitacao_3m3,
+        contratado_licitacao_1m3=ultimo.contratado_licitacao_1m3,
+        acumulado_consumido_10m3=ultimo.acumulado_consumido_10m3,
+        acumulado_consumido_3m3=ultimo.acumulado_consumido_3m3,
+        acumulado_consumido_1m3=ultimo.acumulado_consumido_1m3,
+        saldo_restante_licitacao_10m3=ultimo.saldo_restante_licitacao_10m3,
+        saldo_restante_licitacao_3m3=ultimo.saldo_restante_licitacao_3m3,
+        saldo_restante_licitacao_1m3=ultimo.saldo_restante_licitacao_1m3,
+        cilindros_em_pacientes_10m3=ultimo.cilindros_em_pacientes_10m3,
+        cilindros_em_pacientes_3m3=ultimo.cilindros_em_pacientes_3m3,
+        cilindros_em_pacientes_1m3=ultimo.cilindros_em_pacientes_1m3,
+        comodato_saldo_10m3=ultimo.comodato_saldo_10m3,
+        comodato_saldo_3m3=ultimo.comodato_saldo_3m3,
+        comodato_saldo_1m3=ultimo.comodato_saldo_1m3,
+        historico_abastecimentos=historico,
+        faturamento_por_empresa=sorted(
+            empresas_map.values(), key=lambda x: int(x.get("empresa_id") or 0)
+        ),
+        saldos_equipamentos=ultimo.saldos_equipamentos,
+    )
+
+
+MESES_NOMES_OXI = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+]
+
+
 @router.get("/relatorios/faturamento", response_model=RelatorioFaturamentoOut)
-def relatorio_faturamento_mensal(
+def relatorio_faturamento(
+    mes: int | None = None,
+    ano: int | None = None,
+    empresa_id: int | None = None,
+    periodo: str = Query(default="mensal", pattern=r"^(mensal|anual)$"),
+    db: Session = Depends(get_db),
+    _: User = Depends(need_any_perm("oxigenio_relatorios", "oxigenio", "usuarios")),
+):
+    if periodo == "anual":
+        return _relatorio_faturamento_anual(ano=ano, empresa_id=empresa_id, db=db)
+    return _relatorio_faturamento_mensal(
+        mes=mes, ano=ano, empresa_id=empresa_id, db=db, _=_
+    )
+
+
+def _relatorio_faturamento_mensal(
     mes: int | None = None,
     ano: int | None = None,
     empresa_id: int | None = None,
@@ -2939,6 +3132,7 @@ def relatorio_faturamento_mensal(
     return RelatorioFaturamentoOut(
         mes=mes_calc,
         ano=ano_calc,
+        periodo_tipo="mensal",
         empresa_id=empresa_id,
         empresa_nome=emp_nome,
         periodo_formatado=periodo_fmt,
@@ -3009,10 +3203,18 @@ def exportar_faturamento_xlsx(
     mes: int | None = None,
     ano: int | None = None,
     empresa_id: int | None = None,
+    periodo: str = Query(default="mensal", pattern=r"^(mensal|anual)$"),
     db: Session = Depends(get_db),
     ator: User = Depends(need_any_perm("oxigenio_relatorios", "oxigenio", "usuarios")),
 ):
-    dados = relatorio_faturamento_mensal(mes=mes, ano=ano, empresa_id=empresa_id, db=db, _=ator)
+    dados = relatorio_faturamento(
+        mes=mes,
+        ano=ano,
+        empresa_id=empresa_id,
+        periodo=periodo,
+        db=db,
+        _=ator,
+    )
 
     linhas_locacoes = []
     if dados.locacao_concentradores_10l_qtd > 0 or dados.locacao_concentradores_5l_qtd > 0:
@@ -3057,6 +3259,64 @@ def exportar_faturamento_xlsx(
         usuario_nome=ator.nome,
         colunas=colunas,
         linhas=linhas,
-        arquivo_base=f"faturamento_oxigenio_{dados.ano}_{dados.mes:02d}",
+        arquivo_base=(
+            f"faturamento_oxigenio_anual_{dados.ano}"
+            if dados.periodo_tipo == "anual"
+            else f"faturamento_oxigenio_{dados.ano}_{dados.mes:02d}"
+        ),
         user_id=ator.id,
+    )
+
+
+@router.get("/relatorios/faturamento/word")
+def exportar_faturamento_word(
+    mes: int | None = None,
+    ano: int | None = None,
+    empresa_id: int | None = None,
+    periodo: str = Query(default="mensal", pattern=r"^(mensal|anual)$"),
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_any_perm("oxigenio_relatorios", "oxigenio", "usuarios")),
+):
+    from app.services.oxigenio_relatorios_docx import gerar_docx_faturamento
+
+    dados = relatorio_faturamento(
+        mes=mes,
+        ano=ano,
+        empresa_id=empresa_id,
+        periodo=periodo,
+        db=db,
+        _=ator,
+    )
+    blob = gerar_docx_faturamento(dados, ator.nome or "")
+    sufixo = (
+        f"anual_{dados.ano}"
+        if dados.periodo_tipo == "anual"
+        else f"{dados.ano}_{dados.mes:02d}"
+    )
+    return Response(
+        content=blob,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f'attachment; filename="relatorio_faturamento_oxigenio_{sufixo}.docx"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/requisicao-af/word")
+def exportar_requisicao_af_word(
+    db: Session = Depends(get_db),
+    ator: User = Depends(need_any_perm("oxigenio_relatorios", "oxigenio", "usuarios")),
+):
+    from app.services.oxigenio_relatorios_docx import gerar_docx_requisicao_af
+
+    dados = gerar_requisicao_af(db=db, ator=ator)
+    blob = gerar_docx_requisicao_af(dados, ator.nome or "")
+    return Response(
+        content=blob,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": 'attachment; filename="requisicao_af_oxigenio.docx"',
+            "Cache-Control": "no-store",
+        },
     )

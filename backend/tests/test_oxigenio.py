@@ -1387,3 +1387,138 @@ def test_equipamento_cpap_bipap_payload_ui_e_vinculo_paciente(client: TestClient
     af = client.get("/api/oxigenio/requisicao-af").json()
     cpap_af = next(e for e in af["saldos_equipamentos"] if e["tipo"] == "CPAP")
     assert cpap_af["saldo_disponivel"] <= 4
+
+
+def test_relatorios_mensal_anual_e_word_editavel(client: TestClient, session: Session):
+    from io import BytesIO
+    from docx import Document
+
+    hoje = date.today()
+    res_emp = client.post(
+        "/api/oxigenio/empresas",
+        json={
+            "razao_social": "Relatórios Teste Ltda",
+            "nome_fantasia": "Relatórios Teste",
+            "cnpj": "88.999.111/0001-22",
+            "servicos": ["OXIGENIO_MEDICINAL", "LOCACAO_CPAP"],
+            "valor_unitario_10m3": 100.0,
+            "locacao_mensal_cpap": 200.0,
+            "ativo": True,
+        },
+    )
+    assert res_emp.status_code == 201, res_emp.text
+    emp_id = res_emp.json()["id"]
+
+    res_lic = client.post(
+        "/api/oxigenio/licitacoes",
+        json={
+            "empresa_id": emp_id,
+            "numero_licitacao": "Pregão Rel. 001/2026",
+            "ano": hoje.year,
+            "data_inicio": str(hoje),
+            "data_fim": str(hoje + timedelta(days=365)),
+            "qtd_contratada_10m3": 50,
+            "qtd_contratada_3m3": 10,
+            "qtd_contratada_1m3": 5,
+            "qtd_contratada_cpap": 4,
+            "qtd_contratada_bipap": 2,
+            "qtd_contratada_concentrador_5l": 3,
+            "qtd_contratada_concentrador_10l": 1,
+            "ativo": True,
+        },
+    )
+    assert res_lic.status_code == 201, res_lic.text
+    lic_id = res_lic.json()["id"]
+
+    pac = Paciente(nome="Paciente Relatório Anual", cpf="55544433322")
+    session.add(pac)
+    session.commit()
+    session.refresh(pac)
+
+    res_eq = client.post(
+        "/api/oxigenio/equipamentos",
+        json={
+            "tipo": "CPAP",
+            "numero_serie": "SN-REL-001",
+            "propriedade": "LOCADO",
+            "empresa_id": emp_id,
+            "status": "DISPONIVEL",
+            "cilindro_incluso_qtd": None,
+        },
+    )
+    assert res_eq.status_code == 201, res_eq.text
+    eq_id = res_eq.json()["id"]
+
+    res_emp_maq = client.post(
+        "/api/oxigenio/emprestimos",
+        json={
+            "paciente_id": pac.id,
+            "tipo_servico": "MAQUINA",
+            "equipamento_id": eq_id,
+            "empresa_id": emp_id,
+            "licitacao_id": lic_id,
+            "data_instalacao": str(hoje),
+            "termo_assinado": True,
+            "itens": [
+                {
+                    "tipo_servico": "MAQUINA",
+                    "equipamento_id": eq_id,
+                    "quantidade": 1,
+                    "posse_cilindro": "PROPRIO",
+                }
+            ],
+        },
+    )
+    assert res_emp_maq.status_code == 201, res_emp_maq.text
+
+    # Relatório mensal e anual pela API.
+    res_mes = client.get(
+        f"/api/oxigenio/relatorios/faturamento?mes={hoje.month}&ano={hoje.year}&empresa_id={emp_id}"
+    )
+    assert res_mes.status_code == 200, res_mes.text
+    assert res_mes.json()["periodo_tipo"] == "mensal"
+
+    res_ano = client.get(
+        f"/api/oxigenio/relatorios/faturamento?ano={hoje.year}&periodo=anual&empresa_id={emp_id}"
+    )
+    assert res_ano.status_code == 200, res_ano.text
+    anual = res_ano.json()
+    assert anual["periodo_tipo"] == "anual"
+    assert anual["periodo_formatado"] == f"Ano {hoje.year}"
+    assert len(anual["resumo_mensal"]) == 12
+    assert anual["total_faturamento"] >= res_mes.json()["total_faturamento"]
+    assert any(e["tipo"] == "CPAP" and e["contratado"] == 4 for e in anual["saldos_equipamentos"])
+
+    # Excel anual
+    res_xls = client.get(
+        f"/api/oxigenio/relatorios/faturamento/exportar?ano={hoje.year}&periodo=anual&empresa_id={emp_id}"
+    )
+    assert res_xls.status_code == 200
+    assert res_xls.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    # Word mensal e anual (documento .docx editável válido)
+    for params, trecho in [
+        (f"?mes={hoje.month}&ano={hoje.year}&empresa_id={emp_id}", "RELATÓRIO FINANCEIRO"),
+        (f"?ano={hoje.year}&periodo=anual&empresa_id={emp_id}", "RELATÓRIO FINANCEIRO ANUAL"),
+    ]:
+        res_docx = client.get(f"/api/oxigenio/relatorios/faturamento/word{params}")
+        assert res_docx.status_code == 200, res_docx.text
+        assert res_docx.headers["content-type"] == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        assert ".docx" in res_docx.headers["content-disposition"]
+        doc = Document(BytesIO(res_docx.content))
+        texto = "\n".join(p.text for p in doc.paragraphs)
+        texto += "\n" + "\n".join(
+            cell.text for table in doc.tables for row in table.rows for cell in row.cells
+        )
+        assert trecho in texto
+        assert "Ano" in texto or "Janeiro" in texto or "Relatório" in texto
+
+    res_af_docx = client.get("/api/oxigenio/requisicao-af/word")
+    assert res_af_docx.status_code == 200, res_af_docx.text
+    assert ".docx" in res_af_docx.headers["content-disposition"]
+    doc_af = Document(BytesIO(res_af_docx.content))
+    texto_af = "\n".join(p.text for p in doc_af.paragraphs)
+    texto_af += "\n" + "\n".join(
+        cell.text for table in doc_af.tables for row in table.rows for cell in row.cells
+    )
+    assert "AUTORIZAÇÃO DE FORNECIMENTO / REQUISIÇÃO TÉCNICA" in texto_af

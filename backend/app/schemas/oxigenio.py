@@ -731,9 +731,11 @@ class ItemFaturamentoPaciente(BaseModel):
 class RelatorioFaturamentoOut(BaseModel):
     mes: int
     ano: int
+    periodo_tipo: str = "mensal"  # mensal | anual
     empresa_id: int | None
     empresa_nome: str | None
     periodo_formatado: str
+    resumo_mensal: list[dict] = Field(default_factory=list)
 
     pacientes_ativos_total: int
     pacientes_ativos_oxigenio: int
