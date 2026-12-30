@@ -859,7 +859,6 @@ export default function OxigenioPainelEstoque() {
                   </div>
                   <div>
                     <h3 className="font-bold text-slate-800 text-base">{nomeTipo}</h3>
-                    <span className="text-xs text-slate-500 font-mono">Tamanho: {cil.tipo}</span>
                   </div>
                 </div>
                 {cil.alerta_baixo ? (
@@ -917,13 +916,12 @@ export default function OxigenioPainelEstoque() {
                 </div>
                 <div className="bg-rose-50 p-2.5 rounded-lg border border-rose-200">
                   <span className="text-rose-700 block font-medium">Cilindros Vazios:</span>
-                  <strong className="text-sm text-rose-900 font-bold">{cil.vazios ?? 0} vazios</strong>
+                  <strong className="text-sm text-rose-900 font-bold">
+                    {cil.vazios ?? 0} {(cil.vazios ?? 0) === 1 ? "vazio" : "vazios"}
+                  </strong>
                 </div>
                 <div className="col-span-2 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200 flex items-center justify-between">
-                  <div>
-                    <span className="text-emerald-800 font-bold block text-xs">Cheios Prontos p/ Uso:</span>
-                    <span className="text-[10px] text-emerald-600">(Estoque útil livre, excluindo vazios)</span>
-                  </div>
+                  <span className="text-emerald-800 font-bold block text-xs">Cheios Prontos p/ Uso:</span>
                   <strong className="text-base text-emerald-900 font-black">{cil.saldo_estoque_disponivel} unids</strong>
                 </div>
               </div>
@@ -1111,9 +1109,6 @@ export default function OxigenioPainelEstoque() {
                   Devolução Obrigatória
                 </span>
               </div>
-              <p className="text-xs text-slate-600">
-                Cilindros das empresas e pendências de devolução.
-              </p>
             </div>
           </div>
 

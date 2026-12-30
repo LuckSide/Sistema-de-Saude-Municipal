@@ -696,19 +696,19 @@ export default function OxigenioEquipamentos() {
               <div className="bg-white/80 p-2.5 rounded-lg border border-sky-100">
                 <span className="font-semibold text-slate-900 block text-xs">1. Concentrador + Cilindro 3m³ Fixo</span>
                 <span className="text-[11px] text-slate-600">
-                  Cilindro de 3m³ permanente de backup para garantia vital em caso de falta de energia elétrica.
+                  Backup permanente em caso de falta de energia elétrica.
                 </span>
               </div>
               <div className="bg-white/80 p-2.5 rounded-lg border border-sky-100">
                 <span className="font-semibold text-slate-900 block text-xs">2. Cilindro 10m³ com Troca Semanal</span>
                 <span className="text-[11px] text-slate-600">
-                  1 cilindro de 10m³ emprestado com escala rígida de substituição periódica a cada 7 dias (+7 dias).
+                  Empréstimo com substituição a cada 7 dias.
                 </span>
               </div>
               <div className="bg-white/80 p-2.5 rounded-lg border border-sky-100">
                 <span className="font-semibold text-slate-900 block text-xs">3. Cilindro 1m³ Situações Especiais</span>
                 <span className="text-[11px] text-slate-600">
-                  Cilindro de 1m³ reservado e monitorado para saídas excepcionais, consultas e transporte.
+                  Reservado para saídas excepcionais, consultas e transporte.
                 </span>
               </div>
             </div>
