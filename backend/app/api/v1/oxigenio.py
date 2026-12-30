@@ -58,6 +58,7 @@ from app.schemas.oxigenio import (
     RelatorioFaturamentoOut,
     RequisicaoAFOut,
     SaldoCilindroTipo,
+    SaldoEquipamentoTipo,
     TrocaCilindroHistoricoOut,
 )
 from app.services.export_xlsx import resposta_xlsx
@@ -65,6 +66,62 @@ from app.services.busca import ilike_sem_acento
 from app.services.permissoes import need_any_perm, need_perm
 
 router = APIRouter()
+
+EQUIPAMENTOS_RESPIRATORIOS = ("CPAP", "BiPAP", "CONCENTRADOR_5L", "CONCENTRADOR_10L")
+
+
+def _normalizar_tipo_equipamento(tipo: str | None) -> str:
+    raw = (tipo or "").strip().lower()
+    if raw == "cpap":
+        return "CPAP"
+    if raw == "bipap":
+        return "BiPAP"
+    if raw in ("concentrador", "concentrador_5l"):
+        return "CONCENTRADOR_5L"
+    if raw == "concentrador_10l":
+        return "CONCENTRADOR_10L"
+    return (tipo or "").strip()
+
+
+def _contagem_equipamentos_em_uso(emprestimos: list[EmprestimoOxigenio]) -> dict[str, int]:
+    contagem = {tipo: 0 for tipo in EQUIPAMENTOS_RESPIRATORIOS}
+    for emp in emprestimos:
+        if (emp.status or "").upper() != "ATIVO":
+            continue
+        tipo = _normalizar_tipo_equipamento(emp.tipo_equipamento)
+        if tipo in contagem:
+            contagem[tipo] += 1
+    return contagem
+
+
+def _montar_saldos_equipamentos(
+    licitacoes: list[LicitacaoContratoOxigenio],
+    em_uso: dict[str, int],
+    alerta_pct: int = 20,
+) -> list[SaldoEquipamentoTipo]:
+    contratado = {
+        "CPAP": sum(int(l.qtd_contratada_cpap or 0) for l in licitacoes),
+        "BiPAP": sum(int(l.qtd_contratada_bipap or 0) for l in licitacoes),
+        "CONCENTRADOR_5L": sum(int(l.qtd_contratada_concentrador_5l or 0) for l in licitacoes),
+        "CONCENTRADOR_10L": sum(int(l.qtd_contratada_concentrador_10l or 0) for l in licitacoes),
+    }
+    saldos: list[SaldoEquipamentoTipo] = []
+    for tipo in EQUIPAMENTOS_RESPIRATORIOS:
+        total = int(contratado[tipo])
+        uso = int(em_uso.get(tipo, 0))
+        saldo = max(0, total - uso)
+        pct = (saldo / total * 100.0) if total > 0 else 100.0
+        saldos.append(
+            SaldoEquipamentoTipo(
+                tipo=tipo,
+                contratado=total,
+                em_uso=uso,
+                saldo_disponivel=saldo,
+                alerta_baixo=bool(total > 0 and pct <= alerta_pct),
+                pct_saldo_licitacao=round(pct, 1),
+            )
+        )
+    return saldos
 
 
 # ==============================================================================
@@ -413,6 +470,22 @@ def listar_licitacoes(
     lics = db.exec(stmt).all()
     resultado: list[LicitacaoOxigenioOut] = []
 
+    em_uso_por_lic: dict[int, dict[str, int]] = {}
+    if lics:
+        ativos_vinculados = db.exec(
+            select(EmprestimoOxigenio).where(
+                EmprestimoOxigenio.status == "ATIVO",
+                EmprestimoOxigenio.licitacao_id.is_not(None),
+            )
+        ).all()
+        por_lic: dict[int, list[EmprestimoOxigenio]] = {}
+        for emp in ativos_vinculados:
+            por_lic.setdefault(int(emp.licitacao_id), []).append(emp)
+        em_uso_por_lic = {
+            lic_id: _contagem_equipamentos_em_uso(lista)
+            for lic_id, lista in por_lic.items()
+        }
+
     for lic in lics:
         # Soma entradas/compras já realizadas vinculadas a esta licitação
         compras = db.exec(
@@ -444,6 +517,11 @@ def listar_licitacoes(
         item.saldo_disponivel_10m3 = saldo_10
         item.saldo_disponivel_3m3 = saldo_3
         item.saldo_disponivel_1m3 = saldo_1
+        item.saldos_equipamentos = _montar_saldos_equipamentos(
+            [lic],
+            em_uso_por_lic.get(int(lic.id), {}),
+            alerta_pct=int(lic.saldo_alerta_minimo_pct or 20),
+        )
         item.alerta_esgotando = alerta
 
         resultado.append(item)
@@ -490,6 +568,10 @@ def criar_licitacao(
         qtd_contratada_10m3=data.qtd_contratada_10m3,
         qtd_contratada_3m3=data.qtd_contratada_3m3,
         qtd_contratada_1m3=data.qtd_contratada_1m3,
+        qtd_contratada_cpap=data.qtd_contratada_cpap,
+        qtd_contratada_bipap=data.qtd_contratada_bipap,
+        qtd_contratada_concentrador_5l=data.qtd_contratada_concentrador_5l,
+        qtd_contratada_concentrador_10l=data.qtd_contratada_concentrador_10l,
         valor_unitario_10m3=val_10,
         valor_unitario_3m3=val_3,
         valor_unitario_1m3=val_1,
@@ -513,6 +595,9 @@ def criar_licitacao(
     item.saldo_disponivel_10m3 = lic.qtd_contratada_10m3
     item.saldo_disponivel_3m3 = lic.qtd_contratada_3m3
     item.saldo_disponivel_1m3 = lic.qtd_contratada_1m3
+    item.saldos_equipamentos = _montar_saldos_equipamentos(
+        [lic], {}, alerta_pct=int(lic.saldo_alerta_minimo_pct or 20)
+    )
     return item
 
 
@@ -559,6 +644,10 @@ def atualizar_licitacao(
     lic.qtd_contratada_10m3 = data.qtd_contratada_10m3
     lic.qtd_contratada_3m3 = data.qtd_contratada_3m3
     lic.qtd_contratada_1m3 = data.qtd_contratada_1m3
+    lic.qtd_contratada_cpap = data.qtd_contratada_cpap
+    lic.qtd_contratada_bipap = data.qtd_contratada_bipap
+    lic.qtd_contratada_concentrador_5l = data.qtd_contratada_concentrador_5l
+    lic.qtd_contratada_concentrador_10l = data.qtd_contratada_concentrador_10l
     lic.valor_unitario_10m3 = val_10
     lic.valor_unitario_3m3 = val_3
     lic.valor_unitario_1m3 = val_1
@@ -578,7 +667,19 @@ def atualizar_licitacao(
     db.commit()
     db.refresh(lic)
 
-    return LicitacaoOxigenioOut.model_validate(lic)
+    item = LicitacaoOxigenioOut.model_validate(lic)
+    ativos_lic = db.exec(
+        select(EmprestimoOxigenio).where(
+            EmprestimoOxigenio.status == "ATIVO",
+            EmprestimoOxigenio.licitacao_id == licitacao_id,
+        )
+    ).all()
+    item.saldos_equipamentos = _montar_saldos_equipamentos(
+        [lic],
+        _contagem_equipamentos_em_uso(ativos_lic),
+        alerta_pct=int(lic.saldo_alerta_minimo_pct or 20),
+    )
+    return item
 
 
 @router.delete("/licitacoes/{licitacao_id}")
@@ -1587,6 +1688,10 @@ def resumo_estoque(
         ).all():
             itens_ativos_por_emp.setdefault(si.emprestimo_id, []).append(si)
 
+    saldos_equipamentos = _montar_saldos_equipamentos(
+        licitacoes, _contagem_equipamentos_em_uso(emp_ativos_filtrados)
+    )
+
     em_uso_10 = 0
     em_uso_3 = 0
     em_uso_1 = 0
@@ -1883,6 +1988,7 @@ def resumo_estoque(
 
     return EstoqueOxigenioResumoOut(
         saldos_cilindros=saldos_tipos,
+        saldos_equipamentos=saldos_equipamentos,
         total_pacientes_ativos=len(todos_pacs_ativos),
         pacientes_ativos_oxigenio=len(pacs_ox_ativos),
         pacientes_ativos_maquinas=len(pacs_maq_ativos),
@@ -1948,6 +2054,9 @@ def gerar_requisicao_af(
     pacs_dependentes = len({e.paciente_id for e in ativos})
     pacs_conc = len({e.paciente_id for e in ativos if e.tipo_equipamento in ["CONCENTRADOR", "CONCENTRADOR_5L", "CONCENTRADOR_10L"]})
     pacs_semanal_10m3 = len([e for e in ativos if e.finalidade_cilindro == "SEMANAL_CONCENTRADOR"])
+    saldos_equipamentos = _montar_saldos_equipamentos(
+        licitacoes, _contagem_equipamentos_em_uso(ativos)
+    )
 
     # Estimativa de consumo médio mensal
     # Cilindros 10m³: pacientes com troca semanal usam ~4 cilindros/mês cada
@@ -2011,6 +2120,7 @@ def gerar_requisicao_af(
         setor="Coordenação de Oxigenoterapia e Equipamentos Respiratórios",
         pacientes_ativos_dependentes=pacs_dependentes,
         itens=itens,
+        saldos_equipamentos=saldos_equipamentos,
         justificativa_tecnica=justificativa,
         solicitante_nome=ator.nome,
         solicitante_cargo="Responsável Técnico / Setor de Oxigênio",
@@ -2631,6 +2741,9 @@ def relatorio_faturamento_mensal(
     tot_lic_10 = sum(l.qtd_contratada_10m3 for l in lics_ativas)
     tot_lic_3 = sum(l.qtd_contratada_3m3 for l in lics_ativas)
     tot_lic_1 = sum(l.qtd_contratada_1m3 for l in lics_ativas)
+    saldos_equipamentos = _montar_saldos_equipamentos(
+        lics_ativas, _contagem_equipamentos_em_uso(ativos)
+    )
 
     comp_acum_stmt = select(
         func.coalesce(func.sum(EntradaCompraOxigenio.qtd_10m3), 0),
@@ -2871,6 +2984,7 @@ def relatorio_faturamento_mensal(
         data_geracao=date.today().isoformat(),
         itens=itens_faturamento,
         contratado_licitacao_10m3=tot_lic_10,
+        saldos_equipamentos=saldos_equipamentos,
         contratado_licitacao_3m3=tot_lic_3,
         contratado_licitacao_1m3=tot_lic_1,
         acumulado_consumido_10m3=acum_10,

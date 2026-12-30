@@ -5421,6 +5421,15 @@ export interface EmpresaOxigenio {
   created_at: string;
 }
 
+export interface SaldoEquipamentoTipo {
+  tipo: "CPAP" | "BiPAP" | "CONCENTRADOR_5L" | "CONCENTRADOR_10L" | string;
+  contratado: number;
+  em_uso: number;
+  saldo_disponivel: number;
+  alerta_baixo?: boolean;
+  pct_saldo_licitacao?: number;
+}
+
 export interface LicitacaoOxigenio {
   id: number;
   empresa_id: number;
@@ -5434,6 +5443,11 @@ export interface LicitacaoOxigenio {
   qtd_contratada_10m3: number;
   qtd_contratada_3m3: number;
   qtd_contratada_1m3: number;
+  qtd_contratada_cpap?: number;
+  qtd_contratada_bipap?: number;
+  qtd_contratada_concentrador_5l?: number;
+  qtd_contratada_concentrador_10l?: number;
+  saldos_equipamentos?: SaldoEquipamentoTipo[];
   valor_unitario_10m3: number;
   valor_unitario_3m3: number;
   valor_unitario_1m3: number;
@@ -5588,6 +5602,7 @@ export interface SaldoCilindroTipo {
 
 export interface EstoqueOxigenioResumo {
   saldos_cilindros: SaldoCilindroTipo[];
+  saldos_equipamentos?: SaldoEquipamentoTipo[];
   total_pacientes_ativos: number;
   pacientes_ativos_oxigenio: number;
   pacientes_ativos_oxigenioterapia?: number;
@@ -5657,6 +5672,7 @@ export interface RequisicaoAF {
   setor: string;
   pacientes_ativos_dependentes: number;
   itens: ItemRequisicaoAF[];
+  saldos_equipamentos?: SaldoEquipamentoTipo[];
   justificativa_tecnica: string;
   solicitante_nome: string;
   solicitante_cargo: string;
@@ -5808,6 +5824,7 @@ export interface RelatorioFaturamento {
   total_maquinas_locadas?: number;
   data_geracao?: string;
   contratado_licitacao_10m3?: number;
+  saldos_equipamentos?: SaldoEquipamentoTipo[];
   contratado_licitacao_3m3?: number;
   contratado_licitacao_1m3?: number;
   consumo_mes_10m3?: number;

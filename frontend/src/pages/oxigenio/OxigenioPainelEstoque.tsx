@@ -53,6 +53,13 @@ import { Button, Card, Input, Label, Badge } from "../../components/ui/primitive
 import ExportarExcel from "../../components/ExportarExcel";
 import { useConfirm } from "../../components/ConfirmDialog";
 
+const LABEL_EQUIPAMENTO: Record<string, string> = {
+  CPAP: "CPAP",
+  BiPAP: "BiPAP",
+  CONCENTRADOR_5L: "Concentrador 5L",
+  CONCENTRADOR_10L: "Concentrador 10L",
+};
+
 export default function OxigenioPainelEstoque() {
   const { confirmar } = useConfirm();
   const [resumo, setResumo] = useState<EstoqueOxigenioResumo | null>(null);
@@ -96,6 +103,10 @@ export default function OxigenioPainelEstoque() {
     qtd_contratada_10m3: "",
     qtd_contratada_3m3: "",
     qtd_contratada_1m3: "",
+    qtd_contratada_cpap: "",
+    qtd_contratada_bipap: "",
+    qtd_contratada_concentrador_5l: "",
+    qtd_contratada_concentrador_10l: "",
     valor_unitario_10m3: "",
     valor_unitario_3m3: "",
     valor_unitario_1m3: "",
@@ -262,6 +273,10 @@ export default function OxigenioPainelEstoque() {
       qtd_contratada_10m3: "",
       qtd_contratada_3m3: "",
       qtd_contratada_1m3: "",
+      qtd_contratada_cpap: "",
+      qtd_contratada_bipap: "",
+      qtd_contratada_concentrador_5l: "",
+      qtd_contratada_concentrador_10l: "",
       valor_unitario_10m3: "",
       valor_unitario_3m3: "",
       valor_unitario_1m3: "",
@@ -325,6 +340,10 @@ export default function OxigenioPainelEstoque() {
         qtd_contratada_10m3: Number(formLicitacao.qtd_contratada_10m3) || 0,
         qtd_contratada_3m3: Number(formLicitacao.qtd_contratada_3m3) || 0,
         qtd_contratada_1m3: Number(formLicitacao.qtd_contratada_1m3) || 0,
+        qtd_contratada_cpap: Number(formLicitacao.qtd_contratada_cpap) || 0,
+        qtd_contratada_bipap: Number(formLicitacao.qtd_contratada_bipap) || 0,
+        qtd_contratada_concentrador_5l: Number(formLicitacao.qtd_contratada_concentrador_5l) || 0,
+        qtd_contratada_concentrador_10l: Number(formLicitacao.qtd_contratada_concentrador_10l) || 0,
         valor_unitario_10m3: val10,
         valor_unitario_3m3: val3,
         valor_unitario_1m3: val1,
@@ -815,6 +834,76 @@ export default function OxigenioPainelEstoque() {
         })}
       </div>
 
+      {/* SALDOS DE EQUIPAMENTOS RESPIRATÓRIOS DISPONIBILIZADOS NA LICITAÇÃO */}
+      {resumo?.saldos_equipamentos && resumo.saldos_equipamentos.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-base">Saldos de Equipamentos Disponibilizados nas Licitações</h3>
+              <p className="text-xs text-slate-500">
+                Contratado x equipamentos em uso com pacientes (CPAP, BiPAP e Concentradores 5L/10L)
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {resumo.saldos_equipamentos.map((eq) => {
+              const pct = Math.max(
+                0,
+                Math.min(
+                  100,
+                  eq.pct_saldo_licitacao ??
+                    (eq.contratado > 0 ? (eq.saldo_disponivel / eq.contratado) * 100 : 100),
+                ),
+              );
+              return (
+                <div
+                  key={eq.tipo}
+                  className={`rounded-xl p-4 border ${
+                    eq.alerta_baixo
+                      ? "bg-rose-50/60 border-rose-300"
+                      : "bg-slate-50 border-slate-200"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="font-bold text-slate-800 text-sm">
+                      {LABEL_EQUIPAMENTO[eq.tipo] || eq.tipo}
+                    </span>
+                    {eq.alerta_baixo ? (
+                      <AlertTriangle className="w-4 h-4 text-rose-600" />
+                    ) : (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    )}
+                  </div>
+                  <div className="text-2xl font-black text-slate-900 font-mono">
+                    {eq.saldo_disponivel}{" "}
+                    <span className="text-xs font-normal text-slate-500">disponíveis</span>
+                  </div>
+                  <div className="mt-2 h-2 w-full rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className={`h-2 rounded-full ${
+                        eq.alerta_baixo ? "bg-rose-500" : pct < 40 ? "bg-amber-500" : "bg-emerald-500"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-slate-600">
+                    <span>
+                      Contratado: <strong className="text-slate-900">{eq.contratado}</strong>
+                    </span>
+                    <span>
+                      Em uso: <strong className="text-slate-900">{eq.em_uso}</strong>
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* PAINEL DESTACADO DE CILINDROS VAZIOS (RETORNADOS / AGUARDANDO RECOLHIMENTO) */}
       <div className="bg-white rounded-2xl border-2 border-rose-200 p-5 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1240,6 +1329,17 @@ export default function OxigenioPainelEstoque() {
                     <td className="py-3 px-3">
                       <div className="font-semibold text-slate-900">{lic.numero_licitacao}</div>
                       <div className="text-[11px] text-slate-500">Contrato: {lic.numero_contrato || "—"} ({lic.ano})</div>
+                      {(lic.saldos_equipamentos || []).some((e) => e.contratado > 0) && (
+                        <div className="text-[10px] text-slate-500 mt-1">
+                          {(lic.saldos_equipamentos || [])
+                            .filter((e) => e.contratado > 0)
+                            .map(
+                              (e) =>
+                                `${LABEL_EQUIPAMENTO[e.tipo] || e.tipo}: ${e.saldo_disponivel}/${e.contratado}`,
+                            )
+                            .join(" · ")}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-medium text-slate-800">{lic.empresa_nome}</div>
@@ -1295,7 +1395,7 @@ export default function OxigenioPainelEstoque() {
               onClick={() => setModalCompraAberto(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-sky-800 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <ShoppingCart className="w-5 h-5 text-sky-200" />
@@ -1310,7 +1410,7 @@ export default function OxigenioPainelEstoque() {
                 </button>
               </div>
 
-            <form onSubmit={handleSalvarCompra} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSalvarCompra} className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <Label>Licitação / Contrato Vinculado *</Label>
                 <select
@@ -1445,7 +1545,7 @@ export default function OxigenioPainelEstoque() {
               onClick={() => setModalLicitacaoAberto(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-xl w-full flex flex-col max-h-[90vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-3xl w-full flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-slate-900 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <FileCheck className="w-5 h-5 text-sky-400" />
@@ -1460,7 +1560,7 @@ export default function OxigenioPainelEstoque() {
                 </button>
               </div>
 
-            <form onSubmit={handleSalvarLicitacao} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSalvarLicitacao} className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <Label>Empresa Fornecedora *</Label>
                 <select
@@ -1558,6 +1658,57 @@ export default function OxigenioPainelEstoque() {
                       placeholder="0"
                       value={formLicitacao.qtd_contratada_1m3}
                       onChange={(e) => handleNumChange(setFormLicitacao, "qtd_contratada_1m3", e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-indigo-50/70 p-3 rounded-xl border border-indigo-200 space-y-2">
+                <span className="font-bold text-indigo-950 block text-xs">
+                  Estoque de Equipamentos Disponibilizados pela Empresa:
+                </span>
+                <span className="text-[10px] text-indigo-800 block">
+                  Quantidades que a fornecedora disponibiliza na licitação. O saldo exibido no estoque e nos relatórios desconta os equipamentos em uso com pacientes.
+                </span>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
+                  <div>
+                    <Label>CPAP (unids)</Label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={formLicitacao.qtd_contratada_cpap}
+                      onChange={(e) => handleNumChange(setFormLicitacao, "qtd_contratada_cpap", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label>BiPAP (unids)</Label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={formLicitacao.qtd_contratada_bipap}
+                      onChange={(e) => handleNumChange(setFormLicitacao, "qtd_contratada_bipap", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label>Concentrador 5L (unids)</Label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={formLicitacao.qtd_contratada_concentrador_5l}
+                      onChange={(e) => handleNumChange(setFormLicitacao, "qtd_contratada_concentrador_5l", e.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <Label>Concentrador 10L (unids)</Label>
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={formLicitacao.qtd_contratada_concentrador_10l}
+                      onChange={(e) => handleNumChange(setFormLicitacao, "qtd_contratada_concentrador_10l", e.target.value)}
                     />
                   </div>
                 </div>
@@ -1787,7 +1938,7 @@ export default function OxigenioPainelEstoque() {
               onClick={() => setModalComodatoAberto(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-amber-700 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <ArrowRightLeft className="w-5 h-5 text-amber-200" />
@@ -1802,7 +1953,7 @@ export default function OxigenioPainelEstoque() {
                 </button>
               </div>
 
-            <form onSubmit={handleSalvarComodato} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSalvarComodato} className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <Label>Empresa Fornecedora / Credenciada *</Label>
                 <select
@@ -1918,7 +2069,7 @@ export default function OxigenioPainelEstoque() {
               onClick={() => setModalHistoricoComodato(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden border border-slate-200 max-h-[90vh] flex flex-col animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-4xl w-full overflow-hidden border border-slate-200 max-h-[94vh] flex flex-col animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-amber-800 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <History className="w-5 h-5 text-amber-200" />
@@ -2062,7 +2213,7 @@ export default function OxigenioPainelEstoque() {
               onClick={() => setModalEditarComodato(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[90vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-lg w-full flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-amber-800 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <Edit2 className="w-5 h-5 text-amber-200" />
@@ -2082,7 +2233,7 @@ export default function OxigenioPainelEstoque() {
                 </button>
               </div>
 
-            <form onSubmit={handleSalvarEdicaoComodato} className="p-6 space-y-4">
+            <form onSubmit={handleSalvarEdicaoComodato} className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
               {erroEdicaoComodato && (
                 <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />

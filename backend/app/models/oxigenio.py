@@ -56,6 +56,12 @@ class LicitacaoContratoOxigenio(SQLModel, table=True):
     qtd_contratada_3m3: int = Field(default=0)
     qtd_contratada_1m3: int = Field(default=0)
 
+    # Estoque de equipamentos disponibilizado pela empresa na licitação
+    qtd_contratada_cpap: int = Field(default=0)
+    qtd_contratada_bipap: int = Field(default=0)
+    qtd_contratada_concentrador_5l: int = Field(default=0)
+    qtd_contratada_concentrador_10l: int = Field(default=0)
+
     # Valores unitários
     valor_unitario_10m3: float = Field(default=0.0)
     valor_unitario_3m3: float = Field(default=0.0)

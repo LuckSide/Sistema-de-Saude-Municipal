@@ -852,7 +852,7 @@ export default function OxigenioEmprestimos() {
               onClick={() => setModalNovoAberto(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-5xl xl:max-w-6xl w-full flex flex-col max-h-[92vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-5xl xl:max-w-6xl w-full flex flex-col max-h-[96vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-sky-900 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <div className="p-2 bg-sky-800/80 rounded-xl text-sky-300">
@@ -873,7 +873,7 @@ export default function OxigenioEmprestimos() {
               </div>
 
               <form onSubmit={handleSalvarNovoEmprestimo} className="flex flex-col flex-1 overflow-hidden min-h-0">
-                <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm text-slate-700 overscroll-contain">
+                <div className="flex-1 overflow-y-auto p-6 space-y-5 text-sm text-slate-700 overscroll-contain min-h-0">
                   {/* Autocomplete de Paciente */}
                   <div className="space-y-1.5">
                     <Label className="text-sm font-bold text-slate-800">Paciente Beneficiário *</Label>

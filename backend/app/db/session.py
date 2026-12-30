@@ -2067,6 +2067,10 @@ def _init_db_impl() -> None:
             "locacao_mensal_cpap": "FLOAT DEFAULT 0.0 NOT NULL",
             "locacao_mensal_bipap": "FLOAT DEFAULT 0.0 NOT NULL",
             "locacao_mensal_cilindro": "FLOAT DEFAULT 0.0 NOT NULL",
+            "qtd_contratada_cpap": "INTEGER DEFAULT 0 NOT NULL",
+            "qtd_contratada_bipap": "INTEGER DEFAULT 0 NOT NULL",
+            "qtd_contratada_concentrador_5l": "INTEGER DEFAULT 0 NOT NULL",
+            "qtd_contratada_concentrador_10l": "INTEGER DEFAULT 0 NOT NULL",
         }.items():
             if col not in cols_lic:
                 try:

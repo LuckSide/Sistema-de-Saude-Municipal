@@ -121,6 +121,10 @@ class LicitacaoOxigenioIn(BaseModel):
     qtd_contratada_10m3: int = Field(default=0, ge=0)
     qtd_contratada_3m3: int = Field(default=0, ge=0)
     qtd_contratada_1m3: int = Field(default=0, ge=0)
+    qtd_contratada_cpap: int = Field(default=0, ge=0)
+    qtd_contratada_bipap: int = Field(default=0, ge=0)
+    qtd_contratada_concentrador_5l: int = Field(default=0, ge=0)
+    qtd_contratada_concentrador_10l: int = Field(default=0, ge=0)
     valor_unitario_10m3: float = Field(default=0.0, ge=0.0)
     valor_unitario_3m3: float = Field(default=0.0, ge=0.0)
     valor_unitario_1m3: float = Field(default=0.0, ge=0.0)
@@ -134,6 +138,15 @@ class LicitacaoOxigenioIn(BaseModel):
     saldo_alerta_minimo_pct: int = Field(default=20, ge=1, le=100)
     ativo: bool = Field(default=True)
     observacoes: str = Field(default="")
+
+
+class SaldoEquipamentoTipo(BaseModel):
+    tipo: str  # CPAP, BiPAP, CONCENTRADOR_5L, CONCENTRADOR_10L
+    contratado: int
+    em_uso: int
+    saldo_disponivel: int
+    alerta_baixo: bool = False
+    pct_saldo_licitacao: float = 100.0
 
 
 class LicitacaoOxigenioOut(BaseModel):
@@ -151,6 +164,10 @@ class LicitacaoOxigenioOut(BaseModel):
     qtd_contratada_10m3: int
     qtd_contratada_3m3: int
     qtd_contratada_1m3: int
+    qtd_contratada_cpap: int = 0
+    qtd_contratada_bipap: int = 0
+    qtd_contratada_concentrador_5l: int = 0
+    qtd_contratada_concentrador_10l: int = 0
     valor_unitario_10m3: float
     valor_unitario_3m3: float
     valor_unitario_1m3: float
@@ -174,6 +191,7 @@ class LicitacaoOxigenioOut(BaseModel):
     saldo_disponivel_10m3: int = 0
     saldo_disponivel_3m3: int = 0
     saldo_disponivel_1m3: int = 0
+    saldos_equipamentos: list[SaldoEquipamentoTipo] = Field(default_factory=list)
     alerta_esgotando: bool = False
 
 
@@ -227,7 +245,7 @@ class EquipamentoRespiratorioIn(BaseModel):
     tensao_eletrica: str = Field(default="Bivolt", max_length=30)
     horas_uso: float = Field(default=0.0, ge=0.0)
     cilindro_incluso_tipo: str | None = None
-    cilindro_incluso_qtd: int = Field(default=0, ge=0)
+    cilindro_incluso_qtd: int | None = Field(default=0, ge=0)
     observacoes: str = Field(default="")
     ativo: bool = Field(default=True)
 
@@ -276,6 +294,11 @@ class ItemEmprestimoIn(BaseModel):
     posse_cilindro: str = Field(default="PROPRIO", pattern=r"^(PROPRIO|COMODATO)$")
     acompanha_equipamento: bool = Field(default=False)
     observacoes: str = Field(default="")
+
+    @field_validator("observacoes", mode="before")
+    @classmethod
+    def _normalizar_observacoes(cls, v: Any) -> str:
+        return "" if v is None else str(v)
 
     @model_validator(mode="before")
     @classmethod
@@ -344,6 +367,11 @@ class EmprestimoOxigenioIn(BaseModel):
     pressao_cpap_bipap: str | None = None
     termo_assinado: bool = Field(default=False)
     observacoes: str = Field(default="")
+
+    @field_validator("observacoes", mode="before")
+    @classmethod
+    def _normalizar_observacoes(cls, v: Any) -> str:
+        return "" if v is None else str(v)
 
 
 class EmprestimoEditarIn(BaseModel):
@@ -469,6 +497,7 @@ class SaldoCilindroTipo(BaseModel):
 
 class EstoqueOxigenioResumoOut(BaseModel):
     saldos_cilindros: list[SaldoCilindroTipo]
+    saldos_equipamentos: list[SaldoEquipamentoTipo] = Field(default_factory=list)
 
     # Pacientes Ativos
     total_pacientes_ativos: int
@@ -526,6 +555,7 @@ class RequisicaoAFOut(BaseModel):
     setor: str
     pacientes_ativos_dependentes: int
     itens: list[ItemRequisicaoAF]
+    saldos_equipamentos: list[SaldoEquipamentoTipo] = Field(default_factory=list)
     justificativa_tecnica: str
     solicitante_nome: str
     solicitante_cargo: str
@@ -761,6 +791,7 @@ class RelatorioFaturamentoOut(BaseModel):
 
     # Métricas de consumo mensal e comparativo da licitação
     contratado_licitacao_10m3: int = 0
+    saldos_equipamentos: list[SaldoEquipamentoTipo] = Field(default_factory=list)
     contratado_licitacao_3m3: int = 0
     contratado_licitacao_1m3: int = 0
     acumulado_consumido_10m3: int = 0

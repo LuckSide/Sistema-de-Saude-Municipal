@@ -242,7 +242,7 @@ export default function OxigenioEquipamentos() {
         horas_uso: Number(formEquip.horas_uso),
         observacoes: formEquip.observacoes,
         cilindro_incluso_tipo: formEquip.tipo.includes("CONCENTRADOR") ? formEquip.cilindro_incluso_tipo || null : null,
-        cilindro_incluso_qtd: formEquip.tipo.includes("CONCENTRADOR") && formEquip.cilindro_incluso_tipo ? Number(formEquip.cilindro_incluso_qtd) || 1 : null,
+        cilindro_incluso_qtd: formEquip.tipo.includes("CONCENTRADOR") && formEquip.cilindro_incluso_tipo ? Number(formEquip.cilindro_incluso_qtd) || 1 : 0,
       };
 
       if (equipamentoEdicao) {
@@ -948,7 +948,7 @@ export default function OxigenioEquipamentos() {
               onClick={() => setModalEquipAberto(false)}
               aria-hidden="true"
             />
-            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-xl md:max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
+            <div className="relative z-10 bg-white rounded-2xl shadow-2xl max-w-2xl md:max-w-3xl w-full flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 animate-in zoom-in-95 duration-150">
               <div className="px-6 py-4 bg-sky-800 text-white flex justify-between items-center shrink-0">
                 <div className="flex items-center gap-2.5">
                   <Stethoscope className="w-5 h-5 text-sky-200" />
@@ -965,7 +965,7 @@ export default function OxigenioEquipamentos() {
                 </button>
               </div>
 
-            <form onSubmit={handleSalvarEquipamento} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSalvarEquipamento} className="p-6 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Tipo de Equipamento *</Label>

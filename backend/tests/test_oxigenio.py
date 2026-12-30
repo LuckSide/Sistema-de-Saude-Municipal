@@ -1202,3 +1202,188 @@ def test_item_emprestimo_aceita_campo_legado_tipo_item():
 
     maquina = ItemEmprestimoIn(tipo_item="MAQUINA", equipamento_id=7)
     assert maquina.tipo_servico == "MAQUINA"
+
+
+def test_equipamento_cpap_bipap_payload_ui_e_vinculo_paciente(client: TestClient, session: Session):
+    """Regressão 422: CPAP/BiPAP/concentrador sem cilindro e vínculo por empréstimo.
+
+    O formulário enviava cilindro_incluso_qtd=null para equipamentos que não são
+    concentradores (ou concentrador sem cilindro), e o schema rejeitava com 422.
+    Também valida o saldo de equipamentos da licitação no painel e relatórios.
+    """
+    hoje = date.today()
+    res_emp = client.post(
+        "/api/oxigenio/empresas",
+        json={
+            "razao_social": "Equipamentos Respiratórios Teste Ltda",
+            "nome_fantasia": "Resp Teste",
+            "cnpj": "77.111.222/0001-33",
+            "servicos": [
+                "LOCACAO_CPAP",
+                "LOCACAO_BIPAP",
+                "LOCACAO_CONCENTRADOR_5L",
+                "LOCACAO_CONCENTRADOR_10L",
+            ],
+            "locacao_mensal_cpap": 200.0,
+            "locacao_mensal_bipap": 300.0,
+            "locacao_mensal_concentrador_5l": 350.0,
+            "locacao_mensal_concentrador_10l": 500.0,
+            "ativo": True,
+        },
+    )
+    assert res_emp.status_code == 201, res_emp.text
+    emp_id = res_emp.json()["id"]
+
+    res_lic = client.post(
+        "/api/oxigenio/licitacoes",
+        json={
+            "empresa_id": emp_id,
+            "numero_licitacao": "Pregão Equip. 001/2026",
+            "numero_contrato": "Contrato Equip. 001/2026",
+            "ano": 2026,
+            "data_inicio": str(hoje),
+            "data_fim": str(hoje + timedelta(days=365)),
+            "objeto": "Locação de equipamentos respiratórios",
+            "qtd_contratada_10m3": 0,
+            "qtd_contratada_3m3": 0,
+            "qtd_contratada_1m3": 0,
+            "qtd_contratada_cpap": 5,
+            "qtd_contratada_bipap": 2,
+            "qtd_contratada_concentrador_5l": 4,
+            "qtd_contratada_concentrador_10l": 3,
+            "saldo_alerta_minimo_pct": 20,
+            "ativo": True,
+        },
+    )
+    assert res_lic.status_code == 201, res_lic.text
+    lic = res_lic.json()
+    lic_id = lic["id"]
+    assert lic["qtd_contratada_cpap"] == 5
+    assert lic["qtd_contratada_bipap"] == 2
+    assert lic["qtd_contratada_concentrador_5l"] == 4
+    assert lic["qtd_contratada_concentrador_10l"] == 3
+    saldos_lic = {e["tipo"]: e for e in lic["saldos_equipamentos"]}
+    assert saldos_lic["CPAP"]["contratado"] == 5
+    assert saldos_lic["CPAP"]["saldo_disponivel"] == 5
+
+    # Payload igual ao da tela: campos de cilindro nulos/zero para CPAP/BiPAP.
+    res_cpap = client.post(
+        "/api/oxigenio/equipamentos",
+        json={
+            "tipo": "CPAP",
+            "patrimonio": "",
+            "numero_serie": "SN-CPAP-001",
+            "marca_modelo": "ResMed AirSense 10",
+            "propriedade": "LOCADO",
+            "empresa_id": emp_id,
+            "status": "DISPONIVEL",
+            "tensao_eletrica": "Bivolt",
+            "horas_uso": 0,
+            "observacoes": "",
+            "cilindro_incluso_tipo": None,
+            "cilindro_incluso_qtd": None,
+        },
+    )
+    assert res_cpap.status_code == 201, res_cpap.text
+    eq_id = res_cpap.json()["id"]
+
+    res_bipap = client.post(
+        "/api/oxigenio/equipamentos",
+        json={
+            "tipo": "BiPAP",
+            "numero_serie": "SN-BIPAP-001",
+            "propriedade": "LOCADO",
+            "empresa_id": emp_id,
+            "status": "DISPONIVEL",
+            "cilindro_incluso_tipo": None,
+            "cilindro_incluso_qtd": None,
+        },
+    )
+    assert res_bipap.status_code == 201, res_bipap.text
+
+    res_conc = client.post(
+        "/api/oxigenio/equipamentos",
+        json={
+            "tipo": "CONCENTRADOR_5L",
+            "numero_serie": "SN-CONC-001",
+            "propriedade": "LOCADO",
+            "empresa_id": emp_id,
+            "status": "DISPONIVEL",
+            "cilindro_incluso_tipo": "",
+            "cilindro_incluso_qtd": None,
+        },
+    )
+    assert res_conc.status_code == 201, res_conc.text
+
+    pac = Paciente(nome="Paciente Vínculo Equipamento", cpf="99887766554")
+    session.add(pac)
+    session.commit()
+    session.refresh(pac)
+
+    res_emp_maq = client.post(
+        "/api/oxigenio/emprestimos",
+        json={
+            "paciente_id": pac.id,
+            "tipo_servico": "MAQUINA",
+            "equipamento_id": eq_id,
+            "tipo_cilindro": None,
+            "finalidade_cilindro": None,
+            "posse_cilindro": "PROPRIO",
+            "quantidade": 1,
+            "empresa_id": emp_id,
+            "licitacao_id": lic_id,
+            "data_instalacao": str(hoje),
+            "data_prevista_troca": None,
+            "responsavel_retirada_nome": pac.nome,
+            "responsavel_retirada_cpf": "",
+            "responsavel_retirada_parentesco": "Próprio paciente",
+            "medico_prescritor": "",
+            "cid_diagnostico": "",
+            "fluxo_oxigenio_litros_min": 2,
+            "pressao_cpap_bipap": None,
+            "termo_assinado": True,
+            "observacoes": "",
+            "itens": [
+                {
+                    "tipo_servico": "MAQUINA",
+                    "equipamento_id": eq_id,
+                    "tipo_cilindro": None,
+                    "quantidade": 1,
+                    "finalidade_cilindro": None,
+                    "posse_cilindro": "PROPRIO",
+                    "observacoes": "",
+                }
+            ],
+        },
+    )
+    assert res_emp_maq.status_code == 201, res_emp_maq.text
+    assert res_emp_maq.json()["tipo_equipamento"] == "CPAP"
+
+    eq_atual = client.get(f"/api/oxigenio/equipamentos/{eq_id}").json()
+    assert eq_atual["status"] == "EM_USO"
+    assert eq_atual["paciente_atual_nome"] == pac.nome
+
+    # Saldo da licitação agora desconta 1 CPAP em uso.
+    lics = client.get("/api/oxigenio/licitacoes").json()
+    lic_atual = next(x for x in lics if x["id"] == lic_id)
+    cpap_lic = next(e for e in lic_atual["saldos_equipamentos"] if e["tipo"] == "CPAP")
+    assert cpap_lic["em_uso"] == 1
+    assert cpap_lic["saldo_disponivel"] == 4
+
+    resumo = client.get(f"/api/oxigenio/estoque/resumo?empresa_id={emp_id}").json()
+    cpap_resumo = next(e for e in resumo["saldos_equipamentos"] if e["tipo"] == "CPAP")
+    assert cpap_resumo["contratado"] == 5
+    assert cpap_resumo["em_uso"] == 1
+    assert cpap_resumo["saldo_disponivel"] == 4
+
+    fat = client.get(
+        f"/api/oxigenio/relatorios/faturamento?mes={hoje.month}&ano={hoje.year}&empresa_id={emp_id}"
+    ).json()
+    cpap_fat = next(e for e in fat["saldos_equipamentos"] if e["tipo"] == "CPAP")
+    assert cpap_fat["contratado"] == 5
+    assert cpap_fat["em_uso"] == 1
+    assert cpap_fat["saldo_disponivel"] == 4
+
+    af = client.get("/api/oxigenio/requisicao-af").json()
+    cpap_af = next(e for e in af["saldos_equipamentos"] if e["tipo"] == "CPAP")
+    assert cpap_af["saldo_disponivel"] <= 4

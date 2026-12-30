@@ -33,6 +33,13 @@ import { Button, Card, Badge, Input, Label } from "../../components/ui/primitive
 import ExportarExcel from "../../components/ExportarExcel";
 import MonthPicker from "../../components/MonthPicker";
 
+const LABEL_EQUIPAMENTO: Record<string, string> = {
+  CPAP: "CPAP",
+  BiPAP: "BiPAP",
+  CONCENTRADOR_5L: "Concentrador 5L",
+  CONCENTRADOR_10L: "Concentrador 10L",
+};
+
 export default function OxigenioRequisicaoAF() {
   const [abaAtiva, setAbaAtiva] = useState<"requisicao" | "faturamento">("requisicao");
 
@@ -354,6 +361,42 @@ export default function OxigenioRequisicaoAF() {
                   </table>
                 </div>
               </div>
+
+              {/* SALDOS DE EQUIPAMENTOS RESPIRATÓRIOS */}
+              {requisicao.saldos_equipamentos && requisicao.saldos_equipamentos.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
+                    <Activity className="w-4 h-4 text-indigo-600" />
+                    <span>1.1 Saldo dos Equipamentos Disponibilizados em Licitação</span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border border-slate-200 rounded-lg">
+                      <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                        <tr>
+                          <th className="p-2.5 border-b border-slate-200">Equipamento</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">Contratado</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">Em Uso com Pacientes</th>
+                          <th className="p-2.5 border-b border-slate-200 text-center">Saldo Disponível</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {requisicao.saldos_equipamentos.map((eq) => (
+                          <tr key={eq.tipo} className={eq.alerta_baixo ? "bg-rose-50/40" : "bg-white"}>
+                            <td className="p-2.5 font-semibold text-slate-900">
+                              {LABEL_EQUIPAMENTO[eq.tipo] || eq.tipo}
+                            </td>
+                            <td className="p-2.5 text-center font-mono">{eq.contratado} unids</td>
+                            <td className="p-2.5 text-center font-mono">{eq.em_uso} unids</td>
+                            <td className="p-2.5 text-center font-mono font-bold text-indigo-900">
+                              {eq.saldo_disponivel} unids
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
 
               {/* Justificativa Técnica Oficial */}
               <div className="space-y-2">
@@ -707,6 +750,42 @@ export default function OxigenioRequisicaoAF() {
                     </table>
                   </div>
                 </div>
+
+                {/* 2.1 SALDOS DOS EQUIPAMENTOS LOCADOS/DISPONIBILIZADOS */}
+                {faturamento.saldos_equipamentos && faturamento.saldos_equipamentos.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-slate-800 uppercase text-xs tracking-wider border-b border-slate-200 pb-1">
+                      <BarChart3 className="w-4 h-4 text-indigo-600" />
+                      <span>2.1 Saldo dos Equipamentos Disponibilizados em Licitação x Em Uso</span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs border border-slate-200 rounded-lg">
+                        <thead className="bg-slate-100 text-slate-700 font-bold uppercase text-[10px]">
+                          <tr>
+                            <th className="p-2.5 border-b border-slate-200">Equipamento</th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">Contratado na Licitação</th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">Em Uso no Mês</th>
+                            <th className="p-2.5 border-b border-slate-200 text-center">Saldo Disponível</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-xs">
+                          {faturamento.saldos_equipamentos.map((eq) => (
+                            <tr key={eq.tipo} className={eq.alerta_baixo ? "bg-rose-50/40" : "bg-white"}>
+                              <td className="p-2.5 font-semibold text-slate-900">
+                                {LABEL_EQUIPAMENTO[eq.tipo] || eq.tipo}
+                              </td>
+                              <td className="p-2.5 text-center font-mono">{eq.contratado}</td>
+                              <td className="p-2.5 text-center font-mono">{eq.em_uso}</td>
+                              <td className="p-2.5 text-center font-mono font-bold text-indigo-900">
+                                {eq.saldo_disponivel}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {/* 3. HISTÓRICO DE ENTREGAS E ABASTECIMENTOS NO MÊS */}
                 {faturamento.historico_abastecimentos && faturamento.historico_abastecimentos.length > 0 && (
