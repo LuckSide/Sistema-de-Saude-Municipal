@@ -1876,7 +1876,7 @@ export default function FilaExames() {
               <Input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                placeholder="Buscar por nome, CNS, CPF ou código do procedimento"
+                placeholder="Buscar por nome, CNS, CPF, nascimento (DD/MM/AAAA) ou código do procedimento"
                 className="pl-10"
               />
             </div>
@@ -3028,7 +3028,7 @@ export default function FilaExames() {
                             <div className="relative">
                               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink/40" />
                               <Input
-                                placeholder="Digite o nome, CPF (com ou sem pontuação) ou CNS…"
+                                placeholder="Digite o nome, CPF (com ou sem pontuação), CNS ou nascimento (DD/MM/AAAA)…"
                                 value={buscaPac}
                                 onChange={(e) => {
                                   // Só atualiza o texto: a busca dispara pelo

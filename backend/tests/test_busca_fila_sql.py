@@ -40,9 +40,15 @@ def fila_fixture(session):
         nome="José Antônio da Silva",
         cpf="123.456.789-00",
         cns="898001234567890",
+        nascimento=date(1980, 3, 15),
         ativo=True,
     )
-    maria = Paciente(id=2, nome="Maria Aparecida Souza", ativo=True)
+    maria = Paciente(
+        id=2,
+        nome="Maria Aparecida Souza",
+        nascimento=date(1975, 11, 2),
+        ativo=True,
+    )
     session.add_all([admin, jose, maria])
     session.commit()
 
@@ -97,6 +103,17 @@ def test_busca_por_cpf_cns_e_numero_do_pedido(session, fila):
     assert _ids(listar_exames(q="898001234567890", db=session, ator=admin)) == [123]
     assert _ids(listar_exames(q="SL-222772", db=session, ator=admin)) == [123]
     assert _ids(listar_exames(q="222772", db=session, ator=admin)) == [123]
+
+
+def test_busca_por_data_de_nascimento(session, fila):
+    admin, _ = fila
+
+    assert _ids(listar_exames(q="15/03/1980", db=session, ator=admin)) == [123]
+    assert _ids(listar_exames(q="15031980", db=session, ator=admin)) == [123]
+    assert _ids(listar_exames(q="jose 15/03/1980", db=session, ator=admin)) == [123]
+    assert listar_exames(q="02/11/1975", db=session, ator=admin)["total"] == 1
+    assert _ids(listar_exames(q="02/11/1975", db=session, ator=admin)) == [456]
+    assert listar_exames(q="31/02/1980", db=session, ator=admin)["total"] == 0
 
 
 def test_busca_por_codigo_do_procedimento_e_prefixo_ex(session, fila):

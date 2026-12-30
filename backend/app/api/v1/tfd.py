@@ -3859,6 +3859,10 @@ def _condicoes_busca_fila(db: Session, termo: str) -> list:
 
     condicoes = []
     for palavra in palavras:
+        data_w = _parse_data_nascimento_termo(palavra)
+        if data_w is not None and "/" in palavra:
+            condicoes.append(Paciente.nascimento == data_w)
+            continue
         ors = [ilike_sem_acento(db, coluna, palavra) for coluna in colunas_texto]
         # Códigos são só dígitos/letras sem acento: ILIKE direto evita a
         # normalização (unaccent) em cada linha da fila.
@@ -3869,6 +3873,8 @@ def _condicoes_busca_fila(db: Session, termo: str) -> list:
             id_ex.ilike(f"%{palavra}%"),
             id_pr.ilike(f"%{palavra}%"),
         ])
+        if data_w is not None:
+            ors.append(Paciente.nascimento == data_w)
         condicoes.append(or_(*ors))
     return condicoes
 
